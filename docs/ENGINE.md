@@ -209,6 +209,7 @@ Sources: `Befund-TruShadowPower-016-0611.md`, `Befund-Unit-Streaming-0611.md`, `
 | TU dialog accept (`ScriptDialogYesNo::RegisterAcceptChanges`) | TU 0x8247f2d4..0x8247f510: "Attempting to load level: %s" (0x820760d8); names in the table at 0x820760f8 (dlc_level2..6_start) -> `MainTracker_UILoadLevel` 0x8247d818(name, 0, 0, 1) (no outfit selection), else (name, 1, 0, 1); the PC has no such strings | ✅ static |
 | Dialog accept case 8 (level start from the game) | Pause ring -> DLC -> mission screen: script 104 function 9 (PC = TU 134 in this branch) opens the yes / no dialog with action 8 (`(8,109)` f13 `op03 8`; native 0x7a0340 -> 0x77edf0 stores name 0xfae910 / action 0xfae918); accept = `RegisterAcceptChanges` PC 0x77e790 (retail 0x824796a0, TU 0x8247f0c0), switch `[0xfae918]-1`, table 0x77e97c, case 8 = 0x77e8a9. Retail / PC: `UILoadLevel(name, 1, 0, 0)` inlined (0x77e8c0..0x77e8e3 = f27's arg-4 = 0 tail 0x77e411) -> always the outfit selection, chosen costume kept (live 10.11. 21:12). TU 0x8247f2c8: tailoring reset (0x822a2b50 "EnemyHP" / "AmmoAdj" / "PlayerHP" / "SavingGrabAdj", game data TU +0x3efa0 / a4 / ac / b0 / b4 = 1 = PC +0x3ef98 / 9c / a4 / a8 / ac by the +8 shift of f27's saved fields), then the dlc_level2..6 rule and `UILoadLevel(name, sel, 0, 1)`; f27 = TU 0x8247d818 = retail 0x82477dc0 (moved-equal). Ported: TruDlc2Player 0.6 `[Mission] DialogStart` (rule + 4th argument 1). Tailoring: the TU's reset is the body of its setters 0x824be628 / 680 / 6d8 / 730 / 788 (natives f6..f10, retail 0x824ba640.. moved-equal) with 1; 0x822a2b50 = `GameMetrics` SendSettingChangedMetric (metric "Setting" / "Prev" / "New"; retail 0x822a5b28 - `xbox_pc_map`'s 0x5e0580 for it is wrong) = PC 0x6457a0, the folded empty `ret` (metrics compiled out); PC setters 0x6e75a0 / 0x6e75e0 / 0x6e7620 / 0x6e7660 / 0x6e76a0 (`v <= 2`: metric + `[[0xc59264]+0x3ef98 / 9c / a4 / a8 / ac] = v`), PC default all 1 (0x6e7500). TU store after the case `0x1f94(0x829be044)` = byte 0x829bffd8 (retail 0x829bfee8, writers 0x8229d6d0 / 0x8229d5d0 = PC 0x5d4780 / 0x5d4700) = PC `[0xdb94de]` via 0x5bfdf0 (pause menu's render-clock hold). Ported: TruDlc2Player 0.7 `[Mission] DialogDifficulty` (default 0; setters with 1 before f27, tail call 0x77e8f9 -> + 0x5bfdf0(0)). Q40: TU main-menu reset (script 134 f9 0x2500..0x2578, no game in progress: corebase f7 print + `uiexperienceadjustmentmenu` (TU 8:120 = PC 8:108) f6..f10 with 1 between the op68 and the level test) = opt-in rule `tu134_tailoring` of `generalbank_pc_build.py build --tailoring` (PC 104: new member +680 of type 8:108, name 2972 = PC 121 m18 = TU 109 m18 (2692), dep 108, f9 stackSize 11 -> 12, block reached from +0x23bc; md5 014bce24...). Cases 4 / 6 also end with the TU store (case 4 0x8247f1d0..0x8247f1dc after bl 0x8247e000 = PC call 0x77e7fe -> 0x77e460; case 6 0x8247f2a8..0x8247f2b4 after bl 0x8247d818 = PC calls 0x77e860 / 0x77e88d -> 0x5dfb20(name, 1)) = TruDlc2Player 0.8 `[Mission] DialogHoldClear` (default 0). Case 9 = retail (getters 0x821666c0 / 0x821669a0 inlined: `[0x829be084]` +8 / `[0x829be07c]` +0xc = PC 0x4be560 / 0x4bdd90, `[0xa13f58]` / `[0xa13f50]`); TU bytes 0x829ca6d9 / 0x829ca6d3 / 0x829ca6d2 = PC 0xfae8dc / 0xfae8da / 0xfae8d9. PC case 5 (table entry 4 -> 0x77e94a) is empty, retail / TU case 5 store two bytes (not looked at) | ✅ static / ⬜ live |
 | DLC start from a level, replayed (TruMenu 0.22.51 `LevelStartInGame`, 2026-11-14; `work/menu51_1411/evidence_dlcstart_level.txt`, 12 rows 0 mismatches) | Case 8's tail after the inlined UILoadLevel: **0x77e8e3** `call 0x5a48d0` = the UI stack's top screen `[[0xcdc9fc]+4]` (0x5a48d0 has no null test of the top; the stack is pushed by 0x5a9ba0: node {next, screen}, vf+0x104 / +0x108 activate / deactivate), its **vf+0x148**, then stdscreenmgr **f7 0x4be580** and **f19 0x4be5e0** (`[0xa13f58]` / `[0xa13f50]` vf+0x10). The main-menu start (TruMenu `MissionCall`) differs by uigamedata **f22** 0x4a0f10 (`[0xa039b8] = 1`) first and f19 before f7. TruMenu's in-level DLC start (main state 1, player present, no cutscene, no pending change; only `dlc_level1_start` / `dlc_level2_start`) = f27 0x77e170(unit, TU rule, 0, **1**) - the new-game block 0x556940(0) zeroes the chosen-costume words, the tail 0x77e411 requests 0x5dfb20(unit, 0) - then f7, f19; the top screen's vf+0x148 only while the game holds the pause bit (streamFlags 0x1000 not set by TruMenu) and the stack has a top (= the game's own context of case 8). Not replayed: `[0xfae914]` / `[0xfae918]` (the dialog's words), TruDlc2Player 0.7 / 0.8 options | ✅ static / ⬜ live |
+| Who crosses a stream portal (owner test 2026-11-20 evening, TruTrace) | The stream-portal hit names the instance that crossed it: `l3_chamberrockhall` <-> `l3_secretchamber` at 00:34:24 / 00:34:27 were both hit by the player instance (`lara_casual`, intro -1) while TruMenu's camera-through-walls (`cam.nowall 2`) had the camera behind the rock walls; the messages 0x25 / 0x21 to the trigger volumes right after come from the unit move (callers 0x46d6ab / 0x5d1263). Checkpoint flag changes per minute stayed the same (61 / 65 / 61). No line shows the camera as a cause; trigger-volume tests themselves are not logged one by one 🔶 | ✅ log / 🔶 volumes |
 
 ### 4.3 Coordinates and scale
 
@@ -746,6 +747,17 @@ lists 24418 / 24419 / 24421 hold only kind-1 events {3, n}). The particle record
 is still open ⬜. Logging plan (drip node / time via the live read path above, nearest 929 copy position + node, Lara damage
 call 0x637590): workspace `Befund-Goo-Tropfen-1011.md` §3.
 
+**Reward grate 4836 hold and the villa lever (owner test 2026-11-20 evening, TruMenu 0.22.69):** `puzzle.hold 4836 counter`
+logged "link 0 now 'Lower'" without "closed" and sent **0** counter commands: `PzCounterOf` takes the current node as the
+open side whenever it is itself a set-node target, so the closed grate (`Lower`, the node plate 4833 sets on release) was
+taken as open and the hold waited for `Raise`. The weights had been put on plate 4834 (round gate 4830), not 4833. In the
+static P5 reading the plate calls the gold gate (12960 vt 55 = entry 0) without a reward condition; class 12960 was not
+read again 🔶. Rule for the next build: open / closed from the plate's send (pressed = entry 0 = opening) or the node names
+(`Raise` / `At_Top` open, `Lower` / `AtBottom` closed). Villa switches 4617 / 4525 with V1: vt 58 at 00:37:12.613 (+32
+0 -> 1 after 0.33 s), vt 59, bit 0x200 0 -> 1 after 1.3 s, door 4528 open after 5.6 s (4520 likewise) - the lever goes down
+-> up -> down because the switch rests at "on" (+32 = +20 = 0) with the lever shown up and vt 58's off reaction plays from
+the on pose 🔶 (pose not measured). Idea: set +32 to off without a reaction (`modifiable` f7(+16) 🔶), then vt 59 only.
+
 ---
 
 ## 10. Generators (pool generators)
@@ -864,6 +876,17 @@ because DTP 20212 held 608 as 24578), TruShadowPower `[States]` / `[Conditions]`
 conditions 2005 / 2006 / 2011 / 2013, states 1004 / 1007 / 1013 / 1014 / 1017 / 244). Chart record tools: `tools/chart_*.py`.
 Sources: [TruDoppelganger README](../src/asi/TruDoppelganger/README.md), [TruRockVein README](../src/asi/TruRockVein/README.md),
 `Befund-Felsrinne.md`, `Befund-Schattenkampf.md`.
+
+**Flight arc vs. real jump (chapel beams, owner test 2026-11-20 evening, TruMenu 0.22.69, 9 launches 00:19:42 - 00:21:47):**
+the drawn flight arc (`trace.arcs`, `[Jump] arc ... lands at`) met Lara's next logged position within 3 / 19 / 21 / 30 / 9 u on
+five beam landings and 6 / 68 / 126 u on three falls to the floor. Two misses: (a) a target-set jump (rec 295, kind 1)
+whose arc started one frame late (39 u above p0 with the launch velocity unchanged) flew over the narrow beam and
+"landed" 1412 u too far - start the arc at p0 or take one frame of gravity (-5.724) off; (b) the dashed preview showed kind
+102 with A (0, 74.32, 42.54) onto a beam, but the launch wrote `T+0xa20` = (1.29, -40.19, 42.54) with the stick full
+(I+0x18 1.000; Lara came from beam record 913 [606]) and Lara fell 2373 u - where the smaller reach comes from is open 🔶.
+The preview's "markup box at" point lay 21 - 191 u from the real landing (a point of the box, not the computed landing
+🔶). The log has no landing time; proposed lines `[Jump] land` (frames, point, arc point, deviation) and `[Preview]
+mismatch` (launch `T+0xa20` vs. the shown kind).
 
 ---
 
@@ -1807,6 +1830,7 @@ the loop iteration 0x47afd0 runs before the input update 0x4868a0 (first XInput 
 | Validator | 0x5c54e0 (id <= object count and `<name>.drm` exists) | | ✅ |
 | Player type table | 0x8aba28 (0x1c B records, 36 records 0-11, 15-38) | 0x8275ae38 record 35 = doppelganger | ✅ |
 | Test player types (Q66) | PC records 35-38 = `lara_untextured` 0x8abdfc, `lara_metrics_test` 0x8abe18, `lara_metrics_test2` 0x8abe34, `lara_placeholder` 0x8abe50 (all with the Lara functions 0x721f80 ...); the names occur only in the three executables (`tools/hidden_scan.py tokens`): no object list entry, no DRM in any archive -> the records can never match an object (developer test bodies) | | ✅ static |
+| Live switch vs. scripts that keep Lara (crash `tru+0xa465d`, dump 2026-11-21 00:40, `l3_main_bedroom`) | The live switch 0x6f0a90 removes Lara (0x5bd3b0) and births a new body with a **new script object** (`[inst+0x60]`). Scripts that stored Lara's script object in a member keep the old pointer: trigger volume 4544 (class chain 12150 -> **6515** -> 3484 -> `triggervolumebase`) does `m+36 (script205) = playerref.f0()` once in state 0 and uses `m+36` every frame in state 1 (`instance f6(l+4 anchor)`, `self f4(l+4, l+8)`, `larabase f22`). In the dump `m+36` = 0x18306380, held by no instance, while Lara's live script object `[0x00cfe100+0x60]` = 0x1866fcb0; the copy of the unfilled local anchor `l+4` reaches **0x4a4640** (assign: release, then `*this = (*src)->clone()` with no test of `*src`) through the type copy 0x796690 (`[type+0x20]`, called at 0x57a59c) -> read of 0. The stack passes TruMenu's clock-update wrapper (slot 0x84584c, a pass-through). The checkpoint costume was loaded (K1 fine). The game itself changes costumes only at a load, where every script is born again. Fix idea: switch = write the new id to current **and** `+0x20c`, then the in-place restore 0x5de480; diagnosis = after a live switch, scan the handle table `[0xcc4f70]` for script data blocks holding the old `[Lara+0x60]` | | ✅ dump + script (`tools/intro_script_read.py`) / 🔶 exact path in state 1 |
 
 Ids: **857 = `doppelganger_casual`** (player object of DLC 2), **11 = `lara_doppelganger`** (unit default of the DLC 2
 units), DLC 1 units default 25 (`dlc_costume_f`); costume objects 20-35 = `dlc_costume_a..p`. Outfit offer (generalbank
@@ -1950,6 +1974,12 @@ TuTimeStep` (default 0; patched only when 1 at the start, then read again at run
 Consequence (Q63 case 8 "cannot dive"): a missing `g_tanks` does not stop diving or breathing in the exe or in Lara's
 chart; it can only hide the tank model. Live check: TruMenu `weapon.slots` (slot 13 / 10), `gear.give g_tanks`.
 Source: `Befund-Taucherflaschen-Q84-1111.md`.
+
+**Spawning `g_healthpack` (owner test 2026-11-20 evening):** TruMenu's spawn row "Medipack" births object 55 `g_healthpack`
+through 0x5bd0f0 with intro NULL (four instances at Lara, `l3_secretchamber`). Object 55 is the healthpack **gear** object
+(family +0xdc = 2, loaded with the player), not a placed pickup: without an intro record and placement script there is no
+pickup logic and no hint; the missing texture is open 🔶 (gear models are otherwise attached to Lara). The give path is
+`gear.give g_healthpack`; a world pickup object for medipacks is still to be named (⬜).
 
 ---
 
