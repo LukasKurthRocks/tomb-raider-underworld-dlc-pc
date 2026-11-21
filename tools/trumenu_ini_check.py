@@ -961,7 +961,8 @@ def check_quick(ini_path, radial_path):
             problems.append(where + ': snd.hear needs a kind or a key of kW8Sub')   # 0.22.53 W11
         elif kind == 'kQbAction' and items[item] != 'action' and not (item == 'player.health' and not arg) and \
                 not (item == 'game.vol.music' and arg == '128') and \
-                not (item == 'puzzle.thorgap' and not arg):   # 0.22.18: music volume warning; 0.22.62: typed gap (kQfLine)
+                not (item in ('puzzle.thorgap', 'puzzle.thorstep', 'puzzle.thorfoot') and not arg):
+            # 0.22.18: music volume warning; 0.22.62 / 0.22.68: typed Thor values (kQfLine, int items)
             problems.append(where + ': an action row needs an action item (or player.health without argument)')
         elif kind == 'kQbInfo' and items[item] != 'info': problems.append(where + ': an info row needs an info item')
         elif kind == 'kQbChoice' and items[item] != 'action': problems.append(where + ': a choice row needs an action item')
@@ -4553,7 +4554,9 @@ def check_02237(ini_path, switches_path):
     tt = open(os.path.join(ROOT, 'src', 'asi', 'TruTrace', 'TruTrace.cpp'), encoding='utf-8').read()
     tini = open(os.path.join(ROOT, 'src', 'asi', 'TruTrace', 'TruTrace.ini'), encoding='utf-8').read()
     filt = 'checkpoint,breakwall,trigger,door,gate,lever,plate,switch,spawner,_rw_,weightbreak,ping_map,grapple'
-    if 'const char kVersion[] = "TruTrace 0.3.2";' not in tt or '\nProgressFilter=%s\n' % filt not in tini.replace('\r\n', '\n'):
+    # 0.22.70: TruTrace 0.3.3 (ModelInst, 14.11.) keeps the filter - accept 0.3.2 and later 0.3.x
+    if not re.search(r'const char kVersion\[\] = "TruTrace 0\.3\.[2-9]";', tt) or \
+            '\nProgressFilter=%s\n' % filt not in tini.replace('\r\n', '\n'):
         problems.append('TruTrace: 0.3.2 with the ProgressFilter default %s (source + sample .ini) wanted' % filt)
     # TruTrace 0.3.2 [Ground]: the kCatGround facts = work/p5_menu_1311/precheck_trace032.txt, Ground=1 in the sample .ini
     gpath = os.path.join(ROOT, 'work', 'p5_menu_1311', 'precheck_trace032.txt')
@@ -5311,7 +5314,8 @@ W2_PACKAGES = (('a', 'Paket A: Adrenalin + Kampf', (('arena.go', '1a'), ('adren.
                ('g', 'Paket G: Sonar komplett', (('sonar.full', ''), ('sonar.placeholder', ''), ('sonar.markers', ''),
                                                  ('sonar.status', ''), ('snd.sonar', ''))))
 W2_ARCHIVED = ('tp_q90', 'ts_spots', 'light_diag', 'ts_diag', 'ts_hall02')   # sub-groups of ts_archive, in this order
-W2_KEPT = ('ts_teleport', 'ts_arena1', 'ts_cine')                           # level 0 between the TG block and the archive
+W2_KEPT = ('ts_teleport', 'ts_arena1', 'ts_cine', 'ts_tucand')              # level 0 between the TG block and the archive
+# (0.22.70 B5: + ts_tucand "TU candidates (testing)", workspace Vorschlag-Menue-Ordnung-2111.md section 5)
 
 
 def check_02244(switches_path):
@@ -7863,6 +7867,126 @@ def check_02269():
     return problems, 'build B4 (%s)' % ', '.join(done)
 
 
+def check_02270():
+    """0.22.70 (package B5, workspace Testergebnis-2011-Abend.md): kVersion starts with 0.22.70; the 11 byte checks
+    kB5Checks (= work/b5_2111/precheck_02270.txt); (1) costume switch + checkpoint reload: SwitchCostume keeps K1 first,
+    then B5AfterSwitch; +0x20c of both blocks only after the version / +0x1f4 test; the reload only through RunCpReload;
+    the stale refs line; (2) HideCursor only through B5InPlay; (3) PzCounterOf asks the node names first; (4) ledge.tu
+    writes 0x85e4ac only over the expected bytes; (5) the hooks only over the expected bytes, the stubs run the moved
+    instructions, the logs; (6) - (8) rows and items; README section"""
+    problems = []
+    done = []
+    src = read_cpp()
+
+    def rows_in(table_name):
+        at = src.find('const QbRow %s[] = {' % table_name)
+        return src[at:src.find('\n};', at)] if at >= 0 else ''
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.70 (build B5' not in ver and ' - 0.22.70 (build B5' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.70 (build B5 ..."')
+    at = src.find('const ChCheck kB5Checks[] = {')
+    chk = src[at:src.find('\n};', at)] if at >= 0 else ''
+    for a, h in (('0x0085e4ac', '213c1dc4'), ('0x00726354', 'd81dace48500 dfe0 f6c441'), ('0x007263eb', 'd81dace48500 dfe0 f6c441'),
+                 ('0x00726346', 'd94018 d86628 d95c240c'), ('0x00726395', 'd94018 d86628 d95c240c'),
+                 ('0x007263dd', 'd94018 d86628 d95c240c'), ('0x007263fc', '5f 5e b001'), ('0x007295a9', 'e8829dffff 83c408 84c0'),
+                 ('0x00723330', '56 8b74240c f6461410 7504 b001'), ('0x0072333f', '8b4c2408 53 57 e8f6afe9ff')):
+        if '{%s, "%s"}' % (a, h) not in chk:
+            problems.append('TruMenu.cpp: kB5Checks row %s "%s" missing' % (a, h))
+    pre = os.path.join(ROOT, 'work', 'b5_2111', 'precheck_02270.txt')
+    if os.path.exists(pre):
+        rows = [l.split() for l in open(pre).read().splitlines() if l.strip() and not l.startswith('#')]
+        if len(rows) != 11 or chk.count('{0x00') != 11:
+            problems.append('TruMenu.cpp: kB5Checks must hold the 11 rows of work/b5_2111/precheck_02270.txt (found %d / %d)' %
+                            (chk.count('{0x00'), len(rows)))
+    # (1) costume
+    sw = fn_body(src, 'bool SwitchCostume(')
+    if sw.find('K1AfterSwitch("costume switch");') < 0 or sw.find('B5AfterSwitch("costume switch"') < sw.find('K1AfterSwitch("costume switch");'):
+        problems.append('TruMenu.cpp: SwitchCostume must run K1AfterSwitch first, then B5AfterSwitch')
+    if 'B5AfterSwitch("costume B back", oldPlayer, oldSo, false' not in fn_body(src, 'void DgSlotCheck('):
+        problems.append('TruMenu.cpp: DgSlotCheck: the way back gets the stale refs line but no reload')
+    wr = fn_body(src, 'bool B5CosWrite(')
+    order = ['lv != 0x0c2c || sv != 0x0c2c', 'la || sa', 'B5CosPut(gd, static_cast<WORD>(id)) && B5CosPut(sn, static_cast<WORD>(id))']
+    pos = [wr.find(f) for f in order]
+    if any(p < 0 for p in pos) or pos != sorted(pos):
+        problems.append('TruMenu.cpp: B5CosWrite must test version / +0x1f4 before writing +0x20c of both blocks')
+    ct = fn_body(src, 'void B5CosTick(')
+    if 'RunCpReload(nullptr, o, sizeof(o))' not in ct or '_InterlockedOr' in ct or 'g_weaponsPending || g_dg.phase' not in ct:
+        problems.append('TruMenu.cpp: B5CosTick must wait for message 35 / the doppel check and reload only through RunCpReload')
+    if '[Costume] stale Lara refs %d %s' not in fn_body(src, 'void B5StaleLine('):
+        problems.append('TruMenu.cpp: the [Costume] stale Lara refs line missing')
+    done.append('1 costume')
+    # (2) cursor
+    wp = fn_body(src, 'LRESULT CALLBACK WndProcHook(')
+    if 'LOWORD(lParam) == HTCLIENT && B5InPlay()' not in wp:
+        problems.append('TruMenu.cpp: WndProcHook must hide the cursor only while B5InPlay()')
+    ip = fn_body(src, 'bool B5InPlay(')
+    if 'state == 1' not in ip or '(flags & 0x1000) && !g_menuPaused && !g_radPaused' not in ip or '[Cursor] Mouse cursor off' not in ip:
+        problems.append('TruMenu.cpp: B5InPlay must test main state 1 and the game\'s pause bit and log the change')
+    done.append('2 cursor')
+    # (3) hold by names
+    pc = fn_body(src, 'int PzCounterOf(')
+    if 'const int byName = B5GateOpenByName(lb, nn, setv, sete, sn, reach);' not in pc or pc.find('byName') > pc.find('if (cands != 1) return 0;'):
+        problems.append('TruMenu.cpp: PzCounterOf must ask the node names before the current-node rule')
+    ns = fn_body(src, 'int B5NameSide(')
+    if 'strstr(nm, "lower")' not in ns or 'strstr(nm, "raise")' not in ns:
+        problems.append('TruMenu.cpp: B5NameSide must know lower (closed) and raise (open)')
+    if 'B5HoldLine(intro, q.link, now, q.opened, q.openCmd);' not in fn_body(src, 'bool RunPzKeep('):
+        problems.append('TruMenu.cpp: RunPzKeep must write the [Hold] line')
+    done.append('3 hold')
+    # (4) B274
+    lt = fn_body(src, 'bool RunLedgeTu(')
+    if 'memcmp(b, from, 4)' not in lt or 'WriteBytes(0x0085e4ac, to, 4)' not in lt or lt.count('WriteBytes(') != 1:
+        problems.append('TruMenu.cpp: RunLedgeTu writes 0x85e4ac once, only over the expected old bytes')
+    if 'kB5LimOld[4] = {0x21, 0x3c, 0x1d, 0xc4}, kB5LimTu[4] = {0x0a, 0x13, 0x1a, 0xc4}' not in src:
+        problems.append('TruMenu.cpp: the B274 bytes 21 3c 1d c4 -> 0a 13 1a c4 missing')
+    done.append('4 ledge.tu')
+    # (5) hooks + logs
+    hs = fn_body(src, 'void B5HooksSet(')
+    if 'memcmp(now, on ? kOld : jmp, 6)' not in hs or 'memcmp(now, on ? kCall : mine, 5)' not in hs or 'g_b5Chk[1] > 0' not in hs \
+            or 'g_b5Chk[2] > 0' not in hs:
+        problems.append('TruMenu.cpp: B5HooksSet must write the hooks only after the checks, over the expected bytes')
+    for k in range(3):
+        stub = fn_body(src, '__declspec(naked) void B5LedgeStub%d(' % k)
+        if 'fld dword ptr [eax + 0x18]' not in stub or 'fsub dword ptr [esi + 0x28]' not in stub or 'popad' not in stub:
+            problems.append('TruMenu.cpp: B5LedgeStub%d must run the moved fld / fsub after popad' % k)
+    ft = fn_body(src, 'char __cdecl B5FallTest(')
+    if 'reinterpret_cast<B5TypeTestFn>(0x00723330)(box, e)' not in ft or 'WriteBytes' in ft:
+        problems.append('TruMenu.cpp: B5FallTest must call 0x723330 itself and only read')
+    for line in ('[Ledge] site 0x%08lx box', '[Fall] T+0xb00 mode %lu', '[Jump] land after %lu frame(s)', '[Preview] mismatch:',
+                 '[Parts] anchor %ld', '[Parts] WARNING: anchor', 'jump kind T+0xb00 %lu, target T+0xcc0',
+                 'quick: Kapitel / Raetsel / %s - disabled: %s', '[PullOut] %ld %s: %s multibody', '[Hold] gate %ld link %d'):
+        if line not in src:
+            problems.append('TruMenu.cpp: log line "%s" missing' % line)
+    if 'B5ArcNote(src, since);' not in fn_body(src, 'void MdTick(') or 'if (since > 2) memcpy(f.p0, lara, sizeof(lara));' not in fn_body(src, 'void MdTick('):
+        problems.append('TruMenu.cpp: MdTick must start the T+0xa20 arc at p0 and call B5ArcNote')
+    if 'return B5PullOutList(intro, o, n);' not in fn_body(src, 'bool RunPzPullOut('):
+        problems.append('TruMenu.cpp: puzzle.pullout <intro> must list the candidates')
+    done.append('5 logs')
+    # (6) - (8) rows and items
+    for item, kind in (('costume.live', 'bool'), ('ledge.tu', 'bool'), ('log.ledge', 'bool'), ('log.parts', 'bool'), ('uber.cmd', 'action'),
+                       ('bike.where', 'info'), ('bike.tolara', 'action'), ('bike.laratobike', 'action')):
+        if '{"%s", "%s",' % (item, kind) not in src:
+            problems.append('TruMenu.cpp: item %s (%s) missing' % (item, kind))
+    for table_name, item in (('kQbLara', '"costume.live"'), ('kQbLara', '"gear.give", "g_healthpack"'), ('kQbTests', '"ledge.tu"'),
+                             ('kQbTests', '"log.ledge"'), ('kQbLevel', '"log.parts"'), ('kQbRescue', '"bike.where"'),
+                             ('kQbRescue', '"bike.tolara"'), ('kQbRescue', '"bike.laratobike"')):
+        if item not in rows_in(table_name):
+            problems.append('TruMenu.cpp: bar row %s missing on %s' % (item, table_name))
+    if 'B5SpawnLine(inst, name);' not in fn_body(src, 'bool RunInstanceSpawn('):
+        problems.append('TruMenu.cpp: RunInstanceSpawn must write the [Spawn] line')
+    if 'if (!B5CmdRows(o, x, de)) return;' not in fn_body(src, 'void PzNewRows(') or 'tlact::CmdExec(x, c)' not in fn_body(src, 'bool RunUberCmd('):
+        problems.append('TruMenu.cpp: uber.cmd rows in PzNewRows / CmdExec in RunUberCmd missing')
+    if 'tlact::PlaceBody(bike, want, nullptr)' not in fn_body(src, 'bool RunBikeToLara(') or 'instance.bring' in fn_body(src, 'bool RunBikeToLara('):
+        problems.append('TruMenu.cpp: Bike to Lara must use the placement path (PlaceBody), not instance.bring')
+    done.append('6-8 rows')
+    if 'B5Tick();' not in fn_body(src, 'DWORD WINAPI PadHook('):
+        problems.append('TruMenu.cpp: PadHook must run B5Tick once per game frame')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.70' not in readme or 'TO TEST 0.22.70' not in readme:
+        problems.append('README.md: section "## 0.22.70" with "TO TEST 0.22.70" missing')
+    return problems, 'build B5 (%s)' % ', '.join(done)
+
+
 def check_02264():
     """0.22.64 (package S4, Befund-S2 "S2b Spielkamera", ENGINE 22): (1) kVersion starts with 0.22.64; cam.nowall: the
     three sites with the game's / the own bytes, the three target checks, written only in CnwTick (game thread, follow
@@ -9028,6 +9152,10 @@ def main(argv):
     for p in cproblems69: print('Q02269 %s' % p)
     if not cproblems69: print('ok: 0.22.69 %s' % csummary69)
     problems += cproblems69
+    cproblems70, csummary70 = check_02270()   # 0.22.70 (build B5: costume reload, cursor, hold, B274, logs, vehicles)
+    for p in cproblems70: print('Q02270 %s' % p)
+    if not cproblems70: print('ok: 0.22.70 %s' % csummary70)
+    problems += cproblems70
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

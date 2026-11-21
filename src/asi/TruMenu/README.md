@@ -2928,6 +2928,93 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.70 - build B5: costume switch with a checkpoint reload, cursor only in play, gate hold by node names, B274, evidence lines (2026-11-21)
+
+Package B5 after the owner's test night 20./21.11. (workspace `docs/Testergebnis-2011-Abend.md`, the analyses
+`Befund-DLC1-Test2011-2111.md`, `Befund-DLC2-Test2011-2111.md`, `Befund-Rest-Test2011-2111.md`, `Befund-Motorrad-2111.md`).
+Built on 0.22.69 into `work/asi/menu02270`, **not installed**. 11 byte checks `kB5Checks` (offline
+`work/b5_2111/precheck_02270.txt` 11 / 11 against the PC exe md5 5560abac); a group that fails stays off.
+
+- **(1) Costume switch + checkpoint reload (P1, crash `tru+0xa465d` 21.11. 00:40, ENGINE 19 "Live switch vs. scripts
+  that keep Lara"):** every live switch (`costume.next`, `costume.set`, page Costumes) now writes the new costume into
+  the checkpoint costume word (s16) `+0x20c` of the live game block `[0xc59264]` **and** the snapshot block `[0xc59268]`
+  (both version 0x0c2c, `+0x1f4` = 0, read back) and then runs `cp.reload`'s own restart (in-place restore 0x5de480 when
+  the checkpoint unit is loaded, else the full reload) once message 35 has gone out: every script is born again with
+  the new Lara, the restart takes the costume from `+0x20c` (0x556fbd). Price: the progress since the last checkpoint.
+  The 0.22.67 K1 guard runs first, unchanged; after the write it sees `+0x20c` = current and ends by itself. Not for
+  the doppelganger costumes (857 live / clone 1031: their reload is untested, K12) and not on the 0.22.58 way back - those
+  stay live with a log line. `costume.live` (session, default 0; row **Character -> Costume -> Live costume only (no
+  reload, exp.)**) = the old live switch alone. Diagnosis after every switch and after the reload: `[Costume] stale
+  Lara refs n after the live switch / after the reload (...)` - every member of every instance's script object (whole
+  class chain, data block `[so+0xc]`) that holds the old Lara script object `[Lara+0x60]` or the old Lara instance, with
+  intro, object, class and member offset (expected after the reload: 0).
+- **(2) Mouse cursor off only in play (P2, DLC 1 point 5):** `WM_SETCURSOR` is answered with no cursor only while main
+  state is 1, a player exists and the game's pause bit 0x1000 is clear (pause menu, dialogs, photo mode; loading = main
+  state 2). Checked on each `WM_SETCURSOR` (also while the game polls no pad). `[Cursor] Mouse cursor off: hidden over
+  the picture (in play) / not hidden - the game's cursor (menu / pause / loading)` on every change.
+- **(3) Counter hold by the node names (P3, Rest point 4, gold grate 4836 in `Lower`):** `PzCounterOf` first takes the
+  open record from the names of the set-node targets and the nodes they reach (`raise` / `top` / `open` / `rise` / `lift` =
+  open, `lower` / `bottom` / `close` / `shut` = closed; exactly one open, or one unknown against closed ones); only when
+  the names do not decide, the current-node rule of 0.22.57 / 0.22.59. A gate whose node is not on the open side is
+  "closed": the first tick sends the opening entry. New line `[Hold] gate <intro> link <n>: node '<name>' -> CLOSED /
+  open (by name: open = entry 0 'Raise', closing = 'Lower') - ...; plates naming it (scripts): 4833 up, 4834 pressed`.
+- **(4) `ledge.tu` "Ledge floor limit as TU" (P4, upstream B274; row Tests -> TU candidates (testing) -> Ledge floor
+  limit as TU (B274)):** 0x85e4ac `21 3c 1d c4` (-628.9395) -> `0a 13 1a c4` (-616.2975, TU 0x824201d8), written only over
+  the expected old bytes, back only over the new ones; session only, default off. Byte checks of the constant and its
+  two readers (`fcomp [0x85e4ac]` at 0x726354 / 0x7263eb) in the start line `0.22.70 B5 byte checks`.
+- **(5) Evidence lines (P5):**
+  - `[Vein] V2` also prints the jump kind `T+0xb00` and the target point `T+0xcc0` (distance, dz); the target type is
+    the `gt+0xa64` box type.
+  - `log.ledge` (session, default off; row Tests -> TU candidates (testing) -> Ledge / fall log ([Ledge] / [Fall])): two
+    read-only hooks while on. `[Ledge]`: the three dz sites of 0x7260b0 (0x726346 / 0x726395 / 0x7263dd: `fld [eax+0x18];
+    fsub [esi+0x28]` moved into a stub that notes box and both z words) - one line per box and unit (at most 8 a second):
+    dz, the limit now, accepted / REFUSED, what the TU limit would say. `[Fall]`: the call 0x7295a9 -> 0x723330 (box, E)
+    goes through `B5FallTest` (calls 0x723330 itself); a 0 for a box of markup type 22 / 23 while `T+0xb00` is 44 / 45 /
+    46 / 56 / 106 / 107 / 111 / 117 = `[Fall] T+0xb00 mode m: box .. type 22 REFUSED by entry E (flags, list {..})` (B272).
+  - `[Jump]` arc: with `T+0xa20` the arc starts at the call's p0 (frame 0, not one frame later - chapel jump 4); `[Jump]
+    land after n frame(s) (t s) at x y z (rec, from p0, drop); arc ... (d u off); preview kind k (target / ground) lands
+    ... (d u off)` at the first frame without an air state; `[Preview] mismatch: shown kind k A as launch (..), the game
+    took T+0xa20 (..) (|d| u/frame)` when the solid candidate shown in the last 1.5 s differs by more than 5 u/frame
+    (chapel jump 7); a match at LogLevel 2.
+  - a press on a disabled row of Puzzles nearby: `quick: Kapitel / Raetsel / <row> - disabled: <reason>`;
+    `puzzle.pullout <intro>` (one word) = every link's node and transitions and every pull-out candidate with its reason
+    (`[PullOut]` lines); a door target without a usable joint gets the row "Pull the door out: candidates to log".
+  - `log.parts` (session, default on; row Level data -> Multibody parts to log ([Parts])): once per multibody anchor
+    within 30 m and unit one `[Parts]` line per part (node, +0x20, bone 0, body +0x80, +0x14 / +0x18, no-draw +0x23c) and
+    `[Parts] WARNING: ... an object check (condition 9) holds a count of n > 64` (DLC 1 dragon puzzle 50331648).
+- **(6) Medipack (P6, Rest point 5):** Character -> Spawn objects (ring stage R2) -> **Medipack (into the inventory)** =
+  `gear.give g_healthpack`; the spawn row stays as **Medipack object (no pick-up)**. Every `instance.spawn` writes
+  `[Spawn] <name> instance ..: object .., n model(s), m with a render model, segments, +0x14 / +0x18, intro`.
+- **(7) Rescue / cheats -> Vehicles (P7, Befund-Motorrad 3.2):** **Where is my bike?** (`bike.where`: the loaded
+  `motorcycle` / `revisit_motorcycle` instance, unit, distance, compass direction (+y = north, unproven), hidden; a
+  `[Bike]` line with +0xe0 / +0xe4 / +0x14 / +0x274), **Bike to Lara** (`bike.tolara`: the game's placement path
+  `tlact::PlaceBody` 2 m beside Lara - never `instance.bring`; refused when not loaded, within 1.4 m (riding?), without a
+  body; `[Bike] 1 s after Bike to Lara: ... held / MOVED AWAY`), **Lara to the bike** (`bike.laratobike`: 1.5 m beside
+  it with the room check). An unloaded bike is "not loaded" - the saved-block reader is not built.
+- **(8) `uber.cmd <intro> <n>` "Run the puzzle's own command" (P8):** entry n of the object's command table through X
+  vf+4 (`tlact::CmdExec`, as TruLink `uber.send <id> cmd <n>`); the records with each link's node before and 1 s later
+  in the log. Rows under each multibody target of Puzzles nearby while **Actions (cheats)** is on: "Run the puzzle's
+  own command n (k record(s))".
+- Checker: `check_02270` in `tools/trumenu_ini_check.py`; the stale checks of TruTrace 0.3.3 (version, four switches
+  rows) and of the typed Thor rows fixed (the ini check had exited 1 since 0.22.68).
+
+### TO TEST 0.22.70
+
+- workspace `docs/Testanleitung-B5-2111.md`.
+
+| # | Test | Expected | Log |
+|---|---|---|---|
+| 1 | Croft Manor bedroom: Reload last checkpoint, Next costume 4x, walk | no crash; Lara at the checkpoint in each new costume | `[Costume] stale Lara refs n after the live switch` (4544 named), `after the reload` 0 |
+| 2 | Live costume only on, Next costume | the old live switch | `[Costume] costume switch: no reload - costume.live 1` |
+| 3 | Mouse cursor off on, pause menu | cursor visible in the pause menu, hidden in play | `[Cursor]` |
+| 4 | chapel gold grate: Hold gate open | the grate goes up and stays | `[Hold] gate .. node 'Lower' -> CLOSED (by name ...)` |
+| 5 | goo_room ledge under the vein: Ledge floor limit as TU | Lara hangs instead of standing / falling (unproven) | `ledge.tu 1`, `[Ledge] ... REFUSES; TU would accept` |
+| 6 | chapel beams with the jump preview | arc from the take-off | `[Jump] land`, `[Preview] mismatch` |
+| 7 | bedroom door: Pull the door out | reason in the log | `quick: ... disabled:`, `[PullOut]` |
+| 8 | DLC 1 dragon puzzle | part lines + count warning | `[Parts]`, `[Parts] WARNING` |
+| 9 | Jan Mayen: Where is my bike?, Bike to Lara | the bike beside Lara, held | `[Bike]` |
+| 10 | dragon puzzle: Run the puzzle's own command 0 | gate 9670 opens (with the repaired file) | `uber.cmd 9584 0 before / 1 s later` |
+
 ## 0.22.69 - build B4: chapter from a checkpoint, checkpoint labels in the sonar (2026-11-20)
 
 Package B4 of the owner's queue (workspace `docs/Pakete-2111.md` row 8; spec ENGINE 6.4 "TruMenu 'Kapitel ab

@@ -1,0 +1,18 @@
+# TruMenu 0.22.70 B5: the byte checks of the new patch / hook sites against the PC exe (kB5Checks in TruMenu.cpp).
+# Run: ../bin/pyt -t 120 tools/pe_bytes_check.py ../data/pc/tru.exe --file work/b5_2111/precheck_02270.txt
+# P4 B274 "Ledge floor limit as TU": the constant and its two readers (fcomp dword [0x85e4ac])
+0085e4ac 213c1dc4
+00726354 d81dace48500 dfe0 f6c441
+007263eb d81dace48500 dfe0 f6c441
+# P5 [Ledge]: the three dz sites fld [eax+0x18] / fsub [esi+0x28] / fstp [esp+0xc] (6 bytes moved each)
+00726346 d94018 d86628 d95c240c
+00726395 d94018 d86628 d95c240c
+007263dd d94018 d86628 d95c240c
+# the accept path (al = 1)
+007263fc 5f 5e b001
+# P5 [Fall]: the per-entry type test 0x723330 (box, E) called from 0x729540
+007295a9 e8829dffff 83c408 84c0
+00723330 56 8b74240c f6461410 7504 b001
+0072333f 8b4c2408 53 57 e8f6afe9ff
+# the box markup type 0x5be340 (read by TruMenu itself: [box+0x24] byte +0x4d, else [box+0x20] byte +0x33)
+005be340 8b4124 85c0 7405 0fbe404d c3 8b4920 85c9 7405 0fbe4133 c3
