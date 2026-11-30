@@ -2,7 +2,7 @@
 B3 move log of tools/truxenia_moves.py (one file, one time stamp format = TruMenu's):
 
   [Target]  every new candidate list of the jump target search (TU 0x823fa8b0 = PC 0x70f300): the list the MarkupManager
-            query fills (TU callback 0x823f5f40 = PC 0x70ea40, global {count, cap, data} 0x8302af28 = PC 0xfae35c), one
+            query fills (TU callback 0x823f5f40 = PC 0x70ea40, global {count, cap, data} 0x8301af28 = PC 0xfae35c), one
             line per candidate {box, segment}: markup id, record / item id, type, flags, owner, segment points, flat
             distance / height to Lara (computed), the per-candidate checks of the search that memory shows (record
             +0x32 == 1, box valid 0x8227b430, segment range of the vein types 21 / 22 / 23) and the result: CHOSEN =
@@ -42,6 +42,17 @@ UNITS_PER_M = 290.0               # ENGINE.md R2 (fall heights 1280.03 u = 4.41 
 MAX_CAND = 64
 MAX_BOXES = 20000
 DEFAULT_PORT = 47012
+# the search list address is built by 'lis r11, 0x8302' (0x823fa91c) + 'addi r21, r11, -0x50d8' (0x823fa92c): the addi
+# immediate is signed, so the list is 0x8301af28 (not 0x8302af28 - that slot is all zero and gave 0 [Target] lines live)
+LIST_HI, LIST_LO = 0x823fa91c, 0x823fa92c
+
+
+def addr_from_lis_addi(hi_word, lo_word):
+    """the 32-bit address a PPC 'lis rX, hi' + 'addi rY, rX, lo' pair builds (lo sign-extended)"""
+    lo = lo_word & 0xffff
+    if lo & 0x8000:
+        lo -= 0x10000
+    return (((hi_word & 0xffff) << 16) + lo) & 0xffffffff
 
 
 def hexw(b):
@@ -81,6 +92,22 @@ class XMove:
         self.pd_bits, self.pd_stick, self.pd_at, self.pd_presses = None, None, 0.0, 0
         self.ch_idx, self.ch_rec, self.ch_pend = None, None, None
         self.cnt = {'target': 0, 'markup': 0, 'pad': 0, 'chart': 0}
+        self.list_addr = self.search_list(ml)
+
+    def search_list(self, ml):
+        """list address from the address file, checked against the lis / addi pair of the TU search; on a mismatch the
+        code value is used and said once"""
+        lst = S.h(self.A['move_search']['list'])
+        if not self.ok['move_search']:
+            return lst
+        hi, lo = ml.u32(LIST_HI), ml.u32(LIST_LO)
+        if hi is None or lo is None or hi >> 16 != 0x3d60 or lo >> 16 != 0x3aab:
+            return lst
+        code = addr_from_lis_addi(hi, lo)
+        if code != lst:
+            ml.w('[Moves] move_search list: address file 0x%08x, code (lis 0x%04x / addi %d) 0x%08x - the code value is '
+                 'used' % (lst, hi & 0xffff, code - ((hi & 0xffff) << 16), code))
+        return code
 
     def lim(self, key, cap):
         self.cnt[key] += 1
@@ -210,8 +237,8 @@ class XMove:
     def target(self, now, tb, pos, yaw):
         if not (self.ok['move_search'] and self.ml.ok['move_markup']):
             return
-        ms, mt = self.A['move_search'], self.A['move_tracker']
-        lst = S.h(ms['list'])
+        mt = self.A['move_tracker']
+        lst = self.list_addr
         hdr = self.ml.mem.read(lst, 12)
         if not hdr or len(hdr) < 12:
             return
@@ -740,5 +767,14 @@ def selftest_x(fm, A, log, path, ml_class):
     ml2 = ml_class(fm, A, MV.NullLog(), None, {s: True for s in MV.MOVE_SECTIONS})
     need(any('section move_search: proof words differ' in x for x in ml2.lines) and ml2.x.stick() is None,
          'unproven xmove sections reported and off')
+    # the list address: lis 0x8302 + addi -0x50d8 = 0x8301af28 (signed immediate); a wrong file value is replaced
+    need(addr_from_lis_addi(0x3d608302, 0x3aabaf28) == 0x8301af28 == S.h(A['move_search']['list']),
+         'search list address = lis / addi with a signed immediate (0x8301af28)')
+    import copy
+    A3 = copy.deepcopy(A)
+    A3['move_search']['list'] = '0x8302af28'
+    ml3 = ml_class(fm, A3, MV.NullLog(), None, ok_all)
+    need(ml3.x.list_addr == 0x8301af28 and any('address file 0x8302af28, code (lis 0x8302 / addi -20696) 0x8301af28'
+                                               in x for x in ml3.lines), 'wrong list address in the file corrected')
     log.w('I', 'xmove selftest %s (%d lines, %d part(s), %s)' % ('PASSED' if ok else 'FAILED', len(ml.lines), ml.parts, path))
     return 0 if ok else 1

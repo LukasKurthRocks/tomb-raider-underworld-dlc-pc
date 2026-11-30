@@ -448,7 +448,7 @@ def selftest(log, folder):
                '(local) target=0x00000000 (0) t=14.86 T+0xb00 19 T+0xc90 0',
           d + '21:10:04.000 [Press] jump pressed in 1191 [236] (record the sample before 1191): T+0xb00 19 T+0xc90 0, kind A',
           d + '21:10:05.000 [Mark] jetzt Sprung nach rechts | Lara 1 2 3 in 311 []',
-          d + '21:10:05.100 [Target] search #4 in 1486 []: 3 candidate(s) (list 0x8302af28 cap 8), ids {2528 2527 2374}, '
+          d + '21:10:05.100 [Target] search #4 in 1486 []: 3 candidate(s) (list 0x8301af28 cap 8), ids {2528 2527 2374}, '
                'result gt+0xa64 0x45000000 #2374 type 1, attach gt+0xc94 0x45000040 #2528 type 22, T+0xb00 19 T+0xc90 0, '
                'Lara 1 2 3 yaw 0.000 (xbox: last search of any caller, TU 0x823fb314 / 0x8241e79c)',
           d + '21:10:05.100 [Target]   cand 1/3: box 0x45000000 #2374 (rec #2374 item #2374) type 1 ... | CHOSEN (gt+0xa64)',

@@ -285,7 +285,7 @@ does the search find there that the PC lacks": the move log (`--movelog`) now al
 
 | Line | When | Content (Xbox values) | `?` on the Xbox side |
 |---|---|---|---|
-| `[Target] search #n` + one `[Target]   cand k/N` per candidate | the candidate list of the jump target search changed (or gt+0xa64) | list 0x8302af28 of TU 0x823fa8b0 (= PC 0x70f300 / 0xfae35c): markup id (record s16 +0x2e, else item u16 +0x48, TU 0x82148870), record / item id, type, flags, owner, segment index and its two points, flat distance and height to Lara (computed, not a game value), checks: record +0x32, box valid (0x8227b430), segment range of the vein types 21 / 22 / 23; result `CHOSEN (gt+0xa64)`, `attach box gt+0xc94`, `dropped: <check>` or `not chosen` | class filter X+0x94, exclusion list Q+0x70, arc test (search stack values), segment range of the other types (flag switch 0x8229eb78 not decoded), the line point count (raw value shown) |
+| `[Target] search #n` + one `[Target]   cand k/N` per candidate | the candidate list of the jump target search changed (or gt+0xa64) | list 0x8301af28 of TU 0x823fa8b0 (= PC 0x70f300 / 0xfae35c): markup id (record s16 +0x2e, else item u16 +0x48, TU 0x82148870), record / item id, type, flags, owner, segment index and its two points, flat distance and height to Lara (computed, not a game value), checks: record +0x32, box valid (0x8227b430), segment range of the vein types 21 / 22 / 23; result `CHOSEN (gt+0xa64)`, `attach box gt+0xc94`, `dropped: <check>` or `not chosen` | class filter X+0x94, exclusion list Q+0x70, arc test (search stack values), segment range of the other types (flag switch 0x8229eb78 not decoded), the line point count (raw value shown) |
 | `[Markup] start` / `box set changed` / `dump` | at start, once a second when the set of used box slots changes (a unit loads / unloads), and on `markup [m]` | MarkupManager `[0x829bffc4]` (+0x18 count, +0x20 boxes of 0x40 B): every box within the radius (default 15 m = 4350 u at 290 u/m; owner boxes by the owner position): id, record / item id, type, flags, owner, bone, distance, item byte +0x50 (the PC 00 / Xbox 02 difference of edges 2566 / 2567), points, then raw hex of box (0x40), record (0x5c), item (0xb0) | unit name (box +0x3c not proven); points of owner boxes are in the owner frame |
 | `[Pad]` | action 52 bits changed, or the stick moved > 0.05 (at most 10 lines / s) | action 52 bits + `A press #n` on each rising 0x10, the raw 0x30-byte action record, stick x / y / magnitude / direction from I = `[[0x829ca64c]+0xb0]` (TU stick update 0x823f4870 = PC 0x6f7c10; floats -1 .. 1) | raw XInput A / thumb shorts (host-side pad; the XamInputGetState thunk is not identified). Compare presses with TruMenu's raw A by the `A press #n` count |
 | `[Chart]` | every record change of Lara's machine | the TruRockVein `chart:` layout (`machine ... record A -> B (Lara states [...]; +0xa64 ..., attach box +0xc94 ...)`), then `xbox:` gt+0xa64 / gt+0xc94 with markup id and type, the pending transition of the sample before, Lara, and `via`: the transitions of the old record and its parents whose target is the new record, with kinds and all conditions `{key,id,value[,NOT]}` (`FROM THE BUFFER` when the pending transition led there) | which of several matching transitions fired (all are listed) |
@@ -307,8 +307,14 @@ package list); `[Chart]` is compared with TruRockVein's chart lines:
 The report gets a `[Target]` table with the candidate id sets side by side (only PC / only Xbox / result) and the
 `[Mark]` lines of both sides as anchors. Checked offline: `truxenia_moves.py --selftest` (B3 lines + the xmove lines on
 a simulated TU memory: two candidates, a type-22 tuning block, two A presses, a buffered 311 -> 1477, a unit load,
-`mark` / `markup`, a part change), `compare_pc_xenia_logs.py --selftest`, `truxenia.py --selftest`. The DLC 2 dump holds
-the list 0x8302af28 as {0, 0, 0} (no search had run since the load) - the list contents are not yet seen live.
+`mark` / `markup`, a part change), `compare_pc_xenia_logs.py --selftest`, `truxenia.py --selftest`.
+
+**Correction 2026-11-30 (first live run: 0 `[Target]` lines although gt+0xa64 was set three times):** the list address
+was 0x8302af28 in the address file - `lis r11, 0x8302` (0x823fa91c) + `addi r21, r11, -0x50d8` (0x823fa92c) builds
+**0x8301af28** (the addi immediate is signed); 0x8302af28 is an all-zero slot, so the header always read count 0 and the
+line was never written. At 0x8301af28 the TU dump holds {5, cap 0x80, data}, the DLC 2 dump {0, cap 0x80, data}. The
+xmove start now rebuilds the address from that lis / addi pair and uses the code value when the file differs
+(`[Moves] move_search list: address file ..., code ... - the code value is used`; selftest case). Live ⬜.
 
 ## State (2026-11-09)
 
