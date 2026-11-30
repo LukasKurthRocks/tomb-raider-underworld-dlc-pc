@@ -1253,7 +1253,34 @@ are already set), control on the first chart-machine update: `[0xdb94cc]+4` -> c
 loaded in the game** ⬜. TruMenu 0.21.7 `sap.status` (read-only, `[Debug] SapWatch`); 0.21.8 accepts the patched row in
 its byte check and shows "Grenzen PC 1000/400" or "TU 3000/1000 (TruRockVein 0.10)". Tools `tools/sap_precheck.py`,
 `sap_owner_field_users.py`, `sap_xbox_core_diff.py`. In-game peaks ⬜. Markup K13 (B270 patches 0x5d593f / 0x759b74) not
-taken. Sources: `Befund-SweepAndPrune-0611.md`, `Befund-P5-Kleinkram-0711.md`, `Befund-Markup-Massstab-0611.md`.
+taken - re-assessed 2026-11-30: both are TU logic after all (14.1). Sources: `Befund-SweepAndPrune-0611.md`,
+`Befund-P5-Kleinkram-0711.md`, `Befund-Markup-Massstab-0611.md`.
+
+### 14.1 TU code changes missing on PC
+
+Retail vs TU, function by function (2026-11-30, `tools/tu_func_pair.py`, `tu_func_classify.py`, `tu_coverage.py`,
+new `work/tudiff_3011/rdata_diff.py`, `tu_weight.py`; checker `work/tudiff_3011/check_tu_parity.py` EXE: 11 sites,
+exit 0 = every site holds the retail bytes, every proposal decodes with the listed branch targets). Counts: .pdata
+functions retail 14 274 / TU 14 109 plus leaf functions (bl targets without .pdata) 1 968 / 1 919; `tu_coverage`: equal
+14 525, changed 920, new 232, removed 447; real classes (`.pdata` only) const 53, code 378, rewrite 68 (noise: relink
+11 892, field 1 279, inline 242). `.rdata` word diff: 224 runs, the only in-place float that code reads is B274.
+**15 TU functions compare the DLC 2 markup types 22 / 23**; 11 are ported by TruRockVein, the other 4 are leaf functions
+without .pdata - which is why the 2026-11-06 scans (`ppc_markup_type_cmp.py`, `ppc_markup_getter_cmp.py`, .pdata only)
+missed them and K13 was judged "no TU template". All four: PC = retail.
+
+| TU / retail | PC | TU logic | PC now | Proposal | St |
+|---|---|---|---|---|---|
+| 0x8229ed50 / 0x822a1ff8 | 0x5d5930 (35 callers) | types 21 / 22 / 23 -> `[P+0x5c0]` + 0 / 0xa0 / 0x140 (P = `[[0xe7f094]+0x50]`) | type 21 only | in place, `work/tsearch_3011/patch_getter.py` (= upstream K13 #15) | ✅ static |
+| 0x82452198 / 0x8244eed0 | 0x759a90 (callers 0x7238ad, 0x759bbc) | jump / grab tuning per type: 16..20, 1, 6, 4, 9, 15 **and 22 / 23** -> `[P+0x214]`; else `[[0xfad764]+0x1f8]` / +0x194 / +0x164 by flags | stops at 15 | 0x759b01..0x759b78 (120 B, ten calls of 0x5be340 -> one): `lea ecx,[eax-0x10]; cmp ecx,4; jbe 0x759b79`, then 1 / 6 / 4 / 9 / 0xf / 0x16 / 0x17 -> 0x759b79, else 0x759b9e (= upstream K13 #60; 0x759b79 and 0x759b8b return the same) | ✅ static |
+| 0x822ac0c8 / 0x822af088 | 0x5e7db0 (caller 0x5e8295 = TU 0x822ad5a8, result -> object +0x54) | class of the tracked box (tracker `[0xfadb58]` +0xa64 target, +0xa80 state): ... 4 / 6 -> 9, **22 -> 0x3d**, else 1 | 22 -> 1 | 0x5e7e4a `83f806 7405 83f804 7510 b809000000 c3` -> `83f816 741b 83c802 83f806 750d b009 c3`, padding 0x5e7e6a `cc cc cc` -> `b03d c3` | ✅ static / 🔶 meaning of 0x3d |
+| 0x82400598 / 0x823fdc60 | 0x6fe790 (callers 0x5d01fb, 0x708494, 0x709307) | neighbour segment (box, index, dir): -1 when box flag 0x400000 **or type 22**, else index -/+ 1 with wrap (flag bit 2) | no type test | no room in place (1 byte padding): hook / code cave at entry, type via 0x5be340 == 22 -> -1. Inlined copies at 0x7097cb / 0x709894 (TU twin not determined) | ✅ static / ⬜ inline copies |
+| 0x82406390, 0x823c3eb8, 0x823c6790 / 0x82403850 | 0x716860 (0x716946 / 0x7169d0 `cmp esi,7`, masks 0x716915 / 0x7169a2 `0x71`) | receiver list `[0x829ca648]` has 10 entries, mask 0x3f1 (retail / PC 7, 0x71) | retail | none: structural (3 more list objects in the TU), identify them first | ✅ code / 🔶 meaning |
+| 0x822f60e0 / 0x822f87d8 (K14) | 0x637619 `cmp esi,0x10` | damage types 0..27 | retail in the exe | ported at run time: TruShadowCombat 0.6.3 `[Damage] Translate` | ✅ |
+
+Not settled: index 6 -> 7 (TU 0x8245fde8 / 0x8246f280, object `[tracker+0x504]`; PC 0x765a00 / 0x76d9a0 `push 6`) -
+looks like a slot inserted into a TU table, no patch; enemy switch-data senders TU 0x8230bea8 / 0x8230bf78 / 0x8230bfe0
+(map pairs them with PC 0x63d560 `EnemyMoveHitSwitchData` / 0x63d5c0 `EnemyAttackSwitchData`, likely swapped look-alikes);
+sound literal TU 0x8218a720 / 0x8218ab48. 915 listed functions are still `open` (raw ranking `tu_weight.tsv`, local).
 
 ---
 
