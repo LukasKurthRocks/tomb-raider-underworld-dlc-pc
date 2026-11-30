@@ -207,3 +207,8 @@ work/q72_checkpoint_1111/
 work/q79_saveprobe_1111/
 # 2026-11-11 Q84 (diving tanks): disassemblies, extracted DRMs, one-off scripts
 work/q84_tanks_1111/
+# 2026-11-30: everything else under work/ is per-package scratch and stays local. Files already tracked stay
+# tracked; a new file goes in only on purpose (git add -f). Reproduction scripts for upstream belong in work/ws/
+# (upstream convention), so that folder is not ignored.
+work/*
+!work/ws/
