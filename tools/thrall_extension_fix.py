@@ -50,6 +50,20 @@ by its TU reader (Xbox 360 TU image, work/xenia_dump/tu_image_82000000.bin; the 
   pair (8): +00 u32 kind (lwz 0x822f684c), +04 f32 (lfs 0x822f6878)
   regeneration entry (0xc): three u32 (lwz 0x8235ed70 / 0x8235ed8c / 0x8235edc0)
 
+Enemy move records inside the extension data (D7 2026-11-30, docs Befund-D3-ThrallRest-3011.md / D7; mode --move,
+step `thrallmove` of tools/dlc_struct_fixes.py): the header word h+48 and the hit record word r+08 point at a melee
+record of the enemy data layout (0x21c B + s16 list, count u32 +0x218, entries from +0x21c; tools/melee_link_record_fix.py)
+- in yeti_thrall_dlc2_extension +0xc10 (h+48) / +0xe34 (r+08 of five records), the armoured yeti the same; the viking's
+h+48 target is a 0x60-byte block (no record, left alone). A target is a move record when the whole record fits into
+the section and the Xbox words +0x4c .. +0x57 are the anchor floats 423da225 42bda225 417cd832 (every base melee record
+holds them, `proof --move`); a fitting target without the anchor fails the gate (LAYOUT). The link fields +0x1c0 /
++0x1c4 / +0x1c8 are followed as in meleelink. Every record word is judged by the meleelink TYPE TABLE (22 base pairs, 0
+contradicting; the same table as step `meleelink`, so a word both steps could reach gets the same bytes) with the list
+entries up to the record's own count (+0x21c s16: night 5 / D3 base 128 / 128); orders the table does not tell apart
+give UNJUDGED (left alone) or AMBIGUOUS (gate fails). No TU reader of the record fields is known (r+08: lwz 0x82329dac
+passes the pointer on), so the types are the base game's. Records no extension pointer reaches are not checked (the
+night-6 "moverec" words in unreached records stay out of the pipeline).
+
 Rule: every TU-read field is stored on the PC with its own width in little-endian (u8 raw, u16 swapped on its own, u32
 / f32 reversed) and the Xbox VALUE (an anim id is no object id: the TU compares +0x3a / +0x3c with the playing anim;
 anim pairs keep their value in every base-game hit struct, see `proof`). Bytes no reader touches are only judged when
@@ -62,7 +76,11 @@ Modes (from the repository root; read-only except `fix`):
   ../bin/pyt -t 1800 tools/thrall_extension_fix.py proof [--report R.json]
         (a) TU image instruction words of every reader above (and the PC twin 0x6159a0), (b) the hit reaction struct
         table from every base-game enemy with hit switch data, Xbox (tu / xbase2 / xbase) x PC (pcpatch / pcbig)
-  ../bin/pyt -t 1800 tools/thrall_extension_fix.py scan LIST_OR_DIR [--pack PACK] [--all] [--enemy] [--report R.json]
+  ../bin/pyt -t 1800 tools/thrall_extension_fix.py proof --move [--report R.json]
+        move records: the meleelink type table re-derived from the base pairs (= pinned TYPES_TEXT, 0 contradicting) and
+        the anchor signature on every base melee record (counts pinned in MOVE_PROOF_EXPECT)
+  ../bin/pyt -t 1800 tools/thrall_extension_fix.py scan LIST_OR_DIR [--pack PACK] [--all] [--enemy] [--move] [--report R.json]
+        (--move: only the move record words, the gate of step thrallmove; also for fix / verify)
         PC DRMs (folder / list / .drm, several joined with ','; later name wins); every type-7 section with data
         type 0x3d is planned against its Xbox section; --enemy also checks the hit switch structs of every enemy data
         block (0xdaf00018) with the proven table; exit 1 when any word is wrong / unexpected (the gate)
@@ -238,6 +256,14 @@ PROOF_EXPECT = {'tu_insn_bad': 0, 'pc_insn_bad': 0, 'contradicting': 0, 'retail_
 BASE_ENEMIES = ['viking_thrall', 'yeti_thrall', 'yeti_thrall_yggdrasil', 'mayan_thrall', 'panther_thrall', 'merc',
                 'merc_deux', 'bat_enemy', 'tiger', 'cat_panther', 'small_albino_spider', 'small_brown_spider',
                 'small_brown_spider_no_jump', 'shark_blueshark', 'shark_greenland']
+# move records (D7 2026-11-30): pointers into them and the signature of a melee record (Xbox words +0x4c .. +0x57)
+MOVE_HDR_PTR, MOVE_REC_PTR = 0x48, 0x08
+MOVE_ANCHOR_AT, MOVE_ANCHOR = 0x4c, bytes.fromhex('423da22542bda225417cd832')
+# measured 2026-11-30 (proof --move): 22 base pairs, 12 652 tune words, 0 contradicting, table = TYPES_TEXT; 94 base
+# melee records (93 tune + 1 link), all 94 with the anchor; 200 aligned anchor hits in the base enemy sections (night 5),
+# 94 of them reached; +0x21c u16 pair (s16 list entries)
+MOVE_PROOF_EXPECT = {'pairs': 22, 'tune_words': 12652, 'contradicting': 0, 'table_pinned': True, 'records': 94,
+                     'with_signature': 94, 'anchor_hits': 200, 'anchor_hits_reached': 94, 'list_offset_21c': 'u16p'}
 
 
 def btable():
@@ -352,6 +378,81 @@ def ext_words(S, b):
     return out, dict(steps=ns, records=nr, pairs=npr, regen=ng)
 
 
+def move_records(S, b):
+    """move records the extension data at root b reaches (Xbox side): h+48, r+08 of every hit record, then the melee
+    link fields -> ({record offset: origins}, notes on targets that are no record, layout faults)"""
+    import melee_link_record_fix as ML
+    starts, recs, notes, bad = collections.defaultdict(set), {}, [], []
+    q = S.it.get(b + MOVE_HDR_PTR)
+    if q is not None: starts[q].add('h+48')
+    p, n = S.it.get(b + 0x28), S.u32(b + 0x2c)
+    if p is not None and 0 < n < 0x100:
+        for j in range(n):
+            q = S.it.get(p + j * REC + MOVE_REC_PTR)
+            if q is not None: starts[q].add('rec %d +08' % j)
+    todo, seen = sorted(starts), set()
+    while todo:
+        r = todo.pop()
+        if r in seen: continue
+        seen.add(r)
+        why = '/'.join(sorted(starts[r]))
+        if r + ML.CORE > len(S.data):
+            notes.append('+0x%x (%s): no move record (%#x B to the section end)' % (r, why, len(S.data) - r)); continue
+        if S.data[r + MOVE_ANCHOR_AT:r + MOVE_ANCHOR_AT + len(MOVE_ANCHOR)] != MOVE_ANCHOR:
+            bad.append('+0x%x (%s): 0x21c B fit but no anchor at +0x4c' % (r, why)); continue
+        if r + ML.rec_len(S.data, r, S.E) > len(S.data):
+            bad.append('+0x%x (%s): s16 list past the section end' % (r, why)); continue
+        recs[r] = starts[r]
+        for f in ML.LINKS:
+            q = S.it.get(r + f)
+            if q is None: continue
+            starts[q].add('link +0x%x of +0x%x' % (f, r)); todo.append(q)
+    return recs, notes, bad
+
+
+def judge_move(off, xw, pw, T):
+    """move record word at record offset off by the meleelink type table T -> (status, wanted, note): ok / fix:<PC
+    order> / UNJUDGED (several orders, PC is one of them) / AMBIGUOUS (several orders, PC another one) / UNEXPECTED"""
+    import melee_link_record_fix as ML
+    cand = T.get(off, ML.ALL)
+    wants = {perm(xw, ML.ORDERS[c]) for c in cand}
+    od = ML.any_order(xw, pw)
+    if len(wants) > 1:
+        note = 'orders %s give different bytes' % '/'.join(sorted(cand))
+        return ('UNJUDGED' if pw in wants else ('AMBIGUOUS' if od else 'UNEXPECTED')), None, note
+    want = next(iter(wants))
+    if pw == want: return 'ok', want, ''
+    return ('fix:%s' % od) if od else 'UNEXPECTED', want, ''
+
+
+def move_rows(res, XD, x, p, k, b, words):
+    """rows of every move record word of the extension section pair (x, p) at root b (plan(move=True))"""
+    import melee_link_record_fix as ML
+    T = ML.types()
+    if x.id in {XD.sections[xk].id for xk, _, _ in ML.enemy_dtps(XD, 'be')}:
+        res['layout'].append('DTP %d: extension section is also enemy data (step meleelink)' % x.id); return
+    recs, notes, bad = move_records(x, b)
+    res['notes'] += ['DTP %d %s' % (x.id, t) for t in notes]
+    res['layout'] += ['DTP %d move record %s' % (x.id, t) for t in bad]
+    ext_off = {o for _, o in words}
+    for r in sorted(recs):
+        n = ML.rec_len(x.data, r)
+        if ML.rec_len(p.data, r, '<') != n:
+            res['layout'].append('DTP %d move record +0x%x: list count Xbox / PC differ' % (x.id, r)); continue
+        res['moves'].append(dict(id=x.id, rec=r, len=n, origins=sorted(recs[r])))
+        for off in range(0, n, 4):
+            o = r + off
+            if o in x.slots or o in p.slots:
+                if (o in x.slots) != (o in p.slots): res['layout'].append('DTP %d +0x%x: relocation on one side' % (x.id, o))
+                continue
+            if o in ext_off:
+                res['layout'].append('DTP %d +0x%x: move record word is also an extension word' % (x.id, o)); continue
+            xw, pw = x.data[o:o + 4], p.data[o:o + 4]
+            st, want, note = judge_move(off, xw, pw, T)
+            res['rows'].append((k, p.id, o, 'm+%03x' % off, xw, pw, want, st,
+                                ('record +0x%x' % r) + ((', ' + note) if note else ''), 'move'))
+
+
 def pair_sections(XD, PD, pick):
     """[(Xbox Sec, PC Sec, PC index)] for sections where pick(Xbox Sec) is not None: same id + size + internal pointer
     layout first, else unique size + layout"""
@@ -371,10 +472,10 @@ def pair_sections(XD, PD, pick):
 
 
 # ---------------------------------------------------------------- plan
-def plan(XD, PD, enemy=False):
+def plan(XD, PD, enemy=False, move=False):
     """-> dict(rows=[(PC section index, section id, offset, key, Xbox word, PC word, wanted, status, note, what)],
-    exts=[...], unpaired=[...], layout=[...])"""
-    res = dict(rows=[], exts=[], unpaired=[], layout=[], enemies=[])
+    exts=[...], unpaired=[...], layout=[...]); move=True: only the move record words (step thrallmove), no others"""
+    res = dict(rows=[], exts=[], unpaired=[], layout=[], enemies=[], moves=[], notes=[])
     prs, un = pair_sections(XD, PD, ext_root)
     res['unpaired'] += ['ext DTP %d' % i for i in un]
     for x, p, k in prs:
@@ -383,6 +484,8 @@ def plan(XD, PD, enemy=False):
         words, cnt = ext_words(x, b)
         if None in cnt.values(): res['layout'].append('DTP %d: table counts %s' % (x.id, cnt)); continue
         res['exts'].append(dict(id=x.id, pid=p.id, si=k, root=b, **cnt))
+        if move:
+            move_rows(res, XD, x, p, k, b, words); continue
         for key, o in words:
             if o in x.slots or o in p.slots:
                 if (o in x.slots) != (o in p.slots): res['layout'].append('DTP %d +0x%x: relocation on one side' % (x.id, o))
@@ -390,7 +493,7 @@ def plan(XD, PD, enemy=False):
             xw, pw = x.data[o:o + 4], p.data[o:o + 4]
             st, want, note = judge(key, xw, pw)
             res['rows'].append((k, p.id, o, key, xw, pw, want, st, note, 'ext'))
-    if enemy:
+    if enemy and not move:
         prs, un = pair_sections(XD, PD, enemy_d)
         res['unpaired'] += ['enemy DTP %d' % i for i in un]
         for x, p, k in prs:
@@ -411,14 +514,17 @@ def todo_rows(info):
     return [r for r in info['rows'] if r[7].startswith('fix:') or r[7] == 'VALUE']
 
 
-def fix_drm(XD, raw, enemy=False):
+STOP = ('UNEXPECTED', 'AMBIGUOUS')           # never written; fix_drm stops, the gate fails
+
+
+def fix_drm(XD, raw, enemy=False, move=False):
     """-> (new raw or None, changes [(section index, offset, old, new, section id, key, what)], plan info)"""
     PD = DW.read(raw, 'le')
-    info = plan(XD, PD, enemy)
-    bad = [r for r in info['rows'] if r[7] == 'UNEXPECTED']
+    info = plan(XD, PD, enemy, move)
+    bad = [r for r in info['rows'] if r[7] in STOP]
     if bad:
-        raise SystemExit('thrall_extension_fix: %d UNEXPECTED word(s): %s' % (len(bad), ', '.join(
-            'DTP %d +%#x %s Xbox %s PC %s' % (r[1], r[2], r[3], r[4].hex(), r[5].hex()) for r in bad[:10])))
+        raise SystemExit('thrall_extension_fix: %d UNEXPECTED / AMBIGUOUS word(s): %s' % (len(bad), ', '.join(
+            'DTP %d +%#x %s %s Xbox %s PC %s' % (r[1], r[2], r[3], r[7], r[4].hex(), r[5].hex()) for r in bad[:10])))
     todo = todo_rows(info)
     if not todo: return None, [], info
     secs, changes = {}, []
@@ -430,11 +536,11 @@ def fix_drm(XD, raw, enemy=False):
     for k, b in secs.items(): PD.sections[k].data = bytes(b)
     new = PD.write('le')
     if raw[:4] == b'CDRM': new = DW.cdrm_encode(new, 'le')
-    verify(raw, new, changes, XD, enemy)
+    verify(raw, new, changes, XD, enemy, move)
     return new, changes, info
 
 
-def verify(raw, new, changes, XD, enemy=False):
+def verify(raw, new, changes, XD, enemy=False, move=False):
     """assert: decoded files differ only in the planned bytes, section headers / relocation blobs / names identical,
     re-plan finds 0 words to fix -> number of differing bytes"""
     A, B = DW.read(raw, 'le'), DW.read(new, 'le')
@@ -450,7 +556,8 @@ def verify(raw, new, changes, XD, enemy=False):
     assert len(dec0) == len(dec1), 'decoded size changed'
     nd = sum(1 for i in range(len(dec0)) if dec0[i] != dec1[i])
     assert nd == len(planned), 'decoded byte diff %d != planned %d' % (nd, len(planned))
-    again = todo_rows(plan(XD, B, enemy)) + [r for r in plan(XD, B, enemy)['rows'] if r[7] == 'UNEXPECTED']
+    again = plan(XD, B, enemy, move)
+    again = todo_rows(again) + [r for r in again['rows'] if r[7] in STOP]
     assert not again, 're-plan finds %d words' % len(again)
     return len(got)
 
@@ -553,6 +660,56 @@ def proof(report=None):
     return 0 if ok else 1
 
 
+def proof_move(report=None):
+    """move records (D7): (a) the meleelink type table re-derived from the base pairs = the pinned TYPES_TEXT, 0
+    contradicting (melee_link_record_fix.derive, the same pairs as its `proof`); (b) every base melee record (tune slot or
+    link) fits into its section and holds MOVE_ANCHOR at +0x4c on the Xbox side, and every anchor hit of a base enemy
+    section is counted as reached / not reached (not reached = no step judges it); pinned in MOVE_PROOF_EXPECT"""
+    import melee_link_record_fix as ML, chunkdoll_record_fix as CR
+    lines = []
+
+    def log(s):
+        print(s, flush=True); lines.append(s)
+    pairs = []
+    for nm in ML.BASE:
+        XD, xs = CR.load_named(nm, ('tu', 'xbase2', 'xbase'), 'be')
+        PD, ps = CR.load_named(nm, ('pcpatch', 'pcbig'), 'le')
+        if XD is None or PD is None: log('base %s: Xbox %s PC %s - missing' % (nm, xs, ps)); continue
+        pairs.append((nm, XD, PD))
+    T, ev, stats, contra, vdiff, per_link, lk = ML.derive(pairs, lambda s: None)
+    same = ML.types_to_text(T) == ML.TYPES_TEXT
+    for c in contra: log('  CONTRADICTS %s record +0x%x field +0x%x: Xbox %s PC %s table %s word %s' % c)
+    log('s16 list (count +0x218): %s' % ', '.join('+0x%x %s evidence %d' % (o, '/'.join(sorted(T.get(o, ()))), ev[o])
+                                                  for o in (0x218, 0x21c, 0x220, 0x224)))
+    sig = collections.Counter()
+    for nm, XD, PD in pairs:
+        for xk, xip, root in ML.enemy_dtps(XD, 'be'):
+            d = bytes(XD.sections[xk].data)
+            recs, _, _ = ML.walk(d, xip, root)
+            for r in sorted(recs):
+                fits = r + ML.rec_len(d, r) <= len(d) and r + ML.CORE <= len(d)
+                anc = d[r + MOVE_ANCHOR_AT:r + MOVE_ANCHOR_AT + len(MOVE_ANCHOR)] == MOVE_ANCHOR
+                sig['records'] += 1; sig['anchor'] += anc and fits
+                if not (anc and fits): log('  NO SIGNATURE %s DTP %d record +0x%x (fits %s)' % (nm, XD.sections[xk].id, r, fits))
+            at = d.find(MOVE_ANCHOR)
+            while at >= 0:
+                if (at - MOVE_ANCHOR_AT) % 4 == 0:
+                    sig['anchor hits'] += 1; sig['anchor hits reached'] += (at - MOVE_ANCHOR_AT) in recs
+                at = d.find(MOVE_ANCHOR, at + 1)
+    got = dict(pairs=stats['pairs'], tune_words=stats['tune words'], contradicting=len(contra), table_pinned=same,
+               records=sig['records'], with_signature=sig['anchor'], anchor_hits=sig['anchor hits'],
+               anchor_hits_reached=sig['anchor hits reached'], list_offset_21c='/'.join(sorted(T.get(0x21c, ()))))
+    ok = same and not contra and sig['records'] > 0 and sig['anchor'] == sig['records'] and \
+        (MOVE_PROOF_EXPECT is None or got == MOVE_PROOF_EXPECT)
+    log('rule move records (meleelink table + anchor signature): %s  %s (expected %s)' % (
+        'PROVEN' if ok else 'FAILED', got, MOVE_PROOF_EXPECT))
+    if report:
+        os.makedirs(os.path.dirname(os.path.abspath(report)), exist_ok=True)
+        json.dump(dict(result='PROVEN' if ok else 'FAILED', counts=got, expect=MOVE_PROOF_EXPECT, lines=lines),
+                  open(report, 'w', encoding='utf-8'), indent=1)
+    return 0 if ok else 1
+
+
 # ---------------------------------------------------------------- files
 def file_list(spec):
     import soundplex_sequence_fix as SQ
@@ -564,15 +721,15 @@ def interesting(PD, enemy):
     return any(ext_root(s) is not None or (enemy and enemy_d(s) is not None) for s in ps)
 
 
-def check_file(path, pack=None, enemy=False):
+def check_file(path, pack=None, enemy=False, move=False):
     import soundplex_sequence_fix as SQ
     PD = DW.read(open(path, 'rb').read(), 'le')
-    if not interesting(PD, enemy): return 'nothing', None, None, None
+    if not interesting(PD, enemy and not move): return 'nothing', None, None, None
     cands = SQ.xbox_candidates(path, pack)
     if not cands: return 'no Xbox source', None, None, None
     best = None
     for XD, pk in cands:
-        info = plan(XD, PD, enemy)
+        info = plan(XD, PD, enemy, move)
         score = (len(info['exts']) + len(info['enemies']), -len(info['unpaired']), -len(todo_rows(info)))
         if best is None or score > best[0]: best = (score, XD, pk, info)
     _, XD, pk, info = best
@@ -586,13 +743,13 @@ def row_text(r):
         'ok' if st == 'ok' else ('WRONG (PC = %s)' % st[4:] if st.startswith('fix:') else st), (' [%s]' % note) if note else '')
 
 
-def scan(paths, show_all, pack=None, enemy=False):
+def scan(paths, show_all, pack=None, enemy=False, move=False):
     tot = collections.Counter(); lines = []; files = []
 
     def say(t):
         print(t, flush=True); lines.append(t)
     for path in paths:
-        st, info, XD, pk = check_file(path, pack, enemy)
+        st, info, XD, pk = check_file(path, pack, enemy, move)
         if info is None:
             if st != 'nothing': say('%s: %s' % (path, st)); tot['no xbox'] += 1
             continue
@@ -603,20 +760,24 @@ def scan(paths, show_all, pack=None, enemy=False):
             if r[7] != 'ok': tot[('wrong' if r[7].startswith('fix:') else r[7].lower()) + ' ' + r[9].split(' slot')[0]] += 1
         tot['unpaired'] += len(info['unpaired']); tot['layout'] += len(info['layout'])
         tot['ext sections'] += len(info['exts']); tot['enemy sections'] += len(info['enemies'])
-        if todo_rows(info) or any(r[7] == 'UNEXPECTED' for r in bad): files.append(path.replace(chr(92), '/'))
+        tot['move records'] += len(info['moves'])
+        if todo_rows(info) or any(r[7] in STOP for r in bad): files.append(path.replace(chr(92), '/'))
         say('%s: %s, ext %s, enemy D %s, %d words, %d not ok (%d to fix)' % (
             path, st, ['DTP %d root +0x%x steps %d records %d pairs %d regen %d' % (e['id'], e['root'], e['steps'], e['records'],
                                                                                    e['pairs'], e['regen']) for e in info['exts']],
             ['DTP %d D +0x%x' % (e['id'], e['d']) for e in info['enemies']], len(info['rows']), len(bad), len(todo_rows(info))))
         for u in info['unpaired']: say('   UNPAIRED %s' % u)
         for u in info['layout']: say('   LAYOUT %s' % u)
+        for m in info['moves']: say('   MOVE RECORD DTP %d +0x%x (%#x B) from %s' % (m['id'], m['rec'], m['len'], ', '.join(m['origins'])))
+        for u in info['notes']: say('   NOTE %s' % u)
         for r in (info['rows'] if show_all else bad): say('   ' + row_text(r))
-    res = 'FAIL' if any(k.startswith(('wrong', 'value', 'unexpected')) for k in tot) or tot['unpaired'] or tot['layout'] else 'ok'
+    res = 'FAIL' if any(k.startswith(('wrong', 'value', 'unexpected', 'ambiguous')) for k in tot) or tot['unpaired'] or \
+        tot['layout'] else 'ok'
     say('TOTAL %s' % dict(sorted(tot.items()))); say('scan: %s' % res)
     return res, dict(tot), files, lines
 
 
-def fix(spec, outdir, only, pack, enemy=False):
+def fix(spec, outdir, only, pack, enemy=False, move=False):
     os.makedirs(outdir, exist_ok=True)
     top = os.path.dirname(os.path.abspath(outdir))
     log = open(os.path.join(top, 'thrall_extension_fix.log.txt'), 'w', encoding='utf-8', newline='\r\n')
@@ -624,10 +785,10 @@ def fix(spec, outdir, only, pack, enemy=False):
     for path in file_list(spec):
         name = os.path.basename(path)
         if only and name not in only: continue
-        st, info, XD, pk = check_file(path, pack, enemy)
+        st, info, XD, pk = check_file(path, pack, enemy, move)
         if info is None or not todo_rows(info): continue
         raw = open(path, 'rb').read()
-        new, changes, info = fix_drm(XD, raw, enemy)
+        new, changes, info = fix_drm(XD, raw, enemy, move)
         if new is None: continue
         for k, q, pw, want, sid, key, what in changes:
             line = '%s %s DTP %d %s: section %d +%#07x %s -> %s' % (name, what, sid, key, k, q, pw.hex(), want.hex())
@@ -636,7 +797,7 @@ def fix(spec, outdir, only, pack, enemy=False):
         open(dst, 'wb').write(new)
         back = open(dst, 'rb').read()
         assert back == new, 'read-back differs'
-        nd = verify(raw, back, changes, XD, enemy)
+        nd = verify(raw, back, changes, XD, enemy, move)
         h, h0 = hashlib.md5(new).hexdigest(), hashlib.md5(raw).hexdigest()
         s, s0 = hashlib.sha256(new).hexdigest(), hashlib.sha256(raw).hexdigest()
         line = '%s (%s): %d words, %d bytes differ from %s (md5 %s sha256 %s; all inside the planned words), headers + ' \
@@ -648,13 +809,13 @@ def fix(spec, outdir, only, pack, enemy=False):
     print('files written', len(sums) - 1)
 
 
-def verify_pair(old, new, pack, enemy=False):
+def verify_pair(old, new, pack, enemy=False, move=False):
     raw, nraw = open(old, 'rb').read(), open(new, 'rb').read()
-    st, info, XD, pk = check_file(old, pack, enemy)
+    st, info, XD, pk = check_file(old, pack, enemy, move)
     if info is None: print('%s: %s' % (old, st)); return 1
     changes = [(r[0], r[2], r[5], r[6], r[1], r[3], r[9]) for r in todo_rows(info)]
     try:
-        n = verify(raw, nraw, changes, XD, enemy)
+        n = verify(raw, nraw, changes, XD, enemy, move)
     except AssertionError as e:
         print('verify %s -> %s: FAILED %s' % (old, new, e)); return 1
     print('verify %s -> %s: ok, %d planned words, %d bytes differ, re-plan 0; md5 %s -> %s, sha256 %s -> %s' % (
@@ -672,18 +833,18 @@ def opt(a, key):
 def main(a):
     if not a: sys.exit(__doc__)
     pack = opt(a, '--pack') or 'pack11'; report = opt(a, '--report')
-    show_all = '--all' in a; enemy = '--enemy' in a
-    a = [x for x in a if x not in ('--all', '--enemy')]
-    if a[0] == 'proof': return proof(report)
+    show_all = '--all' in a; enemy = '--enemy' in a; move = '--move' in a
+    a = [x for x in a if x not in ('--all', '--enemy', '--move')]
+    if a[0] == 'proof': return proof_move(report) if move else proof(report)
     if a[0] == 'scan' and len(a) >= 2:
-        r, tot, files, lines = scan(file_list(a[1]), show_all, pack, enemy)
+        r, tot, files, lines = scan(file_list(a[1]), show_all, pack, enemy, move)
         if report:
             os.makedirs(os.path.dirname(os.path.abspath(report)), exist_ok=True)
-            json.dump(dict(result=r, spec=a[1], pack=pack, enemy=enemy, totals=tot, files=files, lines=lines),
+            json.dump(dict(result=r, spec=a[1], pack=pack, enemy=enemy, move=move, totals=tot, files=files, lines=lines),
                       open(report, 'w', encoding='utf-8'), indent=1)
         return 1 if r != 'ok' else 0
-    if a[0] == 'fix' and len(a) >= 3: fix(a[1], a[2], set(a[3:]), pack, enemy); return 0
-    if a[0] == 'verify' and len(a) == 3: return verify_pair(a[1], a[2], pack, enemy)
+    if a[0] == 'fix' and len(a) >= 3: fix(a[1], a[2], set(a[3:]), pack, enemy, move); return 0
+    if a[0] == 'verify' and len(a) == 3: return verify_pair(a[1], a[2], pack, enemy, move)
     sys.exit(__doc__)
 
 

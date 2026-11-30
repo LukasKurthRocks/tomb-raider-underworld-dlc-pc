@@ -164,6 +164,12 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
   gbsym      tools/script_symbol_rules.py   generalbank.drm only: Symbol halves of the ported TU scripts 6 / 9 / 37 /
              213 naming ANOTHER Xbox Symbol -> DlcIds.sym (script 6 +0xb414 3181 -> 42932); the converter's guess
              never takes a calibration / evidence name (dlc_generic.DlcIds, D2 rule 3)
+  D7_STEPS (2026-11-30, workspace docs Befund-D7-Bewegungsdatensatz-3011.md; after D2_STEPS, in the default check gate):
+  thrallmove tools/thrall_extension_fix.py  (--move) enemy move records (melee record 0x21c B + s16 list) that a thrall
+             extension reaches through header h+48 / hit record r+08 (+ melee links): every word by the meleelink type
+             table (base proof `proof --move`: 22 pairs, 0 contradicting, 94 / 94 base records with the anchor);
+             records no extension pointer reaches are not touched (night-6 moverec stays out); yeti extensions +0x21c
+             / +0x220 list entries s16 (old trees: 5 words in 2 DRMs; B281 33)
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -269,6 +275,10 @@ ALL = ALL + D5_STEPS
 D2_STEPS = ('symplace', 'uireauth', 'gbsym')
 GB_STEPS = ('gbsym',)          # run on generalbank.drm (no DLC Xbox original; the TU generalbank is its source)
 ALL = ALL + D2_STEPS
+# 2026-11-30 (D7, workspace docs Befund-D7-Bewegungsdatensatz-3011.md): move records reached from the thrall extension
+# data (h+48 / r+08), typed by the meleelink table; only the extension sections (meleelink: enemy data sections)
+D7_STEPS = ('thrallmove',)
+ALL = ALL + D7_STEPS
 
 
 def quiet(fn, *a):
@@ -644,6 +654,27 @@ class Steps:
         return new, 'thrallext %s: %d words in %d extension section(s) (%s)%s; %s' % (
             rel, len(changes), len(info['exts']), self._wlist('%s %d' % kv for kv in sorted(cl.items())), tail,
             self.PROOF_NOTE)
+
+    def s_thrallmove(self, rel, xf, XD, cur):
+        """move records reached from thrall extension data (h+48 / r+08 + melee links), typed by the meleelink table
+        (tools/thrall_extension_fix.fix_drm(move=True), D7 2026-11-30); a fitting target without the melee record
+        anchor, a one-sided relocation or a word both tables claim is reported NOT PAIRED (the check fails on it)"""
+        import thrall_extension_fix as TE
+        if not TE.interesting(DW.read(cur, 'le'), False): return None, None
+        try:
+            new, changes, info = TE.fix_drm(XD, cur, move=True)
+        except AssertionError as e:
+            return None, 'thrallmove %s: proof failed (%s) - nothing changed' % (rel, e)
+        odd = info['unpaired'] + info['layout']
+        unj = sum(1 for r in info['rows'] if r[7] == 'UNJUDGED')
+        tail = '%s%s' % ((', %d unjudged left alone' % unj) if unj else '',
+                         ('; NOT PAIRED: %s' % ', '.join(odd)) if odd else '')
+        if new is None:
+            return None, ('thrallmove %s: 0 words%s' % (rel, tail)) if tail else None
+        return new, 'thrallmove %s: %d words in %d move record(s) (%s)%s; %s' % (
+            rel, len(changes), len(info['moves']), self._wlist(
+                'DTP %d +0x%x %s %s -> %s' % (sid, q, key, a.hex(), b.hex()) for k, q, a, b, sid, key, what in changes),
+            tail, self.PROOF_NOTE)
 
     def s_meleelink(self, rel, xf, XD, cur):
         """melee attack records incl. those reached only through the follow-up link +0x1c8: typed byte order per field
@@ -1195,6 +1226,7 @@ def run_twins(srcs, out, names, tmp):
 CHECK_STEPS = ('objtex', 'objrec', 'objid') + DATAFIX_STEPS + TYPED_STEPS + Q5_STEPS + Q32_STEPS + ('seqrepeat', 'navraw') + REPAIR29_STEPS   # REPAIR29_STEPS since 2026-11-29; steps with a check mode (no tool run, no shared corpus pass); Q5_STEPS since 2026-11-11
 CHECK_STEPS = CHECK_STEPS + D5_STEPS   # unitrec in the default gate since 2026-11-29 (D5)
 CHECK_STEPS = CHECK_STEPS + D2_STEPS   # symplace / uireauth / gbsym in the default gate since 2026-11-30 (D2)
+CHECK_STEPS = CHECK_STEPS + D7_STEPS   # thrallmove in the default gate since 2026-11-30 (D7)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
@@ -1241,7 +1273,7 @@ def run_check(tree, steps, names=None, report=None):
                 if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS or s in REPAIR29_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
-                if (s in D5_STEPS or s in D2_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
                 rep[s]['lines'] += log

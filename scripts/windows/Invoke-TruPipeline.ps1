@@ -537,6 +537,8 @@ $steps = @{
         @('tools\melee_link_record_fix.py', 'proof'),
         @('tools\generator_intro_fix.py', 'proof'),
         @('tools\thrall_extension_fix.py', 'proof'),
+        # 2026-11-30 (D7): step thrallmove - meleelink table re-derived + anchor signature of every base melee record
+        @('tools\thrall_extension_fix.py', 'proof', '--move'),
         @('tools\costume_dtp_fix.py', 'prove'),
         # 2026-11-08 (17n): the seven typed-family rules (fadecard / uberanim / fxrec / sgmesh / introtyped / leveltwin /
         # basecopy) on the base pairs (exit 1 on a contradicting word or another count than pinned)

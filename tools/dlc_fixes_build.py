@@ -471,6 +471,11 @@ for _s in D5_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # tools/script_symbol_rules.py gbfix on its own result)
 D2_STEPS = ('symplace', 'uireauth', 'gbsym')
 for _s in D2_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# thrallmove (2026-11-30, D7, workspace docs Befund-D7-Bewegungsdatensatz-3011.md): the move records a thrall extension
+# reaches (h+48 / r+08) typed by the meleelink table (tools/thrall_extension_fix.py --move), after the D2 steps, before
+# uirecord; no other step writes these words (thrallext: the extension's own fields, meleelink: enemy data sections)
+D7_STEPS = ('thrallmove',)
+for _s in D7_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -539,6 +544,7 @@ FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('clo
          (s, globals()['fix_' + s]) for s in REPAIR29_STEPS] + [
          (s, globals()['fix_' + s]) for s in D5_STEPS] + [
          (s, globals()['fix_' + s]) for s in D2_STEPS] + [
+         (s, globals()['fix_' + s]) for s in D7_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 
