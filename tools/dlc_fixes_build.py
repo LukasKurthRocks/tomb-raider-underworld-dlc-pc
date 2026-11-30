@@ -418,6 +418,12 @@ for _s in Q5_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 Q32_STEPS = ('unitcurve',)
 STRUCT_STEPS = STRUCT_STEPS[:STRUCT_STEPS.index('seqrepeat')] + Q32_STEPS + STRUCT_STEPS[STRUCT_STEPS.index('seqrepeat'):]
 for _s in Q32_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# uberact / plexswitch (2026-11-30, night 6 2911, workspace docs Befund-Nacht6-Pipeline-2911.md): typed rules of
+# tools/typed_family_fix.py right after uberanim (dlc_struct_fixes.N6_STEPS): the other uber action argument words with
+# a firm base rule, SoundPlex type-9 record +0 s16; proven once per process, gated by dlc_struct_fixes.py check
+N6_STEPS = ('uberact', 'plexswitch')
+STRUCT_STEPS = STRUCT_STEPS[:STRUCT_STEPS.index('uberanim') + 1] + N6_STEPS + STRUCT_STEPS[STRUCT_STEPS.index('uberanim') + 1:]
+for _s in N6_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 def _fault_fix(step):
@@ -446,6 +452,18 @@ def _fault_fix(step):
 # others are classes no earlier step touches
 FAULT_STEPS = ('objevent', 'idword', 'animlist', 'fxnode', 'statevm', 'chartid')
 (fix_objevent, fix_idword, fix_animlist, fix_fxnode, fix_statevm, fix_chartid) = (_fault_fix(s) for s in FAULT_STEPS)
+
+
+# indirect / markup2 / uberorder (2026-11-29, workspace docs Befund-Pipeline-Fixes-2911.md): the repairs of 28./29.11.
+# (SoundPlex Indirect ids, markup2 item flag bytes +0x50, uber record byte order R1 - R6) as structure steps of
+# tools/dlc_struct_fixes.py, after the converter fault steps (they have the last word on their words), before uirecord
+# (scripts only); each proves its base rule once per process and gates every tree in dlc_struct_fixes.py check
+REPAIR29_STEPS = ('indirect', 'markup2', 'uberorder')
+for _s in REPAIR29_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# unitrec (2026-11-29, D5, workspace docs Befund-Werkzeuge-D5-D9-2911.md): unit light record byte fields = the Xbox
+# bytes (tools/unit_light_fix.py), after the repairs (no other step writes these records), before uirecord
+D5_STEPS = ('unitrec',)
+for _s in D5_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -511,6 +529,8 @@ def fix_scriptclash(out, srcs=None):
 FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('cloth', fix_cloth), ('uipath', fix_uipath), ('uitext', fix_uitext), ('postfix', fix_postfix),
          ('analog', fix_analog), ('statechart', fix_statechart),
          ] + [(s, globals()['fix_' + s]) for s in STRUCT_STEPS] + [(s, globals()['fix_' + s]) for s in FAULT_STEPS] + [
+         (s, globals()['fix_' + s]) for s in REPAIR29_STEPS] + [
+         (s, globals()['fix_' + s]) for s in D5_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 

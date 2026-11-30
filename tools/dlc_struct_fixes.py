@@ -64,7 +64,13 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
   fadecard tools/typed_family_fix.py      fade-record DTPs of the cine cards / flash / key-glow objects: header +0x44 and
              records {s16, s16, raw} (17h-B 2026-11-08: co_dlc_black_card 22651 / co_dlc_white_card 26832)
   uberanim   tools/typed_family_fix.py      uber play-anim words (action kind 2 argument, transition +0x28) = u16 pair
-             of the Xbox word (17h-C crash 2026-11-08 00:27, goo cannonball DTP 25328 +0x6d4)
+             of the Xbox word (17h-C crash 2026-11-08 00:27, goo cannonball DTP 25328 +0x6d4); since 2026-11-30 also
+             action kind 3 +4 (D13 2026-11-29: pillar of doom a / b DTP 20471 / 20477 +0x5e4, AV 0x4370c4; base ok 388)
+  uberact    tools/typed_family_fix.py      (2026-11-30, night 6 2911) the other uber action argument words with a firm
+             base rule per (kind, word) (>= 3 informative base samples of one byte order, 0 contradicting): kind 6 +4
+             raw, kind 11 / 20 +4 s32 (base 195 DTPs, ok 46 / 0; dlc2_uo_capsuleadren_switch DTP 25839 +0x6c4)
+  plexswitch tools/typed_family_fix.py      (2026-11-30, night 6 2911) SoundPlex node type 9 record +0 = s16 of the Xbox
+             word (base 138 DTPs, ok 934 / 0; dlc1_uo_dragon_slider 3 words, B281 section 3)
   fxrec      tools/typed_family_fix.py      FX particle records (anchor bf800000 x3, c04a468e x2) +0x18 / +0x38 with an
              Xbox word XX000000 raw (17j-b: DTP 22819 in 13 DLC 2 DRMs)
   sgmesh     tools/typed_family_fix.py      streamgroup mesh-list DTPs {n, n x {mesh id, u32, u32, u32}} all u32 (17j-b:
@@ -102,7 +108,8 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              base enemy object data (17l align_twin; base proof viking vs yeti 4165 / 4165 agree)
   fpkeys     tools/typed_family_fix.py      dtp_audit structure keys with >= 20 (P4.4 K-1; was 100) unanimous base samples;
              not the unit DTP (introtyped), the lv90 DTP, table-record DTPs or base-content DTPs; DLC 1 / DLC 2 packs
-             only (costume packs: never played, left to the owner); held-out proof pinned
+             only (costume packs: never played, left to the owner); held-out proof pinned; since 2026-11-30 not the
+             HInfo / target-point words tools/model_point_fix.py rules (e.g. ('HB', 48), DTP 20626)
              The three typed_family_fix rules prove themselves like the other typed rules; idpair / fxrelayout run
              their base proof once per process (dlc_idpair_fix.proven / fxrec_relayout_fix.proven, SystemExit when
              it fails). None of them writes a word another step rules (fpkeys skips the sections the others own;
@@ -133,6 +140,21 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
   condlist   tools/chart_condlist_fix.py    every condition record a transition of the player chart lists, by the
              proven transition / record layouts (2026-11-02: 134 records such as {800,501}, {500,1} left u32-swapped
              by the id-based statechart_cond_fix; = tree dlc_test50a_chart)
+  REPAIR29_STEPS (2026-11-29, workspace docs Befund-Pipeline-Fixes-2911.md: the repaired copies of 28./29.11. as
+  steps; in tools/dlc_fixes_build.py after the converter fault steps, before uirecord; in the default check gate):
+  indirect   tools/soundplex_indirect_fix.py SoundPlex Indirect node data +0 = PC id of the paired DTP when that DTP is in
+             the DRM (base proof 975 pairs: 132 360 words, 0 wrong; the converter wrote the wave map / Xbox id: 320
+             words in 13 DRMs, pillar_of_doom 21176 +0xc0 1174 -> 3634 = the crash into dlc_costume_a DTP 1174)
+  markup2    tools/markup2_item_fix.py      markup2 item (Level+0x74 -> unit DTP +0x2c / +0x30) flag bytes +0x50 .. +0x53
+             = the Xbox bytes (base proof 49 units / 1779 pairs, 0 other; dlc2_goo_room 18 ledgegrab items u32-swapped)
+  uberorder  tools/uber_record_order_fix.py uber record byte order R1 - R6 (--selftest on 207 base objects: 0 words;
+             dragon slider 10, raft bridge 1, machine column 4 words); R7 (2026-11-29, D6) transition +0x10 kept
+             (base 1145 informative / 0; machine column DTP 25548 +0x11e0)
+  D5_STEPS (2026-11-29, workspace docs Befund-Werkzeuge-D5-D9-2911.md; after REPAIR29_STEPS, in the default check gate):
+  unitrec    tools/unit_light_fix.py        unit light records (Level+0x74 -> unit DTP {+0 count, +4 list, +8 records
+             0xe0 B}): the byte fields +0x50 .. +0xb4 / +0xd4 (read as single bytes by 0x5c6530, tools/reader_width.py)
+             = the Xbox bytes, the colour word +0x50 also when its value was changed (base proof 79 units / 573
+             records, 0 byte order, 1 re-authored value pinned; Audit 2811 / 2911: 82 + 96 words in 11 DLC units)
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -156,6 +178,10 @@ the seven (the PC base copy is the game's own byte image of that DTP id, so it h
 test trees work/endcine_0811, crash_0811, endb270_0811 and the 17l family words of work/b270cmp_0811/tree);
 fxrecread since 2026-11-08 (18e) after basecopy, before seqrepeat: it writes only particle record words at offsets that
 objrec does not rule (proof: objrec_overlap 0) and no other typed step reads them.
+uberact / plexswitch since 2026-11-30 (night 6 2911, workspace docs Befund-Nacht6-Pipeline-2911.md) right after
+uberanim: uberact writes only uber action argument words of the kinds uberanim does not rule (kind 2 / 3 +4 excluded),
+plexswitch only the record +0 words of SoundPlex type-9 nodes (seqrepeat: type 10 +0xc, waveid: Wave leaves, indirect:
+Indirect +0); on the deployed tree of 29.11. (repairs in) both 0 words, together with every later step.
 playerblock since 2026-11-10 (K-5b) after dspkind: it writes only words of the player data block (DTP +0xc8 target,
 0x1034 B) whose base pairs prove a pure byte order; objid's +0x94 / +0x98 ids are no byte order there (left to objid),
 no later step writes the block (uberanim needs the 0x8080b00b uber magic at that target).
@@ -169,7 +195,8 @@ later byte-order steps (typed families, fpkeys) leave it alone; on pipeline_chec
 +0x28 51 -> 48, yeti chunkdolls 24572 +0x118 / 26190 +0x128 363 -> 705), DLC 1 0 (its gear lists are PC base copies).
 Diagnostic builds (e.g. 48i_tex MaterialParams[1] = 0 of material 25521) are never steps.
 Check mode (objtex / objrec / objid / chunkrec / exttuning / thrallext / meleelink / genintro / costumedtp / dspkind /
-playerblock / waveid / objfield / fadecard / uberanim / fxrec / sgmesh / introtyped / leveltwin / basecopy / fxrecread /
+playerblock / waveid / objfield / fadecard / uberanim / uberact / plexswitch / fxrec / sgmesh / introtyped / leveltwin /
+basecopy / fxrecread /
 idpair / fxrelayout / lv90dtp / odtwin / fpkeys / unitcurve / seqrepeat / navraw by default; tools/Invoke-TruPipeline.ps1 after
 Fixes and per costume pack):
   ../bin/pyt -t 3600 tools/dlc_struct_fixes.py check TREE [--steps objtex,objrec,objid,seqrepeat,navraw] [--skip unitcurve] [--pack pack11] [--report R.json]
@@ -204,6 +231,11 @@ DATAFIX_STEPS = ('chunkrec', 'exttuning', 'thrallext', 'meleelink', 'genintro', 
                                                         # (Q4); objfield 2026-11-12 (Q110)
 TYPED_STEPS = ('fadecard', 'uberanim', 'fxrec', 'sgmesh', 'introtyped', 'leveltwin', 'basecopy',
                'fxrecread')   # 2026-11-08 (17n; fxrecread 18e)
+# 2026-11-30 (night 6 2911, workspace docs Befund-Nacht6-Pipeline-2911.md): uberact / plexswitch, typed rules of
+# tools/typed_family_fix.py, right after uberanim; in the default check gate with the other typed steps
+N6_STEPS = ('uberact', 'plexswitch')
+TYPED_STEPS = TYPED_STEPS + N6_STEPS
+ALL = ALL[:ALL.index('uberanim') + 1] + N6_STEPS + ALL[ALL.index('uberanim') + 1:]
 TWIN_FILES = ('doppelganger_casual.drm', 'player_tru_dlc2_extension.drm')
 MARKUP_TYPES = {1, 22, 23}    # markup type chars of the DLC 2 object markup (markup_level.py --objects; 23 = TU type)
 FADE_OBJECTS = ('doppelganger_casual.drm', 'player_tru_dlc2_extension.drm')
@@ -215,6 +247,13 @@ ALL = ALL[:ALL.index('seqrepeat')] + Q5_STEPS + ALL[ALL.index('seqrepeat'):]
 # Q32 (2026-11-11): unit-DTP curve records (decision 7), after the Q5 steps, before seqrepeat
 Q32_STEPS = ('unitcurve',)
 ALL = ALL[:ALL.index('seqrepeat')] + Q32_STEPS + ALL[ALL.index('seqrepeat'):]
+# 2026-11-29 (workspace docs Befund-Pipeline-Fixes-2911.md): the repairs of 28./29.11. as steps, last in this module;
+# the pipeline (tools/dlc_fixes_build.py) runs them after the converter fault steps, before uirecord
+REPAIR29_STEPS = ('indirect', 'markup2', 'uberorder')
+ALL = ALL + REPAIR29_STEPS
+# 2026-11-29 (D5, workspace docs Befund-Werkzeuge-D5-D9-2911.md): unit light record byte fields, after the repairs
+D5_STEPS = ('unitrec',)
+ALL = ALL + D5_STEPS
 
 
 def quiet(fn, *a):
@@ -761,8 +800,16 @@ class Steps:
         return self._typed('fadecard', rel, XD, cur)
 
     def s_uberanim(self, rel, xf, XD, cur):
-        """uber play-anim words (action kind 2 argument, transition +0x28) = u16 pair (17h-C, typed_family_fix)"""
+        """uber play-anim words (action kind 2 / 3 argument, transition +0x28) = u16 pair (17h-C, D13; typed_family_fix)"""
         return self._typed('uberanim', rel, XD, cur)
+
+    def s_uberact(self, rel, xf, XD, cur):
+        """uber action argument words with a firm base rule per (kind, word), e.g. kind 6 +4 raw (night 6 2911)"""
+        return self._typed('uberact', rel, XD, cur)
+
+    def s_plexswitch(self, rel, xf, XD, cur):
+        """SoundPlex type-9 record +0 = s16 of the Xbox word (night 6 2911, typed_family_fix)"""
+        return self._typed('plexswitch', rel, XD, cur)
 
     def s_fxrec(self, rel, xf, XD, cur):
         """FX particle records +0x18 / +0x38 with an Xbox word XX000000 raw (17j-b, typed_family_fix)"""
@@ -919,6 +966,88 @@ class Steps:
             return None, ('vmliteral %s: %d literals re-numbered on the PC (no byte order) kept' % (rel, kept)) if kept else None
         return encode(PD, cur), 'vmliteral %s: %d literals set (%s); %d re-numbered kept' % (rel, n, ', '.join(notes[:20]), kept)
 
+    # ---- 2026-11-29 (workspace docs Befund-Pipeline-Fixes-2911.md): the repairs of 28./29.11. as steps
+    def s_indirect(self, rel, xf, XD, cur):
+        """SoundPlex Indirect node data +0 = PC id of the paired DTP of the same DRM (tools/soundplex_indirect_fix.py;
+        base proof 129 508 words / 0 wrong once per process, SystemExit when it fails; Befund-Byte-Audit-2811.md
+        check A: 320 words in 13 DRMs, pillar_of_doom 21176 +0xc0 1174 -> 3634)"""
+        import soundplex_indirect_fix as IX
+        ok, lines = IX.proven()
+        if not ok:
+            raise SystemExit('indirect: base proof FAILED - %s' % ' / '.join(lines[-3:]))
+        try:
+            new, changes, info = IX.fix_drm(XD, cur)
+        except AssertionError as e:
+            return None, 'indirect %s: proof failed (%s) - nothing changed' % (rel, e)
+        if new is None: return None, None
+        cl = collections.Counter(c[5] for c in changes)
+        return new, 'indirect %s: %d words (%s: %s); %s' % (
+            rel, len(changes), ', '.join('%s %d' % kv for kv in sorted(cl.items())), self._wlist(
+                'DTP %d +0x%x %s -> %s' % (sid, o, a.hex(), b.hex()) for si, o, a, b, sid, form in changes), lines[0])
+
+    def s_markup2(self, rel, xf, XD, cur):
+        """markup2 item flag word +0x50 .. +0x53 = the Xbox bytes (tools/markup2_item_fix.py; base proof 1779 item
+        pairs / 0 other once per process, SystemExit when it fails; Befund-Markup-Byte50-2811.md D3: dlc2_goo_room 18
+        ledgegrab items u32-swapped). A unit whose items cannot be paired, or a word that is no byte order of the Xbox
+        word, is left and logged NOT PAIRED (the check fails on it)"""
+        import markup2_item_fix as MX
+        ok, lines = MX.proven()
+        if not ok:
+            raise SystemExit('markup2: base proof FAILED - %s' % ' / '.join(lines[-3:]))
+        try:
+            new, changes, info = MX.fix_drm(XD, cur)
+        except AssertionError as e:
+            return None, 'markup2 %s: proof failed (%s) - nothing changed' % (rel, e)
+        tail = ''
+        if info['note']: tail = '; %s' % info['note']
+        if info['unexpected']: tail += '; NOT PAIRED (UNEXPECTED words %d: %s)' % (len(info['unexpected']), ', '.join(
+            'item %d %s/%s' % (r[0], r[3].hex(), r[4].hex()) for r in info['unexpected'][:6]))
+        if new is None: return None, ('markup2 %s: 0 words%s' % (rel, tail)) if tail else None
+        return new, 'markup2 %s: %d words (%s)%s; %s' % (rel, len(changes), self._wlist(
+            'item %d DTP %d +0x%x %s -> %s' % (k, sid, o, a.hex(), b.hex()) for k, si, o, a, b, sid in changes), tail, lines[0])
+
+    def s_uberorder(self, rel, xf, XD, cur):
+        """uber record byte order R1 - R6 (tools/uber_record_order_fix.fix_drm; --selftest on the base uber DTPs once
+        per process: 0 words, SystemExit otherwise; Befund-Reparatur-2811.md: dragon slider 10, raft bridge 1, machine
+        column 4 words)"""
+        import uber_record_order_fix as UO
+        ok, lines = UO.proven()
+        if not ok:
+            raise SystemExit('uberorder: base selftest FAILED - %s' % ' / '.join(lines[-3:]))
+        try:
+            new, hits = UO.fix_drm(XD, cur)
+        except AssertionError as e:
+            return None, 'uberorder %s: proof failed (%s) - nothing changed' % (rel, e)
+        if new is None: return None, None
+        cl = collections.Counter(h[2] for h in hits)
+        return new, 'uberorder %s: %d words (%s: %s); %s' % (
+            rel, len(hits), ', '.join('%s %d' % kv for kv in sorted(cl.items())), self._wlist(
+                'DTP %d +0x%x %s %s -> %s' % (sid, o, rule, a.hex(), b.hex()) for sid, o, rule, a, b in hits), lines[-1])
+
+    # ---- 2026-11-29 (D5, workspace docs Befund-Werkzeuge-D5-D9-2911.md): unit light records
+    def s_unitrec(self, rel, xf, XD, cur):
+        """unit light records (Level +0x74 -> unit DTP {+0 count, +4 list, +8 records of 0xe0 B}): the byte fields
+        +0x50 .. +0xb4 / +0xd4 = the Xbox bytes, the colour word +0x50 also when the converter changed its value
+        (tools/unit_light_fix.py; field widths from tools/reader_width.py 0x5c6530; base proof 573 records / 0 byte
+        order once per process, SystemExit when it fails; Audit 2811 / 2911: 82 + 96 words in 11 DLC units). A unit
+        whose records cannot be paired, or another non-colour value, is left and logged NOT PAIRED (the check fails)"""
+        import unit_light_fix as UL
+        ok, lines = UL.proven()
+        if not ok:
+            raise SystemExit('unitrec: base proof FAILED - %s' % ' / '.join(lines[:3]))
+        try:
+            new, changes, info = UL.fix_drm(XD, cur)
+        except AssertionError as e:
+            return None, 'unitrec %s: proof failed (%s) - nothing changed' % (rel, e)
+        tail = ''
+        if info['note']: tail = '; %s' % info['note']
+        if info['unexpected']: tail += '; NOT PAIRED (other values %d: %s)' % (len(info['unexpected']), ', '.join(
+            'record %d +0x%x %s/%s' % (r[0], r[3], r[4].hex(), r[5].hex()) for r in info['unexpected'][:6]))
+        if new is None: return None, ('unitrec %s: 0 words%s' % (rel, tail)) if tail else None
+        cl = collections.Counter('+0x%x' % c[3] for c in changes)
+        return new, 'unitrec %s: %d words (%s)%s; %s' % (rel, len(changes), ', '.join(
+            '%s %d' % kv for kv in sorted(cl.items())), tail, lines[0])
+
     def process(self, rel, path, steps, log, st):
         from convert_dlc import raw_dlc
         from drm import cdrm_decode
@@ -994,7 +1123,8 @@ def run_twins(srcs, out, names, tmp):
     return files, log
 
 
-CHECK_STEPS = ('objtex', 'objrec', 'objid') + DATAFIX_STEPS + TYPED_STEPS + Q5_STEPS + Q32_STEPS + ('seqrepeat', 'navraw')   # steps with a check mode (no tool run, no shared corpus pass); Q5_STEPS since 2026-11-11
+CHECK_STEPS = ('objtex', 'objrec', 'objid') + DATAFIX_STEPS + TYPED_STEPS + Q5_STEPS + Q32_STEPS + ('seqrepeat', 'navraw') + REPAIR29_STEPS   # REPAIR29_STEPS since 2026-11-29; steps with a check mode (no tool run, no shared corpus pass); Q5_STEPS since 2026-11-11
+CHECK_STEPS = CHECK_STEPS + D5_STEPS   # unitrec in the default gate since 2026-11-29 (D5)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
@@ -1037,7 +1167,10 @@ def run_check(tree, steps, names=None, report=None):
                     rep[s]['files'].append(rel)
                 # navraw: a unit the rule cannot pair or whose proof failed is not "ok" either (nothing is assumed);
                 # the same for the data fix steps (2026-11-08)
-                if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS or s in REPAIR29_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                        and rel not in rep[s]['files']:
+                    rep[s]['files'].append(rel)
+                if s in D5_STEPS and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
                 rep[s]['lines'] += log

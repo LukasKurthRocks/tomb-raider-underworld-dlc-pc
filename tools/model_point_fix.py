@@ -10,12 +10,13 @@ Structures (model header: {u32 nseg @4, ptr seg[] @0xc} ... {u32 n @0x5c, ptr @0
   HS/HB/HC  HInfo hit spheres (36 B), boxes (68 B), capsules (56 B): {u16 flags, u8 id, u8 rank, ...} etc.
 Rules: per (kind, word offset) the byte permutation that ALL informative base pairs agree on (>= MIN_N informative samples), learned on
 the 1055 base model DTP pairs (same size, same internal relocs); arrays are used only when the element size is provable
-(next reloc target - array == n * size).  A word is rewritten only if every permutation still consistent with the rule gives the same
+(next reloc target - array == n * size, or for HB / HC arrays of n > 1 elements on a 16-byte stride:
+(n - 1) * stride + size; e.g. HB 68 B elements 0x50 apart - these were skipped before 2026-11-28, DLC 1 pillory).  A word is rewritten only if every permutation still consistent with the rule gives the same
 bytes (ambiguity -> left alone).  Pointer / id-reloc slots are never touched.
 Usage:
   tools/venv/bin/python -I tools/model_point_fix.py learn            -> work/chain_aim/model_point_rules.pkl (+ 2-fold held-out report)
   tools/venv/bin/python -I tools/model_point_fix.py selftest         (apply on REAL PC bytes of all base pairs: must change 0 words)
-  tools/venv/bin/python -I tools/model_point_fix.py scan [--set installed|DIR,DIR..]
+  tools/venv/bin/python -I tools/model_point_fix.py scan [--set installed|DIR,DIR..] [--gate]   (--gate: exit 1 when TOTAL words > 0)
   tools/venv/bin/python -I tools/model_point_fix.py fix OUTDIR [--set ..] [names..]   (writes changed DRMs + md5.txt, only logged bytes change)
 Pipeline hook (not wired): fix_section(xd, xreloc_be, pd) -> (bytes, log) for type-7 sections, after model_fix.
 """
@@ -31,6 +32,7 @@ NAMES = list(PERMS)
 MIN_N = 20
 HSIZE = {0: ('HS', 36), 1: ('HB', 68), 3: ('HC', 56)}       # HInfo array index -> (kind, element size); 2 = markers (model_fix-safe s32)
 TP_SIZE = 32
+STRIDED = {'HB', 'HC'}                                        # HInfo kinds whose multi-element arrays use a 16-byte stride
 
 def perm(w, p): return bytes(w[j] for j in PERMS[p])
 def cls(xw, pw): return frozenset(n for n in NAMES if perm(xw, n) == pw)
@@ -51,8 +53,16 @@ def elements(xd, rel):
         if h is None or h + 0x28 > len(xd): continue
         for k, (kind, es) in HSIZE.items():
             c = struct.unpack_from('>I', xd, h + 8 * k)[0]; a = it.get(h + 8 * k + 4)
-            if not c or a is None or nxt(a) - a != es * c: continue
-            for q in range(c): yield kind, a + es * q, es
+            if not c or a is None: continue
+            span = nxt(a) - a; st = es
+            if span != es * c:
+                # HB / HC arrays of more than one element are laid out on a 16-byte stride (HB 68 B -> 0x50 apart,
+                # HC 56 B -> 0x40): span = (count - 1) * stride + size. Base game: HB 163 strided / 0 packed, HC 12 / 0;
+                # HS arrays are packed (38 with count > 1), a strided HS match is a coincidence (2, misaligned data)
+                st = (es + 15) & ~15
+                if kind not in STRIDED or c < 2 or st == es or span != (c - 1) * st + es: continue
+            if a + (c - 1) * st + es > len(xd): continue
+            for q in range(c): yield kind, a + st * q, es
 
 def base_pairs():
     import generic_store, dlc_generic as DG
@@ -162,14 +172,19 @@ def file_fixes(rel, path):
         if log: sec.data = nb; logs += [(sec.id, x['id']) + l for l in log]
     return raw, D, logs
 
+def _rel(path):
+    try: return os.path.relpath(path, W)
+    except ValueError: return path                # other drive than the work folder (Windows)
+
 def cmd_scan(dirs, names=None):
     tot = 0
     for rel, path in sorted(_dlc_files(dirs, names).items()):
         raw, D, logs = file_fixes(rel, path)
         if raw is None: print('  (no Xbox source resolved)', rel); continue
-        for l in logs: print('%s [%s] DTP %d (xbox %d) %s @0x%x (elem 0x%x) pc %s -> %s (%s)' % ((rel, os.path.relpath(path, W)) + l))
+        for l in logs: print('%s [%s] DTP %d (xbox %d) %s @0x%x (elem 0x%x) pc %s -> %s (%s)' % ((rel, _rel(path)) + l))
         tot += len(logs)
     print('TOTAL words', tot)
+    return tot
 
 def cmd_fix(out, dirs, names=None):
     import drm_write as DW
@@ -192,7 +207,7 @@ def cmd_fix(out, dirs, names=None):
         logged = {(l[0], l[3]) for l in logs}
         assert changed <= logged, (changed - logged)
         h = hashlib.md5(o).hexdigest(); md5.append('%s  %s' % (h, rel))
-        print(rel, '<-', os.path.relpath(path, W), 'recheck', len(again), 'words changed', len(changed), 'md5', h)
+        print(rel, '<-', _rel(path), 'recheck', len(again), 'words changed', len(changed), 'md5', h)
         for l in logs: print('   DTP %d (xbox %d) %s @0x%x (elem 0x%x) %s -> %s (%s)' % l)
     open(os.path.join(out, 'md5.txt'), 'w').write('\n'.join(md5) + '\n')
     return md5
@@ -206,5 +221,10 @@ if __name__ == '__main__':
     dirs = DA.INSTALLED + ['mods_fix20'] if st in (None, 'installed') else st.split(',')
     if a[0] == 'learn': learn()
     elif a[0] == 'selftest': sys.exit(0 if selftest() else 1)
-    elif a[0] == 'scan': cmd_scan(dirs, set(a[1:]) or None)
+    elif a[0] == 'scan':
+        # --gate (2026-11-29, pipeline Fixes step): exit 1 when any word is still wrong (HB / HC 16-byte stride incl.)
+        gate = '--gate' in a
+        if gate: a.remove('--gate')
+        n = cmd_scan(dirs, set(a[1:]) or None)
+        if gate: sys.exit(1 if n else 0)
     elif a[0] == 'fix': cmd_fix(a[1] if os.path.isabs(a[1]) else os.path.join(W, a[1]), dirs, set(a[2:]) or None)

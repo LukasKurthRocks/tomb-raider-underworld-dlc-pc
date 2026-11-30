@@ -523,6 +523,14 @@ $steps = @{
         @('tools\converter_faults_fix.py', 'proof'),
         @('tools\soundplex_sequence_fix.py', 'proof'),
         @('tools\navgraph_raw_fix.py', 'proof'),
+        # 2026-11-29: the rules of the steps indirect / markup2 / uberorder (dlc_fixes_build, after the fault steps) on
+        # the base pairs (exit 1 on a contradicting word or fewer words than pinned)
+        @('tools\soundplex_indirect_fix.py', 'selftest'),
+        @('tools\markup2_item_fix.py', 'selftest'),
+        @('tools\uber_record_order_fix.py', '--selftest'),
+        # 2026-11-29 (D5): unit light record byte fields (step unitrec) on the base pairs (field widths from
+        # tools/reader_width.py, a developer tool on a copy of the exe - not part of the pipeline)
+        @('tools\unit_light_fix.py', 'selftest'),
         # 2026-11-08: the rules of the data fix steps chunkrec / meleelink / genintro / thrallext / costumedtp, proven on
         # the base / retail pairs first (exit 1 on a contradicting word or another count than pinned)
         @('tools\chunkdoll_record_fix.py', 'proof'),
@@ -562,6 +570,12 @@ $steps = @{
         # (exit 1 on a wrong or unresolved element; the converter writes them as two Symbols since Q58)
         @('tools\script_path_check.py', 'scan', $fix1, '--report', ((Split-Path -Parent $fix1) + '/script_path_check.json')),
         @('tools\dlc_struct_fixes.py', 'check', $fix1, '--report', $obj1),
+        # 2026-11-29 hard gates (exit 1 on any wrong word): SoundPlex Indirect ids, uber records R1 - R6, model points
+        # incl. the HB / HC 16-byte stride (dlc_struct_fixes check above runs indirect / markup2 / uberorder as well)
+        @('tools\soundplex_indirect_fix.py', 'scan', $fix1, '--pack', 'pack10'),
+        @('tools\uber_record_order_fix.py', $fix1),
+        @('tools\unit_light_fix.py', 'scan', $fix1, '--pack', 'pack10'),
+        @('tools\model_point_fix.py', 'scan', '--set', $fix1, '--gate'),
         # DLC 1 = pack10 first, the same Xbox sources as dlc_fixes_build without --pack
         @('tools\soundplex_sequence_fix.py', 'scan', $fix1, '--pack', 'pack10', '--report', $seq1),
         @('tools\navgraph_raw_fix.py', 'scan', $fix1, '--pack', 'pack10', '--report', $nav1),
@@ -593,6 +607,10 @@ $steps = @{
         @('tools\script_clash_fix.py', 'check', $fix2, '--report', $clash2),
         @('tools\script_path_check.py', 'scan', $fix2, '--pack', 'pack11', '--report', ((Split-Path -Parent $fix2) + '/script_path_check.json')),
         @('tools\dlc_struct_fixes.py', 'check', $fix2, '--pack', 'pack11', '--report', $obj2),
+        @('tools\soundplex_indirect_fix.py', 'scan', $fix2, '--pack', 'pack11'),
+        @('tools\uber_record_order_fix.py', $fix2),
+        @('tools\unit_light_fix.py', 'scan', $fix2, '--pack', 'pack11'),
+        @('tools\model_point_fix.py', 'scan', '--set', $fix2, '--gate'),
         @('tools\soundplex_sequence_fix.py', 'scan', $fix2, '--pack', 'pack11', '--report', $seq2),
         @('tools\navgraph_raw_fix.py', 'scan', $fix2, '--pack', 'pack11', '--report', $nav2),
         @('tools\chunkdoll_record_fix.py', 'scan', $fix2, '--pack', 'pack11', '--report', $chunk2),

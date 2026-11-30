@@ -12,7 +12,18 @@ Rules (step names of tools/dlc_struct_fixes.py):
              {u16 frames, u16 word2} {u8 r, g, b, a} -> s16, s16, raw (17h-B, work/endcine_0811/fade_fix.py)
   uberanim   uber play-anim words (object DTP +0xc8 -> uber block 0x8080b00b; action kind 2 argument +4 and every
              transition +0x28) = {u16 mode, u16 anim} -> s16 (17h-C crash 08.11. 00:27, work/crash_0811/uber_anim_fix.py;
-             engine 0x4d86d9 / 0x4d4a26)
+             engine 0x4d86d9 / 0x4d4a26); since 2026-11-30 also action kind 3 +4 (UBER_ANIM_KINDS; D13 2026-11-29:
+             kind 3 at 0x4d8723 -> 0x444ba0 like kind 2; pillar of doom a / b DTP 20471 / 20477 +0x5e4 u32-swapped ->
+             AV 0x4370c4; base ok 288 -> 388)
+  uberact    (2026-11-30, night 6 2911) the other uber action argument words (action record 16 B {kind, +4, +8, +0xc},
+             walk uber_actions) with a firm base rule per (kind, word): >= 3 informative base samples of one byte order,
+             no sample in another permutation / no byte order (uberact_table; kind 2 / 3 +4 left to uberanim) - today
+             kind 6 +4 raw (dlc2_uo_capsuleadren_switch DTP 25839 +0x6c4, reader 0x4837d0 `mov dl, [ecx]`), kind 11 / 20
+             +4 s32 (work/dragon_2911/uber_action_rules.py)
+  plexswitch (2026-11-30, night 6 2911) SoundPlex node type 9 records (Xbox: record count byte +6, records 0x1c B at
+             [+8]): record +0 = s16 of the Xbox word (readers 0x587ff6 / 0x592728 `movzx word`; 1 of the 934
+             informative base samples fits s16 only, so not s16b2); DTPs paired by position with the same id or the
+             base id map (costume DTP Xbox 1160 = PC 961); dlc1_uo_dragon_slider 3 words (B281 section 3)
   basecopy   type-7 DTPs whose Xbox payload equals the base Xbox DTP of the same id (one Xbox content in the base game;
              the PC id = the converter's base id map, one PC content): payload = the PC base copy word for word; a
              36-byte DLC trailer {.., 9c6f3e84, size, .., cafebabe} after the payload is kept (unread on PC); the
@@ -62,7 +73,10 @@ Q5 rules (2026-11-11, workspace docs Befund-Datenwoerter-Schritt-1111.md: the R4
              unitcurve own it; decision 7 decided for their table 2026-11-11, Q32), the lv90dtp DTP, fxrelayout's table-record DTPs, DTPs whose Xbox bytes are a base
              section or whose internal pointers differ; only DLC 1 / DLC 2 pack sources (FP_PACKS: the six DLC 2
              costume packs pack1 / pack2 / pack20 hold ~3 300 such words, never played - owner decision); proof = the
-             key statistics + a held-out 2-fold by DRM (pinned: 95 wrong of 2 092 178 decided)
+             key statistics + a held-out 2-fold by DRM (pinned: 95 wrong of 2 092 178 decided); since 2026-11-30
+             (night 6 2911) the words of model DTP HInfo / target-point elements that tools/model_point_fix.py rules
+             (its learned (kind, word offset) table, e.g. ('HB', 48) s16b2 = pillory box flags) are left to that tool
+             (mpf_owned; without it fpkeys wanted 11 words of DTP 20626 +0x530 .. +0x850 back to 11000000)
   odtwin     thrall object data COPIES: record-shaped DTPs (objdata_rec_classes.records) that are not the object +8
              data of this DRM (viking_thrall_tutorial_dlc2_ 24424, yeti_thrall_armored_dlc2_ 24575 = copies of the
              viking / yeti object data, which objrec / fxrecread never reach) are difflib-aligned with the base enemy's
@@ -88,7 +102,8 @@ sys.path.insert(0, HERE)
 import drm_reloc as R, drm_write as DW
 
 RULES = ('fadecard', 'uberanim', 'basecopy', 'leveltwin', 'introtyped', 'fxrec', 'sgmesh', 'fxrecread',
-         'lv90dtp', 'fpkeys', 'odtwin')      # lv90dtp / fpkeys / odtwin 2026-11-11 (Q5, R4 / R5 data words)
+         'lv90dtp', 'fpkeys', 'odtwin',      # lv90dtp / fpkeys / odtwin 2026-11-11 (Q5, R4 / R5 data words)
+         'uberact', 'plexswitch')            # 2026-11-30 (night 6 2911)
 PERMS = {'s32': (3, 2, 1, 0), 's16': (1, 0, 3, 2), 'raw': (0, 1, 2, 3)}
 # u16 / u8 mixes (unit-DTP path table and fxrecread): b2s16 = bytes 0, 1 in place + u16 at byte 2, s16b2 = u16 at byte 0
 XPERMS = dict(PERMS, b2s16=(0, 1, 3, 2), s16b2=(1, 0, 2, 3))
@@ -104,6 +119,10 @@ PC_FILELIST = os.path.join(HERE, '..', 'ref', 'yura-release', 'FileLists', 'Tomb
 LISTS = os.path.join(HERE, '..', 'work', 'generic', 'lists')
 BEEB = b'\xbe\xeb\xbe\xeb'
 UBER_MAGIC = 0x8080b00b
+UBER_ANIM_KINDS = (2, 3)      # uberanim: action kinds whose argument +4 is a play-anim request {u16 mode, u16 anim}
+UBER_ACT_WORDS = (4, 8, 12)   # uberact: argument words of an action record {kind, +4, +8, +0xc}
+UBER_ACT_MIN = 3              # uberact: informative base samples a (kind, word) rule needs
+PLEX_CLS = 's16'              # plexswitch: SoundPlex type-9 record +0 (calibrated with s16b2: ok 933 / contra 1)
 FX_ANCHOR = b'\xbf\x80\x00\x00' * 3 + b'\xc0\x4a\x46\x8e' * 2
 CAFE = b'\xca\xfe\xba\xbe'
 TRAILER = 36
@@ -136,7 +155,11 @@ OD_MIN = 0.8                          # odtwin: share of the DLC DTP's words ins
 # bigfile.000); `proof` fails when a count differs or a base word contradicts the rule
 PROOF_EXPECT = {
     'fadecard': {'dtps': 14, 'records': 42, 'ok': 139, 'amb': 1, 'contra': 0},
-    'uberanim': {'dtps': 179, 'amb': 987, 'ok': 288, 'contra': 0},
+    # 2026-11-30: kinds 2 and 3 (was kind 2 only: amb 987, ok 288)
+    'uberanim': {'dtps': 179, 'amb': 1014, 'ok': 388, 'contra': 0},
+    # 2026-11-30 (night 6 2911): uber action words with a firm base rule; SoundPlex type-9 record +0 s16
+    'uberact': {'dtps': 195, 'rules': 3, 'ok': 46, 'amb': 88, 'contra': 0, 'rule_keys': '6+4:raw 11+4:s32 20+4:s32'},
+    'plexswitch': {'dtps': 138, 'ok': 934, 'amb': 128, 'contra': 0},
     'basecopy': {'ids_one_xbox_content': 8979, 'ok': 8979, 'contra': 0},
     'leveltwin': {'units': 13, 'ok': 299, 'not_perm': 3, 'contra': 0},
     'introtyped': {'units': 4, 'intros': 595, 'keys': 10, 'keys_with_rules': 10, 'rule_words': 181, 'i7c_u32': 595,
@@ -269,8 +292,8 @@ class _Sec:
 def uber_words(data, reloc, e):
     """offsets of the play-anim words of an uber object DTP (work/crash_0811/uber_anim_scan.walk): DTP +0xc8 -> U
     (U+4 = 0x8080b00b), U+8 DESC count, U+0xc -> DESCs (stride 0x60, else the first stride whose node pointers are
-    all relocated); DESC +4 node count, +8 -> nodes (28 B: +0x14 action count, +0x18 -> actions 16 B, kind 2 -> word
-    +4); DESC +0xc transition count, +0x10 -> transitions (0x38 B, word +0x28)"""
+    all relocated); DESC +4 node count, +8 -> nodes (28 B: +0x14 action count, +0x18 -> actions 16 B, kind in
+    UBER_ANIM_KINDS -> word +4); DESC +0xc transition count, +0x10 -> transitions (0x38 B, word +0x28)"""
     p = _Sec(data, reloc, e)
     U = p.ptr.get(0xc8)
     if U is None or p.u32(U + 4) != UBER_MAGIC: return []
@@ -291,11 +314,92 @@ def uber_words(data, reloc, e):
                 na = p.u32(nb + 0x14); A = p.ptr.get(nb + 0x18)
                 if A is None or not na or na > 200: continue
                 for j in range(na):
-                    if p.u32(A + 16 * j) == 2: out.append(A + 16 * j + 4)
+                    if p.u32(A + 16 * j) in UBER_ANIM_KINDS: out.append(A + 16 * j + 4)
         if Tr is not None and n_tr and n_tr < 500:
             for k in range(n_tr):
                 if Tr + 0x38 * k + 0x2c <= len(data): out.append(Tr + 0x38 * k + 0x28)
     return sorted(set(out))
+
+
+def uber_actions(data, reloc, e):
+    """[(action offset, kind)] of an uber object DTP (work/dragon_2911/uber_action_rules.actions: the walk of
+    uber_words, DESC strides 0x54 / 0x60 / 0x40 .. 0xfc, no fallback; every action of every node)"""
+    p = _Sec(data, reloc, e)
+    U = p.ptr.get(0xc8)
+    if U is None or p.u32(U + 4) != UBER_MAGIC: return []
+    nd = p.u32(U + 8); D0 = p.ptr.get(U + 0xc)
+    if D0 is None or not nd or nd > 64: return []
+    stride = next((s for s in [0x54, 0x60] + list(range(0x40, 0x100, 4))
+                   if all(p.ptr.get(D0 + s * m + 8) is not None for m in range(nd))), None)
+    if stride is None: return []
+    out = set()
+    for m in range(nd):
+        D = D0 + stride * m
+        n_nodes = p.u32(D + 4); N = p.ptr.get(D + 8)
+        if N is None or not n_nodes or n_nodes > 500: continue
+        for k in range(n_nodes):
+            out.update(_node_actions(p, N + 28 * k))
+    return sorted(out)
+
+
+def _node_actions(p, nb):
+    na = p.u32(nb + 0x14); A = p.ptr.get(nb + 0x18)
+    if A is None or not na or na > 200: return []
+    acts = ((A + 16 * j, p.u32(A + 16 * j)) for j in range(na))
+    return [(a, kind) for a, kind in acts if kind is not None]
+
+
+def uberact_table():
+    """(base uber DTPs with actions, {(kind, word): Counter of cls}, {(kind, word): byte order}) - a rule is firm when
+    >= UBER_ACT_MIN informative base samples have ONE byte order and no sample is 'perm' / 'other'; kind 2 / 3 +4 are
+    uberanim's (work/dragon_2911/uber_action_rules.base_table)"""
+    if 'ua' in _ST: return _ST['ua']
+    stat = collections.defaultdict(collections.Counter); dtps = 0
+    for x, pid, xb, pc in base_pairs7():
+        if R.parse(xb['reloc'], 'be').internal != R.parse(pc['reloc'], 'le').internal: continue
+        acts = uber_actions(pc['data'], pc['reloc'], 'le')
+        if not acts: continue
+        dtps += 1
+        sl = slots(xb, 'be') | slots(pc, 'le')
+        for a, kind in acts:
+            for w in UBER_ACT_WORDS:
+                o = a + w
+                if o in sl or o + 4 > len(pc['data']): continue
+                stat[(kind, w)][cls(xb['data'][o:o + 4], pc['data'][o:o + 4])] += 1
+    rules = {}
+    for key, c in stat.items():
+        if key[0] in UBER_ANIM_KINDS and key[1] == 4: continue
+        inf = {k: v for k, v in c.items() if k in PERMS}
+        bad = c.get('perm', 0) + c.get('other', 0)
+        if len(inf) == 1 and sum(inf.values()) >= UBER_ACT_MIN and not bad: rules[key] = list(inf)[0]
+    _ST['ua'] = (dtps, stat, rules)
+    return _ST['ua']
+
+
+def s9_rec0(d, reloc):
+    """offsets of the record +0 words of every SoundPlex type-9 node (Xbox BE data; work/groups_a_2911 walk_s9):
+    node target tg (relocated, a node itself), records at [tg + 8], count = byte tg + 6 (1 .. 32), 0x1c B each, every
+    record +0x18 relocated"""
+    import soundplex_wave_id_fix as SW
+    nd, it, _ = SW.plex_nodes(d, reloc, 'be')
+    out = set()
+    for off, (t, tg) in nd.items():
+        if t != 9 or tg + 12 > len(d): continue
+        if tg not in it or it[tg] not in nd or (tg + 8) not in it: continue
+        a = it[tg + 8]; n = d[tg + 6]
+        if not 1 <= n <= 32 or a + 0x1c * n > len(d): continue
+        if any((a + 0x1c * r + 0x18) not in it for r in range(n)): continue
+        out.update(a + 0x1c * r for r in range(n))
+    return sorted(out)
+
+
+def mpf_owned(xd, xr):
+    """offsets of a model DTP (Xbox data, parsed BE relocs) that tools/model_point_fix.py rules: HInfo / target-point
+    element words whose (kind, word offset) is in its learned table (fpkeys leaves them to that tool)"""
+    import model_point_fix as MP
+    if xd[:4] != MP.MAGIC: return set()
+    rl = MP.rules()
+    return {e + off for kind, e, es in MP.elements(xd, xr) for off in range(0, es, 4) if (kind, off) in rl}
 
 
 def sgmesh_words(xd, xreloc):
@@ -962,6 +1066,29 @@ def proof_counts(rule):
             for o in ws:
                 k = cls(xb['data'][o:o + 4], pc['data'][o:o + 4])
                 got['ok' if k == 's16' else 'amb' if k == 'amb' else 'contra'] += 1
+    elif rule == 'uberact':
+        # the firm (kind, word) rules: samples of the rule's byte order (ok), symmetric (amb), any other (contra; 0 by
+        # construction of a firm rule) - pinned with the rule keys
+        dtps, stat, rules = uberact_table()
+        got['dtps'] = dtps; got['rules'] = len(rules)
+        for key, c in rules.items():
+            st = stat[key]
+            got['ok'] += st.get(c, 0); got['amb'] += st.get('amb', 0)
+            got['contra'] += sum(v for kk, v in st.items() if kk not in (c, 'amb'))
+        got['rule_keys'] = ' '.join('%d+%x:%s' % (k[0], k[1], v) for k, v in sorted(rules.items()))
+    elif rule == 'plexswitch':
+        # every type-9 record +0 word of the base pairs (same internal relocs): PC == PLEX_CLS of the Xbox word (ok),
+        # every byte order gives the same bytes (amb), else contra
+        for x, pid, xb, pc in base_pairs7():
+            if R.parse(xb['reloc'], 'be').internal != R.parse(pc['reloc'], 'le').internal: continue
+            offs = s9_rec0(xb['data'], xb['reloc'])
+            if not offs: continue
+            got['dtps'] += 1
+            for o in offs:
+                xw, pw = xb['data'][o:o + 4], pc['data'][o:o + 4]
+                if len({xperm(xw, c) for c in XPERMS}) == 1: got['amb'] += 1
+                elif pw == xperm(xw, PLEX_CLS): got['ok'] += 1
+                else: got['contra'] += 1
     elif rule == 'sgmesh':
         for x, p, xb, pc in base_pairs7():
             sw = sgmesh_words(xb['data'], xb['reloc'])
@@ -1154,6 +1281,30 @@ def plan(rule, XD, PD, rel='', pack=None):
                 if w and R.parse(bytes(x.reloc), 'be').internal != R.parse(bytes(p.reloc), 'le').internal:
                     notes.append('DTP %d: uber relocations differ from the Xbox section - skipped' % p.id); continue
             if w: _want_rows(k, x, p, w, rows, kept, '%s DTP %d' % (rule, p.id), slots(x, 'be') | slots(p, 'le'))
+    elif rule == 'uberact':
+        # 2026-11-30 (night 6 2911): the firm (kind, word) rules of uberact_table on every action of the PC uber DTP
+        rules = uberact_table()[2]
+        for k, x, p in pairs(XD, PD):
+            if x.type != 7 or p.type != 7 or x.id != p.id or len(x.data) != len(p.data): continue
+            if UBER_MAGIC.to_bytes(4, 'little') not in bytes(p.data): continue
+            acts = uber_actions(bytes(p.data), bytes(p.reloc), 'le')
+            w = {a + wo: rules[(kind, wo)] for a, kind in acts for wo in UBER_ACT_WORDS if (kind, wo) in rules}
+            if not w: continue
+            if dict(R.parse(bytes(x.reloc), 'be').internal) != dict(R.parse(bytes(p.reloc), 'le').internal):
+                notes.append('DTP %d: uber relocations differ from the Xbox section - skipped' % p.id); continue
+            _want_rows(k, x, p, w, rows, kept, 'uberact DTP %d' % p.id, slots(x, 'be') | slots(p, 'le'))
+    elif rule == 'plexswitch':
+        # 2026-11-30 (night 6 2911): SoundPlex type-9 record +0 = PLEX_CLS of the Xbox word; same id or the base id map
+        st, ids, pcn = store()
+        for k, x, p in pairs(XD, PD):
+            if x.type != 7 or p.type != 7 or len(x.data) != len(p.data): continue
+            if x.id != p.id and ids.base[7].get(x.id) != p.id: continue
+            offs = s9_rec0(bytes(x.data), bytes(x.reloc))
+            if not offs: continue
+            if dict(R.parse(bytes(x.reloc), 'be').internal) != dict(R.parse(bytes(p.reloc), 'le').internal):
+                notes.append('DTP %d: SoundPlex relocations differ from the Xbox section - skipped' % p.id); continue
+            _want_rows(k, x, p, {o: PLEX_CLS for o in offs}, rows, kept, 'plexswitch DTP %d' % p.id,
+                       slots(x, 'be') | slots(p, 'le'))
     elif rule == 'basecopy':
         st, ids, pcn = store()
         for k, x, p in pairs(XD, PD):
@@ -1334,7 +1485,15 @@ def plan(rule, XD, PD, rel='', pack=None):
                 if not byteorder(xd[o:o + 4], pd[o:o + 4]): continue
                 want = fp_want(tot.get(key), xd[o:o + 4])
                 if want is not None: w[o] = want
-            if w: _want_rows(k, x, p, w, rows, kept, 'fpkeys DTP %d' % p.id, slots(x, 'be') | slots(p, 'le'))
+            if not w: continue
+            sl = slots(x, 'be') | slots(p, 'le')
+            # 2026-11-30 (night 6 2911): model_point_fix's HInfo / target-point words are that tool's (e.g. ('HB', 48))
+            mp_own = mpf_owned(xd, xr) & set(w)
+            if mp_own:
+                r0, k0 = [], []
+                _want_rows(k, x, p, {o: w.pop(o) for o in sorted(mp_own)}, r0, k0, 'fpkeys DTP %d' % p.id, sl)
+                if r0: notes.append('DTP %d: %d word(s) of model_point_fix (HInfo / TP) left to that tool' % (p.id, len(r0)))
+            if w: _want_rows(k, x, p, w, rows, kept, 'fpkeys DTP %d' % p.id, sl)
     else:
         raise SystemExit('rule? %s' % rule)
     return dict(rows=rows, kept=kept, notes=notes)
