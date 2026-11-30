@@ -7784,8 +7784,11 @@ def check_02268():
         if '{%s, "' % a not in rc:
             problems.append('TruMenu.cpp: kRuneChecks row %s missing' % a)
     rt = fn_body(src, 'void RbTick(')
-    if 'if (w <= 0.5f) return;' not in rt or 'WriteDword(g_rb.thread + 8, bits) && ReadFloats(g_rb.thread + 8, &back, 1)' not in rt \
-            or rt.count('WriteDword(') != 1 or 'WriteBytes' in rt:
+    # 0.22.71 (B6 M9): the clock hold held the blocks down (live 28.11. 22:40) - RbTick now writes nothing itself and hands
+    # the hold to RbAnimHold (the animation time, check_02271); the 0.22.68 form is still accepted
+    b6form = 'RbAnimHold(now);' in rt and 'WriteDword(' not in rt and 'WriteBytes' not in rt
+    if not b6form and ('if (w <= 0.5f) return;' not in rt or 'WriteDword(g_rb.thread + 8, bits) && ReadFloats(g_rb.thread + 8, &back, 1)' not in rt
+                       or rt.count('WriteDword(') != 1 or 'WriteBytes' in rt):
         problems.append('TruMenu.cpp: RbTick may only write the thread wait (inside the pause) and must read it back')
     if '[Rune] thread search: ' not in fn_body(src, 'DWORD RbFindThread(') or 'vt != 0x0084e4a8' not in fn_body(src, 'DWORD RbFindThread('):
         problems.append('TruMenu.cpp: RbFindThread must log every search and match the thread vtable')
@@ -7865,6 +7868,275 @@ def check_02269():
     if '## 0.22.69' not in readme or 'TO TEST 0.22.69' not in readme:
         problems.append('README.md: section "## 0.22.69" with "TO TEST 0.22.69" missing')
     return problems, 'build B4 (%s)' % ', '.join(done)
+
+
+def check_02272():
+    """0.22.72 (build B7, workspace docs/Pakete-2811.md M25 / M24 / M21 / M3b / M3c / M2b / M13 / Q2 / M23): kVersion
+    starts with 0.22.72; the 15 byte checks kB7Checks (= work/menu_0272/precheck_02272.txt); M24 no exception handler of
+    any kind in the B7 section, the anim stub takes the game's own anim -1 target 0x43e2ec, the null entry stub only
+    notes and jumps on, the save gate only skips after an intervention, hooks only over the expected bytes; M25 the live
+    writes only through JtLiveWrite / JtLiveRestore (0.22.31 joint section), a [Live] line per change; M3b the partner
+    skips < 50 units; M13 the backup before puzzle.solve / uber.cmd; M2b default 1; items, rows, README section"""
+    problems = []
+    done = []
+    src = read_cpp()
+
+    def rows_in(table_name):
+        at = src.find('const QbRow %s[] = {' % table_name)
+        return src[at:src.find('\n};', at)] if at >= 0 else ''
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.72 (build B7' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.72 (build B7 ..."')
+    at = src.find('const ChCheck kB7Checks[] = {')
+    chk = src[at:src.find('\n};', at)] if at >= 0 else ''
+    pre = os.path.join(ROOT, 'work', 'menu_0272', 'precheck_02272.txt')
+    if os.path.exists(pre):
+        want = [l.split(None, 1) for l in open(pre).read().splitlines() if l.strip() and not l.startswith('#')]
+    else:   # the precheck file is untracked (work/); the rows as built
+        want = [['0043e2d2', '8b9610030000 8b02 8b563c 8b4050 8b04d0 8b10 52 50 e8d48dffff'], ['0043e2ec', '8a86e4000000 5e c20400'],
+                ['006a1e10', '6a00 e8d952ebff 8b74243c 83c420']]
+    for a, h in want:
+        if '{0x%s, "%s"}' % (a, h) not in chk:
+            problems.append('TruMenu.cpp: kB7Checks row 0x%s "%s" missing' % (a, h))
+    if os.path.exists(pre) and (len(want) != 15 or chk.count('{0x00') != 15):
+        problems.append('TruMenu.cpp: kB7Checks must hold the 15 rows of work/menu_0272/precheck_02272.txt (found %d / %d)' %
+                        (chk.count('{0x00'), len(want)))
+    b7 = src[src.find('// ---- 0.22.72 B7 ('):src.find('// ---- end of 0.22.72 B7 ----')]
+    b7c = re.sub(r'//[^\n]*', '', b7)
+    if not b7: problems.append('TruMenu.cpp: section "0.22.72 B7" missing')
+    # M24: checks before the use, never an exception handler that continues
+    for bad in ('AddVectoredExceptionHandler', 'AddVectoredContinueHandler', 'SetUnhandledExceptionFilter', 'RtlAddFunctionTable',
+                'EXCEPTION_CONTINUE_EXECUTION', 'CONTEXT', 'kJtSetLimits', 'kJtLimitOn', 'JtLimitsFn'):
+        if bad in b7c: problems.append('TruMenu.cpp: the B7 section must not use %s' % bad)
+    stub = fn_body(src, '__declspec(naked) void B7AnimStub(')
+    if 'call B7AnimCheck' not in stub or 'jmp dword ptr [g_b7AnimSkip]' not in stub or 'mov edx, dword ptr [esi + 0x310]' not in stub:
+        problems.append('TruMenu.cpp: B7AnimStub must check first, then run the moved instruction or the game\'s own skip')
+    if 'g_b7AnimBack = 0x0043e2d8, g_b7AnimSkip = 0x0043e2ec' not in src:
+        problems.append('TruMenu.cpp: the anim guard must go on at 0x43e2d8 / skip to the game\'s 0x43e2ec')
+    ac = fn_body(src, 'int __cdecl B7AnimCheck(')
+    if 'WriteDword(proc + 0x3c, 0xffff);' not in ac or ac.find('if (ok) return 0;') > ac.find('WriteDword(proc + 0x3c'):
+        problems.append('TruMenu.cpp: B7AnimCheck may only change the request after the check failed (anim -1 state)')
+    ns = fn_body(src, '__declspec(naked) void B7NullStub(')
+    if 'jmp dword ptr [g_b7NullFn]' not in ns or 'call B7NullNote' not in ns:
+        problems.append('TruMenu.cpp: B7NullStub must only note and jump on to 0x4428a0')
+    sg = fn_body(src, 'int __cdecl B7SaveGate(')
+    if 'if (!g_b7NoSave) return' not in sg:
+        problems.append('TruMenu.cpp: B7SaveGate may only skip the save after a guard intervention')
+    for fn, at_ in (('void B7AnimHook(', '!memcmp(now, on ? kOrig : mine, 6)'), ('bool B7CallPatch(', '!memcmp(now, on ? orig : our, 5)')):
+        if at_ not in fn_body(src, fn): problems.append('TruMenu.cpp: %s must write only over the expected bytes' % fn)
+    if 'B7Notice(' not in fn_body(src, 'void B7GuardTick(') or 'g_b7Guard != 0' not in fn_body(src, 'void B7GuardTick('):
+        problems.append('TruMenu.cpp: B7GuardTick: hooks only with guard.on, a notice per intervention')
+    done.append('M24 guard')
+    # M25
+    jw = fn_body(src, 'bool B7JointWrite(')
+    if 'JtLiveWrite(' not in jw or 'JtLiveRestore(' not in fn_body(src, 'bool RunLiveReset('):
+        problems.append('TruMenu.cpp: live writes only through JtLiveWrite / JtLiveRestore')
+    js = src[src.find('bool JtLiveWrite('):src.find('// ---- end of 0.22.31 joint puzzles')]
+    if not js or src.find('bool JtLiveWrite(') > src.find('// ---- end of 0.22.31 joint puzzles'):
+        problems.append('TruMenu.cpp: JtLiveWrite / JtLiveRestore belong to the 0.22.31 joint section')
+    if '[Live] %s %ld G%d %s %.4f -> %.4f (%s)' not in fn_body(src, 'void B7LiveLine('):
+        problems.append('TruMenu.cpp: every live change needs its [Live] line')
+    if 'B7SnapTake(intro, idx, j);' not in fn_body(src, 'bool RunLiveSet('):
+        problems.append('TruMenu.cpp: live.set must save the values before the first change')
+    if 'if (!B7LiveRows(o, x, de)) return;' not in src or 'B7LiveAct(q.arg + 5, dir);' not in fn_body(src, 'void QbPzAct('):
+        problems.append('TruMenu.cpp: the live rows must sit under the targets and act through B7LiveAct')
+    hl = fn_body(src, 'bool B7HoldLock(')
+    if hl.count('JtLiveWrite(') != 4 or 'if (g_b7HoldN) B7HoldTick(now);' not in fn_body(src, 'void B7Tick('):
+        problems.append('TruMenu.cpp: live.hold locks only through JtLiveWrite and is kept by B7HoldTick every game frame')
+    if 'B7SnapTake(intro, idx, j);' not in fn_body(src, 'bool B7HoldOne(') or 'JtLiveRestore(' not in fn_body(src, 'void B7HoldOff('):
+        problems.append('TruMenu.cpp: live.hold must save the values first and put them back at off')
+    done.append('M25 live + hold')
+    # M3b / M3c, M13, M2b, log limits
+    if 'if (d2 < 50.0f * 50.0f) return true;' not in fn_body(src, 'DWORD B6CrPartner('):
+        problems.append('TruMenu.cpp: B6CrPartner must skip instances closer than 50 units (the same half)')
+    if '!_strnicmp(arg, "all ", 4)' not in fn_body(src, 'bool RunPzCrusher('):
+        problems.append('TruMenu.cpp: puzzle.crusher all <intro> missing')
+    for fn in ('bool RunPzSolve(', 'bool RunUberCmd('):
+        body = fn_body(src, fn)
+        if 'B7PreBackup(' not in body or body.find('B7PreBackup(') > body.find('tlact::CmdExec('):
+            problems.append('TruMenu.cpp: %s must make the backup before the command' % fn)
+    if 'volatile LONG g_b6Trig = 1;' not in src:
+        problems.append('TruMenu.cpp: quick.triggers must default to 1 (M2b)')
+    if 'g_b6HangLines >= 5000' in src or 'B7PerMinute(&s_minute, &s_window, 700)' not in fn_body(src, 'void B6HangTick('):
+        problems.append('TruMenu.cpp: [Hang] per minute, not per session')
+    if '<= 600' in fn_body(src, 'void B1JumpTick(') or 'B7PressLine(0)' not in fn_body(src, 'void B1JumpTick('):
+        problems.append('TruMenu.cpp: [Press] per minute, not per session')
+    if 'launched' not in fn_body(src, 'void B6GrabTick(') or 'B7LaunchNote(inst);' not in fn_body(src, 'void __cdecl MdLaunchHook('):
+        problems.append('TruMenu.cpp: [GrabTry] must start on Lara\'s launch too')
+    done.append('M3b / M3c / M13 / M2b / limits')
+    # Q2, M21, M23
+    cf = fn_body(src, 'BOOL WINAPI B7ClipFg(')
+    if 'GetForegroundWindow() == g_hwnd' not in cf or 'return next(r);' not in cf:
+        problems.append('TruMenu.cpp: B7ClipFg passes a clip on only with the game window in front')
+    if 'if (now - s_at < 1000 || g_mouseHeld) return;' not in fn_body(src, 'void B7ClipTick('):
+        problems.append('TruMenu.cpp: B7ClipTick must not touch the slot while the menu holds it')
+    if 'const bool front = GetForegroundWindow() == g_hwnd;' not in fn_body(src, 'void DrawB7Input('):
+        problems.append('TruMenu.cpp: the input overlay reads keys only while the game window is in front')
+    done.append('Q2 / M21 / M23')
+    for item, kind in (('guard.on', 'bool'), ('guard.save', 'bool'), ('live.set', 'action'), ('live.reset', 'action'),
+                       ('live.open', 'action'), ('live.xbox', 'action'), ('live.hold', 'action'), ('input.overlay', 'bool'),
+                       ('mouse.fgclip', 'bool'),
+                       ('menu.classic', 'bool'), ('menu.ring', 'bool')):
+        if '{"%s", "%s",' % (item, kind) not in src:
+            problems.append('TruMenu.cpp: item %s (%s) missing' % (item, kind))
+    for item in ('"guard.on"', '"guard.save"', '"input.overlay"', '"mouse.fgclip"', '"menu.classic"', '"menu.ring"', '"live.reset"'):
+        if item not in rows_in('kQbDebug'):
+            problems.append('TruMenu.cpp: bar row %s missing on kQbDebug' % item)
+    if 'B7Tick();' not in fn_body(src, 'DWORD WINAPI PadHook('):
+        problems.append('TruMenu.cpp: PadHook must run B7Tick once per game frame')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.72' not in readme or 'TO TEST 0.22.72' not in readme:
+        problems.append('README.md: section "## 0.22.72" with "TO TEST 0.22.72" missing')
+    return problems, 'build B7 (%s)' % ', '.join(done)
+
+
+def check_02271():
+    """0.22.71 (build B6, workspace docs/Pakete-2811.md, Agentenliste-2911 row 1): kVersion starts with 0.22.71; the 13
+    byte checks kB6Checks (= work/menu_2911/precheck_02271.txt); M1 the fold rows; M2 LT / RT only while the bar is open;
+    M3 the crusher entries by node name, the hold only at the '-> crush' edge; M4 / M5 the log lines; M8 every
+    TruShadowCombat row of TruMenu.switches.txt: 'live' = the plugin reads the key at run time, 'restart' = only in
+    ReadOptions; M9 the rune hold writes only the animation time inside the up window; M12 the box only reads; M13 the
+    solve command only after the parts check; M14 / M15 the hooks only over the expected bytes, stubs that jump on to the
+    game's own target and never write; Q2 log only; items, rows, README section"""
+    problems = []
+    done = []
+    src = read_cpp()
+
+    def rows_in(table_name):
+        at = src.find('const QbRow %s[] = {' % table_name)
+        return src[at:src.find('\n};', at)] if at >= 0 else ''
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.71 (build B6' not in ver and ' - 0.22.71 (build B6' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.71 (build B6 ..."')
+    at = src.find('const ChCheck kB6Checks[] = {')
+    chk = src[at:src.find('\n};', at)] if at >= 0 else ''
+    pre = os.path.join(ROOT, 'work', 'menu_2911', 'precheck_02271.txt')
+    want = []
+    if os.path.exists(pre):
+        want = [l.split(None, 1) for l in open(pre).read().splitlines() if l.strip() and not l.startswith('#')]
+    else:   # the precheck file is untracked (work/); the rows as built
+        want = [['005cf030', 'e8fb74ffff 8b16 8b4218'], ['005920d5', 'e966be2a00 90 90 0f87de020000'],
+                ['004436db', '8b8680000000 8b4824 d94028 0fbf5134 0fb74932']]
+    for a, h in want:
+        if '{0x%s, "%s"}' % (a, h) not in chk:
+            problems.append('TruMenu.cpp: kB6Checks row 0x%s "%s" missing' % (a, h))
+    if os.path.exists(pre) and (len(want) != 13 or chk.count('{0x00') != 13):
+        problems.append('TruMenu.cpp: kB6Checks must hold the 13 rows of work/menu_2911/precheck_02271.txt (found %d / %d)' %
+                        (chk.count('{0x00'), len(want)))
+    # M1
+    if 'return B6PzFoldRows(v, d, n, max, de);' not in fn_body(src, 'int QbPzRows(') or \
+            'B6PzFoldAct(q, dir);' not in src or 'kQdPzFold };' not in src:
+        problems.append('TruMenu.cpp: QbPzRows must build its rows through B6PzFoldRows, kQdPzFold must reach B6PzFoldAct')
+    done.append('M1 fold')
+    # M2
+    ph = fn_body(src, 'DWORD WINAPI PadHook(')
+    if 'B6TrigKeep(state, &copy);' not in ph or ph.find('B6TrigKeep(state, &copy);') < ph.find('int neutral = OnPad('):
+        problems.append('TruMenu.cpp: PadHook must keep LT / RT from the game after OnPad stored the raw poll')
+    tk = fn_body(src, 'void B6TrigKeep(')
+    if 'if (!g_b6Trig || !g_qbOpen || g_menuOpen || g_radOpen || !s) return;' not in tk:
+        problems.append('TruMenu.cpp: B6TrigKeep may only act with quick.triggers 1 while the bar (not the menu / ring) is open')
+    if 'row = B6TrigScroll(' not in fn_body(src, 'void QuickTick('):
+        problems.append('TruMenu.cpp: QuickTick must scroll with LT / RT through B6TrigScroll')
+    done.append('M2 triggers')
+    # M3
+    ce = fn_body(src, 'bool B6CrEntries(')
+    if 'B6NameIs(nn, "draw_none")' not in ce or 'B6NameIs(nn, "restart")' not in ce or 'rn != 1' not in ce:
+        problems.append('TruMenu.cpp: B6CrEntries must take the one-record set-node entries to draw_none / restart')
+    ct = fn_body(src, 'void B6CrTick(')
+    if 'B6NameIs(cur, "crush") && idle' not in ct or ct.count('tlact::CmdExec(') != 1 or 'tlact::CmdExec(h.x, h.hold)' not in ct:
+        problems.append('TruMenu.cpp: B6CrTick may send only the hold entry, at the "-> crush" edge')
+    if 'tlact::CmdExec(h.x, h.rel)' not in fn_body(src, 'void B6CrRelease('):
+        problems.append('TruMenu.cpp: B6CrRelease must send the restart entry')
+    done.append('M3 crusher')
+    # M4 / M5
+    for line in ('[GrabTry] #%d %s after %.2f s', '[Hang] box 0x%08lx type %d', '[Rune] %s | %s | clock wait', '[Power]%s %s',
+                 '[Light] unit %s record %lu', '[SoundPlex] walker node 0x%08lx', '[SoundPlex] Indirect: section %lu -> %lu',
+                 '[Focus] WM_ACTIVATE %s%s', '[Crusher] %ld: \'%s%s\' -> \'crush\''):
+        if line not in src:
+            problems.append('TruMenu.cpp: log line "%s" missing' % line)
+    for f in ('void B6GrabTick(', 'void B6HangTick(', 'bool B6HInfoNearest(', 'int B6BoxLine(', 'bool B6PowerRead(',
+              'void DrawPowerBox(', 'void B6PowerTick(', 'void B6FocusMsg(', 'void B6FocusPoll(', 'void RbRuneLine(',
+              'void __cdecl B6SpNote(', 'void __cdecl B6LightNote('):
+        body = fn_body(src, f)
+        if not body or 'WriteDword(' in body or 'WriteBytes(' in body or 'CmdExec(' in body:
+            problems.append('TruMenu.cpp: %s must exist and only read' % f)
+    done.append('M4 / M5 / M12 / Q2 read only')
+    # M8: the "when" column of the TruShadowCombat rows against the plugin's run-time reads
+    sc_path = os.path.join(ROOT, 'src', 'asi', 'TruShadowCombat', 'TruShadowCombat.cpp')
+    sw_path = os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.switches.txt')
+    if os.path.exists(sc_path) and os.path.exists(sw_path):
+        sc = open(sc_path, encoding='utf-8', errors='replace').read()
+        ro = fn_body(sc, 'void ReadOptions(')
+        rest = sc.replace(ro, '') if ro else sc
+        live = set(re.findall(r'GetPrivateProfileIntA\("(\w+)", "(\w+)"', rest))
+        t = sc.find('const P1dKey kP1dKeys[] = {')
+        if t >= 0:
+            live |= set(re.findall(r'\{"(\w+)", "(\w+)", &', sc[t:sc.find('\n};', t)]))
+        rs = fn_body(sc, 'void ReadSwitches(')   # its local table {key, &value, &reg} read with one literal section
+        for sec_name in re.findall(r'GetPrivateProfileIntA\("(\w+)", s\.key', rs):
+            live |= set((sec_name, k) for k in re.findall(r'\{"(\w+)", &g_', rs))
+        rows = 0
+        for line in open(sw_path, encoding='utf-8-sig').read().splitlines():
+            c = [x.strip() for x in line.split('|')]
+            if len(c) < 7 or c[0] != 'TruShadowCombat': continue
+            rows += 1
+            key = (c[1], c[2])
+            if c[6] == 'live' and key not in live:
+                problems.append('TruMenu.switches.txt: TruShadowCombat [%s] %s says live, the plugin reads it only at the start' % key)
+            if c[6] == 'restart' and key in live:
+                problems.append('TruMenu.switches.txt: TruShadowCombat [%s] %s says restart, the plugin reads it at run time' % key)
+        done.append('M8 %d TruShadowCombat rows' % rows)
+    # M9
+    ah = fn_body(src, 'void RbAnimHold(')
+    if 'if (t >= kRbHoldT && t < kRbUpEnd) {' not in ah or ah.count('WriteDword(') != 1 or 'WriteDword(addr, bits)' not in ah \
+            or 'g_b6Chk[3] <= 0' not in ah or 'thread' in ah:
+        problems.append('TruMenu.cpp: RbAnimHold may only write the animation time inside the up window (never the clock)')
+    ta = fn_body(src, 'DWORD RbTimeAddr(')
+    if 'inst + 0x280' not in ta or 'comp + 0x14' not in ta or 'proc + 0x80' not in ta or 'return t + 0x28;' not in ta:
+        problems.append('TruMenu.cpp: RbTimeAddr must follow [[[inst+0x280]+0x14]+0x80]+0x28')
+    done.append('M9 rune')
+    # M13
+    ps = fn_body(src, 'bool RunPzSolve(')
+    if ps.find('B6PartsReady(x, inst, why, sizeof(why))') < 0 or ps.find('tlact::CmdExec(x, c)') < ps.find('B6PartsReady(x, inst, why, sizeof(why))'):
+        problems.append('TruMenu.cpp: puzzle.solve must check the parts before it sends the command')
+    if 'strstr(nn, "solved")' not in fn_body(src, 'int B6SolveCmd('):
+        problems.append('TruMenu.cpp: B6SolveCmd must take the entry whose records set nodes named solved')
+    done.append('M13 solve')
+    # M14 / M15
+    for fn, old, var, site, gate, target in (('void B6LightHook(', 'kCall[5] = {0xe8, 0xfb, 0x74, 0xff, 0xff}', 'kCall', '0x005cf030',
+                                              'g_b6Chk[0] <= 0', 'jmp dword ptr [g_b6LightFn]'),
+                                             ('void B6SpHook(', 'kJmp[5] = {0xe9, 0x66, 0xbe, 0x2a, 0x00}', 'kJmp', '0x005920d5',
+                                              'g_b6Chk[1] <= 0', 'jmp dword ptr [g_b6SpCave]')):
+        body = fn_body(src, fn)
+        if old not in body or ('!memcmp(now, on ? %s : mine, 5) && WriteBytes(%s' % (var, site)) not in body or gate not in body \
+                or body.count('WriteBytes(') != 1:
+            problems.append('TruMenu.cpp: %s must write %s once, only over the expected bytes, after the checks' % (fn, site))
+        if target not in src:
+            problems.append('TruMenu.cpp: the stub must jump on with "%s"' % target)
+    if 'DWORD g_b6LightFn = 0x005c6530;' not in src or 'DWORD g_b6SpCave = 0x0083df40;' not in src:
+        problems.append('TruMenu.cpp: the stubs must go on to 0x5c6530 / 0x83df40')
+    done.append('M14 / M15 hooks')
+    # Q2
+    if 'B6FocusMsg(hwnd, msg, wParam, lParam);' not in fn_body(src, 'LRESULT CALLBACK WndProcHook(') or \
+            'return real ? real(r) : ClipCursor(r);' not in fn_body(src, 'BOOL WINAPI B6ClipWrap('):
+        problems.append('TruMenu.cpp: WndProcHook must log the focus messages, B6ClipWrap must pass every call on')
+    done.append('Q2 focus')
+    for item, kind in (('quick.triggers', 'bool'), ('puzzle.crusher', 'action'), ('puzzle.solve', 'action'), ('log.grab', 'bool'),
+                       ('log.hang', 'bool'), ('log.light', 'bool'), ('log.soundplex', 'bool'), ('log.rune', 'bool'),
+                       ('power.box', 'bool'), ('log.focus', 'bool'), ('log.clipcallers', 'bool')):
+        if '{"%s", "%s",' % (item, kind) not in src:
+            problems.append('TruMenu.cpp: item %s (%s) missing' % (item, kind))
+    for table_name, item in (('kQbLara', '"log.grab"'), ('kQbLara', '"log.hang"'), ('kQbLara', '"power.box"'), ('kQbLevel', '"log.light"'),
+                             ('kQbLevel', '"log.soundplex"'), ('kQbLevel', '"log.rune"'), ('kQbDebug', '"quick.triggers"'),
+                             ('kQbDebug', '"log.focus"'), ('kQbDebug', '"log.clipcallers"')):
+        if item not in rows_in(table_name):
+            problems.append('TruMenu.cpp: bar row %s missing on %s' % (item, table_name))
+    if 'B6Tick();' not in fn_body(src, 'DWORD WINAPI PadHook('):
+        problems.append('TruMenu.cpp: PadHook must run B6Tick once per game frame')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.71' not in readme or 'TO TEST 0.22.71' not in readme:
+        problems.append('README.md: section "## 0.22.71" with "TO TEST 0.22.71" missing')
+    return problems, 'build B6 (%s)' % ', '.join(done)
 
 
 def check_02270():
@@ -9156,6 +9428,14 @@ def main(argv):
     for p in cproblems70: print('Q02270 %s' % p)
     if not cproblems70: print('ok: 0.22.70 %s' % csummary70)
     problems += cproblems70
+    cproblems71, csummary71 = check_02271()   # 0.22.71 (build B6: fold, LT / RT, crusher, solver, logs, rune, power box)
+    for p in cproblems71: print('Q02271 %s' % p)
+    if not cproblems71: print('ok: 0.22.71 %s' % csummary71)
+    problems += cproblems71
+    cproblems72, csummary72 = check_02272()   # 0.22.72 (build B7: live values, guard, input overlay, limits, crushers)
+    for p in cproblems72: print('Q02272 %s' % p)
+    if not cproblems72: print('ok: 0.22.72 %s' % csummary72)
+    problems += cproblems72
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

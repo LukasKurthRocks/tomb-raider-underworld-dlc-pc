@@ -49,6 +49,8 @@
 #include <math.h>
 #include <intrin.h>                         // 0.21.2: _ReturnAddress (PadHook: called by the game or by another hook)
 #include <shlobj.h>                         // 0.9: SHGetFolderPathW (the save folder as tru.exe 0x78b550)
+#include <stddef.h>                         // 0.22.71 (B6 M12): offsetof (the meter interface mirror)
+#include <tlhelp32.h>                       // 0.22.71 (B6 Q2): the loaded modules (log.focus 2, ClipCursor import slots)
 #pragma comment(lib, "shell32.lib")
 
 #include "imgui.h"
@@ -68,7 +70,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace {
 
-const char *const kVersion = "TruMenu 0.22.70 (build B5 2026-11-21: (1) a costume switch writes the costume into +0x20c of both game blocks and reloads the last checkpoint (costume.live 1 = the old live switch), [Costume] stale Lara refs; (2) Mouse cursor off only in play; (3) counter hold open / closed from the node names, [Hold] line with the plates; (4) ledge.tu B274 0x85e4ac -628.94 -> -616.30; (5) [Vein] V2 jump kind + target, log.ledge [Ledge] / [Fall] hooks, [Jump] land, [Preview] mismatch, arc from p0, [Parts] + object check count warning, disabled puzzle rows logged, puzzle.pullout <intro> lists candidates; (6) Medipack row = gear.give, [Spawn] line; (7) Rescue / cheats Vehicles: bike.where / bike.tolara / bike.laratobike; (8) uber.cmd <intro> <n>; 11 byte checks kB5Checks) - 0.22.69 (build B4 2026-11-20: (1) chapter.cp <unit> <id> 'Chapter from checkpoint' - backup, the game's checkpoint restart onto the chosen checkpoint (loaded: 0x196(1) to it, records checked; else the record written into snapshot / live block / tracker), restart bit as cp.reload, the group's level-start intro marks kept at 1 on the loading screen, record watched 10 s and set back once; refused across base game / DLC 1 / DLC 2, during the K1 guard, with the alternative record; 20 byte checks kCcChecks; checkpoints from the game data at run time (TruIntroScan ScanCheckpoints, selftest TruCpScanTest 303 / 303), page Chapters rows 'From checkpoint <id>' under each unit, chapter.cplist; (2) sonar.cplabels: checkpoint labels of map-only sonar units at data - Level+0x80 + unit +0xa0, drawn only while the formula holds on the loaded checkpoints (checked at every open), default off) - 0.22.68 (build B2 2026-11-20: (1) puzzle.thor rebuilt - the Thor pillar's reach from the unit's terrain mesh (25-u cells, [Puzzle] ThorStep / ThorFoot, exact distance field, flood fill from the pillar, again at every [Push] end and obstacle move; vertical rays as the fallback), rings coloured by their next target (exit / artifact A / B), unreachable targets grey, height tiles puzzle.thormap, [Thor] terrain / reach / target / pillar / MISMATCH / foot / jump lines; TruThorCore.h, offline selftest TruThorCoreTest; (2) jump.preview takes the kind from the press transitions of Lara's record (activity 541 of the target, stick conditions 405 / 401 / 404 evaluated, unknown ones marked, 7 chart byte checks), the heading by the kind's mode X+0xa0 with the catch X+0xac, kinds with |A| < 10 not drawn, the first candidate solid; (3) cam.nowall 2 also skips the orbit wall check 0x5f0810 on look input (0x600911 74 2c -> eb 2c, 2 byte checks, back only over eb 2c); (4) puzzle.pull <carryable in a holder> = the game's take-out message 0x186 with Lara's record (0x5c0b50), 0x1af the next frame, [Pole] flag lines, row 'Pull out', 7 byte checks; (5) falling rune blocks: 'falls in x s' per block from the seen falls (period measured, 9.0 s until then), puzzle.runehold keeps the clock's script wait (handle table search logged, only inside the 8.5 s pause, read back), 7 byte checks; (6) photo.pose: [Pose] line per frame of the run (processor +0x44, record, +0x1c, the processor words once), the pose requested again while +0x44 shows the chart's slot, '<n> test' outside the photo mode) - 0.22.67 (build B1 2026-11-20: (1) K1 after a live costume switch the checkpoint costume (s16)[gd+0x20c] is requested with a reference (0x5c1760) unless loaded, own reloads refused until it is (no 0x5ff851 crash), [Costume] watch lines; (2) puzzle.pull from on with bit 0x200 = 0: vt 58, then vt 59 once off (one press); (3) puzzle.pullout 'Tuer herausziehen' (joint range left, motor drive past the edge); (4) logs: [Death] (0x6f5030 / 0x6f55a0), log.perch P1-P5 + LIFT, log.vein V1-V3, [Press] / [Flight] / 0x1c7 count, [Jump] velocity turned into the world, [Tempo], [Cam] per frame on look input; (5) fall.box air by record 294 / flight, catch tubes ahead only, dbg.flatedges pass counted + LESSEQUAL) - 0.22.66 (build T2 2026-11-19: (1) sonar.keepview - the next sonar open in the same unit gets the view centre (with the LT / RT zoom), yaw / pitch and floor of the last close (16 byte checks, game thread, the game's floor change of 'back to Lara'); (2) the level-start intro table from patch.000 / bigfile.000 at run time (TruIntroScan.h, background thread), TruMenu.unitintros.txt as the fallback, a file / game data comparison line) - 0.22.65 (build S5 2026-11-19, evidence instead of guesses: (1) log.perch [Perch] lines in the perch / post records (W5 slanted posts) per record change with the attach box, flags, matrix rotated / straight, DROP line with field diffs on > 100 units z in one frame; (2) [Thor] obstacle extents by 4 rays, floor rays terrain / object per cell; [Cam] cam.nowall 2 camera in geometry once a second and the camera water state (0x5ea200 fields)) - 0.22.64 (build S4 2026-11-19: (1) cam.nowall 0 / 1 / 2 = the follow camera as in the game / without the pull-in (0x600598) / through walls (+ 0x60037c, 0x6004e3), 6 byte checks, written on the game thread only while the follow camera 0xe83860 is current, back = the old bytes) - 0.22.63 (build S3 2026-11-19 after the analysis S2: (1) puzzle.pull from on uses vt 58 (the off reaction; S2: vt 59 acts only from off), puzzle.pull <id> lever|off|action = vt 59 / 58 / 55; (2) bal.nofall: the beam fall flag stays 0 (3 bytes 01 -> 00 at 0x742eeb / 0x742f17 / 0x742f3c after 4 byte checks, written back when off); (3) photo.pose lets Lara run 45 frames despite the pause (+0x1c 0x1000, exactly back), photo.hide / photo.show (+0x14 0x800 on Lara and her children, exactly back), photo.shotui (ui shot once the panel is closed); (4) [Push] only while Lara's record holds state 1477, the pushed instance [[0xfae504]+0x148] logged against the kind filter; (5) Thor areas strict (|dz| <= 6) for areas / state / arrow / log, relaxed only with puzzle.thorloose, obstacles of the unit (bodies / breakables, re-query round moved ones), artifacts from the unit's intro list with the measured data -> live offset, galleries chained, exit = the remaining gallery nearest a unit trigger) - 0.22.62 (fix build S1 2026-11-19 after the live test of 18.11.: (a) puzzle.pull uses vt 59 (the lever) also from on - the villa switches - with the lever node in the check after; (b) the puzzle help level is two switches puzzle.hints / puzzle.actions ([Puzzle] Hints / Actions, the old Help still read); (c) bar rows: fall.box / trace.arcs on Figur, puzzle.thor / thorgap on Kapitel, obj.track on Debug, dbg.plates (plates / weights / holes) of its own on Leveldaten; (d) the flight arc takes T+0xa20 while a target is set, else inst+0x2a0 from the frame after the call (the game passes v = 0), jump.preview = dashed arcs of the target slots T+0xb00 / T+0xc90 from the jump table (0x6f1950 byte checked, read only) with 'du landest auf <markup>' / 'kein Ziel, Fallhoehe x m', jump.catch = 300-unit tube; (e) [Jump] sites: 0x766b4f ground move / 0x71b519 restart only at LogLevel 3, 0x71f6e4 pole take-off, a v = 0 call is logged only when a flight follows, re-aims only from the aim solver; (f) the light blue throw path fades out 3 s after the body's rest, [Push] only for pushable objects (uber graph / jointed multibody, no ragdoll pieces) with Lara on the ground, one multibody once; (g) puzzle.pullto 'Figur aufs Ziel' = the n pulls of a chapel wall switch one after the other through puzzle.pull, stop when locked) - 0.22.61 (Thor pillar areas, package R1c 2026-11-18: puzzle.thor computes at run time where the pushable Thor pillar must stand for a jump from its top to the exit gallery / the two artifact galleries / the column rings (floor query 0x493330 per 150-unit cell, unit ledges 1700 .. 2200 above the floor, [Puzzle] ThorGap 600), draws the areas on the floor, the pillar's circle, in the area / x m off and an arrow; (2) holder rule of R4 (named by it / its script names it / nearest free accepting holder), puzzle.insert 'Einstecken' = onto the holder + message 0x165 through the game's send 0x5b3750 (2 byte checks of its callers, check after 2 s), obj.msg (TruLink 0.5.3), counted weights first for a plate) - 0.22.60 (motion data, package R1b 2026-11-18: [Jump] launch / drop lines from the game's launch 0x70e050 / drop 0x70e100 (pass-through, 6 byte checks) with p0, v0, g, target, direction to the heading; [Throw] release / rest of a portable leaving Lara's hands; [Push] start / move (10 / s) / end of a body near Lara, obj.track <id> on|off|list [Track] 5 / s; trace.arcs draws the flight arc to the ground probe hit (0x493330) + the throw path; fall.box ground below + fall height at landing + the last landing's scale) - 0.22.59 (puzzles + landing log, package R1 2026-11-18: (1) mid-chapter keep-state loads keep the loaded same-level intros' played marks at 1 on the loading screen; (9a) puzzle.pull 'Schalter betaetigen' through the switch's own script (vt 59 lever / vt 55 action, 3 byte checks, check after in the log); (9) hold open: closed gates open first (motor drive / the opening set-node record), up to 4 holds at once, the shadow door always offered; (4) puzzle.help 0 off / 1 hints / 2 solve with hint lines in the list and at the objects + the next checkpoint + local TruMenu.puzzlehints.txt; (5) plates / weights / pole holes in the key items view with state; (7) [Fall] landing line from the fall damage check 0x75d080 (R2, read only); (7b) fall.box: fall height box with the run-time limits a / b / c) - 0.22.58 (chapter / loading + costume 857, package Q1b 2026-11-17: (S1) page Kapitel rows by kind - chapter starts = the in-level level start f27 (new game data, intro), mid-chapter units = level.keep (level.load, state kept), [Chapter] UnitFresh=1 (experimental) = f27 + the loaded intro units' played marks kept at 1 on the loading screen (level.start <unit> 0 mark); (S2) level.keep / chapter.keep / level.reload into an intro's own unit set that intro's played mark (sticky int 0:<intro> key 5968) to 0 first, watchdog ': Cine already played' without 'ABOUT TO FADE OUT' within 10 s; (S3) the level-start intro table from TruMenu.unitintros.txt (tools/unit_intro_table.py, game data next to tru.exe); (S4) cp.reload 'Letzten Checkpoint laden' = [0xe7f0b8] |= 0x80000 (the game's death restart request, 6 byte checks), in-place restore vs full reload logged; (S5) level.reload 'Reload unit (unit start, state kept)'; (S6) chapter.reload takes the newest safe-ground unit when Lara is off the map, the row shows the unit; (S7) DLC: 'Reload DLC start'; costume 857 doppelganger_casual outside DLC 2: fix A = dlc_doppel_costume_a by name, [Costume] DoppelLive=1 = the real 857 with game data +0x390 = 0 before message 35 and a slot-0 check two frames later (back to the previous costume when empty; 5 byte checks)) - 0.22.57 (puzzle helpers 2, package Q2 2026-11-17: figures only with the fire, hold open for motor / timer / counter-command gates with the 180 wrap, part labels with part n/N + offset + the door time on the moving part, bring weight behind Lara on own spots, weights -> plate, switch -> command from the loaded scripts, already used = +0x1c bit 0x200, anchor / pole labels, export TruMenuPuzzleList, level not found before queueing); 0.22.56 (puzzle helpers + chapter / camera fixes, package P2b 2026-11-16: (1) exports TruMenuNote / TruMenuNoteClear / TruMenuNoteList (64 notes, one line under the object's label, TruLink 0.5.1 mark.*); (2) P3 fix 1: every TruMenu level change arms a flag, the game-thread hooks zero [0xe804f0+0x110] / [+0x10c] while main state [0xe7ed60] is 2 (stale camera hints of the old level, crash 2026-11-15 22:27; 6 byte checks, 30 s timeout); (3) P3 fix 2: chapter rows and chapter.reload in a level = the in-level level start f27(unit, 0, 0, 1) + f7 + f19 also for base-game units (the new-game block clears the played-intro marks); choice row 'Kapitel (Stand behalten)' (chapter.keep) = level.load with a warning; (4) page Kapitel 'Raetsel in der Naehe' rebuilt from TruLink 0.5's decoders: switches (kind of the target graph, state +32 against +16 / +20 / +24 of the switch base, locked by an up plate), plates (+92 flag, rail, weights / Lara on it), hints from reverse instancerefs, ring figures (current vs the object check's target, commands left, switch learned at run time), puzzle.figures (the pillar commands through X vf+4, one step per idle link), puzzle.hold (joint drive hold-until-off of a motor-closed hinge, TruLinkAct.h), door time 'offen 148 Grad, zu in ~42 s' in the list and the uber labels, puzzle.bring (a weight / pole next to Lara through the game's placement path, back again), puzzle state log lines; the 0.22.31 'solve' rows (joint.set) removed)" " - 0.22.55 (chapter page + display fixes, package P2a 2026-11-16: (1) page Kapitel row 'Aktuelles Kapitel neu laden' (chapter.reload) = Lara's chapter start from kChapOrder through ChapSteps - backup, the pause menu's DLC start / level.load / the mission start; (2) [Cheat] FlightKeepOnLoad (flight.keep, row under Fliegen, default 0): every TruMenu level load turns flight off first; cp.jump never turns flight on (player.goto alone, cheat.flight 0 after unit.go's portal flight); (3) doppelganger_casual (DLC 1 freeze 15.11. 22:11) refused for the live switch unless the doppelganger flag [[0xfadb58]+0x1244] is set; (4) 'level not found': a unit outside the level list without mods\\<unit>.drm is never requested; (5) every metre text of the debug labels / log lines with kUnitsPerMetre 290 (was 100); (6) multibody parts labelled at their model (bone 0 [[inst+0x90]+0x30]) as '<object> - Teil n/N (<node>)', not merged at the shared +0x20; (7) ma_pt_pole_a without a hole in its unit and without an instanceref marked 'kein Loch (Original-Daten)' / 'no hole (original data)' in the labels and the puzzle list, detected at run time)" " - 0.22.54 (two crash fixes + sound switches reset at start, owner 2026-11-15 evening: (1) snd.mute of a sub-group (snd.hear <sub> stumm, 0.22.53) read kHow[7] past the end of its 7 texts - the %s of the log line took the bytes 'ever' as a pointer (TruMenu+0x13aec6 strnlen, main menu music); one text per rule kind now (static_assert) and the index checked; every format string of Log / Out / LabelAdd / TextAdd / IniPut / Text / ShotNote / LxAppend / SndNote / ClkNote / QbResult and the ImGui text calls checked by MSVC /analyze (_Printf_format_string_, work\\fmt_1511\\Test-TruMenuFormats.ps1): 2 sign mismatches fixed; (2) the sonar extra loads (S7): the find 0x6e2a60 appends a new list entry whose constructor 0x6dd820 leaves the load handle +0x88 unset - S7Extend took that heap garbage for 'requested already' (no load, the recursion stopped after one step) and the close 0x6dff20 -> 0x6dd780 passed it to 0x54f050 (tru+0x14f05d, 1.0f as a handle); a new entry gets +0x88 / +0xb2 / +0xb4 = 0 at once (S7FreshEntry), 6 more byte checks (23); (3) [Sound] ResetAtStart (default 1, row 'Ton-Schalter beim Start zuruecksetzen'): MuteMusic / MuteAmbient / ReverbOff back to 0 at every start, also in TruMenu.ini; the log filters, ReverbFollowsMute and SonarMute stay; (4) sub-group mu_menu 'Menue-Musik' = group 1 (the main theme stream), mu_music = g2-3, g10-12; (5) the heading row Schnell-Hoeren removed; the start line names LogFollowMute; (6) joint.set (owner 20:28, a door rail moved far the wrong way, out of its limits): target clamped into the joint's own limits, the lock point ramps from the value towards the target with a short lead, the drive stops at once when the value leaves the limits / moves away / overshoots, one log line per tick (value, velocity, lock), a row whose drive stood at the target without a node change says 'range not armed here (tried)')" " - 0.22.53 (sound log trees + kind Waffen + sonar extra loads + markups in the sonar view, owner wishes 2026-11-14 night (docs\\Status-2026-11-14.md W-53 / LT-2310): Spiel-Einstellungen / Ton / Ton-Log in the owner's layout - the settings rows, [+] Filter (Zeigen) (log display only: kind rows snd.logcat, sub-group rows snd.logsub, [Sound] LogHideSubs, 'Filter folgt Stumm' snd.logfollow [Sound] LogFollowMute default 1), the plain heading Schnell-Hoeren, [+] Stumm / Solo (sound only: Alles zurueck, Neuester Ton solo, Hall folgt Stumm, Hall aus, then per kind / sub-group one value row snd.hear normal / stumm / solo = snd.mute / snd.solo cat: / sub:); both trees kind -> named sub-groups of the game's sound groups (38, kW8Sub), nesting levels 2 / 3 (kQfLv2 / kQfLv3); a new kind Waffen (groups 51 / 52 / 58 / 59 / 61 / 62 / 63 - 'Stumm: Lara' no longer mutes the weapons), Lara's voice 68 / 69 and the DLC 2 player groups 77 / 78 are Lara's; a group-14 'world default' sound whose source is Lara or her gear (+0x54 = the player) = Waffen for a wp_* owner or a weapon-only wave of the data (optional TruMenu.weaponwaves.txt from weapon_waves.py - game data, not in the source), else Lara / Ausruestung; the monitor's voices under kind -> sub-group headings, the box lines and history rows name kind / sub-group; [Sonar] LoadNeighbourFloors / LoadAllConnected (default 0, with FullMap): R1 0x6e4e3f call 0x6e2e60 -> S7LoadStub (the game's neighbour rule first, then more units through the game's 0x6e2a60 / 0x6e4e80 inside the load callback, only in mode 1 with the pause byte 6 and no PDA map heap; caps LoadMaxUnits 24 and TriangleCap; released by the game's close 0x6dff20; 17 byte checks, one log line per open); the markup layer projects with the camera matrix 0xe804a0 while the sonar is open, like the trigger layer)" " - 0.22.52 (reverb mark + DSP graph + sonar shader fade + area colours + joint row fix, owner wishes 2026-11-14 late evening:the whole FMOD DSP graph walked (live 22:02: 189 units - one SFX Reverb, two ParamEQ inserts of groups 58 / 59, stream codecs, 162 group heads; static: createDSPByType only 0x586fda / 0x5839f3 (oscillator, played as its own channel) / 0x5876df (group / node effects = ChannelGroup::addDSP inserts behind the mute), DSP::addInput only 0x58223b / 0x584188) - the reverb send is the only path past FMOD's mute; a reverb mark per line in box and monitor (arcs = reverb audible, struck = muted by ReverbFollowsMute / ReverbOff, dot = no send), monitor rows for the graph and every effect, a muted voice's send zeroed at once (W10Sweep, 50 ms) and the voice update rate counted; [Sonar] FadeFar drives the real dimming = the face shader lib 192 of materials 3348 / 3349 (1/d falloff floor c110.x 0.5, fade to black c108.w .. c109.w 200 .. 600 m; 6 byte checks), fog off for every value != 0; [Sonar] TintOthers 2 = a muted colour per area with a legend in the sonar view state; page Kapitel Raetsel: no drive for an open-ended range on a free hinge (motion detector), the range cut to the joint's limits, our lock taken back after a node change) - 0.22.51 (sonar view + base PDA + X default + DLC start from a level + reverb follows mute, owner wishes 2026-11-14 evening: the game's SFX reverb (holder [0xccde98]) gets a send from every pool voice that FMOD's mute never reaches - 'Hall folgt Stumm' [Sound] ReverbFollowsMute = call redirects 0x591591 / 0x5841bf -> W9SendStub (a muted voice sends 0), 'Hall aus' [Sound] ReverbOff = reverb -> master setMix 0 (old level back on off), audible = not paused and (dry > 0 or send > 0 with the reverb out > 0) in box / monitor, a reverb row, 11 more byte checks; 'Sonar: Abblenden Ferne' [Sonar] FadeFar = the sonar view's fog (0 game: near = far = 65536, n m = fog n/2 .. n, -1 aus; call redirects 0x6e4d94 / 0x6e4bf9 -> S5FogStub); 'Bereich anzeigen' = one unit of the sonar's own list drawn (0x6e42ac -> S5UnitStub, no load, no camera move); 'andere Bereiche einfaerben' [Sonar] TintOthers = units but Lara's drawn with an amber draw colour [0xee03bc] for their call; sonar.why + the open line log the view centre / axis and per unit the cut plane of 0x6dfa60 ((v0 - centre) . axis < -4000); 'Shadow-PDA durch Basis-PDA ersetzen' [PDA] ShadowPdaAsBasePda = g_pda script 3347 f1 word 04000001 -> 04000000 (ScriptSection hash map 0x8a6ed0, only the DLC g_pda, only while the PDA is closed); X on a value row = its default, footer 'X: Standard'; Kapitel DLC rows in a level = the pause menu's DLC start (RegisterAcceptChanges case 8 as the title update: f27(unit, rule, 0, 1), f7, f19); command line: level.start suggests every unit, level.load in the main menu suggests level.start; 22 byte checks) - 0.22.50 (sound log readable + FMOD channels + source hooks, chapters from the main menu, owner wishes 2026-11-14: the bottom-right sound box per line with an on / off box from FMOD's own mute bit (ChannelI +0x74 bit 3), the group as text, the source, a loop mark (FMOD mode 0x2 / 0x4), repetitions collapsed (same wave + source = one line xn, newest on top), a 'laeuft gerade' block of the looping channels; filters per kind (Lara, enemies, world, objects, PDA / UI, speech, music), only audible, collapse, max distance ([Sound] Log*, live); quick hearing per kind mute / solo (snd.catmute / snd.catsolo = snd.mute / snd.solo cat:<kind>: whole groups + per channel + the FMOD channels outside the pool), newest sound solo, everything back; two code redirects V1 0x591351 (the wave node's Play call: voice -> emitter of the node) and E1 0x5b99fc (6 bytes after the untouched create call of the anim event, TruTrace keys on it: emitter -> instance), [Sound] SourceHooks; the owner list walk at most once a second and only while shown, W6EmitterOwner gone; the monitor counts every used FMOD channel (SystemI +0x150), shows FMOD's mute / pause, 'Fremdkanal (DSP)' rows and the music slots; ONE 'Ambient aus' (media.muteambient = snd.ambmute: groups 15 .. 24 + the '_amb_' beds, kept) and ONE 'Musik aus'; page Kapitel from the main menu = the game's mission start (level.start, DLC starts as the DLC menu), the DLC start rows refused in a level (level.load keeps Lara's costume), cp.jump from the main menu; 27 byte checks) - 0.22.49 (sonar all floors + map info, adrenaline options, owner wishes 2026-11-14:[Sonar] AllFloors with FullMap = the frame 0x6e4130 also draws the map units of other floors the sonar loaded itself (0x6e429b je -> nop nop; the game's open path loads the floor's units and their direct portal neighbours - no load added), item sonar.allfloors 'Alle verbundenen Bereiche'; info row sonar.unitmap 'Karte dieser Unit' (real N faces / placeholder only / no file, read from the sonar's unit list while it is open) and one log line per sonar open (floor, radius, view distance, every map unit with mask / state / faces); [Sonar] TriangleCap with FullMap (default 300000; the imm32 of 0x6dfa69 = the per-frame budget 93572 - only a counter: the triangles are flushed in batches of 2000 into the device's growing vertex pool); 3 more byte checks (16); adren.keep renamed 'Nach Einsatz auffuellen' (it refills only outside the mode), adren.stayfull 'Adrenalin bleibt voll' = TruShadowCombat [Adrenaline] DrainPercent / DrainModePercent 0 (old values kept in TruMenu.ini, back when off); ModeWithoutTarget / StrikeWithoutButton options (no '(Test)'), AssistPointer 'Zielhilfe Kreis', a DLC 2 note; snd.sonar log line printed the wave list's address as SonarMute) - 0.22.48 (adrenaline at Lara + sonar full map, owner wishes 2026-11-14: page Figur group Adrenalin (Lara) owns adren.meter / adren.fill / adren.keep and the TruShadowCombat [Adrenaline] switches (FillPercent, DrainPercent, DrainModePercent, StrikeWithoutFullMeter, AssistPointer, ModeWithoutTarget, StrikeWithoutButton, Log), page Tests keeps copies; the switches rows ModeWithoutTarget / StrikeWithoutButton live (TruShadowCombat M15ReadSwitches, once a second); teaser display default 12 (small circle + count badge); page Kapitel without '(debug)', the unused slots named readable; Sonar komplett [Sonar] FullMap = every vertex counts as revealed in the draw 0x6e3a00 (0x6e3b25 / 0x6e3b59 / 0x6e3ba2, display only, no save data), HidePlaceholder = call stub at 0x6e3ab0 skips the 100-face / 56-vertex MAP mesh, FloorMarkers = 0x6e40c6, all live, the game's bytes when off, one line when the triangle cap [0xee03ec] is hit; 12 byte checks kSoChecks) - 0.22.47 (sound monitor, owner wishes 2026-11-14: the wave id of a voice from the wave entry +4 (0x591348 - 0.20.1 .. 0.22.46 read every voice as 'Stream') and the emitter through the node's params object +0x74 (0x5906e0); bar group Ton-Monitor (live) and Paket B: every voice playing / paused with name, wave / section, group name, volume, 2D / 3D, distance, state and source (object #intro / UI / music / stream), the last [Sound] HistoryMax starts, the active rules, right = mute w<id> / e<hex>; snd.monitor / snd.history to the log; the bottom-right box as a log ([Sound] OverlayStyle 1: newest on top, colour + ImGui-drawn icon per kind, fading); Sonar-Ton aus [Sound] SonarMute 1 = waves 914 / 915 / 916 of g_pda.drm per channel (2 = the whole group 57 incl. Lara's hints in child group 70), kept in TruMenu.ini; the list / switches also run from the Present hook while the game polls no pad (main menu); 6 byte checks) - 0.22.46 (arena from the main menu,owner live 2026-11-14 12:07 'arena.go 1a refused: level change pending (GameTracker+0xb9 = 1)': in the front end +0xb9 = 1 is a request nobody serves - only main state 1 serves one (0x5e0050 -> 0x5dab40), the next level start clears it (0x5de864), here TruMenu's own level.load of the unit.go step; LevelChangePending ignores it in main state 10, level.load is refused in the front end (main state 6 / 10), arena.go from the main menu starts the unit through the game's mission start (level.start <unit> 0 = uigamedata f22, f27(unit, 0, 0, 1), stdscreenmgr f19 + f7; new game data, fresh player tracker = main-game mode), waits for it, places Lara, cheat.onehitkill 0, arena.mode <spot> with unit + one-hit kill byte; refused outside the main menu itself (front-end state 0xfae8da != 3), during a one-shot movie or a cutscene, without a level; level.start [0|1] = f27's selection argument; 'level up' log line of the shortcut runner; 10 byte checks kFeChecks) - 0.22.45 (W6 sound switches,owner live notes 2026-11-13: snd.mute <target> [1|0] - single waves / SoundPlex sections / emitters per channel through FMOD's own ChannelI::setMute 0x7c92b5 behind the game's handle validate 0x7c7e5a, sound groups and ambience (group 15 + the '_amb_' srmusic beds) through ChannelGroupI::setMute, music tracks by name through the game's srmusic stop; snd.solo, snd.mutes, snd.ambmute, snd.now (voices with emitter + SoundPlex section), music.stop / music.next / music.mute; one 'snd.wave <id> START' log line per start of a watched wave ([Sound] WaveLog / WaveIds 10 / WaveLogMax) with unit, emitter (params - 0x14, vtable 0x851240), SoundPlex section and the object whose sound list [inst+0x248] holds it; 15 byte checks) - 0.22.44 (W2 order, owner live notes 2026-11-13: page Tests by the test guide packages A - F of 14.11. (group tg_1411, sub-groups tg_a .. tg_f with the items each package needs, checks tg<A-F>.<name>), the 11.11. Q90 packages, test spots, light / depth diagnosis and hall02 rows in the closed group Archiv / Alt (nothing deleted); Barrierefreiheit: no leading spaces, Arachnophobie in its own sub-group, the planned rows (no item) in the closed group Geplant; planned rows without the 3-space prefix; an INI without [Menu] Load (written before 0.22.18) reads Enabled the old way = Load, the big window stays off; row DeviceGlyphs on page Spiel-Einstellungen / Steuerung; kQbViewMax 256) - 0.22.43 (W5 markup, owner live notes 2026-11-13:draw.markup puts object markup (box +0xc owner) through the owner's bone matrix like the engine (0x5be360 / 0x49ba20, only with owner +0x2d8) - before every object ledge was drawn around the world origin (the dungeon 'coil' 21:53 = dlc1_uo_pillar_of_doom ledges); boxes the engine's markup query skips (record +0x32, disabled bit 31, owner flags, stream unit +5) are not drawn; label 'type #id' (DE / EN) within 15 m of Lara, nearest 24, one colour per type; dbg.roomonly and the occlusion fading apply to markup too; bar rows Markup / Nur Kanten first in their group; 6 byte checks) - 0.22.42 (W3 debug view, owner live notes 2026-11-13: RoomOnly keeps an object of another unit when its own stream unit +0xe0 is Lara's or it is within [Debug] RoomNear 3000 (dlc_level1_start holds copies of the dlc_caverns bridge objects), each drop / keep logged once; DistMetres default 1; labels within [Debug] OcclNear 600 and Lara's own never fade, test point 1 m above the origin; labels de-cluttered - one label per instance and frame (uber labels join it with their state line), same object x n, LabelStack 3, LabelCellMax 5 per screen cell; [Debug] HideEmptyPots 1 - no labels at plain / empty jars; teaser icon only in the main menu (front-end state 3, no one-shot Bink movie - not in the credits)) - 0.22.41 (Q126c compact attract styles, owner 2026-11-14 after trying 0.22.40: [Menu] AttractIcon 8 .. 16 appended, all without a box - 8 / 9 small circle without / with the red strike, 10 / 11 / 12 small circle + only the counter beside / below / as a badge on its edge, 13 terse 12s . 3, 14 terse 12/40 . x3, 15 / 16 only the counter as a word / with a skip arrow; no time next to a circle; blink at the limit for all; 0 .. 7 unchanged, default 7) - 0.22.40 (Q126b attract display styles, owner 2026-11-13: one cycle switch [Menu] AttractIcon 0 .. 7 (menu.attracticon, bar row Teaser-Anzeige with the style name) instead of AttractIcon 0 / 1 + AttractIconText - 0 off, 1 text only, 2 circle, 3 circle + red strike, 4 text inside the circle, 5 text below, 6 = 4 + strike, 7 the 0.22.39 look (default); a 0.22.39 INI is mapped once (1 + 1 -> 7, 1 + 0 -> 3) and AttractIconText removed; blink at the limit for all) - 0.22.39 (Q126 attract icon,owner idea 2026-11-13: [Menu] AttractIcon default 1 (menu.attracticon): top right in the main menu a circle that fills with the game's AttractTimer clock toward its limit (elapsed +0x10 / alarm +0x14 of the captured clock, NoAttract holding: the shadow count modulo the alarm), a play icon in the middle (crossed out while NoAttract holds), [Menu] AttractIconText seconds + counter skipped / teaser started, 3 orange blinks at each limit; read only through the 0.22.20 update slot, live re-read of both keys) - 0.22.38 (PD, owner decisions 2026-11-13: [Input] DeviceGlyphs default 1 (pad / keyboard prompts by the last used device); the co_ / fx_ filter also takes dlc_ / dlc1_ / dlc2_ in front (dlc_fx_*, dlc1_fx_*; exceptions co_rock*, *_grab_prompt kept); trigger edges with occlusion on are drawn whole and faded instead of cut by the depth test (one occlusion query pair per edge / circle, Occlusion 2 drops hidden edges), [Debug] TriggerNearest (dbg.trignear: only triggers with Lara + the n nearest) and TriggerCornerId (dbg.trigcorner: the intro id at one box corner)) - 0.22.37 (debug view P5, Paket R / Q119:labels as name / symbol / both per layer ([Debug] Style*, dbg.labelstyle; ImGui symbols + legend), room always + readable (kRoomNames, LabelRoom) and metres (DistMetres), key items layer dbg.keyitems (parts, switches, doors, grapple points, P1 part -> target lines, state from link parent +0x228 / uber node), the game's reward bit +0x3ed90 as 'collected' (LabelCollected semantics), DrawDistance + TruMenu.debugview.txt per unit, labels behind walls faded / hidden by D3D9 occlusion queries in the depth pass (Occlusion), co_ / fx_ hidden (HideCo / HideFx), live wishes: uber labels + key items of Lara's room only (RoomOnly, dbg.roomonly; then every _uo_ / _ei_ / _pt_ object of the room, readable name + node 'Kanaltor, verschlossen'), uber labels fade behind walls, readable names (kP5Readable: 'Wandschalter (einmalig)'), grey 'versteckt' for hidden non-collectibles, kChapOrder after Paket R (CP 76 return visit, 160 / 42, going_in / going_out, 7 return rows), arena.load references released at a level change; 6 byte checks) - 0.22.36 (label filter, live 2026-11-12: the name labels dbg.labels / dbg.names ask the 0.21 collected / hidden check LfNotDrawn as the collectibles layer - [Debug] LabelCollected 0 none / 1 grey 'eingesammelt'; Lara's own gear by game data (parent +0x54 = player from BirthObject, weapon-manager slots + gear list) - [Debug] LabelLaraGear 0 none / 1 shown; both live, items dbg.labelcollected / dbg.labelgear, 11 byte checks) - 0.22.35 (level chain, Q113: base-game checkpoints of the Kapitel page in walking order, loop directions + l4_temple side trip as headings) - 0.22.34 (achievements, photo.pose, group M; Q20 / I-2: [Achievements] Enabled=1 (default, read at the start) bends the 16 push immediates of the achievement binder 0x7abb80 (script 66, all bound to the empty 0x796620) to TruMenu's stubs before the generalbank binds them - 'achievement <id> <name> unlocked' once per profile (= the save folder) in TruMenu.log and TruMenu.achievements.txt, names / gamerscore of the Xbox ids f0 1 .. f15 18 (f12 - f15 unsure), repeats counted; ach.list / ach.status, page Figur group Erfolge, big window page Achievements; F2: photo.pose 1..7|next|off = Lara's screen_capture_0n (anim table 1605 - n, section checked, resident) through the game's anim request 0x444ba0 mode 0 (the uber / script play-anim path) - photo mode only; off / photo.off = the slot noted from processor +0x44 again in mode 1; J-5: chapter 1.2 heading before l1_kraken_entrance (title card from intro 696); K follow-up: ai.spawn warns when a resident kind's children are not loaded; 36 byte checks); " "0.22.33 (photo mode, arena.load, glyphs.status, group K; F1 / Q78: photo.on = the game's own FreeCamera (camera manager mode 5 through its switch 0x5edd70(mgr, 5, 0) - CAMERA_SetMode knows only 6 / 11 / 12; its own stick / mouse input and generalbank DTP 16 values) + the world pause bit 0x1000 (the camera update still runs) + the UI byte 0xcdc9a0 (the game's screenshot task hides the HUD the same way); photo.off / leaving by itself on a level change, a new player / unit, main state != 1, a cutscene, the game's pause menu or a camera the game took = mode, Lara's control, pause bit and HUD as before; refused in cutscenes / loading / pause / flight / cine.pause / another camera layer; photo.shot = shot.save clean photo_<n>; Q83: arena.load <kind> requests one of the 26 enemy kinds with the game's object request with reference 0x5c1760 (checks tracker 204 / anim pool 3000 / 3D navgraph / DRMs, at most 2 kinds), ready = object + children at status 2 and anim slots resolved (log line), ai.spawn refuses it before; arena.unload <kind>|all = STREAM_DumpObject 0x5c1790 once for its own requests; arena.enemies lists the states; Q95: glyphs.status = DeviceGlyphs, device now (pad / keyboard / mouse), last switch time, prompt counters; 37 byte checks, no new INI key); " "0.22.32 (arena, group A; Q86: ai.spawn names the LP each spawned enemy got from the game's enemy init (brain+0x2c64; tune health record by the EnemyHP step [[0xc59264]+0x3ef98]), the EnemyHP step and warns while one-hit kill [0xe91ffd] is on - the 2026-11-11 21:02 thrall 'LP 0' was that cheat, its AI ran; no name / an inexact or unloaded name = the list of the loaded AI enemy kinds with the reason; Q100: arena.mode [spot] = player object, doppelganger byte [[0xfadb58]+0x1244] and TruDlc2Player flag, fits / WARNING per spot, logged; arena.go reads the mode first - a main-game spot with the flag set loads with level.load (new game tracker clears it), a DLC 2 spot without it warns - and ends with arena.mode <spot>; Q98: spots 1d l5_valgrind CP 7329, 1e l2_puzzleroom CP 2074, 1f l4_traprooms CP 5722 - the largest open navmesh floors with a resident enemy kind; read only, no new INI key, no hook); " "0.22.31 (level navigation + puzzles, group B; Q105: the 15 unit names in no PC archive (q105_units.tsv: three base units of the level list, six container / costume / cine names, the six known DLC slots) grey and refused by level.load / level.start / unit.go / cp.jump unless a mods\\<unit>.drm exists, one 'units:' log line; page Kapitel base game in play order from the stream portals with chapter headings (callers of generalbank script 72 SetChapterUIData) and the checkpoint intros per unit - right 2x = backup + load, a checkpoint row = cp.jump <unit> <cp> force (new optional third word: cheat.flight 1;player.goto <cp> force); Q106: uber.dump prints every joint-range transition (condition 14 / 15) with the joint's live value (the engine's getter 0x4e1ef0 / 0x4e1ea0), joint.set <intro> <joint> <value>|stop drives a hinge / rail joint with the engine's limit setters 0x4d9fc0 / 0x4d9f50 / 0x4da0c0 + wake 0x4d8fd0 until the uber leaves its node or 6 s (game thread, a cheat), page Kapitel group 'Raetsel in der Naehe' lists the uber objects with their current node and joint targets, 'solve' rows run joint.set; 27 byte checks); " "0.22.30 (log dates, device glyphs, drawn guards; Q107: every TruMenu.log line starts with 'YYYY-MM-DD HH:MM:SS.mmm' and the first line of a process is the session header '=== <date time> TruMenu <version> session start (pid n) ===' (src/asi/TruLog.h, shared with the other plugins); the log page / overlay take a stamp with or without the date and show the time; Q95: [Input] DeviceGlyphs=1 (default 0) - the last used device (pad: a button, a trigger or a stick past its dead zone in the game's poll; keyboard / mouse: a key, a click, the wheel, a mouse move away from the client centre) decides the button prompts of UIText: 23 bytes of 0x5a7c20 at 0x5a7d75 call GlName - pad = the symbol of the first XInput binding (Start / Back U+1810 / U+1811 too), keyboard / mouse = the name of the first other binding, else the game's own name; 12 byte checks, 'glyphs:' log lines; Q103 rest: the quick bar's presses and every widget of the big menu (ImGuiItemFlags_Disabled) act only after 3 drawn frames since the open, else 'quick: buttons 0x.... ignored - not drawn (n frames)' / 'menu: input ignored - not drawn (n frames)'); " "0.22.29 (radial lock, Q103:[Radial] Enabled=0 also closes a ring that is still open (settings.reset) and drops its pending release / open / close requests; a release, confirm, A / click or R3 runs a ring entry only when DrawRadial drew the ring in at least 3 frames since the open, else 'radial: <what> ignored - not drawn (n frames)'; the close line names the drawn frames; no new INI key); " "0.22.28 (test packages, Q90: page Tests group 'Testpakete 11.11. (Q90)' with one closed sub-group per package A, 1 .. 9 of docs\\Testpakete-1111.md - a hint line, jump / load rows of existing items (level.start, level.load, arena.go), the existing switch rows of TruMenu.switches.txt the package toggles (kQbSwitch = the page Fixes row: TruShadowPower ShakeTuTimeStep / [Player] TuTimeStep / DoppelgangerSettings / CameraTuTimeStep, TruQoL [FrameLimit] Enabled / MaxFps, TruRockVein JumpTarget / LedgeProbe, TruMenu [Log] Save), probe rows (save.inv / save.find 5240 / 5695 / save.pending / save.waiting, adren.meter / adren.fill, phys.status, log.script / log.scriptfile) and TO TEST checks (kQbCheck tp<package>.<name>: right ok, left fail, X skip, again = open; added with test.add at the first mark, TruMenu.log 'tests: test.mark <id> <state>'); every row flagged kQfTp (test-package content: a real row of its page or deleted after the tests); no new INI key, no hook); " "0.22.27 (save probe, Q79:save.pending / save.inv / save.waiting / save.find read the save arenas - live [0xc59258] and checkpoint snapshot [0xc5925c], the restore buffer 0xc57258 with the reason a block waits (unit / object / link parent, as 0x555640 / 0x5bb160 / 0x5bb640), the inventory area +0x34c of both game blocks (15 + 8 intro ids, 6 counts), the 64-slot waiting table 0xc592a8, dead bits; read only, 32 byte checks (TruSaveProbe.h); [Log] Save=1 (default 0, live) = two TruMenu.log lines per SAVE_SaveGame / SAVE_RestoreGame through their memcpy calls 0x557127 / 0x5571a3, 5 more byte checks); " "0.22.26 (test arena, Q76:page Tests group 'Arena 1 - Kampf (Q76)' - three flat floors with resident AI enemy kinds, arena.go 1a|1b|1c = one shortcut as cp.jump (backup, unit.go, wait.unit, flight, player.goto <intro> force; 1a l7_helheim03 generator 8785, 1b l7_yggdrasil_hall02 generator 8762, 1c dlc_yggdrasil_hall02 checkpoint 10644), arena.list (one list of arenas / spots: arena 2 Museum later), flight / god mode, the ai.spawn rows, ai.remove spawned (only the instances ai.spawn made, by address + allocation stamp +0x44), fight diagnosis rows; adrenaline meter: adren.meter (CM+0x3c / max [[0xfad764]+0x2d0], CM+0x1fc bits 22 / 27, doppelganger byte [[0xfadb58]+0x1244]; read only), adren.fill (the game's meter-full 0x6e6630, body of the script native 0x777a50; cheat), adren.keep 1|0 (refill once per game frame while below the maximum and bits 22 / 27 clear; not kept); 6 byte checks); " "0.22.25 (settings.reset writes the whole TruMenu.ini: the default text is measured and built in a buffer of its size - 0.10 .. 0.22.24 kept it in a static 16384-byte buffer and wrote only the first 16383 of the 42 KB, a truncated INI; text built before the backup, write and close checked, the answer names bytes and keys; other table texts: TruMenu.log lines up to 2047 characters (was 511, light.cut lines were cut), [Quick] Closed 1023 characters (was 383, too short for every group) and like [Debug] CheckpointHide only whole keys / ids, settings.show ends with the count of the keys it could not hold); " "0.22.24 (fall watch + fall net, Q19 hall02 fall out of the world: TruMenu.log lines at LogLevel 1 for Lara's chart records 742 / 743 / 1068 / 1080 and states 1008 / 1015 with position, a watchdog line every second while in the fall record 1068, safe-ground ring additions, rate-limited; [Rescue] FallNet=1 (default 0, live) puts Lara back on the newest safe-ground sample when she is more than 3 s in 1068 and more than 3000 units below it - player.unstuck's teleport, at most 3 per fall, never in menus / cinematics; 2 byte checks); " "0.22.23 (switches file limit:TruMenu.switches.txt holds up to 512 switch lines (was 160; 24 groups as before), file format unchanged; switch lines past 512 and group lines past 24 are not shown and named in one TruMenu.log line each with the count and the first line number, sw.reload / the bar head say so; the quick bar page Fixes (128 rows) names the rows of an open group it cannot hold instead of cutting them silently - the long menu section Fixes shows every row); " "0.22.22 (teaser timer line, live 2026-11-10: the line follows the bar language [Quick] Language as every overlay; it shows the game clock (the dt the clock got since its (re)start) next to TruMenu's wall clock since that (re)start, and 'Pause-Bit aktiv (halbe Zeit)' / 'Pause bit set (half time)' while the frame time [0xe7f188] is the fixed 0.5 of the pause bit [0xe7f0b4] & 0x10000000 - read only, 4 byte checks); " "0.22.21 (teaser timer: menu.attracttimer 1|0 / [Menu] AttractTimerShow, bar row 'Teaser-Uhr anzeigen' in Spiel-Einstellungen / Hauptmen\303\274 - while in the front end (main state 6 / 10) a line in a screen corner ([Menu] AttractTimerPosition, default tr) shows the AttractTimer clock: elapsed / alarm, or while menu.noattract holds it a shadow count (the dt the game hands the clock update while the clock runs, back to 0 when the game restarts the clock) that flashes 1 s and writes one TruMenu.log line each time it passes the alarm (40 s, then every 40 s with repeat) - the moment the teaser would have started; with menu.noattract off it flashes when the real clock fires; read only through the same update slot 0x84584c, no behaviour change, no new byte checks); " "0.22.20 (main menu attract video off: menu.noattract 1|0 / [Menu] NoAttract, bar row 'Hauptmen\303\274-Video aus' in Spiel-Einstellungen / Hauptmen\303\274 - the clock f11 native 0x795cc0 (called only by the AttractTimer script 60) hands TruMenu the AttractTimer clock, the clock update slot 0x84584c holds its elapsed time at 0 in the front end (main state 6 / 10), so the alarm never fires: no stopTitleMusic, no StopMovie, no teaser; every other clock and the menu background stay the game's; 13 byte checks); " "0.22.19 (pages remembered:the quick bar opens on the page it showed last ([Quick] LastPage, written 1 s after a page change or at the close; a name that is no page any more = page 1, logged) and the big window with the pages that were open ([Menu] OpenPages, written when a page is opened / closed), also after a restart, RememberPage=0 = off; power.infinite 1|0 = TruShadowPower 0.23 [Meter] Infinite written into TruShadowPower.ini (only that line, a missing key added), bar row 'Kraft unendlich' in Rettung / Cheats, greyed with the reason while TruShadowPower.asi 0.23+ is not loaded or its INI is missing); " "0.22.18 (volumes / mouse saved through the game's own write 0x4796b0 (0x478010 only refreshes their mirrors); every bar section a collapsible group, sub-groups, rows indented per level with a guide line, the long menu's groups collapsible; frame stepping: View held = step mode (each RB tap one frame), RB + View held 0.4 s = [Settings] StepRate frames per s; subtitles top / free height and left / right with a margin (origin x of 0x477180 moved per line); voice.lang = speech language only (MultiFS mask 0x472d80 while 0x472be0 is free), voice.full = speech now + registry Language; media list fallback, media.music.inlevels, music volume 0 warning row; goo drip candidate columns (bone 0, old position, physics body); light.demote = a 4th shadow caster takes a free plain place (hooks 0x504e06 / 0x504341); bar settings written back to TruMenu.ini (quick.lang, camera, mute, light switches); defaults: big menu window and ring off, quick bar on, bar language English; TruShadowPower [Meter] Infinite row); " "0.22.17 (subtitle fallback: a cutscene subtitle record without the wanted language id goes to the reader 0x4538d0 with its English entry (id 0) as that id - only while no record of the same stream (cinematic handler, new on a handler change or when the stream time [s+0x384] goes back) carried the wanted id, so the DLC cinematics (ids 0 1 2 3 4 11) get English lines in Russian (9) and the base cutscenes with their own per-language cue times never mix; [Settings] SubtitleFallback=1, 0 = the game's; sub.lang rewrite and TruMenu's parse use the same rule; SbName(9)); " "0.22.16 (bar page Spiel-Einstellungen: the game's own options live - volumes, inversion, vibration, combat mode, mouse through the option setter 0x5d5100 and the settings save 0x478010 2 s after the last change; subtitle look (show, size, bar, bar opacity, colour, height) through the draw parameters of 0x583e20, kept in TruMenu.ini [Settings]; live graphics (fullscreen effects, depth of field, shadows, water, reflections, volumetric, filter, aspect) through ApplySettings 0x522a10 on a copy of the active block, PadHook only; gfx.save; gfx.next = registry values for the next start; D3D-reset settings as greyed rows; sub.lang cycles -1 / 0..4 / 11 (Nederlands) and a rewritten line is found again (U3); bar reorganised - Rettung / Cheats, Figur with the doppelganger switch groups, Gegner (KI), Render, Zeit / Ablauf, Licht (Diagnose) group; 29 byte checks); " "0.22.15 (aim.trace 1|0: the lock-on path per change into TruAim.log - aim input RT action 33 / LT action 35 held (+0x630 / +0x690 bit 2 of the action records; LT = pad code 4, RT = 5), tuning bytes [0xfad764]+0x294 / +0x27c (the LT / RT aim timer values), game gates 0x8ab4e6 / 0xe7f144 / 0xe7f143, weapon slot [[P+0x500]+0x134], aim timers P+0x588 / +0x58c / +0x798 / +0x788, CM+0x1fc bits 9 / 10 / 11 / 18 / 19 / 20 / 21, Lara's chart records, targeter 0 flags / target / candidates per filter group or rejected with distance and camera angle, the nearest enemy and a why code; aim.why info item: the first blocking step for the nearest enemy in plain words; read only, 25 byte checks);" "0.22.14 (sub.lang switches the subtitle lines on screen at once, also in a cutscene held by cine.pause: the call 0x4574ec of the cinematic handler update copies each subtitle record (every language, '<id>\\r<text>\\r...') into TruMenu's ring of the last 2 records before the reader 0x4538d0 runs, the call 0x453a17 notes the lines the reader hands to the box; sub.lang <v> then picks the new language from the stored records as the reader does and rewrites the box lines 0xccdec0 +0 / +0x100 - clock and floats stay, a line of no stored record (Bink movie) stays and is logged); " "0.22.13 (cutscene pad combos: LB + View / RB + View fire on release and only when no third combo button joined while they were held, the photo combo LB + RB + View at once; cine.pause also holds the subtitle line clock [0xccdec0+0x208] - the subtitle draw 0x583e20 counts it down by the scaled frame time 0xe7f188, its disp32 at 0x583f24 points to TruMenu's own value while a cutscene is held; sub.lang calls the game's settings save 0x478010 (the registry write of the shutdown path 0x5df930) so the language survives a restart; ring.bits info item, an enemy panel line and fight.trace columns for the combat reticle request (CM+0x1fc bits 9 / 10 / 11 / 21, HUD group 12 of 0xfae924, style 0xfae8ac, reticle +0x40); fight.trace goo drip columns (sources 10706 / 10707: uber node / time; copies 929 / 942: count, nearest position / dz / iflags / node) and Lara's LP drop per sample; enemy panel 'Kampf-Spur: an (n Zeilen)'); 0.22.12 (fight.trace also writes a Lara-only line (enemy columns -) when Lara's chart record of machine 1 or 2 or her machine-1 state ids change - before only machine 1's record counted; quick bar: bool rows whose value starts with the id (fight.trace, combo.trace) show an / aus again instead of always aus, action rows of value items show the value (sub.lang: subtitle language now)); 0.22.11 (Xbox comparison, PC side: fight.trace 1|0 writes TruFight.log in TruXenia's TSV column layout plus PC columns - enemies within 6000 units on change (LP, stamina, states, requested state, target, distance, attack slot, MeleeAttack record, last hit), Lara LP / chart records / state ids / position, shadow meter, power mode, world / player time scale, the meter's 7 time-scale request slots and the selector's choice, the last time-ramp native call (gamebase 23 / 24 = 0x776030 / 0x776090, pass-through counter, one TruMenu.log line per call), camera object / mode / offset to Lara / FOV; enemy.panel 1|0 = Gegneranzeige at the right edge for the nearest enemy); 0.22.10 (light cut of the set builder 0x504cc0: light.cutlabels shows the sets / cut sets of the last frame and a label at every dropped light, light.cut [frames] [all] writes the sets with the offered list (+ kept, - dropped) to TruMenu.log; light.stablecut / [Light] StableCut orders each object's lights before the cut - sun, shadow map, caster, plain, then address - the per-object alternative to light.stable); 0.22.9 (enemy diagnosis: a third enemy label line with target, attack-slot requests / grants (coordinator 0x67d780, pass-through counter), gate bits, requested state, layer 1, stamina, last hit reaction; ai.why [id] writes the full set to TruMenu.log; combo.trace 1|0 logs Lara's chart record path and the enemy's reaction per hit; sub.lang -1|0..4|7|9..12 sets the subtitle language live through the game's option setter 0x5d5100); 0.22.8 (cutscene pad combos on by default - PausePad 0x0120 View + LB, StepPad 0x0220 View + RB, ShotPad 0x0320 View + LB + RB; pause acts only while a cutscene plays or is held, step only while held; the pause badge shows a second line with the keys / combos as set now); 0.22.7 (cutscene keys: [Cine] PauseKey / StepKey / ShotKey keyboard keys and PausePad / StepPad / ShotPad XInput combos for cine.pause, cine.step 1 and claude.mark - map extra pad buttons (8BitDo R4 / L4) to a combo; all 0 = off by default; help texts within 60 characters again); 0.22.6 (Present re-entry guard against the Steam overlay loop of 2026-11-08: a nested Present / SwapChain Present call draws nothing and goes to d3d9 directly through a hot-patch trampoline behind the overlay's jmp, or returns D3D_OK; one log line; German texts with umlauts - tools/trumenu_umlauts.py wrote 251 words of a fixed list as octal UTF-8 escapes inside the string literals, the INI option table stays ASCII); 0.22.5 (light.stable on by default: [Light] Stable=1 in TruMenu.ini, read at the start, a missing key counts as 1 - better a steady light set than the end-cutscene flicker until the real fix; 0 = the game's own order); 0.22.4 (light.stable now sorts the light pass's own collected list +0x250 / +0x258 by address right after the collection loop - 6 bytes at 0x56d69a -> jmp LsStub, put back when off; the 0.22.3 visible-list sort never changed anything); 0.22.3 (light.stable 1|0: the scene lights (visible-entity list +0x9c entries with +0x1e0 == 10) sorted by address in their own slots before the light pass 0x56d5c0 (call 0x5723cb) - test / fix for the rotating shadow slots of the throne flicker); 0.22.2 (light.frame [n]: the per-frame light lists of the scene - instances scene+0x20 / +0x1020, light bytes when changed, resources scene+0x1024 / +0x11a4 - captured at the frame end call 0x5098ca of the reset 0x504c50 into TruMenu.lightframe.txt, summary per light with BLINK?; for the throne flicker); 0.22.1 (cutscene pause, live wishes of 2026-11-08: the sound is held with the picture - master channel group paused through the game's ChannelGroup_SetPaused 0x7b9490, only by TruMenu and only given back by it, cine.step runs it muted; badge '|| Szene angehalten  <s> s' top centre; cine.mark / cine.pauseat <seconds> hold the next cutscene at a remembered time (armed over loads); cine.pause without an argument only reports); 0.22 (cine.pause / cine.step / cine.status: hold a playing cutscene - the stream walk calls 0x5904e3 / 0x5954f8 of the stream update 0x5901a0 point to a gate that skips the playing cutscene stream ([obj+0x77c] handler, state 4) while the world, particles and lights run on; off by itself at a load; bar page Tests); 0.21.11 (light.list: the scene's PCRenderLights with the shadow gate fields (+0xc5 bit 2, resource +0x1878 / +0x1879, frame flags +0x64 / +0x65, position, NEW since the last list); light.shadow <n> 0|1 = SetCastShadows vf+0x4c on the game thread); 0.21.10 (page Kapitel: group of the unused DLC slots dlc_level3..6_start + dlc_level1_left / _right, grey 'ungenutzt - keine Daten (17p/17s)' with the engine's reaction to a load (Can't open file pc-w\\<unit>.drm: error box, the game exits); level list, command line values, level.load, level.start and the start-up scan mark and refuse dlc_level3..6_start like left / right); 0.21.9 (page Tests: test spots of 17i (cp.jump <unit> <checkpoint> = backup, unit.go, wait.unit, dbg.cpgo; end scene 020_ghoul, floor 25057, ceremony room 030_pod); DLC 1 / DLC 2 units without a .drm in mods grey and refused by level.load; page Kapitel: DLC 1 / DLC 2 units in play order (ring marked Rundweg) with their checkpoints as jump rows (left opens them); goo drip uber label (mode, next drop, hard without exit, goo_off commands); navmesh labels / legend with meaning (bit 26 custom, bit 27 blocked by an obstacle, penalty multipliers, violet = dbg.enemycoll?); TO TEST INI toggles name the switch's when column; F11 shot key in the bar footer / help); 0.21.8 (quick command line: suggestions under the input (the menu bar's list), the menu's on-screen keyboard with Y (one keyboard, target = the line; Start kept from the game while it is open), the picked history line shown before A runs it, kCmdDanger lines (cheats, god mode, level / unit / save loads, save writes, costume resets, sw.set ...) ask for a second A within 3 s; favourites with an argument ([Favorites] Ids \"<id>|<argument>\": Fixes switches, costume rows, chapter units, rows with an argument) and a star on pinned rows; story values story.values (hall02 population / deaths / tutorial / wall, Croft Manor flags; read only); sound group sliders snd.group / snd.vol.* ([SoundGroups], the FMOD channel groups of the eight proposed sliders); ai.kill check 0x6203e9 (TruShadowCombat 0.6.5 owns the call 0x6203e4); SweepAndPrune checks accept the TruRockVein 0.10 limits (3000 / 500)); 0.21.7 (bar footer: Y: - on rows that refuse Y, L3 = command line, a help line for rows that are not self-explanatory (kQbHelp; page Fixes from the hint column DE // EN), pad NOT held warning; TruMenu.switches.txt UTF-8 with umlauts; costume rows the game refuses (0x5c54e0, checked on the game thread) grey and skipped; page Kapitel: the units per chapter / DLC (level.load, DLC 2 note); uber labels dbg.uber / uber.dump (gate / platform node + time left, [Debug] UberRadius 8000); shader labels shader.labels / shader.dump / shader.reload (TruMenu.shaderlabel.txt, file vs live shader libs); navmesh labels nav.labels (layer.graph #area, unit, flag bits, colour legend); SweepAndPrune read-out sap.status / sap.reset (markup collision boxes / pair links / proxies, peaks, [Debug] SapWatch); front-end pad diagnosis lines); 0.21.6 (bar page Kost\303\274me: costume row left / right through the outfit cycle list, switched once the choice stood 0.5 s (X = now), list of all costumes, next costume, choose for the next load + reload; flight key line bottom right while flying ([Cheat] FlightHint); quick command line in the bar (L3, the command bar's path); Render-Details pass / Navmesh rows show an / aus (orange + reason when a Navmesh switch cannot draw)); 0.21.5 (bar page Fixes + menu section Fixes: the plugin INI switches of TruMenu.switches.txt, sw.set / sw.list / sw.reload; the ring is frozen - its ring-only entries are bar rows (new page Render-Details) and the menu section Quick bar pages shows every bar row); 0.21.4 (hall02 counter rescue for saves whose checkpoint 11258 already holds tutorial thralls: fix.hall02 sets dispatcher 11270 population = 0 (tutorial 2) when no tutorial thrall lives; thrall.scriptval shows the thrall-script int +8 (restored 0 / generator-born 2)); 0.21.3 (quick bar: Y pins / unpins the row as a favourite, X runs it (confirmation rows: X twice), X / Y kept from the game while the bar is open; the sound list is as wide as its rows of this frame); 0.21.2 (queued items run in the Present hook while another pad hook sits outside PadHook - an item's pad poll no longer makes TruLink cut the pad chain); 0.21.1 (ai.kill nearest / others / all / <intro> the game's own kill (death state: scripts count it), ai.remove warns about story enemies; sticky.get / sticky.set; room check for player.goto (parked templates, unloaded / far units, force) and pos.go, unit.go (thrall-fight Prepare), label 'geparkt', pot label from the drawn instance; phys.status / phys.dump (physics bodies of the ChunkDoll crash); ai.spawn of the loaded enemy kinds; bar: page 0 Favoriten / Zuletzt, page Tests (Prepare, teleports, TO TEST), collapsible groups ([Quick] Closed), the KI page in three groups; export TruMenuPadBlock; "
+const char *const kVersion = "TruMenu 0.22.72 (build B7 2026-11-29: M25 Puzzles nearby live values per object (live.set / live.reset / live.open / live.xbox, live.hold = a joint kept at its value every frame, [Live] lines, data record + TruMenu.xboxvals.txt columns), M24 guard.on checks before 3 known fault sites (anim table 0x43e2d2 -> the game's anim -1 path, B138 cave notice, null entry note 0x444c5d), red notice, checkpoint save gate 0x6a1e12 (guard.save), M21 input.overlay, log limits ([Hang] 700 / min, [Press] 120 / min, [GrabTry] on launch), M3b / M3c crusher partner > 50 u and puzzle.crusher all, M2b quick.triggers 1 one page, M13 save.backup before puzzle.solve / uber.cmd, Q2 mouse.fgclip 1, M23 menu.classic / menu.ring; 15 byte checks kB7Checks) - 0.22.71 (build B6 2026-11-29: M1 Puzzles nearby folded per object / object kind, M2 LT / RT scroll the open bar (quick.triggers, kept from the game while open), M3 puzzle.crusher (draw_none at '-> crush', restart), M4 [GrabTry] log.grab, M5 [Hang] log.hang (carrier yaw, HInfo box + flags), M9 rune blocks held by their animation time (log.rune), M12 power.box + [Power], M13 puzzle.solve (the 'solved' entry, only with every part there), M14 [Light] log.light (call hook 0x5cf030), M15 [SoundPlex] log.soundplex (jump hook 0x5920d5, read only), Q2 [Focus] log.focus 1 / 2; 13 byte checks kB6Checks) - 0.22.70 (build B5 2026-11-21: (1) a costume switch writes the costume into +0x20c of both game blocks and reloads the last checkpoint (costume.live 1 = the old live switch), [Costume] stale Lara refs; (2) Mouse cursor off only in play; (3) counter hold open / closed from the node names, [Hold] line with the plates; (4) ledge.tu B274 0x85e4ac -628.94 -> -616.30; (5) [Vein] V2 jump kind + target, log.ledge [Ledge] / [Fall] hooks, [Jump] land, [Preview] mismatch, arc from p0, [Parts] + object check count warning, disabled puzzle rows logged, puzzle.pullout <intro> lists candidates; (6) Medipack row = gear.give, [Spawn] line; (7) Rescue / cheats Vehicles: bike.where / bike.tolara / bike.laratobike; (8) uber.cmd <intro> <n>; 11 byte checks kB5Checks) - 0.22.69 (build B4 2026-11-20: (1) chapter.cp <unit> <id> 'Chapter from checkpoint' - backup, the game's checkpoint restart onto the chosen checkpoint (loaded: 0x196(1) to it, records checked; else the record written into snapshot / live block / tracker), restart bit as cp.reload, the group's level-start intro marks kept at 1 on the loading screen, record watched 10 s and set back once; refused across base game / DLC 1 / DLC 2, during the K1 guard, with the alternative record; 20 byte checks kCcChecks; checkpoints from the game data at run time (TruIntroScan ScanCheckpoints, selftest TruCpScanTest 303 / 303), page Chapters rows 'From checkpoint <id>' under each unit, chapter.cplist; (2) sonar.cplabels: checkpoint labels of map-only sonar units at data - Level+0x80 + unit +0xa0, drawn only while the formula holds on the loaded checkpoints (checked at every open), default off) - 0.22.68 (build B2 2026-11-20: (1) puzzle.thor rebuilt - the Thor pillar's reach from the unit's terrain mesh (25-u cells, [Puzzle] ThorStep / ThorFoot, exact distance field, flood fill from the pillar, again at every [Push] end and obstacle move; vertical rays as the fallback), rings coloured by their next target (exit / artifact A / B), unreachable targets grey, height tiles puzzle.thormap, [Thor] terrain / reach / target / pillar / MISMATCH / foot / jump lines; TruThorCore.h, offline selftest TruThorCoreTest; (2) jump.preview takes the kind from the press transitions of Lara's record (activity 541 of the target, stick conditions 405 / 401 / 404 evaluated, unknown ones marked, 7 chart byte checks), the heading by the kind's mode X+0xa0 with the catch X+0xac, kinds with |A| < 10 not drawn, the first candidate solid; (3) cam.nowall 2 also skips the orbit wall check 0x5f0810 on look input (0x600911 74 2c -> eb 2c, 2 byte checks, back only over eb 2c); (4) puzzle.pull <carryable in a holder> = the game's take-out message 0x186 with Lara's record (0x5c0b50), 0x1af the next frame, [Pole] flag lines, row 'Pull out', 7 byte checks; (5) falling rune blocks: 'falls in x s' per block from the seen falls (period measured, 9.0 s until then), puzzle.runehold keeps the clock's script wait (handle table search logged, only inside the 8.5 s pause, read back), 7 byte checks; (6) photo.pose: [Pose] line per frame of the run (processor +0x44, record, +0x1c, the processor words once), the pose requested again while +0x44 shows the chart's slot, '<n> test' outside the photo mode) - 0.22.67 (build B1 2026-11-20: (1) K1 after a live costume switch the checkpoint costume (s16)[gd+0x20c] is requested with a reference (0x5c1760) unless loaded, own reloads refused until it is (no 0x5ff851 crash), [Costume] watch lines; (2) puzzle.pull from on with bit 0x200 = 0: vt 58, then vt 59 once off (one press); (3) puzzle.pullout 'Tuer herausziehen' (joint range left, motor drive past the edge); (4) logs: [Death] (0x6f5030 / 0x6f55a0), log.perch P1-P5 + LIFT, log.vein V1-V3, [Press] / [Flight] / 0x1c7 count, [Jump] velocity turned into the world, [Tempo], [Cam] per frame on look input; (5) fall.box air by record 294 / flight, catch tubes ahead only, dbg.flatedges pass counted + LESSEQUAL) - 0.22.66 (build T2 2026-11-19: (1) sonar.keepview - the next sonar open in the same unit gets the view centre (with the LT / RT zoom), yaw / pitch and floor of the last close (16 byte checks, game thread, the game's floor change of 'back to Lara'); (2) the level-start intro table from patch.000 / bigfile.000 at run time (TruIntroScan.h, background thread), TruMenu.unitintros.txt as the fallback, a file / game data comparison line) - 0.22.65 (build S5 2026-11-19, evidence instead of guesses: (1) log.perch [Perch] lines in the perch / post records (W5 slanted posts) per record change with the attach box, flags, matrix rotated / straight, DROP line with field diffs on > 100 units z in one frame; (2) [Thor] obstacle extents by 4 rays, floor rays terrain / object per cell; [Cam] cam.nowall 2 camera in geometry once a second and the camera water state (0x5ea200 fields)) - 0.22.64 (build S4 2026-11-19: (1) cam.nowall 0 / 1 / 2 = the follow camera as in the game / without the pull-in (0x600598) / through walls (+ 0x60037c, 0x6004e3), 6 byte checks, written on the game thread only while the follow camera 0xe83860 is current, back = the old bytes) - 0.22.63 (build S3 2026-11-19 after the analysis S2: (1) puzzle.pull from on uses vt 58 (the off reaction; S2: vt 59 acts only from off), puzzle.pull <id> lever|off|action = vt 59 / 58 / 55; (2) bal.nofall: the beam fall flag stays 0 (3 bytes 01 -> 00 at 0x742eeb / 0x742f17 / 0x742f3c after 4 byte checks, written back when off); (3) photo.pose lets Lara run 45 frames despite the pause (+0x1c 0x1000, exactly back), photo.hide / photo.show (+0x14 0x800 on Lara and her children, exactly back), photo.shotui (ui shot once the panel is closed); (4) [Push] only while Lara's record holds state 1477, the pushed instance [[0xfae504]+0x148] logged against the kind filter; (5) Thor areas strict (|dz| <= 6) for areas / state / arrow / log, relaxed only with puzzle.thorloose, obstacles of the unit (bodies / breakables, re-query round moved ones), artifacts from the unit's intro list with the measured data -> live offset, galleries chained, exit = the remaining gallery nearest a unit trigger) - 0.22.62 (fix build S1 2026-11-19 after the live test of 18.11.: (a) puzzle.pull uses vt 59 (the lever) also from on - the villa switches - with the lever node in the check after; (b) the puzzle help level is two switches puzzle.hints / puzzle.actions ([Puzzle] Hints / Actions, the old Help still read); (c) bar rows: fall.box / trace.arcs on Figur, puzzle.thor / thorgap on Kapitel, obj.track on Debug, dbg.plates (plates / weights / holes) of its own on Leveldaten; (d) the flight arc takes T+0xa20 while a target is set, else inst+0x2a0 from the frame after the call (the game passes v = 0), jump.preview = dashed arcs of the target slots T+0xb00 / T+0xc90 from the jump table (0x6f1950 byte checked, read only) with 'du landest auf <markup>' / 'kein Ziel, Fallhoehe x m', jump.catch = 300-unit tube; (e) [Jump] sites: 0x766b4f ground move / 0x71b519 restart only at LogLevel 3, 0x71f6e4 pole take-off, a v = 0 call is logged only when a flight follows, re-aims only from the aim solver; (f) the light blue throw path fades out 3 s after the body's rest, [Push] only for pushable objects (uber graph / jointed multibody, no ragdoll pieces) with Lara on the ground, one multibody once; (g) puzzle.pullto 'Figur aufs Ziel' = the n pulls of a chapel wall switch one after the other through puzzle.pull, stop when locked) - 0.22.61 (Thor pillar areas, package R1c 2026-11-18: puzzle.thor computes at run time where the pushable Thor pillar must stand for a jump from its top to the exit gallery / the two artifact galleries / the column rings (floor query 0x493330 per 150-unit cell, unit ledges 1700 .. 2200 above the floor, [Puzzle] ThorGap 600), draws the areas on the floor, the pillar's circle, in the area / x m off and an arrow; (2) holder rule of R4 (named by it / its script names it / nearest free accepting holder), puzzle.insert 'Einstecken' = onto the holder + message 0x165 through the game's send 0x5b3750 (2 byte checks of its callers, check after 2 s), obj.msg (TruLink 0.5.3), counted weights first for a plate) - 0.22.60 (motion data, package R1b 2026-11-18: [Jump] launch / drop lines from the game's launch 0x70e050 / drop 0x70e100 (pass-through, 6 byte checks) with p0, v0, g, target, direction to the heading; [Throw] release / rest of a portable leaving Lara's hands; [Push] start / move (10 / s) / end of a body near Lara, obj.track <id> on|off|list [Track] 5 / s; trace.arcs draws the flight arc to the ground probe hit (0x493330) + the throw path; fall.box ground below + fall height at landing + the last landing's scale) - 0.22.59 (puzzles + landing log, package R1 2026-11-18: (1) mid-chapter keep-state loads keep the loaded same-level intros' played marks at 1 on the loading screen; (9a) puzzle.pull 'Schalter betaetigen' through the switch's own script (vt 59 lever / vt 55 action, 3 byte checks, check after in the log); (9) hold open: closed gates open first (motor drive / the opening set-node record), up to 4 holds at once, the shadow door always offered; (4) puzzle.help 0 off / 1 hints / 2 solve with hint lines in the list and at the objects + the next checkpoint + local TruMenu.puzzlehints.txt; (5) plates / weights / pole holes in the key items view with state; (7) [Fall] landing line from the fall damage check 0x75d080 (R2, read only); (7b) fall.box: fall height box with the run-time limits a / b / c) - 0.22.58 (chapter / loading + costume 857, package Q1b 2026-11-17: (S1) page Kapitel rows by kind - chapter starts = the in-level level start f27 (new game data, intro), mid-chapter units = level.keep (level.load, state kept), [Chapter] UnitFresh=1 (experimental) = f27 + the loaded intro units' played marks kept at 1 on the loading screen (level.start <unit> 0 mark); (S2) level.keep / chapter.keep / level.reload into an intro's own unit set that intro's played mark (sticky int 0:<intro> key 5968) to 0 first, watchdog ': Cine already played' without 'ABOUT TO FADE OUT' within 10 s; (S3) the level-start intro table from TruMenu.unitintros.txt (tools/unit_intro_table.py, game data next to tru.exe); (S4) cp.reload 'Letzten Checkpoint laden' = [0xe7f0b8] |= 0x80000 (the game's death restart request, 6 byte checks), in-place restore vs full reload logged; (S5) level.reload 'Reload unit (unit start, state kept)'; (S6) chapter.reload takes the newest safe-ground unit when Lara is off the map, the row shows the unit; (S7) DLC: 'Reload DLC start'; costume 857 doppelganger_casual outside DLC 2: fix A = dlc_doppel_costume_a by name, [Costume] DoppelLive=1 = the real 857 with game data +0x390 = 0 before message 35 and a slot-0 check two frames later (back to the previous costume when empty; 5 byte checks)) - 0.22.57 (puzzle helpers 2, package Q2 2026-11-17: figures only with the fire, hold open for motor / timer / counter-command gates with the 180 wrap, part labels with part n/N + offset + the door time on the moving part, bring weight behind Lara on own spots, weights -> plate, switch -> command from the loaded scripts, already used = +0x1c bit 0x200, anchor / pole labels, export TruMenuPuzzleList, level not found before queueing); 0.22.56 (puzzle helpers + chapter / camera fixes, package P2b 2026-11-16: (1) exports TruMenuNote / TruMenuNoteClear / TruMenuNoteList (64 notes, one line under the object's label, TruLink 0.5.1 mark.*); (2) P3 fix 1: every TruMenu level change arms a flag, the game-thread hooks zero [0xe804f0+0x110] / [+0x10c] while main state [0xe7ed60] is 2 (stale camera hints of the old level, crash 2026-11-15 22:27; 6 byte checks, 30 s timeout); (3) P3 fix 2: chapter rows and chapter.reload in a level = the in-level level start f27(unit, 0, 0, 1) + f7 + f19 also for base-game units (the new-game block clears the played-intro marks); choice row 'Kapitel (Stand behalten)' (chapter.keep) = level.load with a warning; (4) page Kapitel 'Raetsel in der Naehe' rebuilt from TruLink 0.5's decoders: switches (kind of the target graph, state +32 against +16 / +20 / +24 of the switch base, locked by an up plate), plates (+92 flag, rail, weights / Lara on it), hints from reverse instancerefs, ring figures (current vs the object check's target, commands left, switch learned at run time), puzzle.figures (the pillar commands through X vf+4, one step per idle link), puzzle.hold (joint drive hold-until-off of a motor-closed hinge, TruLinkAct.h), door time 'offen 148 Grad, zu in ~42 s' in the list and the uber labels, puzzle.bring (a weight / pole next to Lara through the game's placement path, back again), puzzle state log lines; the 0.22.31 'solve' rows (joint.set) removed)" " - 0.22.55 (chapter page + display fixes, package P2a 2026-11-16: (1) page Kapitel row 'Aktuelles Kapitel neu laden' (chapter.reload) = Lara's chapter start from kChapOrder through ChapSteps - backup, the pause menu's DLC start / level.load / the mission start; (2) [Cheat] FlightKeepOnLoad (flight.keep, row under Fliegen, default 0): every TruMenu level load turns flight off first; cp.jump never turns flight on (player.goto alone, cheat.flight 0 after unit.go's portal flight); (3) doppelganger_casual (DLC 1 freeze 15.11. 22:11) refused for the live switch unless the doppelganger flag [[0xfadb58]+0x1244] is set; (4) 'level not found': a unit outside the level list without mods\\<unit>.drm is never requested; (5) every metre text of the debug labels / log lines with kUnitsPerMetre 290 (was 100); (6) multibody parts labelled at their model (bone 0 [[inst+0x90]+0x30]) as '<object> - Teil n/N (<node>)', not merged at the shared +0x20; (7) ma_pt_pole_a without a hole in its unit and without an instanceref marked 'kein Loch (Original-Daten)' / 'no hole (original data)' in the labels and the puzzle list, detected at run time)" " - 0.22.54 (two crash fixes + sound switches reset at start, owner 2026-11-15 evening: (1) snd.mute of a sub-group (snd.hear <sub> stumm, 0.22.53) read kHow[7] past the end of its 7 texts - the %s of the log line took the bytes 'ever' as a pointer (TruMenu+0x13aec6 strnlen, main menu music); one text per rule kind now (static_assert) and the index checked; every format string of Log / Out / LabelAdd / TextAdd / IniPut / Text / ShotNote / LxAppend / SndNote / ClkNote / QbResult and the ImGui text calls checked by MSVC /analyze (_Printf_format_string_, work\\fmt_1511\\Test-TruMenuFormats.ps1): 2 sign mismatches fixed; (2) the sonar extra loads (S7): the find 0x6e2a60 appends a new list entry whose constructor 0x6dd820 leaves the load handle +0x88 unset - S7Extend took that heap garbage for 'requested already' (no load, the recursion stopped after one step) and the close 0x6dff20 -> 0x6dd780 passed it to 0x54f050 (tru+0x14f05d, 1.0f as a handle); a new entry gets +0x88 / +0xb2 / +0xb4 = 0 at once (S7FreshEntry), 6 more byte checks (23); (3) [Sound] ResetAtStart (default 1, row 'Ton-Schalter beim Start zuruecksetzen'): MuteMusic / MuteAmbient / ReverbOff back to 0 at every start, also in TruMenu.ini; the log filters, ReverbFollowsMute and SonarMute stay; (4) sub-group mu_menu 'Menue-Musik' = group 1 (the main theme stream), mu_music = g2-3, g10-12; (5) the heading row Schnell-Hoeren removed; the start line names LogFollowMute; (6) joint.set (owner 20:28, a door rail moved far the wrong way, out of its limits): target clamped into the joint's own limits, the lock point ramps from the value towards the target with a short lead, the drive stops at once when the value leaves the limits / moves away / overshoots, one log line per tick (value, velocity, lock), a row whose drive stood at the target without a node change says 'range not armed here (tried)')" " - 0.22.53 (sound log trees + kind Waffen + sonar extra loads + markups in the sonar view, owner wishes 2026-11-14 night (docs\\Status-2026-11-14.md W-53 / LT-2310): Spiel-Einstellungen / Ton / Ton-Log in the owner's layout - the settings rows, [+] Filter (Zeigen) (log display only: kind rows snd.logcat, sub-group rows snd.logsub, [Sound] LogHideSubs, 'Filter folgt Stumm' snd.logfollow [Sound] LogFollowMute default 1), the plain heading Schnell-Hoeren, [+] Stumm / Solo (sound only: Alles zurueck, Neuester Ton solo, Hall folgt Stumm, Hall aus, then per kind / sub-group one value row snd.hear normal / stumm / solo = snd.mute / snd.solo cat: / sub:); both trees kind -> named sub-groups of the game's sound groups (38, kW8Sub), nesting levels 2 / 3 (kQfLv2 / kQfLv3); a new kind Waffen (groups 51 / 52 / 58 / 59 / 61 / 62 / 63 - 'Stumm: Lara' no longer mutes the weapons), Lara's voice 68 / 69 and the DLC 2 player groups 77 / 78 are Lara's; a group-14 'world default' sound whose source is Lara or her gear (+0x54 = the player) = Waffen for a wp_* owner or a weapon-only wave of the data (optional TruMenu.weaponwaves.txt from weapon_waves.py - game data, not in the source), else Lara / Ausruestung; the monitor's voices under kind -> sub-group headings, the box lines and history rows name kind / sub-group; [Sonar] LoadNeighbourFloors / LoadAllConnected (default 0, with FullMap): R1 0x6e4e3f call 0x6e2e60 -> S7LoadStub (the game's neighbour rule first, then more units through the game's 0x6e2a60 / 0x6e4e80 inside the load callback, only in mode 1 with the pause byte 6 and no PDA map heap; caps LoadMaxUnits 24 and TriangleCap; released by the game's close 0x6dff20; 17 byte checks, one log line per open); the markup layer projects with the camera matrix 0xe804a0 while the sonar is open, like the trigger layer)" " - 0.22.52 (reverb mark + DSP graph + sonar shader fade + area colours + joint row fix, owner wishes 2026-11-14 late evening:the whole FMOD DSP graph walked (live 22:02: 189 units - one SFX Reverb, two ParamEQ inserts of groups 58 / 59, stream codecs, 162 group heads; static: createDSPByType only 0x586fda / 0x5839f3 (oscillator, played as its own channel) / 0x5876df (group / node effects = ChannelGroup::addDSP inserts behind the mute), DSP::addInput only 0x58223b / 0x584188) - the reverb send is the only path past FMOD's mute; a reverb mark per line in box and monitor (arcs = reverb audible, struck = muted by ReverbFollowsMute / ReverbOff, dot = no send), monitor rows for the graph and every effect, a muted voice's send zeroed at once (W10Sweep, 50 ms) and the voice update rate counted; [Sonar] FadeFar drives the real dimming = the face shader lib 192 of materials 3348 / 3349 (1/d falloff floor c110.x 0.5, fade to black c108.w .. c109.w 200 .. 600 m; 6 byte checks), fog off for every value != 0; [Sonar] TintOthers 2 = a muted colour per area with a legend in the sonar view state; page Kapitel Raetsel: no drive for an open-ended range on a free hinge (motion detector), the range cut to the joint's limits, our lock taken back after a node change) - 0.22.51 (sonar view + base PDA + X default + DLC start from a level + reverb follows mute, owner wishes 2026-11-14 evening: the game's SFX reverb (holder [0xccde98]) gets a send from every pool voice that FMOD's mute never reaches - 'Hall folgt Stumm' [Sound] ReverbFollowsMute = call redirects 0x591591 / 0x5841bf -> W9SendStub (a muted voice sends 0), 'Hall aus' [Sound] ReverbOff = reverb -> master setMix 0 (old level back on off), audible = not paused and (dry > 0 or send > 0 with the reverb out > 0) in box / monitor, a reverb row, 11 more byte checks; 'Sonar: Abblenden Ferne' [Sonar] FadeFar = the sonar view's fog (0 game: near = far = 65536, n m = fog n/2 .. n, -1 aus; call redirects 0x6e4d94 / 0x6e4bf9 -> S5FogStub); 'Bereich anzeigen' = one unit of the sonar's own list drawn (0x6e42ac -> S5UnitStub, no load, no camera move); 'andere Bereiche einfaerben' [Sonar] TintOthers = units but Lara's drawn with an amber draw colour [0xee03bc] for their call; sonar.why + the open line log the view centre / axis and per unit the cut plane of 0x6dfa60 ((v0 - centre) . axis < -4000); 'Shadow-PDA durch Basis-PDA ersetzen' [PDA] ShadowPdaAsBasePda = g_pda script 3347 f1 word 04000001 -> 04000000 (ScriptSection hash map 0x8a6ed0, only the DLC g_pda, only while the PDA is closed); X on a value row = its default, footer 'X: Standard'; Kapitel DLC rows in a level = the pause menu's DLC start (RegisterAcceptChanges case 8 as the title update: f27(unit, rule, 0, 1), f7, f19); command line: level.start suggests every unit, level.load in the main menu suggests level.start; 22 byte checks) - 0.22.50 (sound log readable + FMOD channels + source hooks, chapters from the main menu, owner wishes 2026-11-14: the bottom-right sound box per line with an on / off box from FMOD's own mute bit (ChannelI +0x74 bit 3), the group as text, the source, a loop mark (FMOD mode 0x2 / 0x4), repetitions collapsed (same wave + source = one line xn, newest on top), a 'laeuft gerade' block of the looping channels; filters per kind (Lara, enemies, world, objects, PDA / UI, speech, music), only audible, collapse, max distance ([Sound] Log*, live); quick hearing per kind mute / solo (snd.catmute / snd.catsolo = snd.mute / snd.solo cat:<kind>: whole groups + per channel + the FMOD channels outside the pool), newest sound solo, everything back; two code redirects V1 0x591351 (the wave node's Play call: voice -> emitter of the node) and E1 0x5b99fc (6 bytes after the untouched create call of the anim event, TruTrace keys on it: emitter -> instance), [Sound] SourceHooks; the owner list walk at most once a second and only while shown, W6EmitterOwner gone; the monitor counts every used FMOD channel (SystemI +0x150), shows FMOD's mute / pause, 'Fremdkanal (DSP)' rows and the music slots; ONE 'Ambient aus' (media.muteambient = snd.ambmute: groups 15 .. 24 + the '_amb_' beds, kept) and ONE 'Musik aus'; page Kapitel from the main menu = the game's mission start (level.start, DLC starts as the DLC menu), the DLC start rows refused in a level (level.load keeps Lara's costume), cp.jump from the main menu; 27 byte checks) - 0.22.49 (sonar all floors + map info, adrenaline options, owner wishes 2026-11-14:[Sonar] AllFloors with FullMap = the frame 0x6e4130 also draws the map units of other floors the sonar loaded itself (0x6e429b je -> nop nop; the game's open path loads the floor's units and their direct portal neighbours - no load added), item sonar.allfloors 'Alle verbundenen Bereiche'; info row sonar.unitmap 'Karte dieser Unit' (real N faces / placeholder only / no file, read from the sonar's unit list while it is open) and one log line per sonar open (floor, radius, view distance, every map unit with mask / state / faces); [Sonar] TriangleCap with FullMap (default 300000; the imm32 of 0x6dfa69 = the per-frame budget 93572 - only a counter: the triangles are flushed in batches of 2000 into the device's growing vertex pool); 3 more byte checks (16); adren.keep renamed 'Nach Einsatz auffuellen' (it refills only outside the mode), adren.stayfull 'Adrenalin bleibt voll' = TruShadowCombat [Adrenaline] DrainPercent / DrainModePercent 0 (old values kept in TruMenu.ini, back when off); ModeWithoutTarget / StrikeWithoutButton options (no '(Test)'), AssistPointer 'Zielhilfe Kreis', a DLC 2 note; snd.sonar log line printed the wave list's address as SonarMute) - 0.22.48 (adrenaline at Lara + sonar full map, owner wishes 2026-11-14: page Figur group Adrenalin (Lara) owns adren.meter / adren.fill / adren.keep and the TruShadowCombat [Adrenaline] switches (FillPercent, DrainPercent, DrainModePercent, StrikeWithoutFullMeter, AssistPointer, ModeWithoutTarget, StrikeWithoutButton, Log), page Tests keeps copies; the switches rows ModeWithoutTarget / StrikeWithoutButton live (TruShadowCombat M15ReadSwitches, once a second); teaser display default 12 (small circle + count badge); page Kapitel without '(debug)', the unused slots named readable; Sonar komplett [Sonar] FullMap = every vertex counts as revealed in the draw 0x6e3a00 (0x6e3b25 / 0x6e3b59 / 0x6e3ba2, display only, no save data), HidePlaceholder = call stub at 0x6e3ab0 skips the 100-face / 56-vertex MAP mesh, FloorMarkers = 0x6e40c6, all live, the game's bytes when off, one line when the triangle cap [0xee03ec] is hit; 12 byte checks kSoChecks) - 0.22.47 (sound monitor, owner wishes 2026-11-14: the wave id of a voice from the wave entry +4 (0x591348 - 0.20.1 .. 0.22.46 read every voice as 'Stream') and the emitter through the node's params object +0x74 (0x5906e0); bar group Ton-Monitor (live) and Paket B: every voice playing / paused with name, wave / section, group name, volume, 2D / 3D, distance, state and source (object #intro / UI / music / stream), the last [Sound] HistoryMax starts, the active rules, right = mute w<id> / e<hex>; snd.monitor / snd.history to the log; the bottom-right box as a log ([Sound] OverlayStyle 1: newest on top, colour + ImGui-drawn icon per kind, fading); Sonar-Ton aus [Sound] SonarMute 1 = waves 914 / 915 / 916 of g_pda.drm per channel (2 = the whole group 57 incl. Lara's hints in child group 70), kept in TruMenu.ini; the list / switches also run from the Present hook while the game polls no pad (main menu); 6 byte checks) - 0.22.46 (arena from the main menu,owner live 2026-11-14 12:07 'arena.go 1a refused: level change pending (GameTracker+0xb9 = 1)': in the front end +0xb9 = 1 is a request nobody serves - only main state 1 serves one (0x5e0050 -> 0x5dab40), the next level start clears it (0x5de864), here TruMenu's own level.load of the unit.go step; LevelChangePending ignores it in main state 10, level.load is refused in the front end (main state 6 / 10), arena.go from the main menu starts the unit through the game's mission start (level.start <unit> 0 = uigamedata f22, f27(unit, 0, 0, 1), stdscreenmgr f19 + f7; new game data, fresh player tracker = main-game mode), waits for it, places Lara, cheat.onehitkill 0, arena.mode <spot> with unit + one-hit kill byte; refused outside the main menu itself (front-end state 0xfae8da != 3), during a one-shot movie or a cutscene, without a level; level.start [0|1] = f27's selection argument; 'level up' log line of the shortcut runner; 10 byte checks kFeChecks) - 0.22.45 (W6 sound switches,owner live notes 2026-11-13: snd.mute <target> [1|0] - single waves / SoundPlex sections / emitters per channel through FMOD's own ChannelI::setMute 0x7c92b5 behind the game's handle validate 0x7c7e5a, sound groups and ambience (group 15 + the '_amb_' srmusic beds) through ChannelGroupI::setMute, music tracks by name through the game's srmusic stop; snd.solo, snd.mutes, snd.ambmute, snd.now (voices with emitter + SoundPlex section), music.stop / music.next / music.mute; one 'snd.wave <id> START' log line per start of a watched wave ([Sound] WaveLog / WaveIds 10 / WaveLogMax) with unit, emitter (params - 0x14, vtable 0x851240), SoundPlex section and the object whose sound list [inst+0x248] holds it; 15 byte checks) - 0.22.44 (W2 order, owner live notes 2026-11-13: page Tests by the test guide packages A - F of 14.11. (group tg_1411, sub-groups tg_a .. tg_f with the items each package needs, checks tg<A-F>.<name>), the 11.11. Q90 packages, test spots, light / depth diagnosis and hall02 rows in the closed group Archiv / Alt (nothing deleted); Barrierefreiheit: no leading spaces, Arachnophobie in its own sub-group, the planned rows (no item) in the closed group Geplant; planned rows without the 3-space prefix; an INI without [Menu] Load (written before 0.22.18) reads Enabled the old way = Load, the big window stays off; row DeviceGlyphs on page Spiel-Einstellungen / Steuerung; kQbViewMax 256) - 0.22.43 (W5 markup, owner live notes 2026-11-13:draw.markup puts object markup (box +0xc owner) through the owner's bone matrix like the engine (0x5be360 / 0x49ba20, only with owner +0x2d8) - before every object ledge was drawn around the world origin (the dungeon 'coil' 21:53 = dlc1_uo_pillar_of_doom ledges); boxes the engine's markup query skips (record +0x32, disabled bit 31, owner flags, stream unit +5) are not drawn; label 'type #id' (DE / EN) within 15 m of Lara, nearest 24, one colour per type; dbg.roomonly and the occlusion fading apply to markup too; bar rows Markup / Nur Kanten first in their group; 6 byte checks) - 0.22.42 (W3 debug view, owner live notes 2026-11-13: RoomOnly keeps an object of another unit when its own stream unit +0xe0 is Lara's or it is within [Debug] RoomNear 3000 (dlc_level1_start holds copies of the dlc_caverns bridge objects), each drop / keep logged once; DistMetres default 1; labels within [Debug] OcclNear 600 and Lara's own never fade, test point 1 m above the origin; labels de-cluttered - one label per instance and frame (uber labels join it with their state line), same object x n, LabelStack 3, LabelCellMax 5 per screen cell; [Debug] HideEmptyPots 1 - no labels at plain / empty jars; teaser icon only in the main menu (front-end state 3, no one-shot Bink movie - not in the credits)) - 0.22.41 (Q126c compact attract styles, owner 2026-11-14 after trying 0.22.40: [Menu] AttractIcon 8 .. 16 appended, all without a box - 8 / 9 small circle without / with the red strike, 10 / 11 / 12 small circle + only the counter beside / below / as a badge on its edge, 13 terse 12s . 3, 14 terse 12/40 . x3, 15 / 16 only the counter as a word / with a skip arrow; no time next to a circle; blink at the limit for all; 0 .. 7 unchanged, default 7) - 0.22.40 (Q126b attract display styles, owner 2026-11-13: one cycle switch [Menu] AttractIcon 0 .. 7 (menu.attracticon, bar row Teaser-Anzeige with the style name) instead of AttractIcon 0 / 1 + AttractIconText - 0 off, 1 text only, 2 circle, 3 circle + red strike, 4 text inside the circle, 5 text below, 6 = 4 + strike, 7 the 0.22.39 look (default); a 0.22.39 INI is mapped once (1 + 1 -> 7, 1 + 0 -> 3) and AttractIconText removed; blink at the limit for all) - 0.22.39 (Q126 attract icon,owner idea 2026-11-13: [Menu] AttractIcon default 1 (menu.attracticon): top right in the main menu a circle that fills with the game's AttractTimer clock toward its limit (elapsed +0x10 / alarm +0x14 of the captured clock, NoAttract holding: the shadow count modulo the alarm), a play icon in the middle (crossed out while NoAttract holds), [Menu] AttractIconText seconds + counter skipped / teaser started, 3 orange blinks at each limit; read only through the 0.22.20 update slot, live re-read of both keys) - 0.22.38 (PD, owner decisions 2026-11-13: [Input] DeviceGlyphs default 1 (pad / keyboard prompts by the last used device); the co_ / fx_ filter also takes dlc_ / dlc1_ / dlc2_ in front (dlc_fx_*, dlc1_fx_*; exceptions co_rock*, *_grab_prompt kept); trigger edges with occlusion on are drawn whole and faded instead of cut by the depth test (one occlusion query pair per edge / circle, Occlusion 2 drops hidden edges), [Debug] TriggerNearest (dbg.trignear: only triggers with Lara + the n nearest) and TriggerCornerId (dbg.trigcorner: the intro id at one box corner)) - 0.22.37 (debug view P5, Paket R / Q119:labels as name / symbol / both per layer ([Debug] Style*, dbg.labelstyle; ImGui symbols + legend), room always + readable (kRoomNames, LabelRoom) and metres (DistMetres), key items layer dbg.keyitems (parts, switches, doors, grapple points, P1 part -> target lines, state from link parent +0x228 / uber node), the game's reward bit +0x3ed90 as 'collected' (LabelCollected semantics), DrawDistance + TruMenu.debugview.txt per unit, labels behind walls faded / hidden by D3D9 occlusion queries in the depth pass (Occlusion), co_ / fx_ hidden (HideCo / HideFx), live wishes: uber labels + key items of Lara's room only (RoomOnly, dbg.roomonly; then every _uo_ / _ei_ / _pt_ object of the room, readable name + node 'Kanaltor, verschlossen'), uber labels fade behind walls, readable names (kP5Readable: 'Wandschalter (einmalig)'), grey 'versteckt' for hidden non-collectibles, kChapOrder after Paket R (CP 76 return visit, 160 / 42, going_in / going_out, 7 return rows), arena.load references released at a level change; 6 byte checks) - 0.22.36 (label filter, live 2026-11-12: the name labels dbg.labels / dbg.names ask the 0.21 collected / hidden check LfNotDrawn as the collectibles layer - [Debug] LabelCollected 0 none / 1 grey 'eingesammelt'; Lara's own gear by game data (parent +0x54 = player from BirthObject, weapon-manager slots + gear list) - [Debug] LabelLaraGear 0 none / 1 shown; both live, items dbg.labelcollected / dbg.labelgear, 11 byte checks) - 0.22.35 (level chain, Q113: base-game checkpoints of the Kapitel page in walking order, loop directions + l4_temple side trip as headings) - 0.22.34 (achievements, photo.pose, group M; Q20 / I-2: [Achievements] Enabled=1 (default, read at the start) bends the 16 push immediates of the achievement binder 0x7abb80 (script 66, all bound to the empty 0x796620) to TruMenu's stubs before the generalbank binds them - 'achievement <id> <name> unlocked' once per profile (= the save folder) in TruMenu.log and TruMenu.achievements.txt, names / gamerscore of the Xbox ids f0 1 .. f15 18 (f12 - f15 unsure), repeats counted; ach.list / ach.status, page Figur group Erfolge, big window page Achievements; F2: photo.pose 1..7|next|off = Lara's screen_capture_0n (anim table 1605 - n, section checked, resident) through the game's anim request 0x444ba0 mode 0 (the uber / script play-anim path) - photo mode only; off / photo.off = the slot noted from processor +0x44 again in mode 1; J-5: chapter 1.2 heading before l1_kraken_entrance (title card from intro 696); K follow-up: ai.spawn warns when a resident kind's children are not loaded; 36 byte checks); " "0.22.33 (photo mode, arena.load, glyphs.status, group K; F1 / Q78: photo.on = the game's own FreeCamera (camera manager mode 5 through its switch 0x5edd70(mgr, 5, 0) - CAMERA_SetMode knows only 6 / 11 / 12; its own stick / mouse input and generalbank DTP 16 values) + the world pause bit 0x1000 (the camera update still runs) + the UI byte 0xcdc9a0 (the game's screenshot task hides the HUD the same way); photo.off / leaving by itself on a level change, a new player / unit, main state != 1, a cutscene, the game's pause menu or a camera the game took = mode, Lara's control, pause bit and HUD as before; refused in cutscenes / loading / pause / flight / cine.pause / another camera layer; photo.shot = shot.save clean photo_<n>; Q83: arena.load <kind> requests one of the 26 enemy kinds with the game's object request with reference 0x5c1760 (checks tracker 204 / anim pool 3000 / 3D navgraph / DRMs, at most 2 kinds), ready = object + children at status 2 and anim slots resolved (log line), ai.spawn refuses it before; arena.unload <kind>|all = STREAM_DumpObject 0x5c1790 once for its own requests; arena.enemies lists the states; Q95: glyphs.status = DeviceGlyphs, device now (pad / keyboard / mouse), last switch time, prompt counters; 37 byte checks, no new INI key); " "0.22.32 (arena, group A; Q86: ai.spawn names the LP each spawned enemy got from the game's enemy init (brain+0x2c64; tune health record by the EnemyHP step [[0xc59264]+0x3ef98]), the EnemyHP step and warns while one-hit kill [0xe91ffd] is on - the 2026-11-11 21:02 thrall 'LP 0' was that cheat, its AI ran; no name / an inexact or unloaded name = the list of the loaded AI enemy kinds with the reason; Q100: arena.mode [spot] = player object, doppelganger byte [[0xfadb58]+0x1244] and TruDlc2Player flag, fits / WARNING per spot, logged; arena.go reads the mode first - a main-game spot with the flag set loads with level.load (new game tracker clears it), a DLC 2 spot without it warns - and ends with arena.mode <spot>; Q98: spots 1d l5_valgrind CP 7329, 1e l2_puzzleroom CP 2074, 1f l4_traprooms CP 5722 - the largest open navmesh floors with a resident enemy kind; read only, no new INI key, no hook); " "0.22.31 (level navigation + puzzles, group B; Q105: the 15 unit names in no PC archive (q105_units.tsv: three base units of the level list, six container / costume / cine names, the six known DLC slots) grey and refused by level.load / level.start / unit.go / cp.jump unless a mods\\<unit>.drm exists, one 'units:' log line; page Kapitel base game in play order from the stream portals with chapter headings (callers of generalbank script 72 SetChapterUIData) and the checkpoint intros per unit - right 2x = backup + load, a checkpoint row = cp.jump <unit> <cp> force (new optional third word: cheat.flight 1;player.goto <cp> force); Q106: uber.dump prints every joint-range transition (condition 14 / 15) with the joint's live value (the engine's getter 0x4e1ef0 / 0x4e1ea0), joint.set <intro> <joint> <value>|stop drives a hinge / rail joint with the engine's limit setters 0x4d9fc0 / 0x4d9f50 / 0x4da0c0 + wake 0x4d8fd0 until the uber leaves its node or 6 s (game thread, a cheat), page Kapitel group 'Raetsel in der Naehe' lists the uber objects with their current node and joint targets, 'solve' rows run joint.set; 27 byte checks); " "0.22.30 (log dates, device glyphs, drawn guards; Q107: every TruMenu.log line starts with 'YYYY-MM-DD HH:MM:SS.mmm' and the first line of a process is the session header '=== <date time> TruMenu <version> session start (pid n) ===' (src/asi/TruLog.h, shared with the other plugins); the log page / overlay take a stamp with or without the date and show the time; Q95: [Input] DeviceGlyphs=1 (default 0) - the last used device (pad: a button, a trigger or a stick past its dead zone in the game's poll; keyboard / mouse: a key, a click, the wheel, a mouse move away from the client centre) decides the button prompts of UIText: 23 bytes of 0x5a7c20 at 0x5a7d75 call GlName - pad = the symbol of the first XInput binding (Start / Back U+1810 / U+1811 too), keyboard / mouse = the name of the first other binding, else the game's own name; 12 byte checks, 'glyphs:' log lines; Q103 rest: the quick bar's presses and every widget of the big menu (ImGuiItemFlags_Disabled) act only after 3 drawn frames since the open, else 'quick: buttons 0x.... ignored - not drawn (n frames)' / 'menu: input ignored - not drawn (n frames)'); " "0.22.29 (radial lock, Q103:[Radial] Enabled=0 also closes a ring that is still open (settings.reset) and drops its pending release / open / close requests; a release, confirm, A / click or R3 runs a ring entry only when DrawRadial drew the ring in at least 3 frames since the open, else 'radial: <what> ignored - not drawn (n frames)'; the close line names the drawn frames; no new INI key); " "0.22.28 (test packages, Q90: page Tests group 'Testpakete 11.11. (Q90)' with one closed sub-group per package A, 1 .. 9 of docs\\Testpakete-1111.md - a hint line, jump / load rows of existing items (level.start, level.load, arena.go), the existing switch rows of TruMenu.switches.txt the package toggles (kQbSwitch = the page Fixes row: TruShadowPower ShakeTuTimeStep / [Player] TuTimeStep / DoppelgangerSettings / CameraTuTimeStep, TruQoL [FrameLimit] Enabled / MaxFps, TruRockVein JumpTarget / LedgeProbe, TruMenu [Log] Save), probe rows (save.inv / save.find 5240 / 5695 / save.pending / save.waiting, adren.meter / adren.fill, phys.status, log.script / log.scriptfile) and TO TEST checks (kQbCheck tp<package>.<name>: right ok, left fail, X skip, again = open; added with test.add at the first mark, TruMenu.log 'tests: test.mark <id> <state>'); every row flagged kQfTp (test-package content: a real row of its page or deleted after the tests); no new INI key, no hook); " "0.22.27 (save probe, Q79:save.pending / save.inv / save.waiting / save.find read the save arenas - live [0xc59258] and checkpoint snapshot [0xc5925c], the restore buffer 0xc57258 with the reason a block waits (unit / object / link parent, as 0x555640 / 0x5bb160 / 0x5bb640), the inventory area +0x34c of both game blocks (15 + 8 intro ids, 6 counts), the 64-slot waiting table 0xc592a8, dead bits; read only, 32 byte checks (TruSaveProbe.h); [Log] Save=1 (default 0, live) = two TruMenu.log lines per SAVE_SaveGame / SAVE_RestoreGame through their memcpy calls 0x557127 / 0x5571a3, 5 more byte checks); " "0.22.26 (test arena, Q76:page Tests group 'Arena 1 - Kampf (Q76)' - three flat floors with resident AI enemy kinds, arena.go 1a|1b|1c = one shortcut as cp.jump (backup, unit.go, wait.unit, flight, player.goto <intro> force; 1a l7_helheim03 generator 8785, 1b l7_yggdrasil_hall02 generator 8762, 1c dlc_yggdrasil_hall02 checkpoint 10644), arena.list (one list of arenas / spots: arena 2 Museum later), flight / god mode, the ai.spawn rows, ai.remove spawned (only the instances ai.spawn made, by address + allocation stamp +0x44), fight diagnosis rows; adrenaline meter: adren.meter (CM+0x3c / max [[0xfad764]+0x2d0], CM+0x1fc bits 22 / 27, doppelganger byte [[0xfadb58]+0x1244]; read only), adren.fill (the game's meter-full 0x6e6630, body of the script native 0x777a50; cheat), adren.keep 1|0 (refill once per game frame while below the maximum and bits 22 / 27 clear; not kept); 6 byte checks); " "0.22.25 (settings.reset writes the whole TruMenu.ini: the default text is measured and built in a buffer of its size - 0.10 .. 0.22.24 kept it in a static 16384-byte buffer and wrote only the first 16383 of the 42 KB, a truncated INI; text built before the backup, write and close checked, the answer names bytes and keys; other table texts: TruMenu.log lines up to 2047 characters (was 511, light.cut lines were cut), [Quick] Closed 1023 characters (was 383, too short for every group) and like [Debug] CheckpointHide only whole keys / ids, settings.show ends with the count of the keys it could not hold); " "0.22.24 (fall watch + fall net, Q19 hall02 fall out of the world: TruMenu.log lines at LogLevel 1 for Lara's chart records 742 / 743 / 1068 / 1080 and states 1008 / 1015 with position, a watchdog line every second while in the fall record 1068, safe-ground ring additions, rate-limited; [Rescue] FallNet=1 (default 0, live) puts Lara back on the newest safe-ground sample when she is more than 3 s in 1068 and more than 3000 units below it - player.unstuck's teleport, at most 3 per fall, never in menus / cinematics; 2 byte checks); " "0.22.23 (switches file limit:TruMenu.switches.txt holds up to 512 switch lines (was 160; 24 groups as before), file format unchanged; switch lines past 512 and group lines past 24 are not shown and named in one TruMenu.log line each with the count and the first line number, sw.reload / the bar head say so; the quick bar page Fixes (128 rows) names the rows of an open group it cannot hold instead of cutting them silently - the long menu section Fixes shows every row); " "0.22.22 (teaser timer line, live 2026-11-10: the line follows the bar language [Quick] Language as every overlay; it shows the game clock (the dt the clock got since its (re)start) next to TruMenu's wall clock since that (re)start, and 'Pause-Bit aktiv (halbe Zeit)' / 'Pause bit set (half time)' while the frame time [0xe7f188] is the fixed 0.5 of the pause bit [0xe7f0b4] & 0x10000000 - read only, 4 byte checks); " "0.22.21 (teaser timer: menu.attracttimer 1|0 / [Menu] AttractTimerShow, bar row 'Teaser-Uhr anzeigen' in Spiel-Einstellungen / Hauptmen\303\274 - while in the front end (main state 6 / 10) a line in a screen corner ([Menu] AttractTimerPosition, default tr) shows the AttractTimer clock: elapsed / alarm, or while menu.noattract holds it a shadow count (the dt the game hands the clock update while the clock runs, back to 0 when the game restarts the clock) that flashes 1 s and writes one TruMenu.log line each time it passes the alarm (40 s, then every 40 s with repeat) - the moment the teaser would have started; with menu.noattract off it flashes when the real clock fires; read only through the same update slot 0x84584c, no behaviour change, no new byte checks); " "0.22.20 (main menu attract video off: menu.noattract 1|0 / [Menu] NoAttract, bar row 'Hauptmen\303\274-Video aus' in Spiel-Einstellungen / Hauptmen\303\274 - the clock f11 native 0x795cc0 (called only by the AttractTimer script 60) hands TruMenu the AttractTimer clock, the clock update slot 0x84584c holds its elapsed time at 0 in the front end (main state 6 / 10), so the alarm never fires: no stopTitleMusic, no StopMovie, no teaser; every other clock and the menu background stay the game's; 13 byte checks); " "0.22.19 (pages remembered:the quick bar opens on the page it showed last ([Quick] LastPage, written 1 s after a page change or at the close; a name that is no page any more = page 1, logged) and the big window with the pages that were open ([Menu] OpenPages, written when a page is opened / closed), also after a restart, RememberPage=0 = off; power.infinite 1|0 = TruShadowPower 0.23 [Meter] Infinite written into TruShadowPower.ini (only that line, a missing key added), bar row 'Kraft unendlich' in Rettung / Cheats, greyed with the reason while TruShadowPower.asi 0.23+ is not loaded or its INI is missing); " "0.22.18 (volumes / mouse saved through the game's own write 0x4796b0 (0x478010 only refreshes their mirrors); every bar section a collapsible group, sub-groups, rows indented per level with a guide line, the long menu's groups collapsible; frame stepping: View held = step mode (each RB tap one frame), RB + View held 0.4 s = [Settings] StepRate frames per s; subtitles top / free height and left / right with a margin (origin x of 0x477180 moved per line); voice.lang = speech language only (MultiFS mask 0x472d80 while 0x472be0 is free), voice.full = speech now + registry Language; media list fallback, media.music.inlevels, music volume 0 warning row; goo drip candidate columns (bone 0, old position, physics body); light.demote = a 4th shadow caster takes a free plain place (hooks 0x504e06 / 0x504341); bar settings written back to TruMenu.ini (quick.lang, camera, mute, light switches); defaults: big menu window and ring off, quick bar on, bar language English; TruShadowPower [Meter] Infinite row); " "0.22.17 (subtitle fallback: a cutscene subtitle record without the wanted language id goes to the reader 0x4538d0 with its English entry (id 0) as that id - only while no record of the same stream (cinematic handler, new on a handler change or when the stream time [s+0x384] goes back) carried the wanted id, so the DLC cinematics (ids 0 1 2 3 4 11) get English lines in Russian (9) and the base cutscenes with their own per-language cue times never mix; [Settings] SubtitleFallback=1, 0 = the game's; sub.lang rewrite and TruMenu's parse use the same rule; SbName(9)); " "0.22.16 (bar page Spiel-Einstellungen: the game's own options live - volumes, inversion, vibration, combat mode, mouse through the option setter 0x5d5100 and the settings save 0x478010 2 s after the last change; subtitle look (show, size, bar, bar opacity, colour, height) through the draw parameters of 0x583e20, kept in TruMenu.ini [Settings]; live graphics (fullscreen effects, depth of field, shadows, water, reflections, volumetric, filter, aspect) through ApplySettings 0x522a10 on a copy of the active block, PadHook only; gfx.save; gfx.next = registry values for the next start; D3D-reset settings as greyed rows; sub.lang cycles -1 / 0..4 / 11 (Nederlands) and a rewritten line is found again (U3); bar reorganised - Rettung / Cheats, Figur with the doppelganger switch groups, Gegner (KI), Render, Zeit / Ablauf, Licht (Diagnose) group; 29 byte checks); " "0.22.15 (aim.trace 1|0: the lock-on path per change into TruAim.log - aim input RT action 33 / LT action 35 held (+0x630 / +0x690 bit 2 of the action records; LT = pad code 4, RT = 5), tuning bytes [0xfad764]+0x294 / +0x27c (the LT / RT aim timer values), game gates 0x8ab4e6 / 0xe7f144 / 0xe7f143, weapon slot [[P+0x500]+0x134], aim timers P+0x588 / +0x58c / +0x798 / +0x788, CM+0x1fc bits 9 / 10 / 11 / 18 / 19 / 20 / 21, Lara's chart records, targeter 0 flags / target / candidates per filter group or rejected with distance and camera angle, the nearest enemy and a why code; aim.why info item: the first blocking step for the nearest enemy in plain words; read only, 25 byte checks);" "0.22.14 (sub.lang switches the subtitle lines on screen at once, also in a cutscene held by cine.pause: the call 0x4574ec of the cinematic handler update copies each subtitle record (every language, '<id>\\r<text>\\r...') into TruMenu's ring of the last 2 records before the reader 0x4538d0 runs, the call 0x453a17 notes the lines the reader hands to the box; sub.lang <v> then picks the new language from the stored records as the reader does and rewrites the box lines 0xccdec0 +0 / +0x100 - clock and floats stay, a line of no stored record (Bink movie) stays and is logged); " "0.22.13 (cutscene pad combos: LB + View / RB + View fire on release and only when no third combo button joined while they were held, the photo combo LB + RB + View at once; cine.pause also holds the subtitle line clock [0xccdec0+0x208] - the subtitle draw 0x583e20 counts it down by the scaled frame time 0xe7f188, its disp32 at 0x583f24 points to TruMenu's own value while a cutscene is held; sub.lang calls the game's settings save 0x478010 (the registry write of the shutdown path 0x5df930) so the language survives a restart; ring.bits info item, an enemy panel line and fight.trace columns for the combat reticle request (CM+0x1fc bits 9 / 10 / 11 / 21, HUD group 12 of 0xfae924, style 0xfae8ac, reticle +0x40); fight.trace goo drip columns (sources 10706 / 10707: uber node / time; copies 929 / 942: count, nearest position / dz / iflags / node) and Lara's LP drop per sample; enemy panel 'Kampf-Spur: an (n Zeilen)'); 0.22.12 (fight.trace also writes a Lara-only line (enemy columns -) when Lara's chart record of machine 1 or 2 or her machine-1 state ids change - before only machine 1's record counted; quick bar: bool rows whose value starts with the id (fight.trace, combo.trace) show an / aus again instead of always aus, action rows of value items show the value (sub.lang: subtitle language now)); 0.22.11 (Xbox comparison, PC side: fight.trace 1|0 writes TruFight.log in TruXenia's TSV column layout plus PC columns - enemies within 6000 units on change (LP, stamina, states, requested state, target, distance, attack slot, MeleeAttack record, last hit), Lara LP / chart records / state ids / position, shadow meter, power mode, world / player time scale, the meter's 7 time-scale request slots and the selector's choice, the last time-ramp native call (gamebase 23 / 24 = 0x776030 / 0x776090, pass-through counter, one TruMenu.log line per call), camera object / mode / offset to Lara / FOV; enemy.panel 1|0 = Gegneranzeige at the right edge for the nearest enemy); 0.22.10 (light cut of the set builder 0x504cc0: light.cutlabels shows the sets / cut sets of the last frame and a label at every dropped light, light.cut [frames] [all] writes the sets with the offered list (+ kept, - dropped) to TruMenu.log; light.stablecut / [Light] StableCut orders each object's lights before the cut - sun, shadow map, caster, plain, then address - the per-object alternative to light.stable); 0.22.9 (enemy diagnosis: a third enemy label line with target, attack-slot requests / grants (coordinator 0x67d780, pass-through counter), gate bits, requested state, layer 1, stamina, last hit reaction; ai.why [id] writes the full set to TruMenu.log; combo.trace 1|0 logs Lara's chart record path and the enemy's reaction per hit; sub.lang -1|0..4|7|9..12 sets the subtitle language live through the game's option setter 0x5d5100); 0.22.8 (cutscene pad combos on by default - PausePad 0x0120 View + LB, StepPad 0x0220 View + RB, ShotPad 0x0320 View + LB + RB; pause acts only while a cutscene plays or is held, step only while held; the pause badge shows a second line with the keys / combos as set now); 0.22.7 (cutscene keys: [Cine] PauseKey / StepKey / ShotKey keyboard keys and PausePad / StepPad / ShotPad XInput combos for cine.pause, cine.step 1 and claude.mark - map extra pad buttons (8BitDo R4 / L4) to a combo; all 0 = off by default; help texts within 60 characters again); 0.22.6 (Present re-entry guard against the Steam overlay loop of 2026-11-08: a nested Present / SwapChain Present call draws nothing and goes to d3d9 directly through a hot-patch trampoline behind the overlay's jmp, or returns D3D_OK; one log line; German texts with umlauts - tools/trumenu_umlauts.py wrote 251 words of a fixed list as octal UTF-8 escapes inside the string literals, the INI option table stays ASCII); 0.22.5 (light.stable on by default: [Light] Stable=1 in TruMenu.ini, read at the start, a missing key counts as 1 - better a steady light set than the end-cutscene flicker until the real fix; 0 = the game's own order); 0.22.4 (light.stable now sorts the light pass's own collected list +0x250 / +0x258 by address right after the collection loop - 6 bytes at 0x56d69a -> jmp LsStub, put back when off; the 0.22.3 visible-list sort never changed anything); 0.22.3 (light.stable 1|0: the scene lights (visible-entity list +0x9c entries with +0x1e0 == 10) sorted by address in their own slots before the light pass 0x56d5c0 (call 0x5723cb) - test / fix for the rotating shadow slots of the throne flicker); 0.22.2 (light.frame [n]: the per-frame light lists of the scene - instances scene+0x20 / +0x1020, light bytes when changed, resources scene+0x1024 / +0x11a4 - captured at the frame end call 0x5098ca of the reset 0x504c50 into TruMenu.lightframe.txt, summary per light with BLINK?; for the throne flicker); 0.22.1 (cutscene pause, live wishes of 2026-11-08: the sound is held with the picture - master channel group paused through the game's ChannelGroup_SetPaused 0x7b9490, only by TruMenu and only given back by it, cine.step runs it muted; badge '|| Szene angehalten  <s> s' top centre; cine.mark / cine.pauseat <seconds> hold the next cutscene at a remembered time (armed over loads); cine.pause without an argument only reports); 0.22 (cine.pause / cine.step / cine.status: hold a playing cutscene - the stream walk calls 0x5904e3 / 0x5954f8 of the stream update 0x5901a0 point to a gate that skips the playing cutscene stream ([obj+0x77c] handler, state 4) while the world, particles and lights run on; off by itself at a load; bar page Tests); 0.21.11 (light.list: the scene's PCRenderLights with the shadow gate fields (+0xc5 bit 2, resource +0x1878 / +0x1879, frame flags +0x64 / +0x65, position, NEW since the last list); light.shadow <n> 0|1 = SetCastShadows vf+0x4c on the game thread); 0.21.10 (page Kapitel: group of the unused DLC slots dlc_level3..6_start + dlc_level1_left / _right, grey 'ungenutzt - keine Daten (17p/17s)' with the engine's reaction to a load (Can't open file pc-w\\<unit>.drm: error box, the game exits); level list, command line values, level.load, level.start and the start-up scan mark and refuse dlc_level3..6_start like left / right); 0.21.9 (page Tests: test spots of 17i (cp.jump <unit> <checkpoint> = backup, unit.go, wait.unit, dbg.cpgo; end scene 020_ghoul, floor 25057, ceremony room 030_pod); DLC 1 / DLC 2 units without a .drm in mods grey and refused by level.load; page Kapitel: DLC 1 / DLC 2 units in play order (ring marked Rundweg) with their checkpoints as jump rows (left opens them); goo drip uber label (mode, next drop, hard without exit, goo_off commands); navmesh labels / legend with meaning (bit 26 custom, bit 27 blocked by an obstacle, penalty multipliers, violet = dbg.enemycoll?); TO TEST INI toggles name the switch's when column; F11 shot key in the bar footer / help); 0.21.8 (quick command line: suggestions under the input (the menu bar's list), the menu's on-screen keyboard with Y (one keyboard, target = the line; Start kept from the game while it is open), the picked history line shown before A runs it, kCmdDanger lines (cheats, god mode, level / unit / save loads, save writes, costume resets, sw.set ...) ask for a second A within 3 s; favourites with an argument ([Favorites] Ids \"<id>|<argument>\": Fixes switches, costume rows, chapter units, rows with an argument) and a star on pinned rows; story values story.values (hall02 population / deaths / tutorial / wall, Croft Manor flags; read only); sound group sliders snd.group / snd.vol.* ([SoundGroups], the FMOD channel groups of the eight proposed sliders); ai.kill check 0x6203e9 (TruShadowCombat 0.6.5 owns the call 0x6203e4); SweepAndPrune checks accept the TruRockVein 0.10 limits (3000 / 500)); 0.21.7 (bar footer: Y: - on rows that refuse Y, L3 = command line, a help line for rows that are not self-explanatory (kQbHelp; page Fixes from the hint column DE // EN), pad NOT held warning; TruMenu.switches.txt UTF-8 with umlauts; costume rows the game refuses (0x5c54e0, checked on the game thread) grey and skipped; page Kapitel: the units per chapter / DLC (level.load, DLC 2 note); uber labels dbg.uber / uber.dump (gate / platform node + time left, [Debug] UberRadius 8000); shader labels shader.labels / shader.dump / shader.reload (TruMenu.shaderlabel.txt, file vs live shader libs); navmesh labels nav.labels (layer.graph #area, unit, flag bits, colour legend); SweepAndPrune read-out sap.status / sap.reset (markup collision boxes / pair links / proxies, peaks, [Debug] SapWatch); front-end pad diagnosis lines); 0.21.6 (bar page Kost\303\274me: costume row left / right through the outfit cycle list, switched once the choice stood 0.5 s (X = now), list of all costumes, next costume, choose for the next load + reload; flight key line bottom right while flying ([Cheat] FlightHint); quick command line in the bar (L3, the command bar's path); Render-Details pass / Navmesh rows show an / aus (orange + reason when a Navmesh switch cannot draw)); 0.21.5 (bar page Fixes + menu section Fixes: the plugin INI switches of TruMenu.switches.txt, sw.set / sw.list / sw.reload; the ring is frozen - its ring-only entries are bar rows (new page Render-Details) and the menu section Quick bar pages shows every bar row); 0.21.4 (hall02 counter rescue for saves whose checkpoint 11258 already holds tutorial thralls: fix.hall02 sets dispatcher 11270 population = 0 (tutorial 2) when no tutorial thrall lives; thrall.scriptval shows the thrall-script int +8 (restored 0 / generator-born 2)); 0.21.3 (quick bar: Y pins / unpins the row as a favourite, X runs it (confirmation rows: X twice), X / Y kept from the game while the bar is open; the sound list is as wide as its rows of this frame); 0.21.2 (queued items run in the Present hook while another pad hook sits outside PadHook - an item's pad poll no longer makes TruLink cut the pad chain); 0.21.1 (ai.kill nearest / others / all / <intro> the game's own kill (death state: scripts count it), ai.remove warns about story enemies; sticky.get / sticky.set; room check for player.goto (parked templates, unloaded / far units, force) and pos.go, unit.go (thrall-fight Prepare), label 'geparkt', pot label from the drawn instance; phys.status / phys.dump (physics bodies of the ChunkDoll crash); ai.spawn of the loaded enemy kinds; bar: page 0 Favoriten / Zuletzt, page Tests (Prepare, teleports, TO TEST), collapsible groups ([Quick] Closed), the KI page in three groups; export TruMenuPadBlock; "
                              "0.21 (Arachnophobie: arachno.on / .hide / .picture / .mute - spider model off "
                              "through the InstanceDrawable slot 7 (draw-group mask only during the spider's draw call), "
                              "a wobbling picture at its bones (TruMenu.arachno.png next to tru.exe or a built-in one), "
@@ -1444,6 +1446,22 @@ void PchTick(SHORT lx, SHORT ly);   // 0.22.65 (S5 1) [Perch] log (section "[Per
 void B1Tick(WORD raw, SHORT lx, SHORT ly, SHORT rx, SHORT ry);   // 0.22.67 (B1) section "0.22.67 B1" (after [Perch])
 void B5Tick();                               // 0.22.70 (B5) section "0.22.70 B5" (after B1)
 bool B5InPlay();                             // 0.22.70 (B5 P2): Mouse cursor off acts only in play (WndProcHook)
+void B6Tick();                               // 0.22.71 (B6) section "0.22.71 B6" (after B5)
+void B6PresentTick();                        // 0.22.71 (B6 Q2): [Focus] clip poll (render thread, Present)
+void B6TrigKeep(PadState *s, PadState *copy);   // 0.22.71 (B6 M2): LT / RT kept from the game while the bar is open
+int B6TrigScroll(BYTE lt, BYTE rt, int row, int n);   // 0.22.71 (B6 M2): LT / RT scroll the open bar (QuickTick)
+void B6FocusMsg(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam);   // 0.22.71 (B6 Q2): [Focus] (WndProcHook)
+void DrawPowerBox();                         // 0.22.71 (B6 M12): shadow power box (render thread, Present)
+void B7Tick();                               // 0.22.72 (B7) section "0.22.72 B7" (after B6): guards, input bits
+void B7PresentTick();                        // 0.22.72 (B7 Q2): ClipCursor only with the game window in front
+bool B7WantsDraw();                          // 0.22.72 (B7 M21 / M24): input overlay, red notice
+void DrawB7();
+bool B7PerMinute(LONG *count, DWORD *window, LONG max);   // 0.22.72 (B7): log lines per minute
+bool B7PressLine(int kind);
+void B7LaunchNote(DWORD inst);
+extern volatile LONG g_b7Launch;
+volatile LONG g_b7Visible = 10;              // 0.22.72 (B7 M2b): rows of the open bar that fit on the screen (DrawQuick)
+extern volatile LONG g_pbOn;
 bool MdGround(float *z, float *scale, int *rec);
 void MdNoteLanding(DWORD m, DWORD rec);
 void MdScriptLine(const char *line);
@@ -1848,6 +1866,9 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
     const WORD b1Raw = connected ? copy.wButtons : 0;   // 0.22.67 (B1 N10 V1): the raw XInput buttons of this poll
     WORD qbClear = 0, qbInject = 0;
     int neutral = OnPad(index, connected, &copy, 0, &qbClear, &qbInject);
+    if (connected) {                          // 0.22.71 (B6 M2, quick.triggers): LT / RT belong to the open bar (OnPad
+        B6TrigKeep(state, &copy);             // has stored the raw poll for QuickTick); flight gets none either
+    }
     if (neutral != 1 && connected && (qbClear || qbInject))   // 0.17 quick-toggle bar: only these buttons change
         state->wButtons = static_cast<WORD>((state->wButtons & ~qbClear) | qbInject);
     if (neutral && connected) {
@@ -1890,6 +1911,8 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         PchTick(copy.sThumbLX, copy.sThumbLY);   // 0.22.65 (S5 1): [Perch] log (read only, perch / post records only)
         B1Tick(b1Raw, copy.sThumbLX, copy.sThumbLY, copy.sThumbRX, copy.sThumbRY);   // 0.22.67 (B1): K1 watch + the logs
         B5Tick();                             // 0.22.70 (B5): costume reload, cursor, [Ledge] / [Fall] / [Jump] land / [Parts]
+        B6Tick();                             // 0.22.71 (B6): crusher hold, [GrabTry] / [Hang] / [Light] / [SoundPlex] / [Power]
+        B7Tick();                             // 0.22.72 (B7): guard.on checks / notices, input.overlay action bits
         InvincibleTick();
         NoDamageTick();                       // 0.10.2: cheat.godfull no-damage bit [0xfada74] & 0x20000
         CheatsTick();                         // 0.8: [Cheats] Persist restore, infinite ammo re-apply
@@ -2253,6 +2276,7 @@ bool IsKeyMessage(UINT msg) {
 
 LRESULT CALLBACK WndProcHook(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
     if (g_glDevGlyphs) GlWndSeen(hwnd, msg, wParam, lParam);   // 0.22.30 Q95: key / mouse -> last device keyboard
+    B6FocusMsg(hwnd, msg, wParam, lParam);       // 0.22.71 (B6 Q2): [Focus] activation / focus messages (log only)
     // 0.21.1 [Menu] HideCursor: over the game picture no cursor while the menu is closed (the borders keep theirs);
     // 0.22.70 (B5 P2, live 20.11. 23:53: the pause menu had no cursor): only in play, not in game menus / pause / loading
     if (msg == WM_SETCURSOR && g_hideCursor && !g_menuOpen && LOWORD(lParam) == HTCLIENT && B5InPlay()) {
@@ -9028,6 +9052,48 @@ bool RunJointSet(const char *arg, char *o, size_t n) {
         type == 1 ? "90 deg/s, lead 10 deg" : "300 units/s, lead 30 units", ShotSource("joint.set"));
     Out(o, n, "joint.set %ld joint %d (%s): %.2f -> %.2f, node %s - the game decides (TruMenu.log)", d.intro, index,
         JtTypeName(type, false), static_cast<double>(cur), static_cast<double>(d.target), nodeName);
+    return true;
+}
+// 0.22.72 (B7 M25 live.set): one field of axis 0 written live through the engine's own setters (the same ones joint.set
+// uses; 0x4da160 / 0x4da190 are plain stores, kB7Checks 8 / 9): lo / hi in watcher units (degrees for a hinge -> radians),
+// limit / motor 0 / 1, vel per physics tick, force; motorStores = kB7Checks 8 / 9 passed. Game thread
+bool JtLiveWrite(DWORD joint, int type, const char *field, float value, bool motorStores) {
+    typedef void(__thiscall *SetAxisFn)(void *joint, int axis, float v);
+    void *jp = reinterpret_cast<void *>(joint);
+    bool ok = true;
+    __try {
+        float lim[2] = {0.0f, 0.0f};
+        ReadFloats(joint + 0xd8, lim, 2);
+        const float rad = type == 1 ? value * 0.017453292519943295f : value;
+        if (!_stricmp(field, "lo")) reinterpret_cast<JtLimitsFn>(kJtSetLimits)(jp, 0, rad, lim[1]);
+        else if (!_stricmp(field, "hi")) reinterpret_cast<JtLimitsFn>(kJtSetLimits)(jp, 0, lim[0], rad);
+        else if (!_stricmp(field, "limit")) reinterpret_cast<JtEnableFn>(kJtLimitOn)(jp, 0, value != 0.0f ? 1 : 0);
+        else if (!_stricmp(field, "motor")) reinterpret_cast<JtEnableFn>(kJtMotorOn)(jp, 0, value != 0.0f ? 1 : 0);
+        else if (!_stricmp(field, "vel") && motorStores) reinterpret_cast<SetAxisFn>(0x004da160)(jp, 0, value);
+        else if (!_stricmp(field, "force") && motorStores) reinterpret_cast<SetAxisFn>(0x004da190)(jp, 0, value);
+        else ok = false;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        ok = false;
+    }
+    return ok;
+}
+// live.reset: the saved axis-0 values back (limits in radians as stored, flags = J+0x174 then)
+bool JtLiveRestore(DWORD joint, float lo, float hi, DWORD flags, float vel, float force, bool motorStores) {
+    typedef void(__thiscall *SetAxisFn)(void *joint, int axis, float v);
+    void *jp = reinterpret_cast<void *>(joint);
+    __try {
+        reinterpret_cast<JtLimitsFn>(kJtSetLimits)(jp, 0, lo, hi);
+        reinterpret_cast<JtEnableFn>(kJtLimitOn)(jp, 0, (flags & 2) ? 1 : 0);
+        reinterpret_cast<JtEnableFn>(kJtMotorOn)(jp, 0, (flags & 0x10) ? 1 : 0);
+        if (motorStores) {
+            reinterpret_cast<SetAxisFn>(0x004da160)(jp, 0, vel);
+            reinterpret_cast<SetAxisFn>(0x004da190)(jp, 0, force);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
     return true;
 }
 // ---- end of 0.22.31 joint puzzles (engine part; the page rows follow the chapter units) ----
@@ -40869,6 +40935,48 @@ bool RunUberCmd(const char *arg, char *o, size_t n);
 void ValBikeWhere(char *o, size_t n);
 bool RunBikeToLara(const char *arg, char *o, size_t n);
 bool RunLaraToBike(const char *arg, char *o, size_t n);
+void ValQuickTriggers(char *o, size_t n);   // 0.22.71 (B6), section "0.22.71 B6"
+bool RunQuickTriggers(const char *arg, char *o, size_t n);
+void ValPzCrusher(char *o, size_t n);
+bool RunPzCrusher(const char *arg, char *o, size_t n);
+void ValPzSolve(char *o, size_t n);
+bool RunPzSolve(const char *arg, char *o, size_t n);
+void ValLogGrab(char *o, size_t n);
+bool RunLogGrab(const char *arg, char *o, size_t n);
+void ValLogHang(char *o, size_t n);
+bool RunLogHang(const char *arg, char *o, size_t n);
+void ValLogLight(char *o, size_t n);
+bool RunLogLight(const char *arg, char *o, size_t n);
+void ValLogSoundplex(char *o, size_t n);
+bool RunLogSoundplex(const char *arg, char *o, size_t n);
+void ValLogRune(char *o, size_t n);
+bool RunLogRune(const char *arg, char *o, size_t n);
+void ValPowerBox(char *o, size_t n);
+bool RunPowerBox(const char *arg, char *o, size_t n);
+void ValLogFocus(char *o, size_t n);
+bool RunLogFocus(const char *arg, char *o, size_t n);
+void ValLogClipCallers(char *o, size_t n);
+bool RunLogClipCallers(const char *arg, char *o, size_t n);
+void ValGuardOn(char *o, size_t n);          // 0.22.72 (B7), section "0.22.72 B7"
+bool RunGuardOn(const char *arg, char *o, size_t n);
+void ValGuardSave(char *o, size_t n);
+bool RunGuardSave(const char *arg, char *o, size_t n);
+void ValLiveSet(char *o, size_t n);
+bool RunLiveSet(const char *arg, char *o, size_t n);
+bool RunLiveReset(const char *arg, char *o, size_t n);
+void ValLiveOpen(char *o, size_t n);
+bool RunLiveOpen(const char *arg, char *o, size_t n);
+bool RunLiveXbox(const char *arg, char *o, size_t n);
+void ValLiveHold(char *o, size_t n);
+bool RunLiveHold(const char *arg, char *o, size_t n);
+void ValInputOverlay(char *o, size_t n);
+bool RunInputOverlay(const char *arg, char *o, size_t n);
+void ValMouseFgClip(char *o, size_t n);
+bool RunMouseFgClip(const char *arg, char *o, size_t n);
+void ValMenuClassic(char *o, size_t n);
+bool RunMenuClassic(const char *arg, char *o, size_t n);
+void ValMenuRing(char *o, size_t n);
+bool RunMenuRing(const char *arg, char *o, size_t n);
 const Item kItems[] = {
     {"menu.open", "bool", "menu visible", false, ValMenu, RunMenu},
     {"status.version", "info", "TruMenu version", false, ValVersion, nullptr},
@@ -41394,6 +41502,69 @@ const Item kItems[] = {
                               "position check 1 s later", true, nullptr, RunBikeToLara},
     {"bike.laratobike", "action", "0.22.70 (B5 P7): cheat - Lara to the bike: 1.5 m beside the loaded motorcycle (room check "
                                   "as player.goto)", true, nullptr, RunLaraToBike},
+    // 0.22.71 (B6), section "0.22.71 B6"
+    {"quick.triggers", "bool", "0.22.71 (B6 M2): LT / RT scroll the open quick bar by 10 rows (held: repeat) and are kept "
+                               "from the game while the bar is open - the game reads them (0x484c06: aim / fire, flight up "
+                               "/ down); session only, default 0", false, ValQuickTriggers, RunQuickTriggers},
+    {"puzzle.crusher", "action", "0.22.71 (B6 M3) <intro> [off] | off: cheat - Hold the crusher open: the half's own command "
+                                 "entry to node draw_none at its next '-> crush' edge, the same for its partner (nearest of "
+                                 "the same object within 1500 units); off = the entry to node restart", true, ValPzCrusher,
+     RunPzCrusher},
+    {"puzzle.solve", "action", "0.22.71 (B6 M13) <intro>: cheat - Solve the puzzle: the anchor's own command entry that sets "
+                               "its parts to 'solved', only when every part has an instance within 100 m (never past "
+                               "missing parts); records + nodes before and 1 s later in the log", true, ValPzSolve, RunPzSolve},
+    {"log.grab", "bool", "0.22.71 (B6 M4): [GrabTry] per take-off - caught / floor / death within 3 s, the edge (place along "
+                         "it, to the end, heading vs yaw), speed, the TU rule with log.ledge; read only (session only, "
+                         "default off)", false, ValLogGrab, RunLogGrab},
+    {"log.hang", "bool", "0.22.71 (B6 M5): [Hang] every 100 ms while an attach box is set - box, carrier and its yaw, Lara's "
+                         "record, the nearest HInfo box and its flag word; read only (session only, default off)", false,
+     ValLogHang, RunLogHang},
+    {"log.light", "bool", "0.22.71 (B6 M14): [Light] per light record built at a unit's stream-in (bytes +0x50 .. +0x57, "
+                          "+0x88 .. +0x8f, +0xa4 .. +0xab, +0xd4); a read-only call hook at 0x5cf030 while on (session only, "
+                          "default off)", true, ValLogLight, RunLogLight},
+    {"log.soundplex", "bool", "0.22.71 (B6 M15): [SoundPlex] guard - a walker node it will fault on, logged before the fault, "
+                              "and every Indirect hop once; a read-only jump hook at 0x5920d5 while on (session only, "
+                              "default off)", true, ValLogSoundplex, RunLogSoundplex},
+    {"log.rune", "bool", "0.22.71 (B6 M9): [Rune] every 100 ms - bone 1 z and the animation time of both rune blocks, the "
+                         "clock's wait; read only (session only, default off)", false, ValLogRune, RunLogRune},
+    {"power.box", "bool", "0.22.71 (B6 M12): shadow power log box (top right) + [Power] lines (on a change + every 1 s): "
+                          "meter, max, flags, start time, TU clock, look fade, GlobalParams[7], time scales, requests, "
+                          "conditions 1046 / 1055, infinite; read only (session only, default off)", false, ValPowerBox,
+     RunPowerBox},
+    {"log.focus", "bool", "0.22.71 (B6 Q2): [Focus] WM_ACTIVATE / WM_ACTIVATEAPP / WM_SETFOCUS / WM_KILLFOCUS of the game "
+                          "window + the clip rect / foreground / game-thread focus every 250 ms (a line per change, TRAPPED "
+                          "when clipped while another window is in front); log only (session only, default 1)", false,
+     ValLogFocus, RunLogFocus},
+    {"log.clipcallers", "bool", "0.22.71 (B6 Q2): [Focus] every ClipCursor call with its caller - the USER32 ClipCursor "
+                                "import slot of every loaded module points to a pass-through while on (session only, "
+                                "default 0)", false, ValLogClipCallers, RunLogClipCallers},
+    // 0.22.72 (B7), section "0.22.72 B7"
+    {"guard.on", "bool", "0.22.72 (B7 M24): checks before the known fault sites of docs Fehlerliste-Abfang.md - a broken value "
+                         "takes the game's own harmless path where its code proves one (else only a [Guard] line), a red "
+                         "notice in the picture, checkpoint saves blocked after an intervention; no exception handler "
+                         "(session only, default 0)", true, ValGuardOn, RunGuardOn},
+    {"guard.save", "bool", "0.22.72 (B7 M24): 1 = checkpoint saves allowed again after a guard intervention (session)", false,
+     ValGuardSave, RunGuardSave},
+    {"live.set", "action", "0.22.72 (B7 M25) <intro> <joint> lo|hi|limit|motor|vel|force <value|+|-> | <intro> <joint> "
+                           "data|xbox: test - change a joint of a puzzle object live in memory (limits in degrees / units, "
+                           "speed per second); [Live] line per change, live.reset puts it back", true, ValLiveSet, RunLiveSet},
+    {"live.reset", "action", "0.22.72 (B7 M25) <intro> | all: every live-changed joint back to its values before the first "
+                             "change", true, nullptr, RunLiveReset},
+    {"live.open", "action", "0.22.72 (B7 M25) <intro> | off: the object whose live rows Puzzles nearby shows", false,
+     ValLiveOpen, RunLiveOpen},
+    {"live.xbox", "action", "0.22.72 (B7 M25): read TruMenu.xboxvals.txt again (lines '<object> <joint> <field> <value>')",
+     false, nullptr, RunLiveXbox},
+    {"live.hold", "action", "0.22.72 (B7 M25) <intro> <joint>|all [off] | off: test - hold a joint at its value now (lo = hi, "
+                            "limit on, motor off) and put that lock back every frame the game changes it, across node "
+                            "changes, until off; off = the values before the first live change", true, ValLiveHold, RunLiveHold},
+    {"input.overlay", "bool", "0.22.72 (B7 M21): pressed keys / mouse / pad as tiles in the picture, 2 s trail, the game's "
+                              "jump action bits; 2 = large (session only, default 0)", false, ValInputOverlay, RunInputOverlay},
+    {"mouse.fgclip", "bool", "0.22.72 (B7 Q2): the game's ClipCursor only while its window is in front, else the mouse is "
+                             "released (tru.exe slot 0x83e2e0; session only, default 1)", false, ValMouseFgClip, RunMouseFgClip},
+    {"menu.classic", "bool", "0.22.72 (B7 M23): the big menu window may open (session; [Menu] Enabled stays the start value)",
+     false, ValMenuClassic, RunMenuClassic},
+    {"menu.ring", "bool", "0.22.72 (B7 M23): the radial ring (session; [Radial] Enabled stays the start value)", false,
+     ValMenuRing, RunMenuRing},
     {"puzzle.pullout", "action", "0.22.67 (B1 N5) <anchor> <joint> [target] | stop: cheat - 'Tuer herausziehen': the joint of "
                                  "a 'joint range left' transition driven with its own motor past the range edge (TruLinkAct "
                                  "drive, limits kept) as Lara's grapple pull; ends on the first node change; log by name",
@@ -41408,9 +41579,10 @@ const Item kItems[] = {
                             "cells, step [Puzzle] ThorStep, foot ThorFoot, flood fill from the pillar) and from where Lara "
                             "reaches a ring -> its next target (exit / artifact; gap ThorGap); areas, rings, track, state "
                             "line (default off; no push action)", true, ValThor, RunThor},
-    {"puzzle.runehold", "bool", "0.22.68 (B2 5): cheat - hold the falling rune blocks of dlc2_hall_ceremony_goo: the "
-                                "clock's script wait (8.5 s pause) is kept every frame while on (both blocks up); off = "
-                                "the clock goes on (default off, not kept)", true, ValRuneHold, RunRuneHold},
+    {"puzzle.runehold", "bool", "0.22.68 (B2 5), 0.22.71 (B6 M9): cheat - hold the falling rune blocks of "
+                                "dlc2_hall_ceremony_goo: while a block's animation time is in its up window [9000, 17000) "
+                                "it is written back to 9000 every game frame; the clock runs freely (default off, not "
+                                "kept)", true, ValRuneHold, RunRuneHold},
     {"puzzle.thorstep", "int", "0.22.68 (B2 1): [Puzzle] ThorStep - the highest surface step in a cell the pillar still "
                                "slides over (1 .. 200 units, default 10)", true, ValThorStep, RunThorStep},
     {"puzzle.thorfoot", "int", "0.22.68 (B2 1): [Puzzle] ThorFoot - the pillar's foot radius (50 .. 800 units, default "
@@ -42631,6 +42803,9 @@ const CmdDanger kCmdDanger[] = {
     {"puzzle.pull", "R\303\244tsel-Cheat (Schalter wie Lara bet\303\244tigen)", "puzzle cheat (pull a switch as Lara)"},   // 0.22.59
     {"puzzle.pullto", "R\303\244tsel-Cheat (Figur aufs Ziel ziehen)", "puzzle cheat (figure to target)"},   // 0.22.62
     {"puzzle.pullout", "R\303\244tsel-Cheat (T\303\274r herausziehen)", "puzzle cheat (pull the door out)"},   // 0.22.67 (B1 N5)
+    {"puzzle.crusher", "R\303\244tsel-Cheat (Crusher offen halten)", "puzzle cheat (hold the crusher open)"},   // 0.22.71 (B6 M3)
+    {"puzzle.solve", "R\303\244tsel-Cheat (R\303\244tsel mit seinem eigenen Befehl l\303\266sen)",
+     "puzzle cheat (solve with its own command)"},   // 0.22.71 (B6 M13)
     {"bal.nofall", "Cheat (\303\244ndert 3 Bytes im Spiel-Code)", "cheat (changes 3 bytes of game code)"},   // 0.22.63
     {"cam.nowall", "Kamera-Cheat (\303\244ndert Spiel-Code der Kamera)", "camera cheat (changes the camera's game code)"},   // 0.22.64
     {"puzzle.help", "R\303\244tsel-Hilfe 0 aus / 1 Hinweise / 2 Hinweise + Aktionen", "puzzle help 0 off / 1 hints / 2 hints + actions"},
@@ -46244,6 +46419,8 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
      kQbPlayer, 0},
     {"Positions-Anzeige", "Position overlay", "overlay.position", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Lara-drin-Zeile", "Lara-in line", "overlay.larain", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.22.71 (B6 M12): the shadow power values live (box top right) + [Power] lines
+    {"Schattenkraft-Box ([Power])", "Shadow power box ([Power])", "power.box", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     // 0.22.62 (S1 c, live 18.11.: only through TruLink): Lara's own jump / fall displays
     {"Sprung / Fall (Anzeige)", "Jump / fall (display)", "-", "fig_jump", kQbGroup, -1, kQcNone, 0, kQbPlayer, 0},
     {"Fallh\303\266hen-Box", "Fall height box", "fall.box", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
@@ -46253,6 +46430,9 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Balancieren ohne Fallen", "Balance without falling", "bal.nofall", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},   // 0.22.63
     {"Pfosten-Log (W5 Holzs\303\244ulen)", "Perch log (W5 wooden posts)", "log.perch", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},   // 0.22.65
     {"Felsader-Log (N10)", "Rock vein log (N10)", "log.vein", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},   // 0.22.67 (B1)
+    // 0.22.71 (B6 M4 / M5): every grab try and the hang state into the log (read only)
+    {"Greifversuche ins Log ([GrabTry])", "Grab tries to log ([GrabTry])", "log.grab", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
+    {"H\303\244ngen ins Log ([Hang], 100 ms)", "Hang to log ([Hang], 100 ms)", "log.hang", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     // 0.22.64 (S4 1): the follow camera behind Lara (no own camera page; it is Lara's camera, next to her movement)
     {"Kamera hinter Lara", "Camera behind Lara", "-", "fig_cam", kQbGroup, -1, kQcNone, 0, kQbPlayer, 0},
     {"Kamera: wie im Spiel", "Camera: as in the game", "cam.nowall", "0", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
@@ -46376,6 +46556,28 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
     {"Ton: andere", "Sound: other", "snd.other", "", kQbBool, -1, kQcNone, 0, kQbSound, 0},
     {"Ton-Liste ins Log", "Sound list to log", "snd.dump", "", kQbAction, -1, kQcNone, 0, kQbSound, 0},
     {"Ton: Stand", "Sound: state", "snd.status", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},   // 0.21.5 (ring)
+    // 0.22.71 (B6 M2 / Q2): the bar's LT / RT (on trial) and the mouse / focus log (Q2: the trapped mouse)
+    {"Leiste / Maus (0.22.71)", "Bar / mouse (0.22.71)", "-", "dbg_b6", kQbGroup, -1, kQcNone, 0, kQbWhite, 0},
+    {"LT / RT bl\303\244ttern in der Leiste", "LT / RT scroll in the bar", "quick.triggers", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Fokus- / Maus-Log ([Focus])", "Focus / mouse log ([Focus])", "log.focus", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"ClipCursor-Aufrufer ins Log ([Focus])", "ClipCursor callers to log ([Focus])", "log.clipcallers", "", kQbBool, -1,
+     kQcNone, 0, kQbWhite, 0},
+    {"Maus nur klammern, wenn das Spiel vorne ist", "Clip the mouse only with the game in front", "mouse.fgclip", "", kQbBool,
+     -1, kQcNone, 0, kQbWhite, 0},   // 0.22.72 (B7 Q2)
+    // 0.22.72 (B7 M24 / M21 / M25 / M23): the test tools
+    {"Testwerkzeuge (0.22.72)", "Test tools (0.22.72)", "-", "dbg_b7", kQbGroup, -1, kQcNone, 0, kQbWhite, 0},
+    {"Fehler vorab pr\303\274fen (Guard)", "Check known faults first (guard)", "guard.on", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Speichern nach Guard erlauben", "Allow saving after a guard", "guard.save", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Eingabe-Anzeige im Bild", "Input overlay in the picture", "input.overlay", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Live-Werte: alle zur\303\274ck", "Live values: undo all", "live.reset", "all", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Live-Werte: alle Halter aus", "Live values: release all holds", "live.hold", "off", kQbAction, -1, kQcNone, 0, kQbWhite,
+     0},
+    {"Live-Werte: Xbox-Datei neu lesen", "Live values: read the Xbox file", "live.xbox", "", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Klassisches Fenster", "Classic window", "menu.classic", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Radial-Ring", "Radial ring", "menu.ring", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
 };
 // 0.22.16 page "Gegner (KI) / Enemies (AI)" (plan section 2): the enemy rows of Render / KI and the enemy diagnosis of
 // Tests in one place
@@ -46554,6 +46756,12 @@ const QbRow kQbLevel[] = {
     {"Tore / Plattformen ins Log", "Gates / platforms to log", "uber.dump", "", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     // 0.22.70 (B5 P5): [Parts] of the multibody anchors near Lara (DLC 1 dragon plates)
     {"Mehrteil-Objekte ins Log ([Parts])", "Multibody parts to log ([Parts])", "log.parts", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    // 0.22.71 (B6 M14 / M15 / M9): light build, SoundPlex walker, rune blocks into the log (read only)
+    {"Licht-Aufbau ins Log ([Light])", "Light build to log ([Light])", "log.light", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"SoundPlex-W\303\244chter ([SoundPlex])", "SoundPlex guard ([SoundPlex])", "log.soundplex", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Runenbl\303\266cke ins Log ([Rune], 100 ms)", "Rune blocks to log ([Rune], 100 ms)", "log.rune", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
     // 0.21.8 story values of Lara's level (kStoryVals, read only)
     {"Story-Werte (nur lesen)", "Story values (read only)", "story.values", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
@@ -49677,6 +49885,8 @@ void QuickTick() {
     if (edges & 0x0002) row = (row + 1) % n;                                // down
     for (int k = 0; k < n && row < g_qbViewN && g_qbView[row].skip; ++k)   // 0.18: headings are passed over
         row = (edges & 0x0001) ? (row + n - 1) % n : (row + 1) % n;
+    row = B6TrigScroll(have ? pad.bLeftTrigger : static_cast<BYTE>(0), have ? pad.bRightTrigger : static_cast<BYTE>(0), row,
+                       g_qbViewN < n ? g_qbViewN : n);   // 0.22.71 (B6 M2): LT / RT = 10 rows (quick.triggers)
     if (!(edges & (0x000C | kQbX | kQbY))) return;
     const QbPage &p = kQbPages[g_qbPage];
     if (row >= g_qbViewN) return;
@@ -49755,6 +49965,7 @@ void DrawQuick() {
     const float fixedH = pad + rowH + (g_qbHead[0] ? rowH : 0.0f) + (hasHelp ? 3.0f : 2.0f) * (fsSmall + 3.0f) + pad;
     int visible = static_cast<int>((io.DisplaySize.y * 0.97f - y0 - fixedH) / rowH);
     if (visible < 6) visible = 6;
+    InterlockedExchange(&g_b7Visible, visible);   // 0.22.72 (B7 M2b): LT / RT scroll one page
     int first = 0;
     if (n > visible) {
         first = sel - visible / 2;
@@ -50869,7 +51080,8 @@ enum QbDynKind { kQdNone = 0, kQdPos, kQdCpActive, kQdCpAll, kQdCp, kQdBackupNow
                  kQdChapCp,                                 // 0.21.9: page Kapitel, a checkpoint of the open unit
                  kQdChapGcp,                                // 0.22.69 (B4 1): page Kapitel, chapter.cp (game restart)
                  kQdFigGroup,                               // 0.22.16: page Figur (switch group; 0.22.18: no planned row)
-                 kQdPz };                                   // 0.22.31: page Kapitel group Raetsel (Q106; a puzzle row)
+                 kQdPz,                                     // 0.22.31: page Kapitel group Raetsel (Q106; a puzzle row)
+                 kQdPzFold };                               // 0.22.71 (B6 M1): a folded object / object kind of Raetsel
 struct QbDyn { int kind; LONG intro; char arg[64], unit[48]; bool loaded; };
 QbDyn g_qbDyn[kQbViewMax];
 int g_qbDynN = 0;
@@ -52381,6 +52593,8 @@ bool ChapFootHint(const QbDyn &q, bool de, char *o, size_t n) {
     else if (q.kind == kQdPz)                // 0.22.31 (Q106)
         t = q.arg[0] ? (de ? "rechts 2x: Gelenk ins Ziel (Cheat), links: Stopp" : "right 2x: joint into the target (cheat), left: stop")
                      : (de ? "nur Anzeige (Ereignis / anderer Knoten)" : "list only (event / other node)");
+    else if (q.kind == kQdPzFold)            // 0.22.71 (B6 M1)
+        t = de ? "rechts: aufklappen, links: zuklappen, X: umschalten" : "right: open, left: close, X: toggle";
     else if (q.kind != kQdChap) return false;
     else if (UnitUnused(u)) t = de ? "ungenutzt - nur in der Unit-Liste, nie gebaut, nicht ladbar"
                                    : "unused - only in the unit list, never built, not loadable";   // 0.22.48
@@ -52621,7 +52835,7 @@ bool RunChapReload(const char *, char *o, size_t n) {
 // the chapel shadow door's rail while both locks were closed (2026-11-15); the new sections above them (section
 // "0.22.56 puzzles nearby") run only the game's own paths. arg = "<item> <argument>" of a row that runs something.
 struct PzRow { char name[112], state[64], count[24], arg[64]; ImU32 col; bool act; };   // 0.22.59: act = an action row
-const int kPzRowMax = 112;
+const int kPzRowMax = 256;                   // 0.22.72 (B7 M25): 112 -> 256 (the live rows of one open object)
 PzRow g_pzRows[kPzRowMax];
 int g_pzN = 0, g_pzPuzzles = 0, g_pzOthers = 0;
 DWORD g_pzAt = 0;
@@ -53003,6 +53217,11 @@ void B5HoldLine(LONG intro, int link, const char *now, bool closed, int openCmd)
 bool B5PullOutList(LONG intro, char *o, size_t n);
 bool B5PullListRow(const PzObj &o, DWORD x, bool de);
 bool B5CmdRows(const PzObj &o, DWORD x, bool de);
+bool B6CrusherRow(const PzObj &o, DWORD x, bool de);   // 0.22.71 (B6 M3 / M13), section "0.22.71 B6"
+bool B6SolveRow(const PzObj &o, DWORD x, bool de);
+bool B7CrusherAllRow(const PzObj &o, DWORD x, bool de);   // 0.22.72 (B7 M3c / M25), section "0.22.72 B7"
+bool B7LiveRows(const PzObj &o, DWORD x, bool de);
+bool B7PreBackup(LONG intro, const char *who, char *why, size_t wn);   // 0.22.72 (B7 M13)
 bool PzPullToBusy(LONG sw);
 int PzPullToDone();
 bool PzHintRow(LONG intro, bool de) {
@@ -53476,6 +53695,10 @@ void PzNewRows(bool de, DWORD player, const float *lara) {
         if (!x) continue;
         if (!PzPullOutRows(o, x, de)) return;   // 0.22.67 (B1 N5): "Tuer herausziehen"
         if (!B5CmdRows(o, x, de)) return;     // 0.22.70 (B5 P8): "Run the puzzle's own command" (Actions on)
+        if (!B6SolveRow(o, x, de)) return;    // 0.22.71 (B6 M13): "Solve the puzzle" (its own 'solved' entry)
+        if (!B6CrusherRow(o, x, de)) return;  // 0.22.71 (B6 M3): "Hold the crusher open" (draw_none / restart)
+        if (!B7CrusherAllRow(o, x, de)) return;   // 0.22.72 (B7 M3c): "Hold all crushers open" (the group)
+        if (!B7LiveRows(o, x, de)) return;    // 0.22.72 (B7 M25): "[+] Live values" (joints, nodes; live.set)
         PzCheck chk;                          // ring figures
         if (PzBestCheck(x, &chk)) {
             bool ring = true;                 // figures = every checked link is a ring (shadow pillars); else list only
@@ -55021,9 +55244,117 @@ DWORD RbFindThread(DWORD *entryOut) {
     return found;
 }
 void RbHoldOff(const char *why) {
-    if (g_rb.hold) Log(1, "[Rune] hold off (%s): the clock goes on from %.2f s", why, static_cast<double>(g_rb.holdVal));
+    if (g_rb.hold) Log(1, "[Rune] hold off (%s): the animation runs on (it sinks), the clock was never touched", why);
     g_rb.hold = false;
     g_rb.thread = g_rb.threadEntry = 0;
+}
+// 0.22.71 (B6 M9, live 28.11. 22:40 - 23:06, workspace Pakete-2811 M9): the 0.22.68 hold kept the clock's wait while both
+// blocks were DOWN (22:40). The blocks are one animation each (no uber state / multibody; bone 0 and +0x20 stand still,
+// the motion is bone 1): the script starts it every ~9 s (time -> ~300), it runs ~3000 / s through rising - up (~8700 ..
+// 17 000) - sinking until ~20 000 and then stands; a written time only acts while it runs. So the hold writes the
+// animation time of both blocks back to 9000 every game frame while it is in the up window [9000, 17000) (live 23:03:
+// 9000 every ~1.4 s held them up, "haken ein wenig"); the clock is never touched and runs freely (its next start starts
+// an animation that ended). Time = [track+0x28], track = [proc+0x80] (0x4436db / 0x4436e4), processor 0 =
+// [[inst+0x280]+0x14] (0x627072): the path is static (kB6Checks rows 11 / 12); that it gives the live address of 28.11.
+// (A 0x186c0de8) is not proven offline (unproven): the first read of each block logs the address it uses.
+extern int g_b6Chk[5];                       // section "0.22.71 B6"
+void B6Check();
+extern volatile LONG g_b6RuneLog;
+extern LONG g_b6RuneLines;
+const float kRbHoldT = 9000.0f, kRbUpEnd = 17000.0f;
+struct RbAnim { DWORD addr, writes; float last; bool held; };
+RbAnim g_rbAnim[2] = {};
+DWORD RbTimeAddr(DWORD inst, DWORD *track) {
+    DWORD comp = 0, proc = 0, t = 0;
+    *track = 0;
+    if (!ReadDword(inst + 0x280, &comp) || comp < 0x10000 || !ReadDword(comp + 0x14, &proc) || proc < 0x10000 ||
+        !ReadDword(proc + 0x80, &t) || t < 0x10000)
+        return 0;
+    *track = t;
+    return t + 0x28;
+}
+float RbBone1Z(DWORD inst) {                 // bone 1 of [inst+0x90] (0x40 B per bone, z at +0x38 of the bone)
+    DWORD mats = 0;
+    float z = 0.0f;
+    if (ReadDword(inst + 0x90, &mats) && mats > 0x10000) ReadFloats(mats + 0x78, &z, 1);
+    return z;
+}
+void RbAnimHold(DWORD now) {                 // game frame (RbTick), while puzzle.runehold 1
+    B6Check();
+    if (g_b6Chk[3] <= 0) {
+        InterlockedExchange(&g_rb.want, 0);
+        Log(0, "[Rune] hold refused: the animation-time readers 0x4436db / 0x627072 do not match the PC exe");
+        return;
+    }
+    int held = 0;
+    for (int i = 0; i < g_rb.n && i < 2; ++i) {
+        RbBlock &b = g_rb.b[i];
+        RbAnim &a = g_rbAnim[i];
+        if (tlobj::D(b.inst + 0x44) != b.stamp) continue;
+        DWORD track = 0;
+        const DWORD addr = RbTimeAddr(b.inst, &track);
+        float t = 0.0f;
+        if (!addr || !ReadFloats(addr, &t, 1)) continue;
+        if (addr != a.addr) {
+            memset(&a, 0, sizeof(a));
+            a.addr = addr;
+            a.last = t;
+            Log(1, "[Rune] block %ld animation time at 0x%08lx (track 0x%08lx = [[[inst+0x280]+0x14]+0x80], +0x28) = %.0f "
+                "\xf0\x9f\x94\xb6 (live 28.11.: A 0x186c0de8, B 0x1849d538)", b.intro, addr, track, static_cast<double>(t));
+        }
+        if (t < a.last - 1000.0f)
+            Log(1, "[Rune] block %ld animation restarted (time %.0f -> %.0f: the script's start)", b.intro, static_cast<double>(a.last),
+                static_cast<double>(t));
+        a.last = t;
+        if (t >= kRbHoldT && t < kRbUpEnd) {
+            DWORD bits = 0;
+            memcpy(&bits, &kRbHoldT, 4);
+            if (WriteDword(addr, bits)) {
+                ++a.writes;
+                ++held;
+                a.last = kRbHoldT;
+                if (!a.held)
+                    Log(1, "[Rune] hold: block %ld up - animation time %.0f -> %.0f every game frame (bone 1 z %.0f)", b.intro,
+                        static_cast<double>(t), static_cast<double>(kRbHoldT), static_cast<double>(RbBone1Z(b.inst)));
+                a.held = true;
+            }
+        } else if (a.held) {
+            a.held = false;
+            Log(1, "[Rune] block %ld: time %.0f outside the up window [%.0f, %.0f) - not held", b.intro, static_cast<double>(t),
+                static_cast<double>(kRbHoldT), static_cast<double>(kRbUpEnd));
+        }
+    }
+    const bool was = g_rb.hold;
+    g_rb.hold = held > 0;
+    if (g_rb.hold != was || (g_rb.hold && now - g_rb.holdLogAt >= 5000)) {
+        g_rb.holdLogAt = now;
+        Log(1, "[Rune] hold: %d block(s) held up (writes %lu / %lu)%s", held, g_rbAnim[0].writes, g_rbAnim[1].writes,
+            held ? "" : " - waiting for an animation in its up window");
+    }
+}
+// [Rune] every 100 ms while log.rune: bone 1 z and the animation time of both blocks, the clock's wait (the thread found
+// once, searched again at most every 5 s), at most 4000 lines
+void RbRuneLine(DWORD now) {
+    static DWORD s_at = 0, s_searchAt = 0;
+    if (!g_b6RuneLog || g_rb.n < 1 || now - s_at < 100 || g_b6RuneLines >= 4000) return;
+    s_at = now;
+    if (!g_rb.thread && now - s_searchAt >= 5000) {
+        s_searchAt = now;
+        g_rb.thread = RbFindThread(&g_rb.threadEntry);
+    }
+    float w = -1.0f;
+    if (g_rb.thread) ReadFloats(g_rb.thread + 8, &w, 1);
+    char t[2][96] = {"", ""};
+    for (int i = 0; i < g_rb.n && i < 2; ++i) {
+        DWORD track = 0;
+        const DWORD addr = RbTimeAddr(g_rb.b[i].inst, &track);
+        float at = -1.0f;
+        if (addr) ReadFloats(addr, &at, 1);
+        Out(t[i], sizeof(t[i]), "%ld%s bone 1 z %.0f, time %.0f%s", g_rb.b[i].intro, i == g_rb.clock ? " (A)" : " (B)",
+            static_cast<double>(RbBone1Z(g_rb.b[i].inst)), static_cast<double>(at), g_rbAnim[i].held ? " HELD" : "");
+    }
+    ++g_b6RuneLines;
+    Log(1, "[Rune] %s | %s | clock wait %.2f s%s", t[0], g_rb.n > 1 ? t[1] : "-", static_cast<double>(w), g_rb.thread ? "" : " (thread not found)");
 }
 void RbTick() {                              // game frame (PzGameTick)
     const DWORD now = GetTickCount();
@@ -55080,38 +55411,11 @@ void RbTick() {                              // game frame (PzGameTick)
             Log(1, "[Rune] block %ld back up after %.2f s", b.intro, (now - b.fallAt) / 1000.0);
         }
     }
+    RbRuneLine(now);                         // 0.22.71 (B6 M9): [Rune] every 100 ms while log.rune
     if (!g_rb.want) { if (g_rb.hold) RbHoldOff("puzzle.runehold 0"); return; }
-    if (!RbOk()) { InterlockedExchange(&g_rb.want, 0); return; }
-    if (!g_rb.hold) {                        // start: find the thread, only inside the 8.5 s pause
-        if (!g_rb.thread || now - g_rb.waitLogAt > 3000) {
-            g_rb.thread = RbFindThread(&g_rb.threadEntry);
-            g_rb.waitLogAt = now;
-        }
-        float w = 0.0f;
-        if (!g_rb.thread || !ReadFloats(g_rb.thread + 8, &w, 1)) return;
-        if (w <= 0.5f) return;               // the 0.5 s window between A and B: wait until B started
-        g_rb.hold = true;
-        g_rb.holdVal = w;
-        g_rb.holdLogAt = now;
-        Log(1, "[Rune] hold on: thread 0x%08lx wait %.2f s kept (both blocks up)", g_rb.thread, static_cast<double>(w));
-        return;
-    }
-    DWORD fl = 0, obj = 0, vt = 0;           // still the same thread?
-    if (!ReadDword(g_rb.threadEntry, &fl) || !(fl & 0x20000) || !ReadDword(g_rb.threadEntry + 4, &obj) || obj != g_rb.thread ||
-        !ReadDword(obj, &vt) || vt != 0x0084e4a8) {
-        RbHoldOff("the thread is gone");
-        return;
-    }
-    DWORD bits = 0;
-    memcpy(&bits, &g_rb.holdVal, 4);
-    float back = 0.0f;
-    const bool ok = WriteDword(g_rb.thread + 8, bits) && ReadFloats(g_rb.thread + 8, &back, 1) && back == g_rb.holdVal;
-    if (!ok || now - g_rb.holdLogAt >= 5000) {
-        g_rb.holdLogAt = now;
-        Log(ok ? 1 : 0, "[Rune] hold: thread 0x%08lx wait %s %.2f s (read back %.2f)", g_rb.thread, ok ? "kept at" : "WRITE FAILED",
-            static_cast<double>(g_rb.holdVal), static_cast<double>(back));
-        if (!ok) RbHoldOff("write failed");
-    }
+    // 0.22.71 (B6 M9): the 0.22.68 clock hold (the thread's wait written back) held the blocks DOWN (live 28.11. 22:40) -
+    // replaced by the animation-time hold; the clock is not written any more
+    RbAnimHold(now);
 }
 // seconds until block i falls next (-1 unknown)
 float RbFallsIn(int i, DWORD now) {
@@ -55124,15 +55428,17 @@ float RbFallsIn(int i, DWORD now) {
 }
 void ValRuneHold(char *o, size_t n) {
     Out(o, n, "%ld (%s; %d block(s), clock %ld)", static_cast<LONG>(g_rb.want), g_rb.checked < 0 ? "byte checks failed" : g_rb.hold ?
-        "holding" : g_rb.want ? "waiting for the pause" : "off", g_rb.n, g_rb.clock >= 0 ? g_rb.b[g_rb.clock].intro : 0L);
+        "holding (animation time)" : g_rb.want ? "waiting until a block is up" : "off", g_rb.n, g_rb.clock >= 0 ? g_rb.b[g_rb.clock].intro : 0L);
 }
 bool RunRuneHold(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_rb.want != 0);
-    if (on && !RbOk()) { Out(o, n, "refused: rune hold byte checks failed (TruMenu.log)"); return false; }
+    B6Check();                               // 0.22.71 (B6 M9): the animation-time readers, not the clock's checks
+    if (on && g_b6Chk[3] <= 0) { Out(o, n, "refused: rune animation byte checks failed (TruMenu.log)"); return false; }
     if (on && g_rb.n < 2) { Out(o, n, "refused: no two falling rune blocks loaded"); return false; }
     InterlockedExchange(&g_rb.want, on ? 1 : 0);
-    Log(1, "puzzle.runehold %d (src=%s)", on ? 1 : 0, ShotSource("puzzle.runehold"));
-    Out(o, n, "puzzle.runehold %d%s", on ? 1 : 0, on ? " (holds once the clock is in its 8.5 s pause)" : "");
+    Log(1, "puzzle.runehold %d (src=%s)%s", on ? 1 : 0, ShotSource("puzzle.runehold"),
+        on ? ": the blocks' animation time is held in the up window [9000, 17000) - the clock runs freely" : "");
+    Out(o, n, "puzzle.runehold %d%s", on ? 1 : 0, on ? " (holds each block while it is up; the clock runs on)" : "");
     return true;
 }
 // rows in Puzzles nearby: the countdown per block + the hold switch
@@ -55157,7 +55463,7 @@ void RbRows(bool de, ImU32 kHead, ImU32 kSub, ImU32 kAct) {
     Out(a->name, sizeof(a->name), "      %s", g_rb.want ? (de ? "Runenbl\303\266cke loslassen" : "Release the rune blocks")
                                                      : (de ? "Runenbl\303\266cke festhalten" : "Hold the rune blocks"));
     Out(a->state, sizeof(a->state), "%s", g_rb.checked < 0 ? (de ? "Byte-Pr\303\274fung fehlgeschlagen" : "byte checks failed")
-                                          : g_rb.hold ? (de ? "h\303\244lt" : "holding") : g_rb.want ? (de ? "wartet auf die Pause" : "waits for the pause")
+                                          : g_rb.hold ? (de ? "h\303\244lt" : "holding") : g_rb.want ? (de ? "wartet bis sie oben sind" : "waits until they are up")
                                           : (de ? "rechts 2\303\227" : "right 2x"));
 }
 // ---- 0.22.59 puzzle info (R1 points 4 / 5): one state + one hint line per collected puzzle object ----
@@ -56076,6 +56382,7 @@ void __cdecl MdLaunchHook(DWORD inst, float g, float vx, float vy, float vz) {
     __try {
         const float v[3] = {vx, vy, vz};
         MdLaunchNote(inst, g, v, ret, false);
+        B7LaunchNote(inst);                  // 0.22.72 (B7): [GrabTry] also starts on Lara's launch (rope take-off)
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         InterlockedIncrement(&g_ownExceptions);
     }
@@ -58592,7 +58899,7 @@ void B1JumpTick(DWORD now) {
     float hp = 1.0f;
     ReadFloats(t + 0x628, &hp, 1);
     // [Press]
-    if ((bits & 0x10) && !(g_b1PrevBits & 0x10) && InterlockedIncrement(&g_b1PressLines) <= 600) {
+    if ((bits & 0x10) && !(g_b1PrevBits & 0x10) && B7PressLine(0)) {   // 0.22.72 (B7): 120 / min (was 600 / session)
         DWORD b00 = 0, c90 = 0, ctl = 0, ci = 0;
         float a60 = 0.0f, ia[3] = {0, 0, 0}, x0 = 0.0f, xa = 0.0f, ka[3];
         DWORD i24 = 0, xmode = 0;
@@ -58631,7 +58938,7 @@ void B1JumpTick(DWORD now) {
             DWORD b00 = 0, c90 = 0;
             ReadDword(t + 0xb00, &b00);
             ReadDword(t + 0xc90, &c90);
-            if (InterlockedIncrement(&g_b1PressLines) <= 6000)
+            if (B7PressLine(1))              // 0.22.72 (B7): 1500 / min (was 6000 / session)
                 Log(1, "[Press]   +%d: %s yaw %.1f deg (%+.1f since the press) T+0x248 %.3f%s", g_b1p.frames, rt,
                     static_cast<double>(rot[2] * 57.29578f), static_cast<double>(B1Wrap((rot[2] - g_b1p.yaw0) * 57.29578f)),
                     static_cast<double>(r248), g_b1p.frames == 10 && (b00 != g_b1p.b00 || c90 != g_b1p.c90) ? " (kinds changed)" : "");
@@ -58640,7 +58947,7 @@ void B1JumpTick(DWORD now) {
             g_b1p.on = false;
         } else if (now - g_b1p.start > 3000) {
             g_b1p.on = false;
-        } else if (InterlockedIncrement(&g_b1PressLines) <= 6000) {
+        } else if (B7PressLine(1)) {
             float iv[3] = {0, 0, 0}, w[3];
             ReadFloats(player + 0x2a0, iv, 3);
             B1ToWorld(rot[2], iv, w);
@@ -59738,6 +60045,8 @@ bool RunUberCmd(const char *arg, char *o, size_t n) {   // game thread
     const int count = tlobj::CmdCount(x);
     if (c >= count) { Out(o, n, "%ld: entry %d - the command table has %d entr(ies)", intro, c, count); return false; }
     if (tlobj::D(tlobj::D(x) + 4) != tlobj::kCmdExec) { Out(o, n, "%ld: X vf+4 is not 0x4d77a0 - refused", intro); return false; }
+    char bwhy[96];                           // 0.22.72 (B7 M13): a backup first (the game may autosave at once)
+    if (!B7PreBackup(intro, "uber.cmd", bwhy, sizeof(bwhy))) { Out(o, n, "%ld refused: %s", intro, bwhy); return false; }
     B5CmdNodes(x, c, "before", intro);
     if (!tlact::CmdExec(x, c)) { Out(o, n, "%ld: the command call faulted (caught)", intro); return false; }
     g_b5Cmd.x = x;
@@ -59805,6 +60114,2665 @@ void B5Tick() {
     B5CmdTick(now);
 }
 // ---- end of 0.22.70 B5 ----
+// ---- 0.22.71 B6 (workspace docs/Pakete-2811.md M1 - M15 / Q2, docs/Agentenliste-2911.md row 1) ----
+// M1 Puzzles nearby folded (B6PzFoldRows), M2 LT / RT scroll the open bar (quick.triggers: QuickTick + PadHook), M3
+// crusher hold (puzzle.crusher), M4 [GrabTry] (log.grab), M5 [Hang] (log.hang), M9 the rune blocks held by their
+// animation time (puzzle.runehold, section "rune blocks"; [Rune] log.rune), M12 shadow power box + [Power] (power.box),
+// M13 puzzle solver (puzzle.solve), M14 [Light] (log.light: a read-only call hook at 0x5cf030), M15 [SoundPlex]
+// (log.soundplex: a read-only jump hook at 0x5920d5), Q2 [Focus] (log.focus 1 = window messages + the clip rect, default;
+// 2 = + every ClipCursor call through the import slots of the loaded modules). Every code site has a byte check
+// (kB6Checks = work/menu_2911/precheck_02271.txt, 13 / 13 against the PC exe md5 5560abac); a group that fails stays off.
+const ChCheck kB6Checks[] = {
+    {0x005cf030, "e8fb74ffff 8b16 8b4218"},                          // 0 M14: call 0x5c6530 (record in eax) in PreStreamIn
+    {0x005c6530, "55 8bec 83e4f0 83ec54 53 56 8bf0"},                // 1 M14: 0x5c6530 takes the record from eax
+    {0x005cf028, "8bc7 89b7bc000000"},                               // 2 M14: eax = edi = the record, +0xbc light object
+    {0x005920d5, "e966be2a00 90 90 0f87de020000"},                   // 3 M15: the walker loop's jump into the guard cave
+    {0x0083df40, "8b07 33f6 ff0504df8300 83f80d"},                   // 4 M15: the B138 cave reads [edi] (node type)
+    {0x005920e9, "8b4704 8b30 56 e88cbefbff"},                       // 5 M15: case 1 Indirect: id = [[node+4]], lookup
+    {0x00592215, "8b4f04 d901"},                                     // 6 M15: case 0 TimeIn reads [data] (0x592218)
+    {0x00484c06, "0fb6442416 ddd8 0fb64c2417"},                      // 7 M2: the game reads bLeft / bRightTrigger
+    {0x0050712e, "8d840818fb0000"},                                  // 8 M12: GlobalParams[i] = renderer + 0xfb18 + 16 i
+    {0x00478e75, "ff15e0e28300"},                                    // 9 Q2: the game's ClipCursor(client rect)
+    {0x004791c1, "ff15e0e28300"},                                    // 10 Q2: its activation path's ClipCursor
+    {0x004436db, "8b8680000000 8b4824 d94028 0fbf5134 0fb74932"},    // 11 M9: track = [proc+0x80], time = [track+0x28]
+    {0x00627072, "8b8780020000 8b7014"},                             // 12 M9: processor 0 = [[inst+0x280]+0x14]
+};
+const int kB6CheckN = static_cast<int>(sizeof(kB6Checks) / sizeof(kB6Checks[0]));
+// groups: 0 light (rows 0 - 2), 1 soundplex (3 - 6), 2 GlobalParams (8), 3 rune animation (11, 12), 4 evidence only
+// (7, 9, 10: a mismatch is logged, nothing depends on it); 1 ok, -1 failed
+int g_b6Chk[5] = {0, 0, 0, 0, 0};
+bool g_b6Checked = false;
+void B6Check() {
+    if (g_b6Checked) return;
+    g_b6Checked = true;
+    static const int kGroup[13] = {0, 0, 0, 1, 1, 1, 1, 4, 2, 4, 4, 3, 3};
+    int bad[5] = {0, 0, 0, 0, 0};
+    for (int i = 0; i < kB6CheckN && i < 13; ++i)
+        if (!HexBytesAt(kB6Checks[i].at, kB6Checks[i].hex)) {
+            ++bad[kGroup[i]];
+            Log(0, "0.22.71 B6: 0x%08lx does not match the PC exe (row %d)", kB6Checks[i].at, i);
+        }
+    for (int g = 0; g < 5; ++g) g_b6Chk[g] = bad[g] ? -1 : 1;
+    Log(bad[0] + bad[1] + bad[2] + bad[3] + bad[4] ? 0 : 1, "0.22.71 B6 byte checks: [Light] call 0x5cf030 %s, [SoundPlex] "
+        "walker 0x5920d5 / cave 0x83df40 %s, GlobalParams 0x50712e %s, rune animation time 0x4436db / 0x627072 %s, evidence "
+        "(triggers 0x484c06, ClipCursor 0x478e75 / 0x4791c1) %s", bad[0] ? "FAILED - no [Light] lines" : "ok",
+        bad[1] ? "FAILED - no [SoundPlex] lines" : "ok", bad[2] ? "FAILED - the box shows no live GlobalParams[7]" : "ok",
+        bad[3] ? "FAILED - puzzle.runehold off" : "ok", bad[4] ? "differ (logged only)" : "ok");
+}
+bool B6NameIs(const char *a, const char *b) { return a && b && !_stricmp(a, b); }
+
+// ---- M2 LT / RT scroll the open quick bar (quick.triggers, session, default 0) ----
+// Proof first (owner: "vorher belegen, dass das Spiel die Trigger bei offenem Menue nicht selbst braucht"): the big menu
+// gives the game a neutral pad (PadHook memset, [Pad] BlockInput) - no trigger reaches it there. The bar does NOT: only
+// its buttons kQbOwn (D-pad / LB / RB / X / Y) are taken, and the game reads both triggers in its XInput poll (0x484c06:
+// bLeftTrigger -> pad code 4 = action 35 aim / lock, bRightTrigger -> code 5 = action 33; ENGINE "Input map"; flight:
+// RT up / LT down). So the switch takes LT / RT from the game while the bar is open (as its other buttons) - default off.
+// 0.22.72 (B7 M2b, owner live 29.11. ~18:07: "funktioniert wie erwartet, sollte default an sein"): default 1, one step =
+// the rows the open bar shows (g_b7Visible from DrawQuick) instead of 10
+volatile LONG g_b6Trig = 1;
+LONG g_b6TrigKept = 0;
+void ValQuickTriggers(char *o, size_t n) {
+    Out(o, n, "%ld (LT / RT %s; %ld poll(s) kept from the game)", static_cast<LONG>(g_b6Trig),
+        g_b6Trig ? "scroll the open bar one page" : "go to the game as before", g_b6TrigKept);
+}
+bool RunQuickTriggers(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b6Trig != 0);
+    InterlockedExchange(&g_b6Trig, on ? 1 : 0);
+    Log(1, "quick.triggers %d (src=%s): LT / RT %s", on ? 1 : 0, ShotSource("quick.triggers"),
+        on ? "scroll the open bar by one page and are kept from the game while it is open (aim / fire / flight up-down wait)"
+           : "go to the game as before");
+    Out(o, n, "quick.triggers %d", on ? 1 : 0);
+    return true;
+}
+// PadHook (game thread): while the bar is open (not the menu / ring) the triggers belong to it - the game's state and
+// PadHook's copy (FlightTick)
+void B6TrigKeep(PadState *s, PadState *copy) {
+    static bool s_logged = false;
+    if (!g_qbOpen) s_logged = false;
+    if (!g_b6Trig || !g_qbOpen || g_menuOpen || g_radOpen || !s) return;
+    if (copy) {
+        copy->bLeftTrigger = 0;
+        copy->bRightTrigger = 0;
+    }
+    if (s->bLeftTrigger > 30 || s->bRightTrigger > 30) {
+        ++g_b6TrigKept;
+        if (!s_logged) {
+            s_logged = true;
+            Log(1, "[Quick] LT %u / RT %u kept from the game while the bar is open (quick.triggers 1; the game reads them at "
+                   "0x484c06 = actions 35 / 33)", static_cast<unsigned>(s->bLeftTrigger), static_cast<unsigned>(s->bRightTrigger));
+        }
+    }
+    s->bLeftTrigger = 0;
+    s->bRightTrigger = 0;
+}
+// QuickTick (render thread): LT = 10 rows up, RT = 10 rows down (headings passed over, no wrap); a held trigger repeats
+// after 400 ms every 150 ms (press above 100, release below 30)
+int B6TrigScroll(BYTE lt, BYTE rt, int row, int n) {
+    static int s_dir = 0;
+    static DWORD s_next = 0, s_seen = 0;
+    const DWORD now = GetTickCount();
+    if (now - s_seen > 500) s_dir = 0;       // the bar was closed meanwhile: a held trigger is no new press
+    s_seen = now;
+    if (!g_b6Trig || n <= 0) { s_dir = 0; return row; }
+    const int dir = rt > 100 ? 1 : lt > 100 ? -1 : (s_dir == 1 && rt > 30) ? 1 : (s_dir == -1 && lt > 30) ? -1 : 0;
+    bool step = false;
+    if (dir != s_dir) {
+        s_dir = dir;
+        step = dir != 0;
+        s_next = now + 400;
+    } else if (dir && static_cast<LONG>(now - s_next) >= 0) {
+        step = true;
+        s_next = now + 150;
+    }
+    if (!step) return row;
+    const int page = g_b7Visible > 1 ? static_cast<int>(g_b7Visible) - 1 : 10;   // 0.22.72 (B7 M2b): one page (1 row kept)
+    int r = row + page * dir;
+    if (r < 0) r = 0;
+    if (r > n - 1) r = n - 1;
+    while (r >= 0 && r < n && g_qbView[r].skip) r += dir;
+    return r >= 0 && r < n ? r : row;
+}
+
+// ---- M1 Puzzles nearby folded (owner 28.11.: "je Objekt / Objektart eine zugeklappte Zeile, aufklappen per rechts") ----
+// Blocks of g_pzRows: a row indented by two spaces starts one (a heading when it has no count = no distance), the deeper
+// rows below belong to it. Two or more objects of one kind (first word of the row, e.g. 6 x dlc1_uo_crushers) under the
+// same heading = one row "[+] <kind> (n)"; with more than 20 rows every object with rows below is one "[+] <object>"
+// row. Right = open, left = close, X = toggle (kQdPzFold); the open keys are kept for the session (at most 32).
+const int kB6FoldMax = 32;
+char g_b6FoldOpen[kB6FoldMax][64];
+int g_b6FoldN = 0;
+bool B6FoldIsOpen(const char *key) {
+    for (int i = 0; i < g_b6FoldN; ++i)
+        if (!strcmp(g_b6FoldOpen[i], key)) return true;
+    return false;
+}
+void B6FoldSet(const char *key, bool open) {
+    for (int i = 0; i < g_b6FoldN; ++i)
+        if (!strcmp(g_b6FoldOpen[i], key)) {
+            if (!open) {
+                for (int k = i; k + 1 < g_b6FoldN; ++k) strcpy_s(g_b6FoldOpen[k], sizeof(g_b6FoldOpen[k]), g_b6FoldOpen[k + 1]);
+                --g_b6FoldN;
+            }
+            return;
+        }
+    if (!open) return;
+    if (g_b6FoldN == kB6FoldMax) {          // full: the oldest goes
+        for (int k = 0; k + 1 < g_b6FoldN; ++k) strcpy_s(g_b6FoldOpen[k], sizeof(g_b6FoldOpen[k]), g_b6FoldOpen[k + 1]);
+        --g_b6FoldN;
+    }
+    strncpy_s(g_b6FoldOpen[g_b6FoldN++], sizeof(g_b6FoldOpen[0]), key, _TRUNCATE);
+}
+int B6Indent(const char *s) {
+    int k = 0;
+    while (s[k] == ' ') ++k;
+    return k;
+}
+void B6FoldKind(const char *name, char *o, size_t n) {
+    const char *p = name + B6Indent(name);
+    size_t k = 0;
+    while (p[k] && p[k] != ' ' && k + 1 < n) { o[k] = p[k]; ++k; }
+    o[k] = 0;
+}
+// one g_pzRows row as a bar row (the 0.22.56 form), indented by `extra` spaces
+int B6PzRow(QbView *v, QbDyn *d, int n, int i, int extra, bool de) {
+    const PzRow &r = g_pzRows[i];
+    QbView &x = v[n];
+    QbDyn &y = d[n];
+    memset(&x, 0, sizeof(x));
+    memset(&y, 0, sizeof(y));
+    x.src = -1;
+    char key[160];
+    Out(key, sizeof(key), "pz %s", r.arg);
+    const bool armed = r.arg[0] && QbArmed(key);
+    Out(x.name, sizeof(x.name), "%*s%s", extra, "", r.name);
+    Out(x.state, sizeof(x.state), "%s", armed ? (de ? "nochmal rechts!" : "right again!") : r.state);
+    Out(x.count, sizeof(x.count), "%s", r.count);
+    x.col = r.col;
+    x.stateCol = armed ? IM_COL32(255, 110, 90, 255) : r.arg[0] ? IM_COL32(255, 190, 90, 255) : IM_COL32(170, 170, 170, 255);
+    y.kind = kQdPz;
+    y.intro = i;
+    strncpy_s(y.arg, sizeof(y.arg), r.arg, _TRUNCATE);
+    return n + 1;
+}
+// a fold row: "[+] <text>" (closed) / "[-] <text>" (open); key into y.arg
+int B6PzFoldRow(QbView *v, QbDyn *d, int n, const char *key, const char *text, const char *state, const char *count,
+                ImU32 col, int extra, bool open, bool de) {
+    QbView &x = v[n];
+    QbDyn &y = d[n];
+    memset(&x, 0, sizeof(x));
+    memset(&y, 0, sizeof(y));
+    x.src = -1;
+    Out(x.name, sizeof(x.name), "  %*s%s %s", extra, "", open ? "[-]" : "[+]", text);
+    if (state && state[0]) Out(x.state, sizeof(x.state), "%s", state);
+    else Out(x.state, sizeof(x.state), "%s", open ? (de ? "links = zu" : "left = close") : (de ? "rechts = auf" : "right = open"));
+    Out(x.count, sizeof(x.count), "%s", count ? count : "");
+    x.col = col;
+    x.stateCol = IM_COL32(170, 170, 170, 255);
+    y.kind = kQdPzFold;
+    y.intro = -1;
+    strncpy_s(y.arg, sizeof(y.arg), key, _TRUNCATE);
+    return n + 1;
+}
+// one object block [first, end): folded when `fold` and it has rows below its head
+int B6PzObject(QbView *v, QbDyn *d, int n, int max, int first, int end, int extra, bool fold, bool de) {
+    if (!fold || end - first < 2) {
+        for (int i = first; i < end && n < max; ++i) n = B6PzRow(v, d, n, i, extra, de);
+        return n;
+    }
+    const PzRow &h = g_pzRows[first];
+    char key[64];
+    Out(key, sizeof(key), "o:%.60s", h.name + B6Indent(h.name));
+    const bool open = B6FoldIsOpen(key);
+    char text[112];
+    Out(text, sizeof(text), "%s", h.name + B6Indent(h.name));
+    n = B6PzFoldRow(v, d, n, key, text, h.state, h.count, h.col, extra, open, de);
+    for (int i = first + 1; open && i < end && n < max; ++i) n = B6PzRow(v, d, n, i, extra, de);
+    return n;
+}
+int B6PzFoldRows(QbView *v, QbDyn *d, int n, int max, bool de) {
+    struct Blk { int first, end, sec; bool heading, done; char kind[48]; };
+    static Blk b[kPzRowMax];
+    int nb = 0, sec = 0;
+    for (int i = 0; i < g_pzN; ++i) {
+        const PzRow &r = g_pzRows[i];
+        if (!nb || B6Indent(r.name) <= 2) {
+            Blk &k = b[nb++];
+            k.first = i;
+            k.end = i + 1;
+            k.heading = !r.count[0];
+            if (k.heading) ++sec;
+            k.sec = sec;
+            k.done = false;
+            B6FoldKind(r.name, k.kind, sizeof(k.kind));
+        } else {
+            b[nb - 1].end = i + 1;
+        }
+    }
+    const bool foldObjects = g_pzN > 20;
+    for (int a = 0; a < nb && n < max; ++a) {
+        Blk &k = b[a];
+        if (k.done) continue;
+        k.done = true;
+        if (k.heading) {
+            for (int i = k.first; i < k.end && n < max; ++i) n = B6PzRow(v, d, n, i, 0, de);
+            continue;
+        }
+        int same = 0;
+        for (int c = a; c < nb; ++c) same += !b[c].heading && b[c].sec == k.sec && !strcmp(b[c].kind, k.kind) ? 1 : 0;
+        if (same < 2 || !k.kind[0]) {
+            n = B6PzObject(v, d, n, max, k.first, k.end, 0, foldObjects, de);
+            continue;
+        }
+        char key[64], text[112];
+        Out(key, sizeof(key), "t%d:%.56s", k.sec, k.kind);
+        const bool open = B6FoldIsOpen(key);
+        Out(text, sizeof(text), "%s (%d)", k.kind, same);
+        n = B6PzFoldRow(v, d, n, key, text, nullptr, g_pzRows[k.first].count, g_pzRows[k.first].col, 0, open, de);
+        for (int c = a; c < nb; ++c) {
+            if (b[c].heading || b[c].sec != k.sec || strcmp(b[c].kind, k.kind)) continue;
+            b[c].done = true;
+            if (open && n < max) n = B6PzObject(v, d, n, max, b[c].first, b[c].end, 2, true, de);
+        }
+    }
+    return n;
+}
+// right = open, left = close, X = toggle (the bar's dir kQbXDir)
+void B6PzFoldAct(const QbDyn &q, int dir) {
+    const bool de = g_qbLang == 0;
+    const bool was = B6FoldIsOpen(q.arg);
+    const bool open = dir == kQbXDir ? !was : dir > 0;
+    const char *what = q.arg[0] == 't' ? (de ? "Objektart" : "object kind") : (de ? "Objekt" : "object");
+    const char *name = strchr(q.arg, ':');
+    if (open == was) {
+        QbResult(false, "%s %s: %s", what, name ? name + 1 : q.arg, open ? (de ? "schon auf" : "already open") : (de ? "schon zu" : "already closed"));
+        return;
+    }
+    B6FoldSet(q.arg, open);
+    QbResult(false, "%s %s: %s", what, name ? name + 1 : q.arg, open ? (de ? "auf" : "open") : (de ? "zu" : "closed"));
+}
+
+// ---- M3 crusher hold (puzzle.crusher <intro> [off]; live 28.11. 22:13 - 22:16, workspace Pakete-2811 M3) ----
+// The crusher half's own command entries: one "set node" record to the node named draw_none (live: freezes the half
+// where it is) and one to restart (live: it runs again). Held open only when frozen at the start of the closing stroke:
+// the state log's "'-' -> 'crush'" (node crush, no transition running) - frozen in 'rest' it stays out (9712). The row
+// sends the hold entry to the half and its partner (the nearest other instance of the same object within 1500 units:
+// 9746 / 9747 lie 1096 apart at the same y, 28.11. [Parts]) at their next "-> crush" edge each; release = the restart
+// entry. The exact frame of the open pose is not proven (the edge is the first frame seen with node crush (unproven)).
+struct B6CrHalf { LONG intro; DWORD inst, stamp, x, at; int link, hold, rel, state; char last[40]; bool lastIdle, checked; };
+// 0.22.72 (B7 M3b / M3c): up to 12 halves ("Hold all crushers open"); the partner skips instances closer than 50 units
+// (live 29.11. 16:08: 9692 -> its own runtime copy 1073741969 at distance 0 followed the first half - the same half)
+const int kB6CrMax = 12;
+struct B6Crusher { int n; B6CrHalf h[kB6CrMax]; DWORD start; bool waitLogged; };
+B6Crusher g_b6Cr = {};
+bool B6CrEntries(DWORD x, int *link, int *hold, int *rel) {
+    *link = *hold = *rel = -1;
+    for (int c = 0; c < tlobj::CmdCount(x); ++c) {
+        DWORD rec = 0;
+        int rn = 0;
+        if (!tlobj::CmdRecords(x, c, &rec, &rn) || rn != 1 || tlobj::D(rec + 4) != 1) continue;
+        const int l = static_cast<int>(tlobj::D(rec));
+        const DWORD lb = tlobj::Uber(tlobj::LinkInst(x, l));
+        if (!lb) continue;
+        char nn[40];
+        tlobj::NodeName(lb, static_cast<LONG>(tlobj::D(rec + 8)), nn, sizeof(nn));
+        if (B6NameIs(nn, "draw_none") && *hold < 0) { *hold = c; *link = l; }
+        else if (B6NameIs(nn, "restart") && *rel < 0) *rel = c;
+    }
+    return *hold >= 0 && *rel >= 0;
+}
+bool B6CrHalfOf(DWORD inst, B6CrHalf *h, char *why, size_t wn) {
+    memset(h, 0, sizeof(*h));
+    const DWORD x = tlobj::MultiOfAny(inst);
+    if (!x) { Out(why, wn, "no multibody object"); return false; }
+    if (!B6CrEntries(x, &h->link, &h->hold, &h->rel)) { Out(why, wn, "no 'draw_none' + 'restart' command entries"); return false; }
+    if (tlobj::D(tlobj::D(x) + 4) != tlobj::kCmdExec) { Out(why, wn, "X vf+4 is not 0x4d77a0"); return false; }
+    h->inst = inst;
+    h->stamp = tlobj::D(inst + 0x44);
+    h->intro = static_cast<LONG>(tlobj::D(inst + 0x58));
+    h->x = x;
+    strcpy_s(h->last, sizeof(h->last), "?");
+    return true;
+}
+DWORD B6CrPartner(DWORD inst, float *dist) {
+    char nm[48], other[48];
+    float p[3] = {0, 0, 0};
+    tlobj::InstName(inst, nm, sizeof(nm));
+    if (!TlRead(inst + 0x20, p, 12)) return 0;
+    DWORD best = 0;
+    float bd = 1500.0f * 1500.0f;
+    tlobj::ForInstances([&](DWORD i, int) {
+        if (i == inst) return true;
+        tlobj::InstName(i, other, sizeof(other));
+        float q[3];
+        if (strcmp(nm, other) || !TlRead(i + 0x20, q, 12)) return true;
+        const float dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d2 = dx * dx + dy * dy + dz * dz;
+        if (d2 < 50.0f * 50.0f) return true; // 0.22.72 (B7 M3b): the same half (runtime copy at distance 0)
+        if (d2 < bd) { bd = d2; best = i; }
+        return true;
+    });
+    *dist = sqrtf(bd);
+    return best;
+}
+// 0.22.72 (B7 M3c): every other half of the same object within 30 m, none closer than 50 units to a chosen one (runtime
+// copies of the same half); "puzzle.crusher all <intro>"
+int B7CrGroup(DWORD inst, DWORD *out, int max) {
+    char nm[48], other[48];
+    float p[3] = {0, 0, 0};
+    tlobj::InstName(inst, nm, sizeof(nm));
+    if (!TlRead(inst + 0x20, p, 12)) return 0;
+    float at[kB6CrMax][3];
+    int k = 0;
+    memcpy(at[0], p, sizeof(p));
+    out[k++] = inst;
+    tlobj::ForInstances([&](DWORD i, int) {
+        if (i == inst || k >= max) return k < max;
+        tlobj::InstName(i, other, sizeof(other));
+        float q[3];
+        if (strcmp(nm, other) || !TlRead(i + 0x20, q, 12)) return true;
+        const float dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2];
+        if (dx * dx + dy * dy + dz * dz > (30.0f * kUnitsPerMetre) * (30.0f * kUnitsPerMetre)) return true;
+        for (int c = 0; c < k; ++c) {
+            const float ex = q[0] - at[c][0], ey = q[1] - at[c][1], ez = q[2] - at[c][2];
+            if (ex * ex + ey * ey + ez * ez < 50.0f * 50.0f) return true;
+        }
+        memcpy(at[k], q, sizeof(q));
+        out[k++] = i;
+        return true;
+    });
+    return k;
+}
+bool B6CrBusy(LONG intro) {
+    for (int i = 0; i < g_b6Cr.n; ++i)
+        if (g_b6Cr.h[i].intro == intro) return true;
+    return false;
+}
+void B6CrRelease(const char *why) {
+    for (int i = 0; i < g_b6Cr.n; ++i) {
+        B6CrHalf &h = g_b6Cr.h[i];
+        if (h.state == 1 && tlobj::D(h.inst + 0x44) == h.stamp) {
+            const bool ok = tlact::CmdExec(h.x, h.rel);
+            Log(ok ? 1 : 0, "[Crusher] %ld: release (%s) - restart entry %d %s", h.intro, why, h.rel, ok ? "sent" : "FAULTED (caught)");
+        } else {
+            Log(1, "[Crusher] %ld: released (%s) before it was held - nothing sent", h.intro, why);
+        }
+    }
+    g_b6Cr.n = 0;
+}
+void ValPzCrusher(char *o, size_t n) {
+    if (!g_b6Cr.n) { Out(o, n, "-"); return; }
+    Out(o, n, "%ld %s%s", g_b6Cr.h[0].intro, g_b6Cr.h[0].state ? "held" : "waits for '-> crush'", g_b6Cr.n > 1 ? "" : " (no partner)");
+    if (g_b6Cr.n > 1) {
+        char t[64];
+        Out(t, sizeof(t), ", %ld %s", g_b6Cr.h[1].intro, g_b6Cr.h[1].state ? "held" : "waits for '-> crush'");
+        strncat_s(o, n, t, _TRUNCATE);
+    }
+    if (g_b6Cr.n > 2) {                       // 0.22.72 (B7 M3c)
+        int held = 0;
+        for (int i = 0; i < g_b6Cr.n; ++i) held += g_b6Cr.h[i].state == 1 ? 1 : 0;
+        char t[64];
+        Out(t, sizeof(t), " - group: %d of %d halves held", held, g_b6Cr.n);
+        strncat_s(o, n, t, _TRUNCATE);
+    }
+}
+bool RunPzCrusher(const char *arg, char *o, size_t n) {   // game thread
+    if (!PzNeed(tlobj::kGrpList, tlobj::kGrpMulti, tlobj::kGrpUber, tlobj::kGrpCmd)) {
+        Out(o, n, "refused: TruLink 0.5 byte checks (list / multibody / uber / command) failed");
+        return false;
+    }
+    long intro = 0;
+    char off[8] = "";
+    if (arg && !_stricmp(arg, "off")) {
+        B6CrRelease("puzzle.crusher off");
+        Out(o, n, "puzzle.crusher off");
+        return true;
+    }
+    if (arg && !_strnicmp(arg, "all ", 4)) {  // 0.22.72 (B7 M3c): every half of the group, each at its own '-> crush'
+        const DWORD gi = tlobj::InstByIntro(static_cast<DWORD>(atol(arg + 4)));
+        char gn[48] = "", gwhy[64] = "";
+        if (gi) tlobj::InstName(gi, gn, sizeof(gn));
+        if (!gi || !PzNameHas(gn, "crusher")) { Out(o, n, "%s: no crusher instance loaded", arg + 4); return false; }
+        if (g_b6Cr.n) B6CrRelease("a new hold");
+        DWORD list[kB6CrMax];
+        const int found = B7CrGroup(gi, list, kB6CrMax);
+        char ids[160] = "";
+        size_t used = 0;
+        for (int i = 0; i < found; ++i) {
+            B6CrHalf h;
+            const LONG hi = static_cast<LONG>(tlobj::D(list[i] + 0x58));
+            if (!B6CrHalfOf(list[i], &h, gwhy, sizeof(gwhy))) {
+                Log(1, "puzzle.crusher all: %ld not usable: %s", hi, gwhy);
+                continue;
+            }
+            g_b6Cr.h[g_b6Cr.n++] = h;
+            LabelAdd(ids, sizeof(ids), &used, "%s%ld", used ? " " : "", hi);
+        }
+        g_b6Cr.start = GetTickCount();
+        g_b6Cr.waitLogged = false;
+        Log(1, "puzzle.crusher all %s (src=%s): %d half(s) of %s within 30 m (none closer than 50 units to another): %s - each "
+            "waits for its next \"'-' -> 'crush'\"", arg + 4, ShotSource("puzzle.crusher"), g_b6Cr.n, gn, ids);
+        Out(o, n, "%d crusher half(s) wait for '-> crush' (%s)", g_b6Cr.n, ids);
+        return g_b6Cr.n > 0;
+    }
+    if (!arg || sscanf_s(arg, "%ld %7s", &intro, off, static_cast<unsigned>(sizeof(off))) < 1 || intro <= 0) {
+        Out(o, n, "usage: puzzle.crusher <intro> [off] | all <intro> | off");
+        return false;
+    }
+    if (B6NameIs(off, "off")) {
+        B6CrRelease("puzzle.crusher <intro> off");
+        Out(o, n, "%ld: released", intro);
+        return true;
+    }
+    const DWORD inst = tlobj::InstByIntro(static_cast<DWORD>(intro));
+    char nm[48] = "", why[64] = "";
+    if (inst) tlobj::InstName(inst, nm, sizeof(nm));
+    if (!inst || !PzNameHas(nm, "crusher")) { Out(o, n, "%ld: no crusher instance loaded", intro); return false; }
+    if (g_b6Cr.n) B6CrRelease("a new hold");
+    B6CrHalf a;
+    if (!B6CrHalfOf(inst, &a, why, sizeof(why))) { Out(o, n, "%ld: %s", intro, why); return false; }
+    g_b6Cr.h[0] = a;
+    g_b6Cr.n = 1;
+    float pd = 0.0f;
+    const DWORD pi = B6CrPartner(inst, &pd);
+    char ptext[96] = "no partner within 1500 units";
+    B6CrHalf b;
+    if (pi && B6CrHalfOf(pi, &b, why, sizeof(why))) {
+        g_b6Cr.h[1] = b;
+        g_b6Cr.n = 2;
+        Out(ptext, sizeof(ptext), "partner %ld (nearest %s, %.0f units)", b.intro, nm, static_cast<double>(pd));
+    } else if (pi) {
+        Out(ptext, sizeof(ptext), "partner %ld not usable: %s", static_cast<LONG>(tlobj::D(pi + 0x58)), why);
+    }
+    g_b6Cr.start = GetTickCount();
+    g_b6Cr.waitLogged = false;
+    Log(1, "puzzle.crusher %ld (src=%s): %s; hold entry %d ('draw_none'), release entry %d ('restart'), link %d - each half "
+        "waits for its next \"'-' -> 'crush'\"", intro, ShotSource("puzzle.crusher"), ptext, a.hold, a.rel, a.link);
+    Out(o, n, "%ld: waits for '-> crush' (%s)", intro, ptext);
+    return true;
+}
+void B6CrTick(DWORD now) {
+    if (!g_b6Cr.n) return;
+    bool waiting = false;
+    for (int i = 0; i < g_b6Cr.n; ++i) {
+        B6CrHalf &h = g_b6Cr.h[i];
+        if (tlobj::D(h.inst + 0x44) != h.stamp) {
+            Log(1, "[Crusher] %ld: the instance is gone (unit change) - the hold ends", h.intro);
+            g_b6Cr.n = 0;
+            return;
+        }
+        const DWORD lb = tlobj::Uber(tlobj::LinkInst(h.x, h.link));
+        if (!lb) continue;
+        char cur[40];
+        tlobj::NodeName(lb, static_cast<LONG>(tlobj::D(lb + 0x84)), cur, sizeof(cur));
+        const bool idle = !tlobj::D(lb + 0x80);
+        if (h.state == 0) {
+            waiting = true;
+            if (B6NameIs(cur, "crush") && idle && !(B6NameIs(h.last, "crush") && h.lastIdle) && strcmp(h.last, "?")) {
+                const bool ok = tlact::CmdExec(h.x, h.hold);
+                h.state = ok ? 1 : 2;
+                h.at = now;
+                Log(ok ? 1 : 0, "[Crusher] %ld: '%s%s' -> 'crush' - hold entry %d %s (frozen at the start of the closing stroke "
+                    "\xf0\x9f\x94\xb6)", h.intro, h.last, h.lastIdle ? "" : " (transition)", h.hold, ok ? "sent" : "FAULTED (caught)");
+            }
+        } else if (h.state == 1 && !h.checked && now - h.at >= 500) {
+            h.checked = true;
+            float p[3] = {0, 0, 0};
+            TlRead(h.inst + 0x20, p, 12);
+            Log(1, "[Crusher] %ld 0.5 s after the hold: node '%s'%s, at %.0f %.0f %.0f", h.intro, cur, idle ? "" : " (transition)",
+                static_cast<double>(p[0]), static_cast<double>(p[1]), static_cast<double>(p[2]));
+        }
+        strcpy_s(h.last, sizeof(h.last), cur);
+        h.lastIdle = idle;
+    }
+    if (waiting && !g_b6Cr.waitLogged && now - g_b6Cr.start > 15000) {
+        g_b6Cr.waitLogged = true;
+        Log(1, "[Crusher] no \"-> crush\" edge within 15 s (nodes now: %ld '%s'%s%ld '%s') - still waiting", g_b6Cr.h[0].intro,
+            g_b6Cr.h[0].last, g_b6Cr.n > 1 ? ", " : "", g_b6Cr.n > 1 ? g_b6Cr.h[1].intro : 0L, g_b6Cr.n > 1 ? g_b6Cr.h[1].last : "");
+    }
+}
+// the row under a crusher target of Puzzles nearby (Actions on); false = row table full
+bool B6CrusherRow(const PzObj &o, DWORD x, bool de) {
+    if (!x || !PzNameHas(o.name, "crusher") || !PzNeed(tlobj::kGrpCmd)) return true;
+    int link = -1, hold = -1, rel = -1;
+    const bool ok = B6CrEntries(x, &link, &hold, &rel);
+    const bool busy = B6CrBusy(o.intro);
+    char arg[32];
+    Out(arg, sizeof(arg), busy ? "%ld off" : "%ld", o.intro);
+    PzRow *a = PzLine(IM_COL32(255, 170, 80, 255), ok ? "puzzle.crusher" : "", arg);
+    if (!a) return false;
+    if (busy) Out(a->name, sizeof(a->name), "      %s", de ? "Crusher loslassen (Befehl 'restart')" : "Release the crusher ('restart')");
+    else Out(a->name, sizeof(a->name), "      %s", de ? "Crusher offen halten (beide H\303\244lften)" : "Hold the crusher open (both halves)");
+    if (!ok) Out(a->state, sizeof(a->state), "%s", de ? "keine Befehle draw_none / restart" : "no draw_none / restart entries");
+    else if (busy) Out(a->state, sizeof(a->state), "%s", de ? "H\303\204LT - rechts 2\303\227 = loslassen" : "HOLDING - right 2x = release");
+    else Out(a->state, sizeof(a->state), de ? "rechts 2\303\227 (Befehl %d bei '-> crush')" : "right 2x (entry %d at '-> crush')", hold);
+    return true;
+}
+
+// ---- M13 puzzle solver (puzzle.solve <intro>; workspace Pakete-2811 M13, live 29.11.: 9584 entry 0 -> 'solved') ----
+// The game's own solve command: a command entry of the anchor whose every record is "set node" to a node named
+// "...solved..." (dragon puzzle 9584: entry 0 = locks 6 / 3 / 0 -> 'solved', then part 9 'move', gate 9670 'At_Top').
+// Sent only when every link of the object has a live instance within 100 m of the anchor (the 28.11. crash 22:27 came
+// from switching past parts that were ~300 m away / gone). "The last stage of a chain" for puzzles without such an
+// entry is not built (no rule in the data yet). The records and nodes before / 1 s later go to the log (as uber.cmd).
+int B6SolveCmd(DWORD x, int *records) {
+    *records = 0;
+    for (int c = 0; c < tlobj::CmdCount(x); ++c) {
+        DWORD rec = 0;
+        int rn = 0;
+        if (!tlobj::CmdRecords(x, c, &rec, &rn) || rn < 1) continue;
+        bool all = true;
+        for (int i = 0; i < rn && all; ++i) {
+            const DWORD r = rec + 12u * static_cast<DWORD>(i);
+            const DWORD lb = tlobj::Uber(tlobj::LinkInst(x, static_cast<int>(tlobj::D(r))));
+            char nn[40] = "";
+            if (lb) tlobj::NodeName(lb, static_cast<LONG>(tlobj::D(r + 8)), nn, sizeof(nn));
+            for (char *p = nn; *p; ++p) *p = static_cast<char>(tolower(static_cast<unsigned char>(*p)));
+            all = tlobj::D(r + 4) == 1 && lb && strstr(nn, "solved") != nullptr;
+        }
+        if (all) { *records = rn; return c; }
+    }
+    return -1;
+}
+bool B6PartsReady(DWORD x, DWORD anchor, char *why, size_t wn) {
+    float a[3] = {0, 0, 0};
+    if (!TlRead(anchor + 0x20, a, 12)) { Out(why, wn, "anchor position not readable"); return false; }
+    const int links = tlobj::Links(x);
+    if (links <= 0) { Out(why, wn, "no parts"); return false; }
+    for (int l = 0; l < links; ++l) {
+        const DWORD li = tlobj::LinkInst(x, l);
+        float p[3];
+        if (!li) { Out(why, wn, "part %d missing (no instance / handle stale)", l); return false; }
+        if (!TlRead(li + 0x20, p, 12)) { Out(why, wn, "part %d not readable", l); return false; }
+        const float dx = p[0] - a[0], dy = p[1] - a[1], dz = p[2] - a[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (d > 100.0f * kUnitsPerMetre) { Out(why, wn, "part %d is %.0f m away", l, static_cast<double>(d / kUnitsPerMetre)); return false; }
+    }
+    Out(why, wn, "%d part(s) there", links);
+    return true;
+}
+bool B6SolveRow(const PzObj &o, DWORD x, bool de) {
+    if (!x || !PzNeed(tlobj::kGrpCmd)) return true;
+    int rn = 0;
+    const int c = B6SolveCmd(x, &rn);
+    if (c < 0) return true;
+    char why[64], arg[24];
+    const bool ready = B6PartsReady(x, o.inst, why, sizeof(why));
+    Out(arg, sizeof(arg), "%ld", o.intro);
+    PzRow *a = PzLine(IM_COL32(255, 170, 80, 255), ready ? "puzzle.solve" : "", arg);
+    if (!a) return false;
+    Out(a->name, sizeof(a->name), de ? "      R\303\244tsel l\303\266sen (eigener Befehl %d: %d Teil(e) -> 'solved')"
+                                     : "      Solve the puzzle (own command %d: %d part(s) -> 'solved')", c, rn);
+    // 0.22.72 (B7 M13, live 29.11. 17:10: the nodes went to 'solved', the plates stood still, the game saved at once)
+    if (ready) Out(a->state, sizeof(a->state), "%s", de ? "rechts 2\303\227: Sicherung, nur Zustand - Teile bleiben"
+                                                        : "right 2x: backup, state only - parts stay");
+    else Out(a->state, sizeof(a->state), de ? "gesperrt: %s" : "refused: %s", why);
+    return true;
+}
+void ValPzSolve(char *o, size_t n) { Out(o, n, "%s", g_b5Cmd.x ? "waiting for the 1 s check" : "-"); }
+bool RunPzSolve(const char *arg, char *o, size_t n) {   // game thread
+    if (!PzNeed(tlobj::kGrpList, tlobj::kGrpMulti, tlobj::kGrpCmd)) { Out(o, n, "refused: TruLink 0.5 byte checks failed"); return false; }
+    long intro = 0;
+    if (!arg || sscanf_s(arg, "%ld", &intro) != 1 || intro <= 0) { Out(o, n, "usage: puzzle.solve <intro>"); return false; }
+    const DWORD inst = tlobj::InstByIntro(static_cast<DWORD>(intro));
+    const DWORD x = inst ? tlobj::MultiOfAny(inst) : 0;
+    if (!x) { Out(o, n, "%ld: no multibody instance loaded", intro); return false; }
+    int rn = 0;
+    const int c = B6SolveCmd(x, &rn);
+    if (c < 0) { Out(o, n, "%ld: no command entry that sets its parts to 'solved'", intro); return false; }
+    char why[64];
+    if (!B6PartsReady(x, inst, why, sizeof(why))) {
+        Log(1, "puzzle.solve %ld refused: %s (nothing sent - no switching past missing parts)", intro, why);
+        Out(o, n, "%ld refused: %s", intro, why);
+        return false;
+    }
+    if (tlobj::D(tlobj::D(x) + 4) != tlobj::kCmdExec) { Out(o, n, "%ld: X vf+4 is not 0x4d77a0 - refused", intro); return false; }
+    char bwhy[96];                           // 0.22.72 (B7 M13): a backup first (the game saved at once on 29.11. 17:10)
+    if (!B7PreBackup(intro, "puzzle.solve", bwhy, sizeof(bwhy))) { Out(o, n, "%ld refused: %s", intro, bwhy); return false; }
+    B5CmdNodes(x, c, "before", intro);
+    if (!tlact::CmdExec(x, c)) { Out(o, n, "%ld: the command call faulted (caught)", intro); return false; }
+    g_b5Cmd.x = x;                           // the B5 1 s check logs the nodes again
+    g_b5Cmd.at = GetTickCount();
+    g_b5Cmd.intro = intro;
+    g_b5Cmd.cmd = c;
+    Log(1, "puzzle.solve %ld (src=%s): own command %d (%d record(s) -> 'solved') sent through X vf+4; %s", intro,
+        ShotSource("puzzle.solve"), c, rn, why);
+    Out(o, n, "%ld: own command %d sent (nodes in 1 s: TruMenu.log)", intro, c);
+    return true;
+}
+
+// ---- M14 [Light] (log.light, session, default off; workspace Befund-Audit2-2911.md 2.4 / 5.3) ----
+// The only call of the light build 0x5c6530 (record in eax, one stack argument) is 0x5cf030 in PreStreamIn(unit)
+// 0x5cec60 (text 0x854608 "PreStreamIn(%s)", unit = [ebp+8], name unit+0xc; loop index ebx over [list+4][i]). The call
+// goes to B6LightStub: it copies the record's bytes +0x50 .. +0x57, +0x88 .. +0x8f, +0xa4 .. +0xab, +0xd4 and [rec+0x48]
+// into a ring (integer moves only) and jumps on to 0x5c6530 with the game's own return address - nothing else changes.
+// Lines come when a unit streams in (turn it on, then load / reload): one per light record, at most 2000.
+volatile LONG g_b6Light = 0;
+bool g_b6LtOn = false;
+DWORD g_b6LightFn = 0x005c6530;
+struct B6LtHit { DWORD unit, rec, idx, dtp; BYTE b50[8], b88[8], ba4[8], bd4; char name[32]; };
+const LONG kB6LtRing = 512;                  // a unit's lights arrive in one loading-screen burst (no game frame between)
+B6LtHit g_b6Lt[kB6LtRing];
+volatile LONG g_b6LtW = 0;
+LONG g_b6LtR = 0, g_b6LtLines = 0;
+void __cdecl B6LightNote(DWORD unit, DWORD rec, DWORD idx) {
+    __try {
+        const LONG i = InterlockedIncrement(&g_b6LtW) - 1;
+        B6LtHit &h = g_b6Lt[i & (kB6LtRing - 1)];
+        h.unit = unit;
+        h.rec = rec;
+        h.idx = idx;
+        h.dtp = *reinterpret_cast<const volatile DWORD *>(rec + 0x48);
+        for (int k = 0; k < 8; ++k) {
+            h.b50[k] = *reinterpret_cast<const volatile BYTE *>(rec + 0x50 + k);
+            h.b88[k] = *reinterpret_cast<const volatile BYTE *>(rec + 0x88 + k);
+            h.ba4[k] = *reinterpret_cast<const volatile BYTE *>(rec + 0xa4 + k);
+        }
+        h.bd4 = *reinterpret_cast<const volatile BYTE *>(rec + 0xd4);
+        int k = 0;
+        for (; k < 31; ++k) {
+            const char ch = *reinterpret_cast<const volatile char *>(unit + 0xc + k);
+            if (!ch) break;
+            h.name[k] = ch;
+        }
+        h.name[k] = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+}
+__declspec(naked) void B6LightStub() {
+    __asm {
+        pushad
+        pushfd
+        push ebx
+        push eax
+        push dword ptr [ebp + 8]
+        call B6LightNote
+        add esp, 12
+        popfd
+        popad
+        jmp dword ptr [g_b6LightFn]
+    }
+}
+void B6LightHook(bool on) {
+    B6Check();
+    if (g_b6Chk[0] <= 0 || on == g_b6LtOn) return;
+    static const BYTE kCall[5] = {0xe8, 0xfb, 0x74, 0xff, 0xff};
+    BYTE now[5], mine[5] = {0xe8, 0, 0, 0, 0};
+    const DWORD rel = reinterpret_cast<DWORD>(&B6LightStub) - (0x005cf030 + 5);
+    memcpy(mine + 1, &rel, 4);
+    for (int k = 0; k < 5; ++k) ReadByte(0x005cf030 + k, &now[k]);
+    const bool ok = !memcmp(now, on ? kCall : mine, 5) && WriteBytes(0x005cf030, on ? mine : kCall, 5);
+    if (ok) g_b6LtOn = on;
+    Log(ok ? 1 : 0, "[Light] call hook %s at 0x5cf030 (PreStreamIn -> 0x5c6530): %s", on ? "on" : "off", ok ? "written" : "NOT written");
+}
+void B6Hex(const BYTE *b, int n, char *o, size_t on) {
+    size_t used = 0;
+    o[0] = 0;
+    for (int i = 0; i < n; ++i) LabelAdd(o, on, &used, "%s%02x", i && !(i & 3) ? " " : "", static_cast<unsigned>(b[i]));
+}
+void B6LightTick() {
+    const LONG w = g_b6LtW;
+    if (w - g_b6LtR > kB6LtRing) {
+        Log(1, "[Light] %ld record(s) not printed (ring of %ld overrun)", w - g_b6LtR - kB6LtRing, kB6LtRing);
+        g_b6LtR = w - kB6LtRing;
+    }
+    for (; g_b6LtR < w; ++g_b6LtR) {
+        if (g_b6LtLines >= 2000) continue;
+        const B6LtHit h = g_b6Lt[g_b6LtR & (kB6LtRing - 1)];
+        ++g_b6LtLines;
+        char a[24], b[24], c[24];
+        B6Hex(h.b50, 8, a, sizeof(a));
+        B6Hex(h.b88, 8, b, sizeof(b));
+        B6Hex(h.ba4, 8, c, sizeof(c));
+        Log(1, "[Light] unit %s record %lu (0x%08lx, +0x48 0x%08lx): +0x50 %s | +0x88 %s | +0xa4 %s | +0xd4 %02x", h.name[0] ? h.name : "?",
+            h.idx, h.rec, h.dtp, a, b, c, static_cast<unsigned>(h.bd4));
+    }
+}
+void ValLogLight(char *o, size_t n) {
+    Out(o, n, "%ld (hook %s; %ld [Light] line(s))", static_cast<LONG>(g_b6Light), g_b6Chk[0] < 0 ? "checks FAILED" : g_b6LtOn ? "on" : "off",
+        g_b6LtLines);
+}
+bool RunLogLight(const char *arg, char *o, size_t n) {   // game thread
+    const bool on = BoolArg(arg, g_b6Light != 0);
+    InterlockedExchange(&g_b6Light, on ? 1 : 0);
+    B6LightHook(on);
+    Log(1, "log.light %d (src=%s): [Light] per light record when a unit streams in (load / reload after switching on)", on ? 1 : 0,
+        ShotSource("log.light"));
+    Out(o, n, "log.light %d (hook %s; lines come at the next unit load)", on ? 1 : 0, g_b6LtOn ? "on" : "off");
+    return true;
+}
+
+// ---- M15 [SoundPlex] guard (log.soundplex, session, default off; crash tru+0x192218 28.11. 22:27 / 23:57) ----
+// Read only, nothing skipped: the walker 0x5920b0 (node {u32 type, ptr data}, edi = node, ebx = the emitter, +0xc = its
+// SoundPlex section id) jumps per node from 0x5920d5 into the B138 guard cave 0x83df40 (returns NULL for data < 0x10000
+// except types 2 / 8). That jump goes to B6SpStub first: it reads the node and, for the types the cave lets through,
+// probes the data; case 1 Indirect: the id [data] and its section record [0xc36f28 + id * 4] (the lookup 0x54df80 has no
+// bound). A node the walker will fault on (node or data not readable, an Indirect id >= 0x8000) is logged AT ONCE (the
+// game faults right after, as before); a null data word (the cave answers NULL) and an unloaded Indirect id are counted /
+// logged; every new Indirect hop "section -> id" once (at most 400). Then the stub jumps on into the cave unchanged.
+volatile LONG g_b6Sp = 0;
+bool g_b6SpOn = false;
+DWORD g_b6SpCave = 0x0083df40;
+volatile LONG g_b6SpNodes = 0, g_b6SpNull = 0, g_b6SpBad = 0;
+struct B6SpHop { DWORD root, id, node, rec; };
+B6SpHop g_b6SpHop[64];
+volatile LONG g_b6SpHopW = 0;
+LONG g_b6SpHopR = 0, g_b6SpHopLines = 0, g_b6SpBadLines = 0;
+DWORD B6SpRecord(DWORD id) {
+    if (!id || id >= 0x8000) return 0;
+    return *reinterpret_cast<const volatile DWORD *>(0x00c36f28 + id * 4);
+}
+void __cdecl B6SpNote(DWORD node, DWORD emitter) {
+    InterlockedIncrement(&g_b6SpNodes);
+    DWORD type = 0, data = 0, root = 0, rootRec = 0, id = 0, rec = 0;
+    int bad = 0;                             // 1 node, 2 data not readable, 3 Indirect id out of range, 4 not loaded
+    __try {
+        if (emitter > 0x10000) root = *reinterpret_cast<const volatile DWORD *>(emitter + 0xc);
+        rootRec = B6SpRecord(root);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        root = rootRec = 0;
+    }
+    __try {
+        type = *reinterpret_cast<const volatile DWORD *>(node);
+        data = *reinterpret_cast<const volatile DWORD *>(node + 4);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        bad = 1;
+    }
+    if (!bad && type <= 13 && type != 2 && type != 8) {
+        if (data < 0x10000) {
+            InterlockedIncrement(&g_b6SpNull);
+        } else {
+            __try {
+                const volatile BYTE probe = *reinterpret_cast<const volatile BYTE *>(data);
+                (void)probe;
+                if (type == 1) {
+                    id = *reinterpret_cast<const volatile DWORD *>(data);
+                    if (id >= 0x8000) bad = 3;
+                    else {
+                        rec = B6SpRecord(id);
+                        if (!rec) bad = 4;
+                    }
+                }
+            } __except (EXCEPTION_EXECUTE_HANDLER) {
+                if (!bad) bad = 2;
+            }
+        }
+    }
+    if (!bad && type == 1 && rec) {
+        const LONG i = InterlockedIncrement(&g_b6SpHopW) - 1;
+        volatile DWORD *const h = reinterpret_cast<volatile DWORD *>(&g_b6SpHop[i & 63]);
+        h[0] = root;
+        h[1] = id;
+        h[2] = node;
+        h[3] = rec;
+    }
+    if (!bad) return;
+    InterlockedIncrement(&g_b6SpBad);
+    if (InterlockedIncrement(&g_b6SpBadLines) > 60) return;
+    static const char *const kWhy[5] = {"", "node not readable", "data not readable - the walker faults on it next",
+                                        "Indirect id >= 0x8000 (the lookup 0x54df80 has no bound)",
+                                        "Indirect id not loaded (the walker stops and logs it)"};
+    const DWORD base = rootRec ? rootRec + 0x10 : 0;
+    Log(bad == 4 ? 1 : 0, "[SoundPlex] walker node 0x%08lx type %lu data 0x%08lx: %s - emitter 0x%08lx, its section %lu (data "
+        "0x%08lx, node at %s0x%lx) - read only, the walker goes on as before", node, type, data, kWhy[bad], emitter, root, base,
+        base && node < base ? "-" : "+", base ? (node >= base ? node - base : base - node) : 0UL);
+    if (bad >= 3) Log(bad == 4 ? 1 : 0, "[SoundPlex]   Indirect id %lu (0x%08lx) from section %lu", id, id, root);
+}
+__declspec(naked) void B6SpStub() {
+    __asm {
+        pushad
+        pushfd
+        push ebx
+        push edi
+        call B6SpNote
+        add esp, 8
+        popfd
+        popad
+        jmp dword ptr [g_b6SpCave]
+    }
+}
+void B6SpHook(bool on) {
+    B6Check();
+    if (g_b6Chk[1] <= 0 || on == g_b6SpOn) return;
+    static const BYTE kJmp[5] = {0xe9, 0x66, 0xbe, 0x2a, 0x00};
+    BYTE now[5], mine[5] = {0xe9, 0, 0, 0, 0};
+    const DWORD rel = reinterpret_cast<DWORD>(&B6SpStub) - (0x005920d5 + 5);
+    memcpy(mine + 1, &rel, 4);
+    for (int k = 0; k < 5; ++k) ReadByte(0x005920d5 + k, &now[k]);
+    const bool ok = !memcmp(now, on ? kJmp : mine, 5) && WriteBytes(0x005920d5, on ? mine : kJmp, 5);
+    if (ok) g_b6SpOn = on;
+    Log(ok ? 1 : 0, "[SoundPlex] walker hook %s at 0x5920d5 (-> the guard cave 0x83df40): %s", on ? "on" : "off",
+        ok ? "written" : "NOT written");
+}
+void B6SpTick() {
+    static DWORD seen[400][2];
+    static int nSeen = 0;
+    const LONG w = g_b6SpHopW;
+    if (w - g_b6SpHopR > 64) g_b6SpHopR = w - 64;
+    for (; g_b6SpHopR < w; ++g_b6SpHopR) {
+        const B6SpHop h = g_b6SpHop[g_b6SpHopR & 63];
+        bool known = false;
+        for (int i = 0; i < nSeen && !known; ++i) known = seen[i][0] == h.root && seen[i][1] == h.id;
+        if (known || nSeen >= 400) continue;
+        seen[nSeen][0] = h.root;
+        seen[nSeen][1] = h.id;
+        ++nSeen;
+        ++g_b6SpHopLines;
+        const DWORD rr = B6SpRecord(h.root);
+        Log(1, "[SoundPlex] Indirect: section %lu -> %lu (node 0x%08lx, +0x%lx in section %lu; target record 0x%08lx)", h.root, h.id,
+            h.node, rr && h.node >= rr + 0x10 ? h.node - rr - 0x10 : 0UL, h.root, h.rec);
+    }
+}
+void ValLogSoundplex(char *o, size_t n) {
+    Out(o, n, "%ld (hook %s; %ld node(s), %ld null data (cave: NULL), %ld bad, %ld hop line(s))", static_cast<LONG>(g_b6Sp),
+        g_b6Chk[1] < 0 ? "checks FAILED" : g_b6SpOn ? "on" : "off", static_cast<LONG>(g_b6SpNodes), static_cast<LONG>(g_b6SpNull),
+        static_cast<LONG>(g_b6SpBad), g_b6SpHopLines);
+}
+bool RunLogSoundplex(const char *arg, char *o, size_t n) {   // game thread
+    const bool on = BoolArg(arg, g_b6Sp != 0);
+    InterlockedExchange(&g_b6Sp, on ? 1 : 0);
+    B6SpHook(on);
+    Log(1, "log.soundplex %d (src=%s): [SoundPlex] guard at the walker 0x5920d5 (read only, nothing skipped)", on ? 1 : 0,
+        ShotSource("log.soundplex"));
+    Out(o, n, "log.soundplex %d (hook %s)", on ? 1 : 0, g_b6SpOn ? "on" : "off");
+    return true;
+}
+
+// ---- M4 [GrabTry] (log.grab) and M5 [Hang] (log.hang), session, default off, read only ----
+// T = [0xfadb58]: T+0xa64 jump target box, T+0xc94 attach box (condition 690: equal = the target was caught), T+0xa20
+// launch vector, T+0x628 health. A markup box (kMarkupMgr list): +0xc owner instance (0 = world), +0x20 record, record
+// +0x58 the line {count, points at +0x10, 16 B each}; world boxes are in world space, an owner's points are moved by the
+// owner's bone matrix [owner+0x90] + bone * 0x40 (0x5be360; bone = u16 record +0x30 \xf0\x9f\x94\xb6 in memory).
+// [GrabTry]: an air state starting (MdLaraAir) opens a try; within 3 s: a new attach box = caught, health <= 0 = death,
+// no air after 150 ms = floor; the edge = the attach box, else the last jump target; its place along the line (from the
+// first point), the distance to the nearer end, the distance from Lara, the edge heading against Lara's yaw (yaw
+// convention (unproven)), the take-off speed |T+0xa20|, and with log.ledge on the [Ledge] floor tests of the try that the TU
+// limit would have accepted (B274). [Hang]: every 100 ms while an attach box is set: box, type, owner (the carrier) with
+// its yaw, Lara's record (posture id (unproven)), the angle of Lara around the carrier, the HInfo box nearest to that angle in
+// the carrier's model and its flag word +0x30 (path [[obj+0x40]+4k] -> [+0xc] -> [+0x3c] = HInfo head: +8 count, +0xc
+// boxes 0x50 apart, centre +0x10, workspace Befund-Pranger-Saeule-2811 sections 2 / 4 - in memory (unproven), logged once).
+volatile LONG g_b6Grab = 0, g_b6Hang = 0;
+int B6BoxLine(DWORD box, float (*pts)[3], int max, DWORD *owner, bool *moved) {
+    DWORD rec = 0, line = 0, count = 0;
+    *owner = 0;
+    *moved = false;
+    if (!box || !ReadDword(box + 0x20, &rec) || !rec || !ReadDword(rec + 0x58, &line) || !line || !ReadDword(line, &count) ||
+        count < 2)
+        return 0;
+    ReadDword(box + 0xc, owner);
+    const int n = count > static_cast<DWORD>(max) ? max : static_cast<int>(count);
+    for (int i = 0; i < n; ++i)
+        if (!ReadFloats(line + 0x10 + 16u * static_cast<DWORD>(i), pts[i], 3)) return 0;
+    if (*owner) {
+        WORD bone = 0;
+        DWORD mats = 0;
+        float m[16];
+        if (ReadWord(rec + 0x30, &bone) && bone < 64 && ReadDword(*owner + 0x90, &mats) && mats > 0x10000 &&
+            ReadFloats(mats + 0x40u * bone, m, 16)) {
+            for (int i = 0; i < n; ++i) {
+                const float x = pts[i][0], y = pts[i][1], z = pts[i][2];
+                pts[i][0] = x * m[0] + y * m[4] + z * m[8] + m[12];
+                pts[i][1] = x * m[1] + y * m[5] + z * m[9] + m[13];
+                pts[i][2] = x * m[2] + y * m[6] + z * m[10] + m[14];
+            }
+            *moved = true;
+        }
+    }
+    return n;
+}
+// the point of the polyline nearest to p: *along (from point 0), *len (whole line), *flat / *dz, the segment heading (deg)
+float B6LineNearest(const float (*pts)[3], int n, const float *p, float *along, float *len, float *dz, float *heading) {
+    float best = 1e30f, acc = 0.0f;
+    *along = *len = *dz = *heading = 0.0f;
+    for (int i = 0; i + 1 < n; ++i) {
+        const float ax = pts[i][0], ay = pts[i][1], bx = pts[i + 1][0] - ax, by = pts[i + 1][1] - ay;
+        const float sl = sqrtf(bx * bx + by * by);
+        float t = sl > 0.001f ? ((p[0] - ax) * bx + (p[1] - ay) * by) / (sl * sl) : 0.0f;
+        if (t < 0.0f) t = 0.0f;
+        if (t > 1.0f) t = 1.0f;
+        const float qx = ax + bx * t, qy = ay + by * t, qz = pts[i][2] + (pts[i + 1][2] - pts[i][2]) * t;
+        const float d = sqrtf((p[0] - qx) * (p[0] - qx) + (p[1] - qy) * (p[1] - qy));
+        if (d < best) {
+            best = d;
+            *along = acc + sl * t;
+            *dz = p[2] - qz;
+            *heading = atan2f(by, bx) * 57.29578f;
+        }
+        acc += sl;
+    }
+    *len = acc;
+    return best;
+}
+float B6Wrap(float deg) {
+    while (deg > 180.0f) deg -= 360.0f;
+    while (deg < -180.0f) deg += 360.0f;
+    return deg;
+}
+struct B6Grab { bool on, prevAir; int n; DWORD t0, attach0, tgt, ldR; float p0[3], v[3], yaw0, best, bestP[3]; };
+B6Grab g_b6G = {};
+LONG g_b6GrabLines = 0, g_b6GrabHits = 0, g_b6GrabMiss = 0;
+void B6GrabEnd(const char *result, DWORD box, const float *lara, float yaw, DWORD now) {
+    B6Grab &g = g_b6G;
+    g.on = false;
+    if (g_b6GrabLines >= 1500) return;
+    ++g_b6GrabLines;
+    const bool caught = !strcmp(result, "caught");
+    if (caught) ++g_b6GrabHits; else ++g_b6GrabMiss;
+    char edge[200] = "no edge (no jump target, no attach box)";
+    if (box) {
+        float pts[64][3];
+        DWORD owner = 0;
+        bool moved = false;
+        const int n = B6BoxLine(box, pts, 64, &owner, &moved);
+        const float *at = caught ? lara : g.bestP;
+        float along = 0.0f, len = 0.0f, dz = 0.0f, hd = 0.0f;
+        const float flat = n >= 2 ? B6LineNearest(pts, n, at, &along, &len, &dz, &hd) : -1.0f;
+        char on[48] = "world";
+        if (owner) {
+            char nm[40] = "?";
+            tlobj::InstName(owner, nm, sizeof(nm));
+            Out(on, sizeof(on), "%s %ld%s", nm, static_cast<LONG>(tlobj::D(owner + 0x58)), moved ? "" : " (not moved: no bone)");
+        }
+        const float toEnd = along < len - along ? along : len - along;
+        if (n >= 2)
+            Out(edge, sizeof(edge), "box 0x%08lx type %d (%s, %d pts, %.0f u long): at %.0f u along, %.0f u to the nearer end, %.0f u "
+                "flat / dz %.0f from %s; edge %.0f deg vs Lara yaw %.0f deg (diff %.0f, convention \xf0\x9f\x94\xb6)", box, B5BoxType(box),
+                on, n, static_cast<double>(len), static_cast<double>(along), static_cast<double>(toEnd), static_cast<double>(flat),
+                static_cast<double>(dz), caught ? "Lara now" : "her closest point", static_cast<double>(hd),
+                static_cast<double>(yaw * 57.29578f), static_cast<double>(B6Wrap(yaw * 57.29578f - hd)));
+        else Out(edge, sizeof(edge), "box 0x%08lx type %d: line not readable", box, B5BoxType(box));
+    }
+    char tu[96] = "unknown (log.ledge off)";
+    if (g_b5LedgeLog && g_b5LdOn) {
+        int hits = 0, would = 0;
+        const LONG w = g_b5LdW;
+        for (LONG i = (w - static_cast<LONG>(g.ldR) > 64 ? w - 64 : static_cast<LONG>(g.ldR)); i < w; ++i) {
+            const B5LdHit h = g_b5Ld[i & 63];
+            float fz = 0.0f, lz = 0.0f;
+            memcpy(&fz, &h.fz, 4);
+            memcpy(&lz, &h.lz, 4);
+            const float dzl = fz - lz;
+            ++hits;
+            if (dzl > B5Limit() && dzl <= -616.2975f) ++would;
+        }
+        Out(tu, sizeof(tu), "%d of %d floor test(s) refused now would pass as TU (B274)", would, hits);
+    }
+    const float sp = sqrtf(g.v[0] * g.v[0] + g.v[1] * g.v[1] + g.v[2] * g.v[2]);
+    char rt[64] = "?";
+    MdRecText(rt, sizeof(rt));
+    Log(1, "[GrabTry] #%d %s after %.2f s (rec %s): %s; take-off %.0f %.0f %.0f, speed %.1f u/frame (T+0xa20 %.1f %.1f %.1f); TU "
+        "rule: %s", g.n, result, (now - g.t0) / 1000.0, rt, edge, static_cast<double>(g.p0[0]), static_cast<double>(g.p0[1]),
+        static_cast<double>(g.p0[2]), static_cast<double>(sp), static_cast<double>(g.v[0]), static_cast<double>(g.v[1]),
+        static_cast<double>(g.v[2]), tu);
+}
+void B6GrabTick(DWORD now) {
+    B6Grab &g = g_b6G;
+    DWORD player = 0, t = 0, attach = 0, tgt = 0;
+    float p[3] = {0, 0, 0}, rot[3] = {0, 0, 0}, hp = 1.0f;
+    if (!ReadDword(kPlayerPtr, &player) || !player || !ReadFloats(player + kInstancePosition, p, 3) ||
+        !ReadFloats(player + kInstanceRotation, rot, 3) || !ReadDword(0x00fadb58, &t) || !t) {
+        g.on = g.prevAir = false;
+        return;
+    }
+    ReadDword(t + 0xc94, &attach);
+    ReadDword(t + 0xa64, &tgt);
+    ReadFloats(t + 0x628, &hp, 1);
+    const bool air = MdLaraAir();
+    // 0.22.72 (B7, live 29.11. 16:30: 18 [Jump] launch, 0 [GrabTry] - the rope take-off has no air record edge): a launch
+    // call of Lara (MdLaunchHook) starts a try as well
+    static LONG s_launch = 0;
+    const LONG launches = g_b7Launch;
+    const bool launched = launches != s_launch;
+    s_launch = launches;
+    if (!g.on && ((air && !g.prevAir) || launched)) {
+        g.on = true;
+        ++g.n;
+        g.t0 = now;
+        g.attach0 = attach;
+        g.tgt = tgt;
+        g.ldR = static_cast<DWORD>(g_b5LdW);
+        memcpy(g.p0, p, sizeof(g.p0));
+        g.yaw0 = rot[2];
+        ReadFloats(t + 0xa20, g.v, 3);
+        g.best = 1e30f;
+        memcpy(g.bestP, p, sizeof(g.bestP));
+    }
+    g.prevAir = air;
+    if (!g.on) return;
+    if (tgt) g.tgt = tgt;
+    if (g.tgt) {                             // the closest point of the flight to the target line
+        float pts[64][3];
+        DWORD owner = 0;
+        bool moved = false;
+        const int n = B6BoxLine(g.tgt, pts, 64, &owner, &moved);
+        float along = 0.0f, len = 0.0f, dz = 0.0f, hd = 0.0f;
+        if (n >= 2) {
+            const float d = B6LineNearest(pts, n, p, &along, &len, &dz, &hd) + fabsf(dz);
+            if (d < g.best) { g.best = d; memcpy(g.bestP, p, sizeof(g.bestP)); }
+        }
+    }
+    if (attach && attach != g.attach0) B6GrabEnd("caught", attach, p, rot[2], now);
+    else if (hp <= 0.0f) B6GrabEnd("death", g.tgt, p, rot[2], now);
+    else if (now - g.t0 >= 150 && !air) B6GrabEnd(attach ? "floor (attach box unchanged)" : "floor", g.tgt, p, rot[2], now);
+    else if (now - g.t0 > 3000) B6GrabEnd("still in the air after 3 s", g.tgt, p, rot[2], now);
+}
+// the HInfo box of `carrier` nearest to model angle `ang` (deg): *k, *flags, *boxAng, *model, *count; false = none
+bool B6HInfoNearest(DWORD carrier, float ang, int *k, WORD *flags, float *boxAng, int *model, int *count) {
+    DWORD obj = 0, arr = 0;
+    if (!ReadDword(carrier + 0x10, &obj) || !obj || !ReadDword(obj + 0x40, &arr) || !arr) return false;
+    float best = 1e30f;
+    bool found = false;
+    for (int mi = 0; mi < 8; ++mi) {
+        DWORD m = 0, seg = 0, head = 0, cnt = 0, boxes = 0;
+        if (!ReadDword(arr + 4u * static_cast<DWORD>(mi), &m) || m < 0x10000) continue;
+        if (!ReadDword(m + 0xc, &seg) || seg < 0x10000 || !ReadDword(seg + 0x3c, &head) || head < 0x10000 ||
+            !ReadDword(head + 8, &cnt) || !cnt || cnt > 64 || !ReadDword(head + 0xc, &boxes) || boxes < 0x10000)
+            continue;
+        for (DWORD b = 0; b < cnt; ++b) {
+            float c[2];
+            WORD fl = 0;
+            if (!ReadFloats(boxes + 0x50u * b + 0x10, c, 2) || !ReadWord(boxes + 0x50u * b + 0x30, &fl)) break;
+            if (c[0] * c[0] + c[1] * c[1] < 50.0f * 50.0f) continue;   // a central box has no angle
+            const float a = atan2f(c[1], c[0]) * 57.29578f, d = fabsf(B6Wrap(a - ang));
+            if (d < best) {
+                best = d;
+                *k = static_cast<int>(b);
+                *flags = fl;
+                *boxAng = a;
+                *model = mi;
+                *count = static_cast<int>(cnt);
+                found = true;
+            }
+        }
+    }
+    return found;
+}
+LONG g_b6HangLines = 0;
+void B6HangTick(DWORD now) {
+    static DWORD s_at = 0, s_box = 0, s_carrier = 0;
+    if (now - s_at < 100) return;
+    s_at = now;
+    DWORD player = 0, t = 0, box = 0;
+    float p[3] = {0, 0, 0}, rot[3] = {0, 0, 0};
+    if (!ReadDword(kPlayerPtr, &player) || !player || !ReadDword(0x00fadb58, &t) || !t || !ReadDword(t + 0xc94, &box)) return;
+    if (!box) {
+        if (s_box) Log(1, "[Hang] released box 0x%08lx", s_box);
+        s_box = 0;
+        return;
+    }
+    static LONG s_minute = 0;                // 0.22.72 (B7): 700 / min (was 5000 / session, used up at 16:41 on 29.11.)
+    static DWORD s_window = 0;
+    if (!B7PerMinute(&s_minute, &s_window, 700)) return;
+    ++g_b6HangLines;
+    ReadFloats(player + kInstancePosition, p, 3);
+    ReadFloats(player + kInstanceRotation, rot, 3);
+    DWORD owner = 0;
+    ReadDword(box + 0xc, &owner);
+    char rt[64] = "?", car[200] = "world box (no carrier)";
+    MdRecText(rt, sizeof(rt));
+    if (owner) {
+        char nm[40] = "?";
+        float c[3] = {0, 0, 0}, cr[3] = {0, 0, 0};
+        tlobj::InstName(owner, nm, sizeof(nm));
+        TlRead(owner + 0x20, c, 12);
+        TlRead(owner + 0x30, cr, 12);
+        const float th = atan2f(p[1] - c[1], p[0] - c[0]) * 57.29578f, yaw = cr[2] * 57.29578f, model = B6Wrap(th - yaw);
+        int k = -1, mi = -1, cnt = 0;
+        WORD fl = 0;
+        float ba = 0.0f;
+        char hb[96] = "no HInfo box found (path \xf0\x9f\x94\xb6)";
+        if (B6HInfoNearest(owner, model, &k, &fl, &ba, &mi, &cnt))
+            Out(hb, sizeof(hb), "HInfo model %d box %d of %d at %.1f deg, flags 0x%04x", mi, k, cnt, static_cast<double>(ba),
+                static_cast<unsigned>(fl));
+        Out(car, sizeof(car), "carrier %s %ld yaw %.1f deg, Lara at %.1f deg around it = model angle %.1f deg, %s", nm,
+            static_cast<LONG>(tlobj::D(owner + 0x58)), static_cast<double>(yaw), static_cast<double>(th), static_cast<double>(model), hb);
+        if (owner != s_carrier)
+            Log(1, "[Hang] carrier %s %ld: HInfo read through [[obj+0x40]+4k] -> [+0xc] -> [+0x3c] (head +8 count, +0xc boxes, "
+                "0x50 apart, centre +0x10, flags +0x30) \xf0\x9f\x94\xb6 - %s", nm, static_cast<LONG>(tlobj::D(owner + 0x58)),
+                k >= 0 ? "found" : "nothing found");
+    }
+    s_carrier = owner;
+    s_box = box;
+    Log(1, "[Hang] box 0x%08lx type %d, rec %s (posture id \xf0\x9f\x94\xb6), Lara %.0f %.0f %.0f yaw %.1f deg; %s", box, B5BoxType(box), rt,
+        static_cast<double>(p[0]), static_cast<double>(p[1]), static_cast<double>(p[2]), static_cast<double>(rot[2] * 57.29578f), car);
+}
+void ValLogGrab(char *o, size_t n) {
+    Out(o, n, "%ld (%d tr%s: %ld caught, %ld missed; %ld line(s))", static_cast<LONG>(g_b6Grab), g_b6G.n, g_b6G.n == 1 ? "y" : "ies",
+        g_b6GrabHits, g_b6GrabMiss, g_b6GrabLines);
+}
+bool RunLogGrab(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b6Grab != 0);
+    InterlockedExchange(&g_b6Grab, on ? 1 : 0);
+    if (!on) g_b6G.on = false;
+    Log(1, "log.grab %d (src=%s): [GrabTry] per take-off (caught / floor / death within 3 s, the edge, the TU rule with log.ledge)",
+        on ? 1 : 0, ShotSource("log.grab"));
+    Out(o, n, "log.grab %d", on ? 1 : 0);
+    return true;
+}
+void ValLogHang(char *o, size_t n) { Out(o, n, "%ld (%ld [Hang] line(s))", static_cast<LONG>(g_b6Hang), g_b6HangLines); }
+bool RunLogHang(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b6Hang != 0);
+    InterlockedExchange(&g_b6Hang, on ? 1 : 0);
+    if (on) g_b6HangLines = 0;               // 0.22.72 (B7): the count starts again at every switch-on
+    Log(1, "log.hang %d (src=%s): [Hang] every 100 ms while an attach box is set (at most 700 lines per minute)", on ? 1 : 0,
+        ShotSource("log.hang"));
+    Out(o, n, "log.hang %d", on ? 1 : 0);
+    return true;
+}
+
+// ---- M12 shadow power box + [Power] (power.box, session, default off; workspace Pakete-2811 M12, measurement 28.11.) ----
+// Read only. TruShadowPowerMeterApi (version 4, mirrored below): flags (1 active, 2 strike, 4 strike look, 8 >= tuning
+// +0x2c, 0x200 ran empty), value, start value, refill delay, the 7 time-scale requests, gameTracker+0x1280; the start
+// time (TU meter +0x3c) only when the plugin's struct Meter has the layout of today's source (request - flags = 0x24,
+// delay - flags = 0xc: startTime = flags + 0x20). Max / fade spans = tuning +0x10 / +0x60 / +0x64 of object 858
+// (TruShadowPower's lookup: table 0xdb7400, 0xcc entries of 0x24 B, id s16 +0xc, state u16 +0xe = 2, object +8,
+// data [object+0x5c], u16 type 60 at +2). TU clock [0xe7f158]; the look fade as TruShadowPower's LookFade (t = (clock -
+// start) x 0.03 against +0x60 on / +0x64 off) and the uploaded GlobalParams[7] = renderer [0xa1407c] + 0xfb18 + 0x70;
+// world / player time scale [0xe7f1a0] / [0xe7f1d4]; condition 1046 = TruDlc2PlayerDoppelganger(), 1055 = meter flag 4
+// (strike look) \xf0\x9f\x94\xb6; [Meter] Infinite from TruShadowPower.ini (its drain / fill counts are not exported).
+// Picture / screen effects (M10 blur): none found yet - shown as such.
+struct B6MeterApi {
+    DWORD size, version;
+    volatile DWORD *flags;
+    float *value, *startValue;
+    float (*request)[2];
+    void *selector, *drain;
+    float *delay;
+    void *delayStart, *strikeReady, *canStart, *delayLeft;
+    volatile LONG *gt1280;
+    void *strikeLookOff;
+};
+struct B6Power {
+    bool api, layout, tuningOk, gp7Ok, dgOk;
+    DWORD flags, start, clock, version;
+    float value, startValue, delay, max, spanOn, spanOff, fade, gp7[4], world, player, req[7][2];
+    int dg, infinite;
+    LONG gt1280;
+};
+volatile LONG g_pbOn = 0;
+int g_b6Infinite = -1;                       // TruShadowPower.ini [Meter] Infinite (-1 = no file / plugin)
+const BYTE *B6Tuning() {
+    __try {
+        for (int i = 0; i < 0xcc; ++i) {
+            const BYTE *e = reinterpret_cast<const BYTE *>(0x00db7400 + i * 0x24);
+            if (*reinterpret_cast<const SHORT *>(e + 0xc) != 858) continue;
+            if (*reinterpret_cast<const WORD *>(e + 0xe) != 2) return nullptr;
+            const BYTE *obj = *reinterpret_cast<const BYTE *const *>(e + 8);
+            const BYTE *data = obj ? *reinterpret_cast<const BYTE *const *>(obj + 0x5c) : nullptr;
+            if (!data || !*reinterpret_cast<const DWORD *>(obj + 0x60) || *reinterpret_cast<const WORD *>(data + 2) != 60) return nullptr;
+            return data;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
+}
+bool B6PowerRead(B6Power *w) {
+    memset(w, 0, sizeof(*w));
+    const B6MeterApi *a = reinterpret_cast<const B6MeterApi *>(g_ftMeter);
+    w->api = a != nullptr;
+    if (!a) return false;
+    w->version = a->version;
+    DWORD fl = 0;
+    ReadDword(reinterpret_cast<DWORD>(a->flags), &fl);
+    w->flags = fl;
+    ReadFloats(reinterpret_cast<DWORD>(a->value), &w->value, 1);
+    if (a->startValue) ReadFloats(reinterpret_cast<DWORD>(a->startValue), &w->startValue, 1);
+    if (a->request)
+        for (int i = 0; i < 7; ++i) ReadFloats(reinterpret_cast<DWORD>(&a->request[i][0]), w->req[i], 2);
+    const DWORD base = reinterpret_cast<DWORD>(a->flags);
+    if (a->version >= 2 && a->size >= offsetof(B6MeterApi, delayStart) && a->delay) ReadFloats(reinterpret_cast<DWORD>(a->delay), &w->delay, 1);
+    w->layout = a->version >= 2 && a->size >= offsetof(B6MeterApi, delayStart) && reinterpret_cast<DWORD>(a->request) - base == 0x24 &&
+                reinterpret_cast<DWORD>(a->delay) - base == 0xc;
+    if (w->layout) ReadDword(base + 0x20, &w->start);
+    if (a->version >= 3 && a->size >= offsetof(B6MeterApi, strikeLookOff) && a->gt1280) {
+        DWORD g = 0;
+        ReadDword(reinterpret_cast<DWORD>(a->gt1280), &g);
+        w->gt1280 = static_cast<LONG>(g);
+    }
+    ReadDword(0x00e7f158, &w->clock);
+    const BYTE *tu = B6Tuning();
+    w->tuningOk = tu != nullptr;
+    if (tu) {
+        ReadFloats(reinterpret_cast<DWORD>(tu) + 0x10, &w->max, 1);
+        ReadFloats(reinterpret_cast<DWORD>(tu) + 0x60, &w->spanOn, 1);
+        ReadFloats(reinterpret_cast<DWORD>(tu) + 0x64, &w->spanOff, 1);
+    }
+    w->fade = 1.0f;                           // TruShadowPower LookFade (0x823d85a8)
+    if (w->layout && tu) {
+        const float t = static_cast<float>(w->clock - w->start) * 0.03f, span = (fl & 1) ? w->spanOn : w->spanOff;
+        if (span > 0.0f) {
+            float c = t / span;
+            if (c > 1.0f) c = 1.0f;
+            if (c < 0.0f) c = 0.0f;
+            w->fade = (fl & 1) ? c : 1.0f - c;
+        }
+    }
+    DWORD r = 0;
+    w->gp7Ok = g_b6Chk[2] > 0 && ReadDword(0x00a1407c, &r) && r && ReadFloats(r + 0xfb18 + 0x70, w->gp7, 4);
+    ReadFloats(0x00e7f1a0, &w->world, 1);
+    ReadFloats(0x00e7f1d4, &w->player, 1);
+    w->dgOk = g_ftDg != nullptr;
+    w->dg = g_ftDg ? g_ftDg() : 0;
+    w->infinite = g_b6Infinite;
+    return true;
+}
+void B6PowerText(const B6Power &w, int line, bool de, char *o, size_t n) {
+    switch (line) {
+    case 0:
+        Out(o, n, de ? "Kraft %s: Wert %.1f / Max %.1f, Start-Wert %.1f, Flags 0x%03lx%s%s%s"
+                     : "power %s: value %.1f / max %.1f, start value %.1f, flags 0x%03lx%s%s%s",
+            (w.flags & 1) ? (de ? "AN" : "ON") : (de ? "aus" : "off"), static_cast<double>(w.value), static_cast<double>(w.max),
+            static_cast<double>(w.startValue), w.flags, (w.flags & 2) ? " strike" : "", (w.flags & 4) ? " strike-look" : "",
+            (w.flags & 0x200) ? (de ? " leer-gelaufen" : " ran-empty") : "");
+        return;
+    case 1:
+        if (!w.layout) { Out(o, n, "%s", de ? "Startzeit +0x3c: Struktur von TruShadowPower anders - nicht gelesen" : "start time +0x3c: TruShadowPower's struct differs - not read"); return; }
+        Out(o, n, de ? "TU-Uhr %lu, Start %lu: %s seit %lu (x 0.03 = %.1f; %.1f s wenn ms \xf0\x9f\x94\xb6)"
+                     : "TU clock %lu, start %lu: %s for %lu (x 0.03 = %.1f; %.1f s if ms \xf0\x9f\x94\xb6)",
+            w.clock, w.start, (w.flags & 1) ? (de ? "an" : "on") : (de ? "aus" : "off"), w.clock - w.start,
+            static_cast<double>(w.clock - w.start) * 0.03, static_cast<double>(w.clock - w.start) / 1000.0);
+        return;
+    case 2:
+        Out(o, n, de ? "Look-Fade %.3f (Spanne an %.1f / aus %.1f), GlobalParams[7] %s %.3f %.3f %.3f w %.3f"
+                     : "look fade %.3f (span on %.1f / off %.1f), GlobalParams[7] %s %.3f %.3f %.3f w %.3f",
+            static_cast<double>(w.fade), static_cast<double>(w.spanOn), static_cast<double>(w.spanOff), w.gp7Ok ? "" : "?",
+            static_cast<double>(w.gp7[0]), static_cast<double>(w.gp7[1]), static_cast<double>(w.gp7[2]), static_cast<double>(w.gp7[3]));
+        return;
+    case 3: {
+        char rq[96] = "";
+        size_t used = 0;
+        for (int i = 0; i < 7; ++i)
+            if (w.req[i][0] > 0.0f || w.req[i][1] > 0.0f)
+                LabelAdd(rq, sizeof(rq), &used, "%s%d:%.2f/%.2f", used ? " " : "", i, static_cast<double>(w.req[i][0]),
+                         static_cast<double>(w.req[i][1]));
+        Out(o, n, de ? "Welt-Zeit %.3f, Lara-Zeit %.3f, Anfragen %s, Nachlade-Pause %.1f"
+                     : "world time %.3f, player time %.3f, requests %s, refill delay %.1f",
+            static_cast<double>(w.world), static_cast<double>(w.player), rq[0] ? rq : "-", static_cast<double>(w.delay));
+        return;
+    }
+    case 4:
+        Out(o, n, de ? "Bedingung 1046 (Doppelg\303\244nger) %s, 1055 (Schlag-Look, Flag 4 \xf0\x9f\x94\xb6) %d, gt+0x1280 %ld, Unendlich %s"
+                     : "condition 1046 (doppelganger) %s, 1055 (strike look, flag 4 \xf0\x9f\x94\xb6) %d, gt+0x1280 %ld, infinite %s",
+            w.dgOk ? (w.dg ? "1" : "0") : "?", (w.flags & 4) ? 1 : 0, w.gt1280,
+            w.infinite < 0 ? "?" : w.infinite ? (de ? "an (Z\303\244hler nicht exportiert)" : "on (counts not exported)") : (de ? "aus" : "off"));
+        return;
+    default:
+        Out(o, n, "%s", de ? "Bild-Effekte (Verschwimmen M10): noch keiner gefunden" : "picture effects (blur M10): none found yet");
+        return;
+    }
+}
+void ValPowerBox(char *o, size_t n) { Out(o, n, "%ld (meter %s)", static_cast<LONG>(g_pbOn), g_ftMeter ? "via TruShadowPowerMeterApi" : "not available"); }
+bool RunPowerBox(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_pbOn != 0);
+    InterlockedExchange(&g_pbOn, on ? 1 : 0);
+    Log(1, "power.box %d (src=%s): shadow power box (top right) + [Power] lines (on a change + every 1 s)", on ? 1 : 0, ShotSource("power.box"));
+    Out(o, n, "power.box %d", on ? 1 : 0);
+    return true;
+}
+void DrawPowerBox() {                        // render thread, Present
+    if (!InLevel()) return;
+    const bool de = g_qbLang == 0;
+    B6Power w;
+    const bool ok = B6PowerRead(&w);
+    ImGuiViewport *vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x - 12.0f, vp->WorkPos.y + vp->WorkSize.y * 0.12f), ImGuiCond_Always,
+                            ImVec2(1.0f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.6f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##TruPowerBox", nullptr, flags)) {
+        const ImVec4 grey(0.75f, 0.75f, 0.75f, 1.0f), on(0.55f, 0.8f, 1.0f, 1.0f);
+        ImGui::TextColored(on, "%s", de ? "Schattenkraft (Log-Box)" : "Shadow power (log box)");
+        if (!ok) ImGui::TextColored(grey, "%s", de ? "TruShadowPowerMeterApi nicht da" : "TruShadowPowerMeterApi not available");
+        for (int i = 0; ok && i < 6; ++i) {
+            char t[200];
+            B6PowerText(w, i, de, t, sizeof(t));
+            ImGui::TextColored(i == 0 && (w.flags & 1) ? on : grey, "%s", t);
+        }
+    }
+    ImGui::End();
+}
+void B6PowerTick(DWORD now) {                // game thread: [Power] on a change + every 1 s, the ini every 1 s
+    static DWORD s_at = 0, s_iniAt = 0, s_flags = 0xffffffffu;
+    static int s_inf = -2, s_dg = -2;
+    if (now - s_iniAt >= 1000) {
+        s_iniAt = now;
+        HMODULE m = GetModuleHandleA("TruShadowPower.asi");
+        char path[MAX_PATH] = "";
+        if (m && GetModuleFileNameA(m, path, MAX_PATH)) {
+            char *dot = strrchr(path, '.');
+            if (dot) strcpy_s(dot, sizeof(path) - static_cast<size_t>(dot - path), ".ini");
+            g_b6Infinite = GetFileAttributesA(path) != INVALID_FILE_ATTRIBUTES ? (GetPrivateProfileIntA("Meter", "Infinite", 0, path) ? 1 : 0) : -1;
+        } else g_b6Infinite = -1;
+    }
+    B6Power w;
+    if (!B6PowerRead(&w)) return;
+    const bool change = w.flags != s_flags || w.infinite != s_inf || w.dg != s_dg;
+    if (!change && now - s_at < 1000) return;
+    s_at = now;
+    s_flags = w.flags;
+    s_inf = w.infinite;
+    s_dg = w.dg;
+    char t[6][200];
+    for (int i = 0; i < 5; ++i) B6PowerText(w, i, false, t[i], sizeof(t[i]));
+    Log(1, "[Power]%s %s | %s | %s | %s | %s", change ? " (change)" : "", t[0], t[1], t[2], t[3], t[4]);
+}
+
+// ---- M9 [Rune] log (log.rune, session, default off): every 100 ms bone 1 z of both blocks, the clock, animation time ----
+volatile LONG g_b6RuneLog = 0;
+LONG g_b6RuneLines = 0;
+void ValLogRune(char *o, size_t n) { Out(o, n, "%ld (%ld [Rune] line(s))", static_cast<LONG>(g_b6RuneLog), g_b6RuneLines); }
+bool RunLogRune(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b6RuneLog != 0);
+    InterlockedExchange(&g_b6RuneLog, on ? 1 : 0);
+    Log(1, "log.rune %d (src=%s): [Rune] every 100 ms (bone 1 z, clock, animation time; at most 4000 lines)", on ? 1 : 0,
+        ShotSource("log.rune"));
+    Out(o, n, "log.rune %d", on ? 1 : 0);
+    return true;
+}
+
+// ---- Q2 [Focus] (log.focus, session, default 1; log.clipcallers, default 0; workspace Pakete-2811 Q2: trapped mouse) ----
+// Only logs, changes nothing. log.focus: the game window's WM_ACTIVATE / WM_ACTIVATEAPP / WM_SETFOCUS / WM_KILLFOCUS
+// (WndProcHook) and every 250 ms (Present) the clip rect, the foreground window and the game thread's active / focus /
+// capture window (GetGUIThreadInfo) - a line on every change, "TRAPPED" when the clip is the game's client rect while
+// another window is in front. log.clipcallers: every ClipCursor call with its caller - the USER32 ClipCursor import slot
+// of every loaded module (tru.exe 0x83e2e0 too) that holds user32!ClipCursor points to a pass-through that notes the
+// return address (the slots go back when it is off, only while they still hold ours; GetProcAddress callers unseen).
+volatile LONG g_b6Focus = 1, g_b6ClipCallers = 0;
+LONG g_b6FocusLines = 0;
+typedef BOOL(WINAPI *B6ClipFn)(const RECT *);
+B6ClipFn g_b6ClipReal = nullptr;
+struct B6ClipHit { DWORD tick, ret; RECT r; BOOL null; };
+B6ClipHit g_b6Clip[64];
+volatile LONG g_b6ClipW = 0;
+LONG g_b6ClipR = 0;
+struct B6ClipSlot { volatile DWORD *slot; char module[40]; };
+B6ClipSlot g_b6ClipSlots[48];
+int g_b6ClipSlotN = 0;
+BOOL WINAPI B6ClipWrap(const RECT *r) {
+    const DWORD ret = reinterpret_cast<DWORD>(_ReturnAddress());
+    const LONG i = InterlockedIncrement(&g_b6ClipW) - 1;
+    B6ClipHit &h = g_b6Clip[i & 63];
+    h.tick = GetTickCount();
+    h.ret = ret;
+    h.null = r == nullptr;
+    if (r) h.r = *r;
+    B6ClipFn real = g_b6ClipReal;
+    return real ? real(r) : ClipCursor(r);
+}
+volatile DWORD *B6ImportSlot(BYTE *base, const char *dll, const char *func) {
+    __try {
+        const IMAGE_DOS_HEADER *dos = reinterpret_cast<const IMAGE_DOS_HEADER *>(base);
+        if (dos->e_magic != IMAGE_DOS_SIGNATURE) return nullptr;
+        const IMAGE_NT_HEADERS32 *nt = reinterpret_cast<const IMAGE_NT_HEADERS32 *>(base + dos->e_lfanew);
+        if (nt->Signature != IMAGE_NT_SIGNATURE || nt->OptionalHeader.Magic != IMAGE_NT_OPTIONAL_HDR32_MAGIC) return nullptr;
+        const IMAGE_DATA_DIRECTORY &dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+        if (!dir.VirtualAddress) return nullptr;
+        for (const IMAGE_IMPORT_DESCRIPTOR *d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR *>(base + dir.VirtualAddress); d->Name; ++d) {
+            if (_stricmp(reinterpret_cast<const char *>(base + d->Name), dll) != 0) continue;
+            const IMAGE_THUNK_DATA32 *names = reinterpret_cast<const IMAGE_THUNK_DATA32 *>(base + (d->OriginalFirstThunk ? d->OriginalFirstThunk : d->FirstThunk));
+            IMAGE_THUNK_DATA32 *slots = reinterpret_cast<IMAGE_THUNK_DATA32 *>(base + d->FirstThunk);
+            for (; names->u1.AddressOfData; ++names, ++slots) {
+                if (IMAGE_SNAP_BY_ORDINAL32(names->u1.Ordinal)) continue;
+                const IMAGE_IMPORT_BY_NAME *ibn = reinterpret_cast<const IMAGE_IMPORT_BY_NAME *>(base + names->u1.AddressOfData);
+                if (strcmp(reinterpret_cast<const char *>(ibn->Name), func) == 0) return reinterpret_cast<volatile DWORD *>(&slots->u1.Function);
+            }
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return nullptr;
+}
+// log.focus 2: every loaded module's slot that holds user32!ClipCursor -> B6ClipWrap (Present, again every 5 s)
+void B6ClipSlotsSet(bool on) {
+    if (!g_b6ClipReal) g_b6ClipReal = reinterpret_cast<B6ClipFn>(GetProcAddress(GetModuleHandleA("user32.dll"), "ClipCursor"));
+    const DWORD real = reinterpret_cast<DWORD>(g_b6ClipReal), mine = reinterpret_cast<DWORD>(&B6ClipWrap);
+    if (!on) {
+        int back = 0;
+        for (int i = 0; i < g_b6ClipSlotN; ++i)
+            if (*g_b6ClipSlots[i].slot == mine && WriteDword(reinterpret_cast<DWORD>(g_b6ClipSlots[i].slot), real)) ++back;
+        if (g_b6ClipSlotN) Log(1, "[Focus] ClipCursor slots back: %d of %d", back, g_b6ClipSlotN);
+        g_b6ClipSlotN = 0;
+        return;
+    }
+    if (!real) return;
+    HMODULE self = nullptr;
+    GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCSTR>(&B6ClipWrap), &self);
+    HANDLE snap = CreateToolhelp32Snapshot(TH32CS_SNAPMODULE, GetCurrentProcessId());
+    if (snap == INVALID_HANDLE_VALUE) return;
+    MODULEENTRY32W me;
+    me.dwSize = sizeof(me);
+    for (BOOL more = Module32FirstW(snap, &me); more; more = Module32NextW(snap, &me)) {
+        char name[40] = "";
+        WideCharToMultiByte(CP_ACP, 0, me.szModule, -1, name, sizeof(name), nullptr, nullptr);
+        if (me.hModule == self || B6NameIs(name, "user32.dll") || B6NameIs(name, "win32u.dll")) continue;
+        volatile DWORD *slot = B6ImportSlot(me.modBaseAddr, "USER32.dll", "ClipCursor");
+        if (!slot || *slot != real) continue;
+        bool known = false;
+        for (int i = 0; i < g_b6ClipSlotN && !known; ++i) known = g_b6ClipSlots[i].slot == slot;
+        if (known || g_b6ClipSlotN >= 48) continue;
+        if (!WriteDword(reinterpret_cast<DWORD>(slot), mine)) continue;
+        g_b6ClipSlots[g_b6ClipSlotN].slot = slot;
+        strncpy_s(g_b6ClipSlots[g_b6ClipSlotN].module, sizeof(g_b6ClipSlots[0].module), name, _TRUNCATE);
+        ++g_b6ClipSlotN;
+        Log(1, "[Focus] ClipCursor import slot 0x%08lx of %s -> pass-through (caller logged)", reinterpret_cast<DWORD>(slot), name);
+    }
+    CloseHandle(snap);
+}
+void B6FocusLine(_Printf_format_string_ const char *fmt, ...) {
+    static DWORD s_min = 0;
+    static int s_inMin = 0;
+    const DWORD now = GetTickCount();
+    if (now - s_min >= 60000) { s_min = now; s_inMin = 0; }
+    if (++s_inMin > 40 || g_b6FocusLines >= 3000) return;
+    ++g_b6FocusLines;
+    char t[400];
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf_s(t, sizeof(t), _TRUNCATE, fmt, ap);
+    va_end(ap);
+    Log(1, "%s", t);
+}
+void B6ClipText(char *o, size_t n) {
+    RECT c = {}, cl = {};
+    POINT tl = {0, 0}, br = {0, 0};
+    if (!GetClipCursor(&c)) { Out(o, n, "clip ?"); return; }
+    bool client = false;
+    if (g_hwnd && GetClientRect(g_hwnd, &cl)) {
+        tl.x = cl.left; tl.y = cl.top; br.x = cl.right; br.y = cl.bottom;
+        ClientToScreen(g_hwnd, &tl);
+        ClientToScreen(g_hwnd, &br);
+        client = c.left == tl.x && c.top == tl.y && c.right == br.x && c.bottom == br.y;
+    }
+    Out(o, n, "clip %ld %ld %ld %ld (%s)", c.left, c.top, c.right, c.bottom, FullClip(c) ? "whole desktop" : client ? "the game's client rect" : "other");
+}
+void B6FocusMsg(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {   // WndProcHook (window thread)
+    if (!g_b6Focus || (msg != WM_ACTIVATE && msg != WM_ACTIVATEAPP && msg != WM_SETFOCUS && msg != WM_KILLFOCUS)) return;
+    char clip[96];
+    B6ClipText(clip, sizeof(clip));
+    const HWND fg = GetForegroundWindow();
+    if (msg == WM_ACTIVATE)
+        B6FocusLine("[Focus] WM_ACTIVATE %s%s (other window 0x%08lx), foreground 0x%08lx%s, %s",
+                    LOWORD(wParam) == WA_INACTIVE ? "inactive" : LOWORD(wParam) == WA_CLICKACTIVE ? "click-active" : "active",
+                    HIWORD(wParam) ? " minimised" : "", reinterpret_cast<DWORD>(reinterpret_cast<HWND>(lParam)), reinterpret_cast<DWORD>(fg),
+                    fg == hwnd ? " (the game)" : "", clip);
+    else if (msg == WM_ACTIVATEAPP)
+        B6FocusLine("[Focus] WM_ACTIVATEAPP %s (other thread %lu), foreground 0x%08lx%s, %s", wParam ? "activated" : "deactivated",
+                    static_cast<DWORD>(lParam), reinterpret_cast<DWORD>(fg), fg == hwnd ? " (the game)" : "", clip);
+    else
+        B6FocusLine("[Focus] %s (window 0x%08lx), foreground 0x%08lx%s, %s", msg == WM_SETFOCUS ? "WM_SETFOCUS from" : "WM_KILLFOCUS to",
+                    static_cast<DWORD>(wParam), reinterpret_cast<DWORD>(fg), fg == hwnd ? " (the game)" : "", clip);
+}
+void B6FocusPoll() {                         // Present
+    static DWORD s_at = 0, s_slotsAt = 0;
+    static char s_last[300] = "";
+    static int s_slotsWant = 0;
+    const DWORD now = GetTickCount();
+    const int want = g_b6ClipCallers ? 1 : 0;
+    if (want != s_slotsWant || (want && now - s_slotsAt >= 5000)) {
+        s_slotsWant = want;
+        s_slotsAt = now;
+        B6ClipSlotsSet(want != 0);
+    }
+    const LONG w = g_b6ClipW;                // the noted ClipCursor calls: per caller the first 20, then every 10 s a count
+    struct Caller { DWORD ret, count, printed, sumAt; };
+    static Caller callers[16];
+    static int nCallers = 0;
+    if (w - g_b6ClipR > 64 || !g_b6ClipCallers) g_b6ClipR = g_b6ClipCallers ? w - 64 : w;   // off: a slot the menu's
+    for (; g_b6ClipR < w; ++g_b6ClipR) {                                                      // holder kept stays silent
+        const B6ClipHit h = g_b6Clip[g_b6ClipR & 63];
+        int c = 0;
+        while (c < nCallers && callers[c].ret != h.ret) ++c;
+        if (c == nCallers) {
+            if (nCallers == 16) continue;
+            callers[nCallers++] = {h.ret, 0, 0, now};
+        }
+        Caller &k = callers[c];
+        ++k.count;
+        if (k.printed >= 20) continue;
+        ++k.printed;
+        char mod[64];
+        ModuleOf(reinterpret_cast<const void *>(h.ret), mod, sizeof(mod));
+        HMODULE hm = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(h.ret), &hm);
+        if (h.null) B6FocusLine("[Focus] ClipCursor(NULL) from %s+0x%lx (0x%08lx), call %lu of it", mod, h.ret - reinterpret_cast<DWORD>(hm), h.ret, k.count);
+        else B6FocusLine("[Focus] ClipCursor(%ld %ld %ld %ld) from %s+0x%lx (0x%08lx), call %lu of it", h.r.left, h.r.top, h.r.right, h.r.bottom,
+                         mod, h.ret - reinterpret_cast<DWORD>(hm), h.ret, k.count);
+    }
+    for (int c = 0; c < nCallers; ++c)
+        if (callers[c].printed >= 20 && callers[c].count > callers[c].printed && now - callers[c].sumAt >= 10000) {
+            callers[c].sumAt = now;
+            B6FocusLine("[Focus] ClipCursor caller 0x%08lx: %lu call(s) so far", callers[c].ret, callers[c].count);
+        }
+    if (!g_b6Focus || now - s_at < 250 || !g_hwnd) return;
+    s_at = now;
+    GUITHREADINFO gti;
+    memset(&gti, 0, sizeof(gti));
+    gti.cbSize = sizeof(gti);
+    const DWORD tid = GetWindowThreadProcessId(g_hwnd, nullptr);
+    const bool gtOk = GetGUIThreadInfo(tid, &gti) != FALSE;
+    const HWND fg = GetForegroundWindow();
+    char clip[96], now2[300];
+    B6ClipText(clip, sizeof(clip));
+    Out(now2, sizeof(now2), "foreground %s, game thread active %s / focus %s / capture %s, %s", fg == g_hwnd ? "the game" : "another window",
+        !gtOk ? "?" : gti.hwndActive == g_hwnd ? "the game" : gti.hwndActive ? "other" : "none",
+        !gtOk ? "?" : gti.hwndFocus == g_hwnd ? "the game" : gti.hwndFocus ? "other" : "none",
+        !gtOk ? "?" : gti.hwndCapture == g_hwnd ? "the game" : gti.hwndCapture ? "other" : "none", clip);
+    if (!strcmp(now2, s_last)) return;
+    strcpy_s(s_last, sizeof(s_last), now2);
+    const bool trapped = fg != g_hwnd && strstr(clip, "client rect") != nullptr;
+    char fgName[64] = "-";
+    DWORD pid = 0;
+    if (fg) { GetWindowThreadProcessId(fg, &pid); GetClassNameA(fg, fgName, sizeof(fgName)); }
+    B6FocusLine("[Focus]%s %s (foreground 0x%08lx class %s pid %lu)", trapped ? " TRAPPED:" : "", now2, reinterpret_cast<DWORD>(fg), fgName, pid);
+}
+void ValLogFocus(char *o, size_t n) {
+    Out(o, n, "%ld (window messages + clip rect; %ld [Focus] line(s))", static_cast<LONG>(g_b6Focus), g_b6FocusLines);
+}
+bool RunLogFocus(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b6Focus != 0);
+    InterlockedExchange(&g_b6Focus, on ? 1 : 0);
+    Log(1, "log.focus %d (src=%s): [Focus] window messages + clip rect / foreground / game-thread focus %s", on ? 1 : 0,
+        ShotSource("log.focus"), on ? "logged" : "not logged");
+    Out(o, n, "log.focus %d", on ? 1 : 0);
+    return true;
+}
+void ValLogClipCallers(char *o, size_t n) {
+    Out(o, n, "%ld (%d import slot(s) through the pass-through)", static_cast<LONG>(g_b6ClipCallers), g_b6ClipSlotN);
+}
+bool RunLogClipCallers(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b6ClipCallers != 0);
+    InterlockedExchange(&g_b6ClipCallers, on ? 1 : 0);
+    Log(1, "log.clipcallers %d (src=%s): every ClipCursor call through the import slots %s (the slots are set / put back in "
+        "the next Present)", on ? 1 : 0, ShotSource("log.clipcallers"), on ? "logged with its caller" : "no longer logged");
+    Out(o, n, "log.clipcallers %d", on ? 1 : 0);
+    return true;
+}
+
+// ---- the B6 tick (PadHook, once per game frame) ----
+void B6Tick() {
+    const DWORD now = GetTickCount();
+    B6Check();
+    if (g_b6LtOn || g_b6LtW != g_b6LtR) B6LightTick();   // also on the loading screen (PreStreamIn)
+    if (g_b6SpOn) B6SpTick();
+    if (!InLevel()) { g_b6G.on = false; return; }
+    FtLookPlugins();
+    B6CrTick(now);
+    if (g_b6Grab) B6GrabTick(now);
+    if (g_b6Hang) B6HangTick(now);
+    if (g_pbOn) B6PowerTick(now);
+}
+void B6PresentTick() { B6FocusPoll(); }      // Present (render thread)
+// ---- end of 0.22.71 B6 ----
+// ---- 0.22.72 B7 (workspace docs/Pakete-2811.md M25 / M24 / M21 / M3b / M3c / M2b / M13 / Q1 log limits / Q2 / M23) ----
+// Test tools first (owner 29.11.: "M24 und M25 sind wichtig fuers Testen", find faults faster): M25 live values of a
+// puzzle object (Puzzles nearby -> Targets -> "[+] Live values": every joint's limits / limit bit / motor velocity /
+// force / motor bit, written live into the physics joint, [Live] line per change, back to the value before the first
+// change or to the data record, an optional Xbox column from TruMenu.xboxvals.txt), M24 checks BEFORE known fault sites
+// (guard.on, default 0: a value is checked before the game uses it; on a broken value the game's own harmless path is
+// taken where the code proves it, else only recognised + noted; the list kB7Faults = workspace docs/Fehlerliste-Abfang.md;
+// no exception handler of any kind - catching and continuing after a fault belongs to the colleague's plugin), M21 input
+// overlay (input.overlay), log limits ([Hang] / [Press] per minute, reset when switched on; [GrabTry] also from the launch
+// hook), M3b / M3c crusher partners and "Hold all crushers open", M2b quick.triggers default 1 page-wise, M13 a backup
+// before puzzle.solve / uber.cmd, Q2 ClipCursor only while the game window is in front (mouse.fgclip, default 1), M23
+// live switches menu.classic / menu.ring. Every new code site has a byte check (kB7Checks = work/menu_0272/
+// precheck_02272.txt against the PC exe); a group that fails stays off.
+const ChCheck kB7Checks[] = {
+    {0x0043e270, "83f8ff c686e400000000 885638 89463c 746a"},        // 0 M24a: anim -1 -> 0x43e2ec, the game's own skip
+    {0x0043e2d2, "8b9610030000 8b02 8b563c 8b4050 8b04d0 8b10 52 50 e8d48dffff"},   // 1 M24a: object table entry -> 0x4370c0
+    {0x0043e2ec, "8a86e4000000 5e c20400"},                          // 2 M24a: the skip target returns [esi+0xe4] (0 here)
+    {0x004d8738, "81ffffff0000 7421"},                               // 3 M24a evidence: kind 3 itself skips anim 0xffff
+    {0x00444c55, "33db 6a01 55 53 8bce e83edcffff 0fb75314"},        // 4 M24c: null entry -> 0x4428a0 -> [ebx+0x14]
+    {0x0083df5d, "81f900000100 59 7316 ff0508df8300 893d0cdf8300 a310df8300 e9a741d5ff"},   // 5 M24b: B138 cave refuses
+    {0x00592215, "8b4f04 d901"},                                     // 6 M24b: TimeIn reads [data] (fault site 0x592218)
+    {0x006a1e10, "6a00 e8d952ebff 8b74243c 83c420"},                 // 7 M24 save: checkpoint SAVE_SaveGame(0), eax unused
+    {0x004da160, "d9442408 8b442404 d99cc108010000 c20800"},         // 8 M25: motor velocity = J+0x108 + 8a (a store)
+    {0x004da190, "d9442408 8b442404 d99cc10c010000 c20800"},         // 9 M25: motor force = J+0x10c + 8a (a store)
+    {0x004d4204, "d94620 83ec08 d95c2404 8bf9 d9461c"},              // 10 M25: rail data hi rec+0x30 / lo rec+0x2c (esi+0x10)
+    {0x004d421d, "0fb6462c 2501ffffff"},                             // 11 M25: rail data limit bit = byte rec+0x3c bit 0
+    {0x004d1f01, "d94624 51 dc0db03c8400"},                          // 12 M25: rail data motor v = rec+0x34 x [0x843cb0]
+    {0x004d1f21, "d85e28 dfe0 f6c405 7a05 d94628 eb06 d905547d8400"},   // 13 M25: force rec+0x38, 0 -> [0x847d54]
+    {0x004d1f4a, "0fb6462c d0e8"},                                   // 14 M25: rail data motor bit = byte rec+0x3c bit 1
+};
+const int kB7CheckN = static_cast<int>(sizeof(kB7Checks) / sizeof(kB7Checks[0]));
+// groups: 0 anim guard (rows 0 - 3), 1 null entry note (4), 2 SoundPlex cave note (5, 6), 3 save site (7), 4 live motor
+// (8, 9), 5 rail data record (10 - 14); 1 ok, -1 failed
+int g_b7Chk[6] = {0, 0, 0, 0, 0, 0};
+bool g_b7Checked = false;
+void B7Check() {
+    if (g_b7Checked) return;
+    g_b7Checked = true;
+    static const int kGroup[15] = {0, 0, 0, 0, 1, 2, 2, 3, 4, 4, 5, 5, 5, 5, 5};
+    int bad[6] = {0, 0, 0, 0, 0, 0};
+    for (int i = 0; i < kB7CheckN && i < 15; ++i)
+        if (!HexBytesAt(kB7Checks[i].at, kB7Checks[i].hex)) {
+            ++bad[kGroup[i]];
+            Log(0, "0.22.72 B7: 0x%08lx does not match the PC exe (row %d)", kB7Checks[i].at, i);
+        }
+    for (int g = 0; g < 6; ++g) g_b7Chk[g] = bad[g] ? -1 : 1;
+    Log(bad[0] + bad[1] + bad[2] + bad[3] + bad[4] + bad[5] ? 0 : 1, "0.22.72 B7 byte checks: anim guard 0x43e2d2 %s, null "
+        "entry note 0x444c5d %s, SoundPlex cave 0x83df5d %s, checkpoint save 0x6a1e12 %s, motor stores 0x4da160 / 0x4da190 "
+        "%s, rail data record 0x4d4204 / 0x4d1f01 %s", bad[0] ? "FAILED" : "ok", bad[1] ? "FAILED" : "ok",
+        bad[2] ? "FAILED" : "ok", bad[3] ? "FAILED" : "ok", bad[4] ? "FAILED - no velocity / force rows" : "ok",
+        bad[5] ? "FAILED - no data column" : "ok");
+}
+
+// ---- red notice in the middle of the picture (M24) ----
+char g_b7Note[200] = "";
+volatile LONG g_b7NoteAt = 0;
+void B7Notice(_Printf_format_string_ const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    _vsnprintf_s(g_b7Note, sizeof(g_b7Note), _TRUNCATE, fmt, ap);
+    va_end(ap);
+    InterlockedExchange(&g_b7NoteAt, static_cast<LONG>(GetTickCount() | 1));
+}
+bool B7NoteShown() { return g_b7NoteAt && GetTickCount() - static_cast<DWORD>(g_b7NoteAt) < 8000; }
+void DrawB7Notice() {                        // render thread, Present
+    if (!B7NoteShown()) return;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const ImGuiIO &io = ImGui::GetIO();
+    const float fs = ImGui::GetFontSize() * 1.6f;
+    const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, 4000.0f, 0.0f, g_b7Note);
+    const ImVec2 p((io.DisplaySize.x - sz.x) * 0.5f, io.DisplaySize.y * 0.42f);
+    dl->AddRectFilled(ImVec2(p.x - 14.0f, p.y - 10.0f), ImVec2(p.x + sz.x + 14.0f, p.y + sz.y + 10.0f), IM_COL32(60, 0, 0, 215), 6.0f);
+    dl->AddRect(ImVec2(p.x - 14.0f, p.y - 10.0f), ImVec2(p.x + sz.x + 14.0f, p.y + sz.y + 10.0f), IM_COL32(255, 60, 60, 255), 6.0f, 0, 2.0f);
+    dl->AddText(ImGui::GetFont(), fs, p, IM_COL32(255, 90, 90, 255), g_b7Note);
+}
+
+// ---- M24 checks before known fault sites (guard.on, session, default 0) ----
+// The fault list (the same rows as workspace docs/Fehlerliste-Abfang.md; a new fault = a new row in both):
+struct B7Fault { int nr; const char *site, *cond, *path, *proof, *date, *state; };
+const B7Fault kB7Faults[] = {
+    {1, "0x43e2d2 (object anim table, 0x444ba0 mode 2 -> 0x443720 -> 0x43e250 -> 0x4370c0; crash tru+0x370c4)",
+     "entry [[[[proc+0x310]]+0x50] + 8 anim] or its first word [entry] is not a readable pointer",
+     "the game's own 'anim -1' path of 0x43e250 (0x43e270 -> 0x43e2ec: no table read, returns 0); proc+0x3c / +0x40 set "
+     "as that path leaves them", "D13 dump 29.11. 17:18:21 (Befund-Drache-D13-2911 2.1), dis_43e250.txt", "2026-11-29",
+     "built (guard.on), owner live test open"},
+    {2, "0x592218 (SoundPlex walker case 0 TimeIn, fld [data])", "node data pointer < 0x10000 (types 0..13 except 2 / 8)",
+     "already taken by the B138 cave 0x83df40 (upstream soundplex_guard): jmp 0x592123 = the walker's NULL return; "
+     "TruMenu only reads its counter [0x83df08] and shows the notice", "ENGINE 18.1, dis_83df40.txt", "2026-11-29",
+     "notice only (the cave acts)"},
+    {3, "0x444c62 (anim request mode 1, movzx [ebx+0x14] after 0x4428a0)", "entry ebx = 0 (anim < 0 or >= the model's count)",
+     "none in the game code (0x4428a0 takes 0, the next read faults) - recognised only: [Guard] line before the fault",
+     "ENGINE 9 / 18, dis_444ba0.txt", "2026-11-29", "recognise + note only"},
+};
+const int kB7FaultN = static_cast<int>(sizeof(kB7Faults) / sizeof(kB7Faults[0]));
+volatile LONG g_b7Guard = 0;                 // guard.on
+volatile LONG g_b7NoSave = 0;                // 1 after an intervention: the checkpoint save is skipped (guard.save 1 = again)
+bool g_b7AnimOn = false, g_b7NullOn = false, g_b7SaveOn = false;
+DWORD g_b7AnimBack = 0x0043e2d8, g_b7AnimSkip = 0x0043e2ec, g_b7NullFn = 0x004428a0, g_b7SaveFn = 0x005570f0;
+struct B7Hit { DWORD proc, table, entry, word, req; int kind, anim; };
+B7Hit g_b7Hit[32];
+volatile LONG g_b7HitW = 0;
+LONG g_b7HitR = 0, g_b7AnimFixed = 0, g_b7NullSeen = 0, g_b7SavesSkipped = 0;
+void B7HitNote(int kind, DWORD proc, DWORD table, DWORD entry, DWORD word, DWORD req, int anim) {
+    const LONG i = InterlockedIncrement(&g_b7HitW) - 1;
+    B7Hit &h = g_b7Hit[i & 31];
+    h.kind = kind; h.proc = proc; h.table = table; h.entry = entry; h.word = word; h.req = req; h.anim = anim;
+}
+// 1 = broken (take the game's anim -1 path), 0 = as the game; cdecl from B7AnimStub (game thread, inside 0x43e250)
+int __cdecl B7AnimCheck(DWORD proc) {
+    DWORD p = 0, base = 0, table = 0, entry = 0, word = 0, probe = 0, anim = 0;
+    ReadDword(proc + 0x3c, &anim);
+    const bool ok = ReadDword(proc + 0x310, &p) && p && ReadDword(p, &base) && base && ReadDword(base + 0x50, &table) &&
+                    table && ReadDword(table + 8 * (anim & 0xffff), &entry) && entry && ReadDword(entry, &word) &&
+                    word >= 0x10000 && ReadDword(word, &probe);
+    if (ok) return 0;
+    DWORD w40 = 0;
+    ReadDword(proc + 0x40, &w40);
+    WriteDword(proc + 0x3c, 0xffff);         // the state of the game's own 'anim -1' request (0x43e268 / 0x43e27d)
+    WriteDword(proc + 0x40, (w40 & 0xffff0000u) | 0xffffu);
+    InterlockedIncrement(&g_b7AnimFixed);
+    B7HitNote(1, proc, table, entry, word, base, static_cast<int>(anim & 0xffff));
+    InterlockedExchange(&g_b7NoSave, 1);
+    return 1;
+}
+__declspec(naked) void B7AnimStub() {        // at 0x43e2d2 (6 bytes: mov edx, [esi+0x310])
+    __asm {
+        pushad
+        pushfd
+        push esi
+        call B7AnimCheck
+        add esp, 4
+        mov dword ptr [esp + 0x20], eax      // the saved eax = the answer
+        popfd
+        popad
+        test eax, eax
+        jnz broken
+        mov edx, dword ptr [esi + 0x310]
+        jmp dword ptr [g_b7AnimBack]
+    broken:
+        mov eax, 0xffff                      // as the -1 path: eax = 0xffff, then mov al, [esi+0xe4]
+        jmp dword ptr [g_b7AnimSkip]
+    }
+}
+void __cdecl B7NullNote(DWORD proc, DWORD entry, DWORD req) {
+    if (entry) return;
+    WORD anim = 0;
+    ReadWord(req + 2, &anim);
+    InterlockedIncrement(&g_b7NullSeen);
+    B7HitNote(3, proc, 0, 0, 0, req, static_cast<SHORT>(anim));
+    Log(0, "[Guard] 3 anim request mode 1 with entry 0 at 0x444c5d (proc 0x%08lx, request 0x%08lx anim %d) - the game reads "
+           "[0+0x14] next at 0x444c62 (no harmless path in its code; recognised only)", proc, req, static_cast<SHORT>(anim));
+}
+__declspec(naked) void B7NullStub() {        // call target at 0x444c5d (thiscall 0x4428a0(entry, ebp, 1), ecx = proc)
+    __asm {
+        pushad
+        pushfd
+        push edi
+        push dword ptr [esp + 0x2c]          // the entry argument (ret at +0x24 after pushad / pushfd, entry at +0x28)
+        push ecx
+        call B7NullNote
+        add esp, 12
+        popfd
+        popad
+        jmp dword ptr [g_b7NullFn]
+    }
+}
+int __cdecl B7SaveGate(int arg) {            // replaces the call SAVE_SaveGame(0) at 0x6a1e12 (eax unused by the caller)
+    if (!g_b7NoSave) return reinterpret_cast<int(__cdecl *)(int)>(g_b7SaveFn)(arg);
+    InterlockedIncrement(&g_b7SavesSkipped);
+    Log(0, "[Guard] checkpoint save skipped (SAVE_SaveGame at 0x6a1e12) - a guard took a broken value this session; "
+           "guard.save 1 allows saving again");
+    B7Notice("%s", g_qbLang == 0 ? "Checkpoint NICHT gespeichert (Guard) - guard.save 1 erlaubt es wieder"
+                                 : "Checkpoint NOT saved (guard) - guard.save 1 allows it again");
+    return 0;
+}
+bool B7CallPatch(DWORD at, DWORD origTarget, DWORD mine, bool on) {
+    BYTE now[5], orig[5] = {0xe8, 0, 0, 0, 0}, our[5] = {0xe8, 0, 0, 0, 0};
+    const DWORD r1 = origTarget - (at + 5), r2 = mine - (at + 5);
+    memcpy(orig + 1, &r1, 4);
+    memcpy(our + 1, &r2, 4);
+    for (int k = 0; k < 5; ++k) ReadByte(at + k, &now[k]);
+    return !memcmp(now, on ? orig : our, 5) && WriteBytes(at, on ? our : orig, 5);
+}
+void B7AnimHook(bool on) {
+    if (g_b7Chk[0] <= 0 || on == g_b7AnimOn) return;
+    static const BYTE kOrig[6] = {0x8b, 0x96, 0x10, 0x03, 0x00, 0x00};
+    BYTE now[6], mine[6] = {0xe9, 0, 0, 0, 0, 0x90};
+    const DWORD rel = reinterpret_cast<DWORD>(&B7AnimStub) - (0x0043e2d2 + 5);
+    memcpy(mine + 1, &rel, 4);
+    for (int k = 0; k < 6; ++k) ReadByte(0x0043e2d2 + k, &now[k]);
+    const bool ok = !memcmp(now, on ? kOrig : mine, 6) && WriteBytes(0x0043e2d2, on ? mine : kOrig, 6);
+    if (ok) g_b7AnimOn = on;
+    Log(ok ? 1 : 0, "[Guard] 1 anim table check %s at 0x43e2d2: %s", on ? "on" : "off", ok ? "written" : "NOT written");
+}
+void B7NullHook(bool on) {
+    if (g_b7Chk[1] <= 0 || on == g_b7NullOn) return;
+    const bool ok = B7CallPatch(0x00444c5d, 0x004428a0, reinterpret_cast<DWORD>(&B7NullStub), on);
+    if (ok) g_b7NullOn = on;
+    Log(ok ? 1 : 0, "[Guard] 3 null entry note %s at 0x444c5d: %s", on ? "on" : "off", ok ? "written" : "NOT written");
+}
+void B7SaveHook(bool on) {
+    if (g_b7Chk[3] <= 0 || on == g_b7SaveOn) return;
+    const bool ok = B7CallPatch(0x006a1e12, 0x005570f0, reinterpret_cast<DWORD>(&B7SaveGate), on);
+    if (ok) g_b7SaveOn = on;
+    Log(ok ? 1 : 0, "[Guard] checkpoint save gate %s at 0x6a1e12: %s", on ? "on" : "off", ok ? "written" : "NOT written");
+}
+DWORD B7InstOfProc(DWORD proc) {             // the instance whose processor 0 [[inst+0x280]+0x14] is proc (0 = none)
+    DWORD found = 0;
+    tlobj::ForInstances([&](DWORD i, int) {
+        if (tlobj::D(tlobj::D(i + 0x280) + 0x14) == proc) { found = i; return false; }
+        return true;
+    });
+    return found;
+}
+void B7GuardTick(DWORD now) {                // game thread
+    (void)now;
+    B7Check();
+    const bool want = g_b7Guard != 0;        // also on loading screens (stream-in runs node actions too)
+    B7AnimHook(want);
+    B7NullHook(want);
+    B7SaveHook(want && g_b7NoSave != 0);
+    const bool de = g_qbLang == 0;
+    while (g_b7HitR < g_b7HitW) {
+        const B7Hit h = g_b7Hit[g_b7HitR & 31];
+        ++g_b7HitR;
+        const DWORD inst = B7InstOfProc(h.proc);
+        char nm[48] = "?";
+        if (inst) tlobj::InstName(inst, nm, sizeof(nm));
+        const LONG intro = inst ? static_cast<LONG>(tlobj::D(inst + 0x58)) : 0;
+        if (h.kind == 1) {
+            Log(0, "[Guard] 1 anim %d of %s %ld: object table 0x%08lx entry 0x%08lx (object data +0x%lx) first word 0x%08lx is "
+                   "no pointer - the game's own 'anim -1' path taken (0x43e2ec, nothing read); checkpoint saves blocked "
+                   "(guard.save 1); proc 0x%08lx", h.anim, nm, intro, h.table, h.entry, h.entry && h.req ? h.entry - h.req : 0,
+                h.word, h.proc);
+            B7Notice(de ? "Fehler abgefangen: %s %ld - Anim %d, Objekt-Daten +0x%lx (Wort 0x%08lx), Stelle 0x43e2d2. NICHT speichern"
+                        : "Fault caught: %s %ld - anim %d, object data +0x%lx (word 0x%08lx), site 0x43e2d2. Do NOT save",
+                     nm, intro, h.anim, h.entry && h.req ? h.entry - h.req : 0, h.word);
+        } else if (h.kind == 3) {
+            B7Notice(de ? "Fehler erkannt: %s %ld - Anim-Anfrage Modus 1 ohne Eintrag (Anim %d), 0x444c62 - Absturz folgt"
+                        : "Fault recognised: %s %ld - anim request mode 1 without entry (anim %d), 0x444c62 - crash follows",
+                     nm, intro, h.anim);
+        }
+    }
+    static DWORD s_refused = 0xffffffffu;    // (b) the B138 cave's refused count
+    DWORD refused = 0, node = 0, type = 0;
+    if (g_b7Guard && g_b7Chk[2] > 0 && ReadDword(0x0083df08, &refused)) {
+        if (s_refused != 0xffffffffu && refused > s_refused) {
+            ReadDword(0x0083df0c, &node);
+            ReadDword(0x0083df10, &type);
+            Log(0, "[Guard] 2 SoundPlex node 0x%08lx type %lu with data < 0x10000: the B138 cave answered NULL (%lu so far, "
+                   "+%lu) - no fault at 0x592218", node, type, refused, refused - s_refused);
+            B7Notice(de ? "Fehler abgefangen (B138): SoundPlex-Knoten 0x%08lx Typ %lu ohne Daten, Stelle 0x592218"
+                        : "Fault caught (B138): SoundPlex node 0x%08lx type %lu without data, site 0x592218", node, type);
+        }
+        s_refused = refused;
+    }
+}
+void ValGuardOn(char *o, size_t n) {
+    Out(o, n, "%ld (anim checks %s: %ld taken; null entry note %s: %ld; SoundPlex cave %s; saves %s, %ld skipped)",
+        static_cast<LONG>(g_b7Guard), g_b7AnimOn ? "on" : "off", g_b7AnimFixed, g_b7NullOn ? "on" : "off", g_b7NullSeen,
+        g_b7Chk[2] > 0 ? "read" : "-", g_b7NoSave ? "BLOCKED" : "allowed", g_b7SavesSkipped);
+}
+bool RunGuardOn(const char *arg, char *o, size_t n) {   // game thread
+    const bool on = BoolArg(arg, g_b7Guard != 0);
+    InterlockedExchange(&g_b7Guard, on ? 1 : 0);
+    B7Check();
+    Log(1, "guard.on %d (src=%s): checks before %d known fault sites (docs Fehlerliste-Abfang.md): 1 anim table %s, 2 "
+        "SoundPlex cave %s, 3 null entry %s; no exception handler", on ? 1 : 0, ShotSource("guard.on"), kB7FaultN,
+        g_b7Chk[0] > 0 ? "ok" : "check failed", g_b7Chk[2] > 0 ? "ok" : "check failed", g_b7Chk[1] > 0 ? "ok" : "check failed");
+    for (int i = 0; on && i < kB7FaultN; ++i)
+        Log(1, "[Guard] list %d: %s | if %s | %s | %s | %s | %s", kB7Faults[i].nr, kB7Faults[i].site, kB7Faults[i].cond,
+            kB7Faults[i].path, kB7Faults[i].proof, kB7Faults[i].date, kB7Faults[i].state);
+    Out(o, n, "guard.on %d", on ? 1 : 0);
+    return true;
+}
+void ValGuardSave(char *o, size_t n) { Out(o, n, "%s (%ld skipped)", g_b7NoSave ? "0 = blocked" : "1 = allowed", g_b7SavesSkipped); }
+bool RunGuardSave(const char *arg, char *o, size_t n) {
+    const bool allow = BoolArg(arg, g_b7NoSave != 0);
+    InterlockedExchange(&g_b7NoSave, allow ? 0 : 1);
+    Log(1, "guard.save %d (src=%s): checkpoint saves %s", allow ? 1 : 0, ShotSource("guard.save"), allow ? "allowed" : "blocked");
+    Out(o, n, "guard.save %d", allow ? 1 : 0);
+    return true;
+}
+
+// ---- M25 live values (Puzzles nearby -> Targets -> "[+] Live values"; live.set / live.reset / live.xbox) ----
+// Joint J of X's list (TruLinkObj JointAt): limits axis 0 J+0xd8 lo / +0xdc hi (radians for a hinge; set through
+// 0x4d9fc0 as joint.set), limit bit J+0x174 & 2 (0x4d9f50), motor bit & 0x10 + count J+0x179 (0x4da0c0), motor velocity
+// J+0x108 per physics tick (rail units / hinge radians; the store 0x4da160), force J+0x10c (0x4da190); both bodies woken
+// after a change (0x4d8fd0). Data record (rails, record +0 = 2; 0x4d4200 / 0x4d1f00 with esi = rec+0x10): lo +0x2c, hi
+// +0x30, v +0x34 x [0x843cb0], force +0x38 (0 -> [0x847d54]), byte +0x3c bit 0 limit / bit 1 motor (dragon plates DTP
+// 20457 rec 0x778: -47.41 / 0 / 0 / 15.80 / 03 = Befund-Drache-D13 1.1). Ranges (condition 14 / 15) and the last limits
+// record of the joint node (+0x10) are shown, not written (the watchers keep their own copy).
+struct B7Snap { LONG intro; int idx; DWORD joint; float lo, hi, vel, force; DWORD flags; };
+B7Snap g_b7Snap[32];
+int g_b7SnapN = 0;
+volatile LONG g_b7LiveIntro = 0;             // the object whose live rows are open (0 = none)
+LONG g_b7LiveChanges = 0;
+struct B7Xv { char obj[48]; int joint; char field[8]; float v; };
+B7Xv g_b7Xv[256];
+int g_b7XvN = -1;                            // -1 = not read yet
+char g_b7XvWhy[96] = "not read";
+void B7XvLoad() {
+    g_b7XvN = 0;
+    char path[MAX_PATH];
+    Out(path, sizeof(path), "%sTruMenu.xboxvals.txt", g_exeDir);
+    FILE *f = nullptr;
+    if (fopen_s(&f, path, "rb") || !f) { Out(g_b7XvWhy, sizeof(g_b7XvWhy), "no TruMenu.xboxvals.txt (optional)"); return; }
+    char line[256];
+    int bad = 0;
+    while (fgets(line, sizeof(line), f) && g_b7XvN < 256) {
+        char *hash = strchr(line, '#');
+        if (hash) *hash = 0;
+        B7Xv x = {};
+        if (sscanf_s(line, "%47s %d %7s %f", x.obj, static_cast<unsigned>(sizeof(x.obj)), &x.joint, x.field,
+                     static_cast<unsigned>(sizeof(x.field)), &x.v) == 4)
+            g_b7Xv[g_b7XvN++] = x;
+        else if (strspn(line, " \t\r\n") != strlen(line)) ++bad;
+    }
+    fclose(f);
+    Out(g_b7XvWhy, sizeof(g_b7XvWhy), "%d value(s), %d line(s) not read", g_b7XvN, bad);
+    Log(1, "[Live] %s: %s", path, g_b7XvWhy);
+}
+bool B7XvGet(const char *obj, int joint, const char *field, float *v) {
+    if (g_b7XvN < 0) B7XvLoad();
+    for (int i = 0; i < g_b7XvN; ++i)
+        if (g_b7Xv[i].joint == joint && !_stricmp(g_b7Xv[i].field, field) && !_stricmp(g_b7Xv[i].obj, obj)) { *v = g_b7Xv[i].v; return true; }
+    return false;
+}
+DWORD B7JointNode(DWORD x, int index) {      // the list node of joint index (+8 record, +0x10 last limits record, +0x1c J)
+    const DWORD s = tlobj::D(x + 0x74);
+    DWORD node = s ? tlobj::D(s) : 0;
+    for (int i = 0; node && node != s && i < 64; ++i) {
+        if (i == index) return node;
+        node = tlobj::D(node);
+    }
+    return 0;
+}
+struct B7Joint { DWORD jrec, joint; int type; float v, lo, hi, vel, force; DWORD flags; bool val; };
+bool B7JointRead(DWORD x, int index, B7Joint *j) {
+    memset(j, 0, sizeof(*j));
+    if (!tlobj::JointAt(x, index, &j->jrec, &j->joint)) return false;
+    j->type = tlobj::JointType(j->joint);
+    if (j->type != 1 && j->type != 3) return false;
+    float lim[2] = {0.0f, 0.0f};
+    if (!ReadFloats(j->joint + 0xd8, lim, 2) || !ReadDword(j->joint + 0x174, &j->flags) || !ReadFloats(j->joint + 0x108, &j->vel, 1) ||
+        !ReadFloats(j->joint + 0x10c, &j->force, 1))
+        return false;
+    const float unit = j->type == 1 ? 57.29577951308232f : 1.0f;
+    j->lo = lim[0] * unit;
+    j->hi = lim[1] * unit;
+    j->val = TlJointValue(j->joint, j->type, &j->v);
+    return true;
+}
+// the data record's values (rails only, record +0 = 2): lo, hi, velocity (per tick), force, limit, motor
+bool B7JointData(const B7Joint &j, float *lo, float *hi, float *vel, float *force, bool *limit, bool *motor) {
+    DWORD kind = 0;
+    BYTE mask = 0;
+    float v = 0.0f, f = 0.0f;
+    double k = 0.0;
+    float fdef = 0.0f;
+    if (g_b7Chk[5] <= 0 || j.type != 3 || !ReadDword(j.jrec, &kind) || kind != 2 || !ReadFloats(j.jrec + 0x2c, lo, 1) ||
+        !ReadFloats(j.jrec + 0x30, hi, 1) || !ReadFloats(j.jrec + 0x34, &v, 1) || !ReadFloats(j.jrec + 0x38, &f, 1) ||
+        !ReadByte(j.jrec + 0x3c, &mask) || !TlRead(0x00843cb0, &k, 8) || !ReadFloats(0x00847d54, &fdef, 1))
+        return false;
+    *vel = static_cast<float>(v * k);
+    *force = f == 0.0f ? fdef : f;
+    *limit = (mask & 1) != 0;
+    *motor = (mask & 2) != 0;
+    return true;
+}
+float B7PerSecond(int type, float raw) { return raw * 30.0f * (type == 1 ? 57.29577951308232f : 1.0f); }
+float B7PerTick(int type, float shown) { return shown / 30.0f / (type == 1 ? 57.29577951308232f : 1.0f); }
+void B7Wake(DWORD joint) {
+    DWORD body = 0;
+    __try {
+        if (ReadDword(joint + 0x160, &body) && body) reinterpret_cast<JtWakeFn>(kJtWake)(reinterpret_cast<void *>(body));
+        if (ReadDword(joint + 0x15c, &body) && body) reinterpret_cast<JtWakeFn>(kJtWake)(reinterpret_cast<void *>(body));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+    }
+}
+void B7SnapTake(LONG intro, int idx, const B7Joint &j) {
+    for (int i = 0; i < g_b7SnapN; ++i)
+        if (g_b7Snap[i].intro == intro && g_b7Snap[i].idx == idx && g_b7Snap[i].joint == j.joint) return;
+    if (g_b7SnapN >= 32) return;
+    const float unit = j.type == 1 ? 0.017453292519943295f : 1.0f;
+    g_b7Snap[g_b7SnapN++] = {intro, idx, j.joint, j.lo * unit, j.hi * unit, j.vel, j.force, j.flags};
+}
+// one field of joint idx (game thread): lo / hi in watcher units, vel per tick, force, limit / motor 0 / 1
+bool B7JointWrite(DWORD joint, int type, const char *field, float value) {   // the writer is JtLiveWrite (0.22.31 section)
+    const bool ok = JtLiveWrite(joint, type, field, value, g_b7Chk[4] > 0);
+    if (ok) B7Wake(joint);
+    return ok;
+}
+float B7FieldNow(const B7Joint &j, const char *field) {
+    if (!_stricmp(field, "lo")) return j.lo;
+    if (!_stricmp(field, "hi")) return j.hi;
+    if (!_stricmp(field, "limit")) return (j.flags & 2) ? 1.0f : 0.0f;
+    if (!_stricmp(field, "motor")) return (j.flags & 0x10) ? 1.0f : 0.0f;
+    if (!_stricmp(field, "vel")) return j.vel;
+    return j.force;
+}
+// the next value of a +/- step: limits hinge 5 deg / rail 10 units, velocity 5 deg/s / 10 units/s, force x2 / :2,
+// limit / motor right = on, left = off
+float B7Step(const B7Joint &j, const char *field, int dir) {
+    const float cur = B7FieldNow(j, field);
+    if (!_stricmp(field, "limit") || !_stricmp(field, "motor")) return dir > 0 ? 1.0f : 0.0f;
+    if (!_stricmp(field, "vel")) return B7PerTick(j.type, B7PerSecond(j.type, cur) + (j.type == 1 ? 5.0f : 10.0f) * static_cast<float>(dir));
+    if (!_stricmp(field, "force")) {
+        if (cur >= 1.0e30f) return dir > 0 ? cur : 1000.0f;   // FLT_MAX = not set (ENGINE: motor off rails)
+        if (cur <= 0.0f) return dir > 0 ? 1.0f : 0.0f;
+        return dir > 0 ? cur * 2.0f : cur * 0.5f;
+    }
+    return cur + (j.type == 1 ? 5.0f : 10.0f) * static_cast<float>(dir);
+}
+void B7LiveLine(const char *nm, LONG intro, int idx, const char *field, float was, float now, const char *how) {
+    ++g_b7LiveChanges;
+    Log(1, "[Live] %s %ld G%d %s %.4f -> %.4f (%s)", nm, intro, idx, field, static_cast<double>(was), static_cast<double>(now), how);
+}
+// live.set <intro> <joint> <field> <value | + | - | data | xbox>   (game thread)
+bool RunLiveSet(const char *arg, char *o, size_t n) {
+    B7Check();
+    if (!g_jtOk) { Out(o, n, "refused: joint checks failed (%s)", g_jtWhy); return false; }
+    long intro = 0;
+    int idx = -1;
+    char field[8] = "", val[24] = "";
+    const int got = arg ? sscanf_s(arg, "%ld %d %7s %23s", &intro, &idx, field, static_cast<unsigned>(sizeof(field)), val,
+                                   static_cast<unsigned>(sizeof(val))) : 0;
+    const bool whole = got == 3 && (!_stricmp(field, "data") || !_stricmp(field, "xbox"));
+    if ((got != 4 && !whole) || intro <= 0 || idx < 0) {
+        Out(o, n, "usage: live.set <intro> <joint> lo|hi|limit|motor|vel|force <value|+|-> | live.set <intro> <joint> data|xbox");
+        return false;
+    }
+    if (!InLevel()) { Out(o, n, "needs a level"); return false; }
+    const DWORD inst = tlobj::InstByIntro(static_cast<DWORD>(intro));
+    const DWORD x = inst ? tlobj::MultiOfAny(inst) : 0;
+    B7Joint j;
+    if (!x || !B7JointRead(x, idx, &j)) { Out(o, n, "%ld: no hinge / rail joint %d", intro, idx); return false; }
+    char nm[48] = "";
+    tlobj::InstName(inst, nm, sizeof(nm));
+    B7SnapTake(intro, idx, j);
+    if (whole) {
+        float lo = 0.0f, hi = 0.0f, vel = 0.0f, force = 0.0f;
+        bool limit = false, motor = false;
+        const bool xb = !_stricmp(field, "xbox");
+        if (!xb && !B7JointData(j, &lo, &hi, &vel, &force, &limit, &motor)) {
+            Out(o, n, "%ld G%d: no data record values (rails with record kind 2 only)", intro, idx);
+            return false;
+        }
+        const char *fields[6] = {"lo", "hi", "vel", "force", "limit", "motor"};
+        const float vals[6] = {lo, hi, vel, force, limit ? 1.0f : 0.0f, motor ? 1.0f : 0.0f};
+        int done = 0;
+        for (int f = 0; f < 6; ++f) {
+            float want = vals[f];
+            if (xb && !B7XvGet(nm, idx, fields[f], &want)) continue;
+            if (xb && !_stricmp(fields[f], "vel")) want = B7PerTick(j.type, want);   // the file holds per second
+            B7Joint cur;
+            B7JointRead(x, idx, &cur);
+            const float was = B7FieldNow(cur, fields[f]);
+            if (was == want) continue;
+            if (B7JointWrite(j.joint, j.type, fields[f], want)) { B7LiveLine(nm, intro, idx, fields[f], was, want, xb ? "Xbox file" : "data record"); ++done; }
+        }
+        Out(o, n, "%ld G%d: %d field(s) set from the %s (TruMenu.log [Live])", intro, idx, done, xb ? "Xbox file" : "data record");
+        return true;
+    }
+    const float was = B7FieldNow(j, field);
+    float want = 0.0f;
+    if (!strcmp(val, "+") || !strcmp(val, "-")) want = B7Step(j, field, val[0] == '+' ? 1 : -1);
+    else if (sscanf_s(val, "%f", &want) != 1) { Out(o, n, "value '%s' not a number", val); return false; }
+    else if (!_stricmp(field, "vel")) want = B7PerTick(j.type, want);   // typed values are per second
+    if (!B7JointWrite(j.joint, j.type, field, want)) { Out(o, n, "%ld G%d %s: not written (field / check)", intro, idx, field); return false; }
+    B7LiveLine(nm, intro, idx, field, was, want, ShotSource("live.set"));
+    Out(o, n, "%ld G%d %s %.2f -> %.2f", intro, idx, field, static_cast<double>(was), static_cast<double>(want));
+    return true;
+}
+void ValLiveSet(char *o, size_t n) {
+    Out(o, n, "%ld change(s), %d joint(s) saved, Xbox file: %s", g_b7LiveChanges, g_b7SnapN, g_b7XvN < 0 ? "not read" : g_b7XvWhy);
+}
+// live.reset <intro> | all: every changed joint back to its values before the first live change
+bool RunLiveReset(const char *arg, char *o, size_t n) {   // game thread
+    const bool all = !arg || !arg[0] || !_stricmp(arg, "all");
+    const long want = all ? 0 : atol(arg);
+    int back = 0, kept = 0;
+    for (int i = 0; i < g_b7SnapN; ++i) {
+        const B7Snap s = g_b7Snap[i];
+        if (!all && s.intro != want) { g_b7Snap[kept++] = s; continue; }
+        const DWORD inst = tlobj::InstByIntro(static_cast<DWORD>(s.intro));
+        const DWORD x = inst ? tlobj::MultiOfAny(inst) : 0;
+        B7Joint j;
+        if (!x || !B7JointRead(x, s.idx, &j) || j.joint != s.joint) continue;   // gone (unit change): nothing to put back
+        if (!JtLiveRestore(j.joint, s.lo, s.hi, s.flags, s.vel, s.force, g_b7Chk[4] > 0)) continue;
+        B7Wake(j.joint);
+        char nm[48] = "";
+        tlobj::InstName(inst, nm, sizeof(nm));
+        Log(1, "[Live] %s %ld G%d back to the values before the first change: limits [%.4f, %.4f] limit %d motor %d v %.6g "
+               "force %.6g", nm, s.intro, s.idx, static_cast<double>(s.lo), static_cast<double>(s.hi), (s.flags & 2) ? 1 : 0,
+            (s.flags & 0x10) ? 1 : 0, static_cast<double>(s.vel), static_cast<double>(s.force));
+        ++back;
+    }
+    g_b7SnapN = kept;
+    Out(o, n, "live.reset: %d joint(s) put back", back);
+    return true;
+}
+bool RunLiveOpen(const char *arg, char *o, size_t n) {
+    const long intro = arg && _stricmp(arg, "off") ? atol(arg) : 0;
+    InterlockedExchange(&g_b7LiveIntro, intro);
+    if (intro && g_b7XvN < 0) B7XvLoad();
+    Out(o, n, intro ? "live values of %ld open" : "live values closed", intro);
+    return true;
+}
+void ValLiveOpen(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_b7LiveIntro)); }
+// ---- M25 addendum (owner live 29.11. ~19:52, dragon plates: the node flips every second and the plates fly about;
+// joint.set holds only 6 s / until a node change): "Hold" = lock the joint at its value now (lo = hi = value, limit on,
+// motor off - the engine's own way of fixing a mirror, as joint.set) and put that lock back every game frame the game's
+// node actions changed it, independent of node changes, until off; off = the values before the hold back (live.reset
+// snapshot). Memory only, [Live] line at on / off and a count of the re-locks every 5 s ----
+struct B7Hold { LONG intro; int idx, type, again; DWORD joint, sumAt; float at; };
+const int kB7HoldMax = 16;
+B7Hold g_b7Hold[kB7HoldMax];
+int g_b7HoldN = 0;
+int B7HoldFind(LONG intro, int idx) {
+    for (int i = 0; i < g_b7HoldN; ++i)
+        if (g_b7Hold[i].intro == intro && g_b7Hold[i].idx == idx) return i;
+    return -1;
+}
+bool B7HoldLock(const B7Hold &h) {           // lo = hi = at, limit on, motor off (watcher units)
+    return JtLiveWrite(h.joint, h.type, "lo", h.at, false) && JtLiveWrite(h.joint, h.type, "hi", h.at, false) &&
+           JtLiveWrite(h.joint, h.type, "limit", 1.0f, false) && JtLiveWrite(h.joint, h.type, "motor", 0.0f, false);
+}
+void B7HoldOff(int i, const char *why) {
+    const B7Hold h = g_b7Hold[i];
+    g_b7Hold[i] = g_b7Hold[--g_b7HoldN];
+    for (int s = 0; s < g_b7SnapN; ++s) {    // only this joint's saved values back (others of the object stay changed)
+        const B7Snap &sn = g_b7Snap[s];
+        if (sn.intro != h.intro || sn.idx != h.idx || sn.joint != h.joint) continue;
+        const bool ok = JtLiveRestore(h.joint, sn.lo, sn.hi, sn.flags, sn.vel, sn.force, g_b7Chk[4] > 0);
+        if (ok) B7Wake(h.joint);
+        Log(1, "[Live] hold %ld G%d off (%s): %d re-lock(s); the values before the first live change %s", h.intro, h.idx, why,
+            h.again, ok ? "put back" : "NOT put back");
+        g_b7Snap[s] = g_b7Snap[--g_b7SnapN];
+        return;
+    }
+    Log(1, "[Live] hold %ld G%d off (%s): %d re-lock(s); no saved values (joint gone?)", h.intro, h.idx, why, h.again);
+}
+bool B7HoldOne(LONG intro, DWORD x, int idx, bool on, char *o, size_t n) {
+    const int at = B7HoldFind(intro, idx);
+    if (!on) {
+        if (at >= 0) B7HoldOff(at, "live.hold off");
+        Out(o, n, "%ld G%d: hold off", intro, idx);
+        return true;
+    }
+    B7Joint j;
+    if (!B7JointRead(x, idx, &j)) { Out(o, n, "%ld: no hinge / rail joint %d", intro, idx); return false; }
+    if (!j.val) { Out(o, n, "%ld G%d: value not readable", intro, idx); return false; }
+    if (at >= 0) { Out(o, n, "%ld G%d: already held at %.2f", intro, idx, static_cast<double>(g_b7Hold[at].at)); return true; }
+    if (g_b7HoldN >= kB7HoldMax) { Out(o, n, "refused: %d holds already", kB7HoldMax); return false; }
+    B7SnapTake(intro, idx, j);
+    B7Hold h = {intro, idx, j.type, 0, j.joint, GetTickCount(), j.v};
+    if (!B7HoldLock(h)) { Out(o, n, "%ld G%d: lock not written", intro, idx); return false; }
+    B7Wake(j.joint);
+    g_b7Hold[g_b7HoldN++] = h;
+    char nm[48] = "";
+    tlobj::InstName(tlobj::InstByIntro(static_cast<DWORD>(intro)), nm, sizeof(nm));
+    Log(1, "[Live] hold %s %ld G%d on at %.4f %s (was limits [%.4f, %.4f] limit %d motor %d) - kept every frame until off",
+        nm, intro, idx, static_cast<double>(j.v), j.type == 1 ? "deg" : "u", static_cast<double>(j.lo), static_cast<double>(j.hi),
+        (j.flags & 2) ? 1 : 0, (j.flags & 0x10) ? 1 : 0);
+    Out(o, n, "%ld G%d held at %.2f", intro, idx, static_cast<double>(j.v));
+    return true;
+}
+// live.hold <intro> <joint> | <intro> all [off] | off   (game thread)
+bool RunLiveHold(const char *arg, char *o, size_t n) {
+    if (!g_jtOk) { Out(o, n, "refused: joint checks failed (%s)", g_jtWhy); return false; }
+    if (arg && !_stricmp(arg, "off")) {
+        const int was = g_b7HoldN;
+        while (g_b7HoldN) B7HoldOff(g_b7HoldN - 1, "live.hold off");
+        Out(o, n, "live.hold: %d hold(s) off", was);
+        return true;
+    }
+    long intro = 0;
+    char which[8] = "", off[8] = "";
+    if (!arg || sscanf_s(arg, "%ld %7s %7s", &intro, which, static_cast<unsigned>(sizeof(which)), off,
+                         static_cast<unsigned>(sizeof(off))) < 2 || intro <= 0) {
+        Out(o, n, "usage: live.hold <intro> <joint>|all [off] | off");
+        return false;
+    }
+    const bool on = _stricmp(off, "off") != 0;
+    const DWORD inst = tlobj::InstByIntro(static_cast<DWORD>(intro));
+    const DWORD x = inst ? tlobj::MultiOfAny(inst) : 0;
+    if (!x) { Out(o, n, "%ld: no multibody instance loaded", intro); return false; }
+    if (_stricmp(which, "all")) return B7HoldOne(intro, x, atoi(which), on, o, n);
+    int done = 0;
+    char one[96];
+    for (int i = 0; i < tlobj::JointCount(x) && i < 16; ++i) {
+        B7Joint j;
+        if (B7JointRead(x, i, &j) && B7HoldOne(intro, x, i, on, one, sizeof(one))) ++done;
+    }
+    Out(o, n, "%ld: %d joint(s) %s", intro, done, on ? "held" : "released");
+    return true;
+}
+bool B7HoldText(LONG intro, int idx, bool de, char *o, size_t n) {   // the row state of a held joint (false = not held)
+    const int i = B7HoldFind(intro, idx);
+    if (i < 0) return false;
+    Out(o, n, de ? "H\303\204LT bei %.2f (%d neu gesperrt) - links = aus" : "HOLDING at %.2f (%d re-locks) - left = off",
+        static_cast<double>(g_b7Hold[i].at), g_b7Hold[i].again);
+    return true;
+}
+void ValLiveHold(char *o, size_t n) {
+    Out(o, n, "%d hold(s)", g_b7HoldN);
+    for (int i = 0; i < g_b7HoldN && i < 4; ++i) {
+        char t[48];
+        Out(t, sizeof(t), "; %ld G%d at %.1f (%d)", g_b7Hold[i].intro, g_b7Hold[i].idx, static_cast<double>(g_b7Hold[i].at), g_b7Hold[i].again);
+        strncat_s(o, n, t, _TRUNCATE);
+    }
+}
+void B7HoldTick(DWORD now) {                 // game thread, every frame: the lock back where the game changed it
+    for (int i = g_b7HoldN - 1; i >= 0; --i) {
+        B7Hold &h = g_b7Hold[i];
+        const DWORD inst = tlobj::InstByIntro(static_cast<DWORD>(h.intro));
+        const DWORD x = inst ? tlobj::MultiOfAny(inst) : 0;
+        B7Joint j;
+        if (!x || !B7JointRead(x, h.idx, &j) || j.joint != h.joint) {
+            Log(1, "[Live] hold %ld G%d ends: the object / joint is gone (unit change?) after %d re-lock(s)", h.intro, h.idx, h.again);
+            g_b7Hold[i] = g_b7Hold[--g_b7HoldN];
+            continue;
+        }
+        bool saved = false;                  // live.reset took the saved values (and put them back): the hold ends
+        for (int s = 0; s < g_b7SnapN && !saved; ++s)
+            saved = g_b7Snap[s].intro == h.intro && g_b7Snap[s].idx == h.idx && g_b7Snap[s].joint == h.joint;
+        if (!saved) {
+            Log(1, "[Live] hold %ld G%d ends: live.reset put the values back (%d re-lock(s))", h.intro, h.idx, h.again);
+            g_b7Hold[i] = g_b7Hold[--g_b7HoldN];
+            continue;
+        }
+        const float tol = 0.001f;
+        const bool kept = fabsf(j.lo - h.at) < tol && fabsf(j.hi - h.at) < tol && (j.flags & 2) && !(j.flags & 0x10);
+        if (!kept) {
+            ++h.again;
+            if (B7HoldLock(h)) B7Wake(h.joint);
+        }
+        if (now - h.sumAt >= 5000) {
+            h.sumAt = now;
+            Log(1, "[Live] hold %ld G%d at %.2f: value %.2f, %d re-lock(s) so far (the game's node actions changed it)", h.intro, h.idx,
+                static_cast<double>(h.at), static_cast<double>(j.v), h.again);
+        }
+    }
+}
+bool RunLiveXbox(const char *arg, char *o, size_t n) {
+    (void)arg;
+    B7XvLoad();
+    Out(o, n, "TruMenu.xboxvals.txt: %s", g_b7XvWhy);
+    return true;
+}
+// the rows (Puzzles nearby -> Targets, under each multibody target; false = row table full)
+bool B7LiveRow(ImU32 col, const char *arg, const char *name, const char *state) {
+    PzRow *r = PzLine(col, arg && arg[0] ? "live" : "", arg);
+    if (!r) return false;
+    Out(r->name, sizeof(r->name), "%s", name);
+    Out(r->state, sizeof(r->state), "%s", state);
+    return true;
+}
+bool B7LiveRows(const PzObj &o, DWORD x, bool de) {
+    if (!x || !g_jtOk) return true;
+    const int nj = tlobj::JointCount(x);
+    if (nj <= 0) return true;
+    const ImU32 kLive = IM_COL32(120, 220, 255, 255), kVal = IM_COL32(200, 235, 255, 255);
+    const bool open = g_b7LiveIntro == o.intro;
+    char arg[64], name[112], state[64];
+    Out(arg, sizeof(arg), "open %ld", o.intro);
+    Out(name, sizeof(name), de ? "      [%s] Live-Werte (%d Gelenk(e))" : "      [%s] Live values (%d joint(s))", open ? "-" : "+", nj);
+    if (!B7LiveRow(kLive, arg, name, de ? (open ? "links = zu" : "rechts = auf") : (open ? "left = close" : "right = open"))) return false;
+    if (!open) return true;
+    char nm[48] = "";
+    tlobj::InstName(o.inst, nm, sizeof(nm));
+    for (int i = 0; i < nj && i < 16; ++i) {   // hinges / rails only (couplings and other types are skipped)
+        B7Joint j;
+        if (!B7JointRead(x, i, &j)) continue;
+        const char *u = j.type == 1 ? (de ? "Grad" : "deg") : "u";
+        float dlo = 0.0f, dhi = 0.0f, dvel = 0.0f, dforce = 0.0f;
+        bool dlim = false, dmot = false;
+        const bool data = B7JointData(j, &dlo, &dhi, &dvel, &dforce, &dlim, &dmot);
+        const DWORD a = tlobj::D(j.jrec + 4), b = tlobj::D(j.jrec + 8);
+        Out(name, sizeof(name), "        G%d %s %s%.2f %s (Teile %lu -> %lu)", i, JtTypeName(j.type, de), j.val ? "" : "? ",
+            static_cast<double>(j.v), u, a, b);
+        if (!de) Out(name, sizeof(name), "        G%d %s %s%.2f %s (parts %lu -> %lu)", i, JtTypeName(j.type, false), j.val ? "" : "? ",
+                     static_cast<double>(j.v), u, a, b);
+        Out(state, sizeof(state), "[%.2f, %.2f] %s %s", static_cast<double>(j.lo), static_cast<double>(j.hi),
+            (j.flags & 2) ? (de ? "Grenze an" : "limit on") : (de ? "Grenze aus" : "limit off"),
+            (j.flags & 0x10) ? (de ? "Motor an" : "motor on") : (de ? "Motor aus" : "motor off"));
+        if (!B7LiveRow(kLive, "", name, state)) return false;
+        // M25 addendum (owner 29.11. ~19:52): hold the joint at its value now, every frame, until off
+        Out(arg, sizeof(arg), "hold %ld %d", o.intro, i);
+        if (!B7HoldText(o.intro, i, de, state, sizeof(state)))
+            Out(state, sizeof(state), "%s", de ? "rechts = jetzt halten (jedes Bild)" : "right = hold the value now (every frame)");
+        if (!B7LiveRow(kVal, arg, de ? "          Gelenk halten (Hold)" : "          Hold this joint", state)) return false;
+        struct F { const char *f, *de, *en; float now, dat; bool hasDat; };
+        const F rows[6] = {{"lo", "untere Grenze", "lower limit", j.lo, dlo, data},
+                           {"hi", "obere Grenze", "upper limit", j.hi, dhi, data},
+                           {"limit", "Grenze an / aus", "limit on / off", (j.flags & 2) ? 1.0f : 0.0f, dlim ? 1.0f : 0.0f, data},
+                           {"vel", "Motor-Tempo /s", "motor speed /s", B7PerSecond(j.type, j.vel), B7PerSecond(j.type, dvel), data},
+                           {"force", "Motor-Kraft", "motor force", j.force, dforce, data},
+                           {"motor", "Motor an / aus", "motor on / off", (j.flags & 0x10) ? 1.0f : 0.0f, dmot ? 1.0f : 0.0f, data}};
+        for (int r = 0; r < 6; ++r) {
+            if ((r == 3 || r == 4) && g_b7Chk[4] <= 0) continue;
+            float xv = 0.0f;
+            const bool hasX = B7XvGet(nm, i, rows[r].f, &xv);
+            char extra[48] = "";
+            size_t used = 0;
+            if (rows[r].hasDat) LabelAdd(extra, sizeof(extra), &used, " %s %.4g", de ? "Daten" : "data", static_cast<double>(rows[r].dat));
+            if (hasX) LabelAdd(extra, sizeof(extra), &used, " Xbox %.4g", static_cast<double>(xv));
+            Out(arg, sizeof(arg), "step %ld %d %s", o.intro, i, rows[r].f);
+            Out(name, sizeof(name), "          %s", de ? rows[r].de : rows[r].en);
+            Out(state, sizeof(state), "%.4g%s  (%s)", static_cast<double>(rows[r].now), extra, r == 2 || r == 5 ? (de ? "rechts an / links aus" : "right on / left off")
+                                                                                                    : "+ / -");
+            if (!B7LiveRow(kVal, arg, name, state)) return false;
+        }
+        if (data) {
+            Out(arg, sizeof(arg), "data %ld %d", o.intro, i);
+            if (!B7LiveRow(kVal, arg, de ? "          Datensatz-Werte einsetzen" : "          Put in the data record values",
+                           de ? "rechts 2\303\227 (Ladewert)" : "right 2x (load value)")) return false;
+        }
+        float xv = 0.0f;
+        if (B7XvGet(nm, i, "lo", &xv) || B7XvGet(nm, i, "hi", &xv) || B7XvGet(nm, i, "vel", &xv) || B7XvGet(nm, i, "force", &xv)) {
+            Out(arg, sizeof(arg), "xbox %ld %d", o.intro, i);
+            if (!B7LiveRow(kVal, arg, de ? "          Xbox-Werte einsetzen" : "          Put in the Xbox values",
+                           de ? "rechts 2\303\227 (TruMenu.xboxvals.txt)" : "right 2x (TruMenu.xboxvals.txt)")) return false;
+        }
+        const DWORD node = B7JointNode(x, i), lr = node ? tlobj::D(node + 0x10) : 0;   // the last limits record (data)
+        float rlo = 0.0f, rhi = 0.0f;
+        if (lr && ReadFloats(lr + 4, &rlo, 1) && ReadFloats(lr + 8, &rhi, 1)) {
+            Out(name, sizeof(name), de ? "          letzter Grenz-Datensatz (nur Anzeige)" : "          last limits record (list only)");
+            Out(state, sizeof(state), "0x%08lx [%.2f, %.2f] %s %lu", lr, static_cast<double>(rlo), static_cast<double>(rhi),
+                de ? "Byte +0xc" : "byte +0xc", tlobj::D(lr + 0xc) & 0xff);
+            if (!B7LiveRow(kVal, "", name, state)) return false;
+        }
+    }
+    // nodes / transitions of every link (as uber.dump): current node, time, the ways out
+    for (int l = 0; l < tlobj::Links(x) && l < 12; ++l) {
+        const DWORD lb = tlobj::Uber(tlobj::LinkInst(x, l));
+        if (!lb) continue;
+        const LONG cur = static_cast<LONG>(tlobj::D(lb + 0x84));
+        char cn[32];
+        float t = 0.0f;
+        tlobj::NodeName(lb, cur, cn, sizeof(cn));
+        tlobj::RF(lb + 0x88, &t);
+        char outs[64] = "";
+        size_t used = 0;
+        const DWORD nd = tlobj::NodeAddr(lb, cur);
+        for (int k = 0; nd && k < tlobj::TransCount(nd) && used < 50; ++k) {
+            const DWORD tr = tlobj::TransAt(nd, k);
+            char to[24];
+            tlobj::NodeName(lb, static_cast<LONG>(tlobj::D(tr + 4)), to, sizeof(to));
+            LabelAdd(outs, sizeof(outs), &used, "%s%lu>%s", used ? " " : "", tlobj::D(tr + 0x18), to);
+        }
+        Out(name, sizeof(name), de ? "        Teil %d: Knoten %s (%.1f s)%s" : "        part %d: node %s (%.1f s)%s", l, cn,
+            static_cast<double>(t), tlobj::D(lb + 0x80) ? (de ? " Wechsel" : " moving") : "");
+        if (!B7LiveRow(kVal, "", name, outs)) return false;
+    }
+    Out(arg, sizeof(arg), "reset %ld", o.intro);
+    return B7LiveRow(kLive, arg, de ? "        Alle Live-\303\204nderungen zur\303\274ck" : "        Undo all live changes",
+                     de ? "rechts 2\303\227 (Stand vor der 1. \303\204nderung)" : "right 2x (values before the first change)");
+}
+// QbPzAct for a row "live <verb> ...": open / close (right / left), step (right + / left -), data / xbox / reset (right
+// twice); all writes run as the game-thread items live.set / live.reset
+void B7LiveAct(const char *rest, int dir) {
+    const bool de = g_qbLang == 0;
+    char verb[8] = "";
+    long intro = 0;
+    int idx = -1;
+    char field[8] = "";
+    const int got = sscanf_s(rest, "%7s %ld %d %7s", verb, static_cast<unsigned>(sizeof(verb)), &intro, &idx, field,
+                             static_cast<unsigned>(sizeof(field)));
+    char arg[64];
+    if (got >= 2 && !strcmp(verb, "open")) {
+        Out(arg, sizeof(arg), "%ld", dir > 0 ? intro : 0L);
+        QbRun("Kapitel", "Raetsel", de ? "Live-Werte" : "Live values", "live.open", dir > 0 ? arg : "off");
+        return;
+    }
+    if (got >= 3 && !strcmp(verb, "hold")) { // right = hold now, left = off (no confirmation: memory only, off undoes it)
+        Out(arg, sizeof(arg), dir > 0 ? "%ld %d" : "%ld %d off", intro, idx);
+        QbRun("Kapitel", "Raetsel", de ? "Gelenk halten" : "Hold joint", "live.hold", arg);
+        return;
+    }
+    if (got == 4 && !strcmp(verb, "step")) {
+        Out(arg, sizeof(arg), "%ld %d %s %s", intro, idx, field, dir > 0 ? "+" : "-");
+        QbRun("Kapitel", "Raetsel", de ? "Live-Wert" : "Live value", "live.set", arg);
+        return;
+    }
+    if (dir < 0) { QbResult(false, "%s", de ? "rechts 2\303\227 = ausf\303\274hren" : "right 2x = run"); return; }
+    char key[96];
+    Out(key, sizeof(key), "live %s", rest);
+    if (!QbConfirm(key, de ? "Live-Werte" : "Live values", de ? "nur im Speicher, live.reset stellt zur\303\274ck"
+                                                             : "memory only, live.reset puts it back"))
+        return;
+    if (got >= 2 && !strcmp(verb, "reset")) {
+        Out(arg, sizeof(arg), "%ld", intro);
+        QbRun("Kapitel", "Raetsel", de ? "Live zur\303\274ck" : "Live undo", "live.reset", arg);
+    } else if (got >= 3 && (!strcmp(verb, "data") || !strcmp(verb, "xbox"))) {
+        Out(arg, sizeof(arg), "%ld %d %s", intro, idx, verb);
+        QbRun("Kapitel", "Raetsel", de ? "Live-Werte einsetzen" : "Live values in", "live.set", arg);
+    }
+}
+
+// ---- M13 a backup before a puzzle command (owner 29.11. 17:10: puzzle.solve wrote the autosave at once) ----
+bool B7PreBackup(LONG intro, const char *who, char *why, size_t wn) {
+    static LONG s_intro = 0;
+    static DWORD s_at = 0;
+    const DWORD now = GetTickCount();
+    if (s_intro == intro && s_at && now - s_at < 60000) { Out(why, wn, "backup of %ld from %lu s ago kept", intro, (now - s_at) / 1000); return true; }
+    char label[32], bo[200];
+    Out(label, sizeof(label), "puzzle_%ld", intro);
+    if (!RunSaveBackup(label, bo, sizeof(bo))) {
+        Log(0, "%s %ld: save.backup %s FAILED (%s) - refused", who, intro, label, bo);
+        Out(why, wn, "save.backup failed: %s", bo);
+        return false;
+    }
+    s_intro = intro;
+    s_at = now;
+    Log(1, "%s %ld: save.backup %s first (%s) - the command sets only the state, the parts stay where they are", who, intro, label, bo);
+    Out(why, wn, "backup %s", label);
+    return true;
+}
+
+// ---- M21 input overlay (input.overlay 0 / 1 / 2 = off / small / large, session, default 0) ----
+// Read only: the keys / mouse buttons down now (GetAsyncKeyState, only while the game window is in front - nothing of
+// other programs), the last pad state PadHook saw (buttons, triggers, sticks), a trail of the presses of the last 2 s
+// and the game's jump action bits (action 52, B1Act52: 0x10 pressed, 0x4 held, 0x20 released) - drawn into the picture,
+// so a screen recording shows the input.
+volatile LONG g_b7Input = 0;
+volatile LONG g_b7Act52 = 0;                 // game thread -> render thread
+struct B7Press { char name[20]; DWORD at; };
+B7Press g_b7Trail[24];
+int g_b7TrailW = 0;
+void B7TrailAdd(const char *name, DWORD now) {
+    B7Press &p = g_b7Trail[g_b7TrailW % 24];
+    strncpy_s(p.name, sizeof(p.name), name, _TRUNCATE);
+    p.at = now;
+    ++g_b7TrailW;
+}
+void B7KeyName(int vk, char *o, size_t n) {
+    switch (vk) {
+    case VK_LBUTTON: Out(o, n, "Mouse L"); return;
+    case VK_RBUTTON: Out(o, n, "Mouse R"); return;
+    case VK_MBUTTON: Out(o, n, "Mouse M"); return;
+    case VK_XBUTTON1: Out(o, n, "Mouse 4"); return;
+    case VK_XBUTTON2: Out(o, n, "Mouse 5"); return;
+    case VK_LEFT: Out(o, n, "Left"); return;
+    case VK_RIGHT: Out(o, n, "Right"); return;
+    case VK_UP: Out(o, n, "Up"); return;
+    case VK_DOWN: Out(o, n, "Down"); return;
+    default: break;
+    }
+    const UINT sc = MapVirtualKeyA(static_cast<UINT>(vk), MAPVK_VK_TO_VSC);
+    if (!sc || !GetKeyNameTextA(static_cast<LONG>(sc << 16), o, static_cast<int>(n))) Out(o, n, "VK 0x%02x", vk);
+}
+void DrawB7Input() {                         // render thread, Present
+    if (!g_b7Input || !g_hwnd) return;
+    const DWORD now = GetTickCount();
+    const bool front = GetForegroundWindow() == g_hwnd;
+    char down[24][20];
+    int dn = 0;
+    static BYTE s_prev[256];
+    for (int vk = 1; vk < 255 && front; ++vk) {
+        if (vk == VK_SHIFT || vk == VK_CONTROL || vk == VK_MENU) continue;   // the L / R keys are listed
+        const bool isDown = (GetAsyncKeyState(vk) & 0x8000) != 0;
+        s_prev[vk] = isDown ? (s_prev[vk] ? 2 : 1) : 0;   // 1 = went down this frame
+        if (!isDown) continue;
+        char kn[20];
+        B7KeyName(vk, kn, sizeof(kn));
+        if (dn < 24) strncpy_s(down[dn++], sizeof(down[0]), kn, _TRUNCATE);
+        if (s_prev[vk] == 1) B7TrailAdd(kn, now);
+    }
+    PadState pad = {};
+    EnterCriticalSection(&g_padLock);
+    const bool have = g_padConnected[g_lastPad];
+    if (have) pad = g_pad[g_lastPad];
+    LeaveCriticalSection(&g_padLock);
+    static const struct { WORD bit; const char *name; } kPadNames[] = {
+        {0x0001, "D-up"}, {0x0002, "D-down"}, {0x0004, "D-left"}, {0x0008, "D-right"}, {0x0010, "Start"}, {0x0020, "Back"},
+        {0x0040, "L3"}, {0x0080, "R3"}, {0x0100, "LB"}, {0x0200, "RB"}, {0x1000, "A"}, {0x2000, "B"}, {0x4000, "X"}, {0x8000, "Y"}};
+    static WORD s_prevPad = 0;
+    for (const auto &p : kPadNames) {
+        if (!have || !(pad.wButtons & p.bit)) continue;
+        if (dn < 24) strncpy_s(down[dn++], sizeof(down[0]), p.name, _TRUNCATE);
+        if (!(s_prevPad & p.bit)) B7TrailAdd(p.name, now);
+    }
+    s_prevPad = have ? pad.wButtons : static_cast<WORD>(0);
+    if (have && pad.bLeftTrigger > 30 && dn < 24) Out(down[dn++], sizeof(down[0]), "LT %u", static_cast<unsigned>(pad.bLeftTrigger));
+    if (have && pad.bRightTrigger > 30 && dn < 24) Out(down[dn++], sizeof(down[0]), "RT %u", static_cast<unsigned>(pad.bRightTrigger));
+    const float scale = g_b7Input >= 2 ? 1.5f : 1.0f, fs = ImGui::GetFontSize() * scale;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    const ImGuiIO &io = ImGui::GetIO();
+    float x = 14.0f, y = io.DisplaySize.y - fs * 5.2f;
+    for (int i = 0; i < dn; ++i) {           // the tiles of what is down now
+        const ImVec2 sz = ImGui::GetFont()->CalcTextSizeA(fs, 400.0f, 0.0f, down[i]);
+        dl->AddRectFilled(ImVec2(x, y), ImVec2(x + sz.x + 12.0f, y + fs + 8.0f), IM_COL32(30, 30, 30, 210), 4.0f);
+        dl->AddRect(ImVec2(x, y), ImVec2(x + sz.x + 12.0f, y + fs + 8.0f), IM_COL32(255, 220, 90, 255), 4.0f, 0, 1.5f);
+        dl->AddText(ImGui::GetFont(), fs, ImVec2(x + 6.0f, y + 4.0f), IM_COL32(255, 240, 200, 255), down[i]);
+        x += sz.x + 18.0f;
+    }
+    char line[160];
+    const DWORD bits = static_cast<DWORD>(g_b7Act52);
+    char bt[48];
+    B1BitsText(bits, bt, sizeof(bt));
+    Out(line, sizeof(line), "%s %s   %s %d %d / %d %d", g_qbLang == 0 ? "Spiel Aktion 52 (Sprung):" : "game action 52 (jump):", bt,
+        g_qbLang == 0 ? "Sticks" : "sticks", have ? pad.sThumbLX : 0, have ? pad.sThumbLY : 0, have ? pad.sThumbRX : 0, have ? pad.sThumbRY : 0);
+    dl->AddText(ImGui::GetFont(), fs * 0.85f, ImVec2(14.0f, y + fs + 12.0f), (bits & 0x10) ? IM_COL32(255, 120, 90, 255)
+                                                                                            : IM_COL32(220, 220, 220, 255), line);
+    x = 14.0f;                               // the trail: newest first, fading over 2 s, with its age
+    const float ty = y + fs * 2.4f + 12.0f;
+    for (int k = 0; k < 24; ++k) {
+        const int i = g_b7TrailW - 1 - k;
+        if (i < 0) break;
+        const B7Press &p = g_b7Trail[i % 24];
+        const DWORD age = now - p.at;
+        if (age > 2000) break;
+        const int a = 255 - static_cast<int>(age * 200 / 2000);
+        Out(line, sizeof(line), "%s %.1f", p.name, age / 1000.0);
+        dl->AddText(ImGui::GetFont(), fs * 0.85f, ImVec2(x, ty), IM_COL32(150, 220, 255, a), line);
+        x += ImGui::GetFont()->CalcTextSizeA(fs * 0.85f, 400.0f, 0.0f, line).x + 14.0f;
+        if (x > io.DisplaySize.x * 0.6f) break;
+    }
+}
+void B7InputTick() {                         // game thread: the action bits for the overlay
+    if (!g_b7Input) return;
+    DWORD bits = 0;
+    B1Act52(&bits);
+    InterlockedExchange(&g_b7Act52, static_cast<LONG>(bits));
+}
+void ValInputOverlay(char *o, size_t n) { Out(o, n, "%ld (%s)", static_cast<LONG>(g_b7Input), g_b7Input == 2 ? "large" : g_b7Input ? "small" : "off"); }
+bool RunInputOverlay(const char *arg, char *o, size_t n) {
+    long v = arg && arg[0] ? atol(arg) : (g_b7Input ? 0 : 1);
+    if (v < 0 || v > 2) v = 1;
+    InterlockedExchange(&g_b7Input, v);
+    Log(1, "input.overlay %ld (src=%s): keys / mouse / pad tiles + 2 s trail + action 52 bits in the picture", v, ShotSource("input.overlay"));
+    Out(o, n, "input.overlay %ld", v);
+    return true;
+}
+bool B7WantsDraw() { return g_b7Input != 0 || B7NoteShown(); }
+void DrawB7() {                              // render thread, Present (after the other boxes)
+    DrawB7Input();
+    DrawB7Notice();
+}
+
+// ---- log limits (Pakete-2811 Q1 run 2: [Hang] 5000 per session used up at 16:41, [Press] 600, [GrabTry] 0 on 18
+// launches): per-minute windows, reset when the switch goes on; [GrabTry] also starts on Lara's launch call ----
+bool B7PerMinute(LONG *count, DWORD *window, LONG max) {
+    const DWORD now = GetTickCount();
+    if (!*window || now - *window >= 60000) {
+        if (*count > max) Log(1, "[Log] %ld line(s) of a capped kind were left out in the last minute (limit %ld / min)", *count - max, max);
+        *window = now;
+        *count = 0;
+    }
+    return ++*count <= max;
+}
+bool B7PressLine(int kind) {                 // [Press]: kind 0 the press line (120 / min), 1 its follow-up lines (1500 / min)
+    static LONG s_count[2] = {0, 0};
+    static DWORD s_window[2] = {0, 0};
+    InterlockedIncrement(&g_b1PressLines);
+    return B7PerMinute(&s_count[kind ? 1 : 0], &s_window[kind ? 1 : 0], kind ? 1500 : 120);
+}
+volatile LONG g_b7Launch = 0;                // Lara's launch calls (MdLaunchHook)
+void B7LaunchNote(DWORD inst) {
+    DWORD player = 0;
+    if (ReadDword(kPlayerPtr, &player) && player && inst == player) InterlockedIncrement(&g_b7Launch);
+}
+
+// ---- M3c "Hold all crushers open" (the group of one crusher object: every half of the same name within 30 m) ----
+bool B7CrusherAllRow(const PzObj &o, DWORD x, bool de) {
+    if (!x || !PzNameHas(o.name, "crusher") || !PzNeed(tlobj::kGrpCmd)) return true;
+    int link = -1, hold = -1, rel = -1;
+    if (!B6CrEntries(x, &link, &hold, &rel)) return true;
+    const bool busy = g_b6Cr.n > 2;
+    char arg[32];
+    Out(arg, sizeof(arg), busy ? "off" : "all %ld", o.intro);
+    PzRow *a = PzLine(IM_COL32(255, 170, 80, 255), "puzzle.crusher", arg);
+    if (!a) return false;
+    Out(a->name, sizeof(a->name), "      %s", busy ? (de ? "Alle Crusher loslassen" : "Release all crushers")
+                                                   : (de ? "Alle Crusher offen halten (Gruppe)" : "Hold all crushers open (group)"));
+    if (busy) Out(a->state, sizeof(a->state), de ? "%d H\303\244lften - rechts 2\303\227" : "%d halves - right 2x", g_b6Cr.n);
+    else Out(a->state, sizeof(a->state), "%s", de ? "rechts 2\303\227 (je H\303\244lfte bei '-> crush')" : "right 2x (each half at its '-> crush')");
+    return true;
+}
+
+// ---- Q2 ClipCursor only while the game window is in front (mouse.fgclip, session, default 1) ----
+// Measured 29.11. 18:04 ([Focus] TRAPPED): the game kept clipping the mouse to its area while another window was in
+// front, because its thread still thought it was active. tru.exe's import slot 0x83e2e0 (found by name) points to
+// B7ClipFg while on: a clip rectangle is passed on only when GetForegroundWindow() is the game window; else the clip is
+// released once (ClipCursor(NULL)) and the calls are counted ([Focus] line per change). The menu hold (0.7) keeps working:
+// it saves and restores whatever the slot holds.
+volatile LONG g_b7FgClip = 1;
+DWORD g_b7ClipNext = 0;
+LONG g_b7ClipKept = 0;
+volatile LONG g_b7ClipFree = 0;              // 1 = the last call was not passed on (released)
+BOOL WINAPI B7ClipFg(const RECT *r) {
+    const ClipCursorFn next = reinterpret_cast<ClipCursorFn>(g_b7ClipNext ? g_b7ClipNext : reinterpret_cast<DWORD>(&ClipCursor));
+    if (!r || !g_b7FgClip || !g_hwnd || GetForegroundWindow() == g_hwnd) {
+        if (g_b7ClipFree && r) {
+            InterlockedExchange(&g_b7ClipFree, 0);
+            Log(1, "[Focus] game window in front again: the game's ClipCursor goes through (%ld call(s) kept back)", g_b7ClipKept);
+        }
+        return next(r);
+    }
+    ++g_b7ClipKept;
+    if (!g_b7ClipFree) {
+        InterlockedExchange(&g_b7ClipFree, 1);
+        next(nullptr);
+        Log(1, "[Focus] ClipCursor(%ld %ld %ld %ld) kept back: another window is in front (mouse.fgclip 1) - mouse released",
+            r->left, r->top, r->right, r->bottom);
+    }
+    return TRUE;
+}
+void B7ClipTick() {                          // Present, every 1 s
+    static DWORD s_at = 0;
+    const DWORD now = GetTickCount();
+    if (now - s_at < 1000 || g_mouseHeld) return;
+    s_at = now;
+    volatile DWORD *slot = g_clipCursorSlot;
+    if (!slot || reinterpret_cast<DWORD>(slot) != kClipCursorSlot) return;
+    const DWORD mine = reinterpret_cast<DWORD>(&B7ClipFg), cur = *slot;
+    if (g_b7FgClip && cur != mine) {
+        g_b7ClipNext = cur;
+        if (WriteDword(kClipCursorSlot, mine)) Log(1, "[Focus] mouse.fgclip: slot 0x83e2e0 -> foreground check (next 0x%08lx)", cur);
+    } else if (!g_b7FgClip && cur == mine && g_b7ClipNext) {
+        if (WriteDword(kClipCursorSlot, g_b7ClipNext)) Log(1, "[Focus] mouse.fgclip off: slot 0x83e2e0 back to 0x%08lx", g_b7ClipNext);
+    }
+}
+void ValMouseFgClip(char *o, size_t n) { Out(o, n, "%ld (%ld call(s) kept back%s)", static_cast<LONG>(g_b7FgClip), g_b7ClipKept, g_b7ClipFree ? ", released now" : ""); }
+bool RunMouseFgClip(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b7FgClip != 0);
+    InterlockedExchange(&g_b7FgClip, on ? 1 : 0);
+    Log(1, "mouse.fgclip %d (src=%s): the game's ClipCursor %s", on ? 1 : 0, ShotSource("mouse.fgclip"),
+        on ? "only while its window is in front" : "as before (always)");
+    Out(o, n, "mouse.fgclip %d", on ? 1 : 0);
+    return true;
+}
+
+// ---- M23 live switches for the old menus (no ini restart; the ini values stay the start values) ----
+void ValMenuClassic(char *o, size_t n) { Out(o, n, "%d (big window %s)", g_menuWindow, g_menuWindow ? "may open" : "never opens"); }
+bool RunMenuClassic(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_menuWindow != 0);
+    g_menuWindow = on ? 1 : 0;
+    Log(1, "menu.classic %d (src=%s): the big menu window %s (session; [Menu] Enabled stays as in the ini)", on ? 1 : 0,
+        ShotSource("menu.classic"), on ? "opens with ToggleButtons / ToggleKey" : "never opens");
+    Out(o, n, "menu.classic %d", on ? 1 : 0);
+    return true;
+}
+void ValMenuRing(char *o, size_t n) { Out(o, n, "%d (radial ring %s)", g_radEnabled, g_radEnabled ? "on" : "off"); }
+bool RunMenuRing(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_radEnabled != 0);
+    if (on && !g_radEnabled) {
+        EnterCriticalSection(&g_radLock);
+        RadialLoad();
+        LeaveCriticalSection(&g_radLock);
+    }
+    g_radEnabled = on ? 1 : 0;
+    Log(1, "menu.ring %d (src=%s): the radial ring %s (session; [Radial] Enabled stays as in the ini; %s)", on ? 1 : 0,
+        ShotSource("menu.ring"), on ? "opens with HoldButtons" : "off", g_radFileState);
+    Out(o, n, "menu.ring %d", on ? 1 : 0);
+    return true;
+}
+
+// ---- the B7 ticks ----
+void B7Tick() {                              // PadHook, once per game frame
+    const DWORD now = GetTickCount();
+    B7GuardTick(now);
+    B7InputTick();
+    if (g_b7HoldN) B7HoldTick(now);           // M25 addendum: held joints
+}
+void B7PresentTick() { B7ClipTick(); }        // Present (render thread)
+// ---- end of 0.22.72 B7 ----
 // ---- 0.22.61 (package R1c point 1) Thor pillar floor areas (ENGINE 9 "Thor pillar floor positions (R8b)") ----
 // 0.22.68 (package B2 point 1, ENGINE 9 "Thor pillar reach from the terrain mesh (A3)"): rebuilt. puzzle.thor (default
 // off) shows where the pushable Thor pillar can be pushed to and from where Lara can jump from its top (the closed
@@ -61323,32 +64291,18 @@ int QbPzRows(QbView *v, QbDyn *d, int max, bool de) {
         if (n < max) QbDynLabel(&v[n], &d[n], t), ++n;
         return n;
     }
-    for (int i = 0; i < g_pzN && n < max; ++i) {
-        const PzRow &r = g_pzRows[i];
-        QbView &x = v[n];
-        QbDyn &y = d[n];
-        memset(&x, 0, sizeof(x));
-        memset(&y, 0, sizeof(y));
-        x.src = -1;
-        char key[160];
-        Out(key, sizeof(key), "pz %s", r.arg);
-        const bool armed = r.arg[0] && QbArmed(key);
-        Out(x.name, sizeof(x.name), "%s", r.name);
-        Out(x.state, sizeof(x.state), "%s", armed ? (de ? "nochmal rechts!" : "right again!") : r.state);
-        Out(x.count, sizeof(x.count), "%s", r.count);
-        x.col = r.col;
-        x.stateCol = armed ? IM_COL32(255, 110, 90, 255) : r.arg[0] ? IM_COL32(255, 190, 90, 255) : IM_COL32(170, 170, 170, 255);
-        y.kind = kQdPz;
-        y.intro = i;
-        strncpy_s(y.arg, sizeof(y.arg), r.arg, _TRUNCATE);
-        ++n;
-    }
-    return n;
+    // 0.22.71 (B6 M1): one folded row per object kind (2+ of a kind) / per object (more than 20 rows), right = open
+    return B6PzFoldRows(v, d, n, max, de);
 }
 // 0.22.56: a row runs "<item> <argument>" from its arg (puzzle.figures / puzzle.hold / puzzle.bring), right twice; left
 // ends a running door hold (puzzle.hold off) or a 0.22.31 joint.set drive
+void B7LiveAct(const char *rest, int dir);   // 0.22.72 (B7 M25), section "0.22.72 B7"
 void QbPzAct(const QbDyn &q, int dir) {
     const bool de = g_qbLang == 0;
+    if (!strncmp(q.arg, "live ", 5)) {        // 0.22.72 (B7 M25): live rows use left / right themselves
+        B7LiveAct(q.arg + 5, dir);
+        return;
+    }
     if (dir == -1) {
         if (PzAnyHold()) QbRun("Kapitel", "Raetsel", de ? "Alle loslassen" : "Release all", "puzzle.hold", "off");
         else if (g_jtOn) QbRun("Kapitel", "Raetsel", de ? "Gelenk stoppen" : "Stop joint", "joint.set", "stop");
@@ -61858,6 +64812,10 @@ bool QbHelpLine(int page, int sel, bool de, char *o, size_t n) {
                                          "list only"));
         return true;
     }
+    if (q.kind == kQdPzFold) {               // 0.22.71 (B6 M1)
+        Out(o, n, "%s", de ? "Zugeklappt: rechts = auf, links = zu" : "Folded: right = open, left = close");
+        return true;
+    }
     const char *t = nullptr;
     switch (q.kind) {
     case kQdCosPick: t = de ? "Kost\303\274m wechseln, dann letzter Checkpoint neu (0.22.70)" : "Switch the costume, then the last "
@@ -61960,6 +64918,9 @@ void QbSpecialAct(int special, int row, int dir) {
         return;
     case kQdPz:                              // 0.22.31 (Q106): a puzzle row of the group Raetsel
         QbPzAct(q, dir);
+        return;
+    case kQdPzFold:                          // 0.22.71 (B6 M1): a folded object / object kind of Raetsel
+        B6PzFoldAct(q, dir);
         return;
     case kQdPos:
         if (dir < 0) { QbResult(false, "%s", de ? "rechts = hin" : "right = go"); return; }
@@ -63782,6 +66743,8 @@ void Render(IDirect3DDevice9 *device) {
     SapTick();                                   // 0.21.7 SweepAndPrune read-out (one read every 250 ms, read only)
     OnCineTick();                               // 0.17 shot.oncine: shot pairs at a cutscene start (every 50 ms)
     MouseTick();                                 // 0.7: hold / release the game's cursor calls with the menu
+    B6PresentTick();                             // 0.22.71 (B6 Q2): [Focus] clip / foreground poll, ClipCursor callers
+    B7PresentTick();                             // 0.22.72 (B7 Q2): mouse.fgclip (slot 0x83e2e0, every 1 s)
     PauseTick();                                 // 0.7.1 [Menu] PauseGame
     AutoStartTick();                             // 0.7.1 [Test] AutoStart
     CameraTick();                                // 0.8 [Log] CameraChanges (read-only, every 200 ms)
@@ -63820,7 +66783,8 @@ void Render(IDirect3DDevice9 *device) {
     const bool cnBadge = CnBadgeWanted();        // 0.22.1 cutscene held
     const bool ntDraw = NtWantsDraw();           // 0.22.21 teaser timer line (front end only)
     const bool atDraw = AtWantsDraw();           // 0.22.39 attract icon (front end only)
-    if (!g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
+    const bool b7Draw = B7WantsDraw();           // 0.22.72 (B7 M21 / M24): input overlay, red guard notice
+    if (!b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
         !flightHint && !atDraw && !cnBadge && !ntDraw)                                         // shader, navmesh labels
         return;
@@ -63866,6 +66830,8 @@ void Render(IDirect3DDevice9 *device) {
     if (g_lcLabels) DrawLightCut();              // 0.22.10 light cut: summary line + labels at dropped lights
     if (g_epOn) DrawEnemyPanel();                // 0.22.11 Gegneranzeige (right edge)
     if (g_fbOn) DrawFallBox();                   // 0.22.59 (R1 point 7b) fall height box (bottom left)
+    if (g_pbOn) DrawPowerBox();                  // 0.22.71 (B6 M12) shadow power box (top right)
+    if (b7Draw) DrawB7();                        // 0.22.72 (B7 M21 / M24) input overlay (bottom left), guard notice
     if (g_nlOn) DrawNavLabels();                 // 0.21.7 navmesh labels (areas of the drawn layers + legend)
     // 0.14 debug view; 0.22.56 notes; 0.22.59 hints; 0.22.60 arcs
     const bool dvArcs = (g_mdArcs && (g_mdArcN || g_mdTrailN)) || (g_thOn && ThReady()) ||   // 0.22.61: + Thor areas

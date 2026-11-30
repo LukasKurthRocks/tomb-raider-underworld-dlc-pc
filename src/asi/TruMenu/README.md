@@ -2928,6 +2928,178 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.72 - build B7: test tools first - live values, checks before known faults, input overlay, log limits, crusher group (2026-11-29)
+
+Package list of the workspace `docs/Pakete-2811.md` (M25, M24, M21, Q1 log limits, M3b / M3c, M2b, M13, Q2, M23 switches;
+not built: M22, M23 rows beyond the two switches, M20, M19, M16). Built on 0.22.71 into `work/asi/menu02272`, **not
+installed**. 15 byte checks `kB7Checks` (offline `work/menu_0272/precheck_02272.txt` 15 / 15 against the PC exe md5
+5560abac); a group that fails stays off. No new INI key; every new switch is a session item.
+
+- **M25 Live values** (Chapters -> Puzzles nearby -> Targets -> `<object> <intro>` -> `[+] Live values (n joints)`, with
+  Actions on): right opens the rows of one object, left closes. Per joint `G<i>` (hinge in degrees, rail in units): the
+  value, limits, limit / motor bit; rows lower limit, upper limit, limit on / off, motor speed /s, motor force, motor on /
+  off - right = +, left = - (limits 5 deg / 10 u, speed 5 deg/s / 10 u/s, force x2 / :2; on / off: right on, left off),
+  no confirmation. The state column shows `data <value>` from the joint's data record (rails, record kind 2: lo +0x2c, hi
+  +0x30, v +0x34 x [0x843cb0], force +0x38 (0 -> [0x847d54]), mask +0x3c; readers 0x4d4200 / 0x4d1f00) and `Xbox
+  <value>` from `TruMenu.xboxvals.txt` next to tru.exe (optional; lines `<object name> <joint> <field> <value>`, fields lo
+  / hi / limit / motor / vel (per second) / force, `#` comments). Rows "Put in the data record values" and "Put in the
+  Xbox values" (right twice), the joint node's last limits record (list only), every part's node, time and ways out
+  (`condition>node`), "Undo all live changes" (right twice). Writes go only through the engine setters joint.set uses
+  (`JtLiveWrite` in the 0.22.31 joint section: 0x4d9fc0 limits, 0x4d9f50 limit bit, 0x4da0c0 motor bit, 0x4da160 /
+  0x4da190 velocity / force - plain stores, byte rows 8 / 9), axis 0 only, both bodies woken. Items `live.set <intro>
+  <joint> lo|hi|limit|motor|vel|force <value|+|->` / `live.set <intro> <joint> data|xbox`, `live.reset <intro>|all` (the
+  values before the first change of that joint), `live.open`, `live.xbox` (read the file again). One log line per change:
+  `[Live] <object> <intro> G<i> <field> old -> new (source)`. Ranges (conditions 14 / 15) are not written: the watchers
+  keep their own copy.
+- **M25 Hold** (owner 29.11. ~19:52, dragon plates flip their node every second and fly about; joint.set holds only 6 s /
+  until a node change): row "Hold this joint" under each joint (right = hold the value now, left = off, no
+  confirmation) and `live.hold <intro> <joint>|all [off]` / `live.hold off` (row Debug / display -> Test tools (0.22.72)
+  -> Live values: release all holds). The joint gets lo = hi = its value now, limit on, motor off (the engine's own way
+  of fixing a mirror, as joint.set) and that lock is put back every game frame the game's node actions changed it -
+  independent of node changes - until off; off = the values before the first live change of that joint. `[Live] hold ..
+  on / off` lines and every 5 s `[Live] hold .. at v: value w, n re-lock(s)`. Up to 16 holds. A joint value only - the
+  free position of a body is not held.
+- **M24 checks before known faults** (`guard.on`, default 0; Debug / display -> Test tools (0.22.72) -> Check known
+  faults first (guard)): the list `kB7Faults` = workspace `docs/Fehlerliste-Abfang.md`. (1) 0x43e2d2 in 0x43e250 (anim
+  mode 2 -> object table `[[[proc+0x310]]+0x50]`): when the entry or its first word is no readable pointer (the D13
+  crash tru+0x370c4), the request takes the game's own "anim -1" path (0x43e270 -> 0x43e2ec: no table read, returns 0;
+  proc+0x3c = 0xffff, +0x40 low word 0xffff as that path leaves them) - a 6-byte jump, the stub runs the moved `mov edx,
+  [esi+0x310]` otherwise. (2) SoundPlex TimeIn 0x592218 with data < 0x10000: the upstream B138 cave already answers NULL;
+  TruMenu reads its counter [0x83df08] and shows the notice. (3) anim mode 1 with entry 0 (0x444c5d -> 0x4428a0 ->
+  [0+0x14] at 0x444c62): no harmless path in the game code - recognised only, a `[Guard] 3` line before the fault. A red
+  notice in the middle of the picture for 8 s (object, intro, anim, object data offset, site), `[Guard] <nr>` lines. After
+  an intervention of (1) the checkpoint save call SAVE_SaveGame(0) at 0x6a1e12 is skipped (the caller does not use eax;
+  `guard.save 1` allows it again, row "Allow saving after a guard"). No exception handler of any kind (no vectored /
+  SEH handler that continues after a fault).
+- **M21 input overlay** (`input.overlay`, default 0, 2 = large; Debug / display -> Test tools (0.22.72) -> Input overlay
+  in the picture): bottom left, tiles for every key / mouse button down now (only while the game window is in front),
+  the pad buttons / triggers PadHook saw, the sticks, a 2 s trail with the age of each press, and the game's jump action
+  bits (action 52: PRESSED / held / released). Drawn into the picture - screen recordings show it.
+- **Log limits:** `[Hang]` at most 700 lines per minute (was 5000 per session) and the count starts again with every
+  `log.hang 1`; `[Press]` 120 press lines / 1500 follow-up lines per minute (was 600 / 6000 per session); a line
+  `[Log] n line(s) ... left out` per full minute. `[GrabTry]` also starts on Lara's launch call (MdLaunchHook; the rope
+  take-off had no air-record edge: 18 launches, 0 tries on 29.11.).
+- **M3b / M3c crushers:** the partner skips every instance closer than 50 units (the runtime copy of the same half at
+  distance 0); new row "Hold all crushers open (group)" under each crusher target = `puzzle.crusher all <intro>`: every
+  half of the same object within 30 m (none closer than 50 units to a chosen one), up to 12, each held at its own
+  "-> crush" edge; "Release all crushers" = `puzzle.crusher off`.
+- **M2b** `quick.triggers` default 1, one step = the rows the bar shows minus one.
+- **M13** `puzzle.solve` and `uber.cmd` make `save.backup puzzle_<intro>` first (once per object per minute; refused when
+  the backup fails); the solve row says "backup, state only - parts stay".
+- **Q2** `mouse.fgclip` (default 1; Debug / display -> Bar / mouse (0.22.71)): tru.exe's ClipCursor slot 0x83e2e0 points to
+  a check that passes a clip on only while GetForegroundWindow() is the game window; else the mouse is released once
+  (`ClipCursor(NULL)`) and a `[Focus]` line is written per change. The slot is not touched while the menu holds it.
+- **M23 switches** `menu.classic` (the big window) and `menu.ring` (the radial ring) live, without an ini restart (the ini
+  values stay the start values).
+
+### TO TEST 0.22.72
+
+- [ ] M25 dragon puzzle: Live values of 9584, plate joint with limits [0, 0] -> "Put in the data record values" ->
+  `[Live]` lines, the plate moves; "Undo all live changes" puts [0, 0] back.
+- [ ] M25 Hold: "Hold this joint" on each plate rail of 9584 - the plates stay while the nodes flip; `[Live] hold` lines
+  count the re-locks; left = off puts the values back.
+- [ ] M24 with the unrepaired pillar files: `guard.on 1`, raise the pillars -> red notice, `[Guard] 1` line, no crash,
+  next checkpoint not saved; then `guard.save 1`.
+- [ ] M21 input overlay: keys / pad tiles and the trail match a recording.
+- [ ] Log limits: `[Hang]` after 10 min still written, `[GrabTry]` on a rope jump.
+- [ ] M3c: "Hold all crushers open" at the six DLC 1 crushers - all halves open.
+- [ ] Q2: start the game in the background - the mouse stays free in the other window.
+
+## 0.22.71 - build B6: folded puzzle list, LT / RT in the bar, crusher hold, puzzle solver, rune hold by animation time, evidence logs (2026-11-29)
+
+Package list of the workspace `docs/Pakete-2811.md` (M1 - M5, M8, M9, M12 - M15, Q2; not built: M6 waits for the owner's
+answers, M7, M10 / M11 need a live measurement first, Q1 comes after M4). Built on 0.22.70 into `work/asi/menu02271`,
+**not installed** (TruMenu.asi MD5 `555391c6b4a3c571550084094f092d08`, sha256
+`0ac9f66b5d0fb3052cbbf9795d4ff84cce0584ec7f03f233dfff707102633f70`). 13 byte checks `kB6Checks` (offline
+`work/menu_2911/precheck_02271.txt` 13 / 13 against the PC exe md5 5560abac); a group that fails stays off. No new INI
+key, no new import (Toolhelp from kernel32). Every new switch is a session item.
+
+- **M1 Puzzles nearby folded** (Chapters -> Puzzles nearby): two or more objects of one kind (first word of the row,
+  e.g. 6 x `dlc1_uo_crushers`) under one heading are one row `[+] <kind> (n)`; with more than 20 rows every object with
+  rows below is one `[+] <object>` row. Right = open, left = close, X = toggle (new row kind `kQdPzFold`); the open keys
+  stay for the session. TruLink `puzzle.list` keeps the flat list.
+- **M2 LT / RT scroll the bar** (`quick.triggers`, default 0; row Debug / display -> Bar / mouse (0.22.71) -> LT / RT
+  scroll in the bar): 10 rows per press (headings passed over, no wrap), held = repeat after 400 ms every 150 ms.
+  Proof first: the big menu gives the game a neutral pad (PadHook), so no trigger reaches it there; the bar passes the
+  triggers today (only `kQbOwn` buttons are taken) and the game reads them (0x484c06: LT -> pad code 4 = action 35
+  aim / lock, RT -> code 5 = action 33; flight up / down). So with the switch on, PadHook zeroes LT / RT for the game
+  (and for flight) while the bar is open, like the bar's other buttons; one `[Quick] LT .. / RT .. kept from the game`
+  line per bar opening.
+- **M3 Hold the crusher open** (`puzzle.crusher <intro> [off] | off`, row under a crusher target, Actions on): the
+  half's own command entries found by node name - the one-record "set node" entry to `draw_none` (live 28.11.: freezes
+  the half where it is) and the one to `restart` (runs again). Frozen in `rest` the half stays out, so each half (and
+  its partner = the nearest instance of the same object within 1500 units, 9746 / 9747 lie 1096 apart) gets the hold
+  entry at its next "'-' -> 'crush'" edge (node crush, no transition running). `[Crusher]` lines: the edge, the node
+  0.5 s later, the release. Whether the first frame with node crush is the open pose is unproven (the log line says so).
+- **M4 `[GrabTry]`** (`log.grab`; row Character -> Jump / fall (display) -> Grab tries to log ([GrabTry])): an air
+  state starting opens a try; within 3 s a new attach box `T+0xc94` = caught, health `T+0x628` <= 0 = death, no air
+  after 150 ms = floor. The edge = the attach box, else the last jump target `T+0xa64`; its line (markup record +0x58;
+  an owner's points moved by its bone matrix, bone = u16 record +0x30, unproven in memory): place along it, distance to
+  the nearer end, distance from Lara (caught: now; missed: her closest point), edge heading vs Lara's yaw (convention
+  unproven), take-off speed `|T+0xa20|`, record; with `log.ledge` on the `[Ledge]` floor tests of the try that the TU
+  limit (B274) would have accepted. Evaluation: workspace `docs/_tools/Get-GrabTryReport.ps1`.
+- **M5 `[Hang]`** (`log.hang`; next row): every 100 ms while an attach box is set (at most 5000 lines): box, markup
+  type, the carrier (box owner) with its yaw `+0x38`, Lara's machine-1 record (posture id, unproven), Lara's angle around
+  the carrier, the model angle (angle - yaw) and the carrier's HInfo box nearest to it with its flag word +0x30 (path
+  `[[obj+0x40]+4k] -> [+0xc] -> [+0x3c]`: head +8 count, +0xc boxes 0x50 apart, centre +0x10 - the DTP layout of the
+  workspace `Befund-Pranger-Saeule-2811.md`, in memory unproven; logged once per carrier).
+- **M8 B7** (the "takes effect at the next start" note): built in 0.21.9 (`SwWhenNote`, the "when" column of
+  `TruMenu.switches.txt`). New: `check_02271` compares every TruShadowCombat row's live / restart with the plugin's own
+  reads (run time: `ReadSwitches`, `P1dReadSwitches` table, the single run-time reads; start only: `ReadOptions`) - all
+  rows agree with TruShadowCombat 0.6.15.
+- **M9 rune blocks held by their animation time** (`puzzle.runehold`, the existing row): the 0.22.68 clock hold kept
+  the blocks down (live 28.11. 22:40). Now each block's animation time `[[[inst+0x280]+0x14]+0x80]+0x28` (processor 0's
+  current track, read by 0x4436db / 0x4436e4; static path, byte-checked; the live address of 28.11. is not re-derived
+  offline - the first read logs the address) is written back to 9000 every game frame while it is in the up window
+  [9000, 17000); the clock is not written any more. `log.rune` (row Level data -> Rune blocks to log ([Rune], 100 ms)):
+  every 100 ms bone 1 z and the animation time of both blocks and the clock's wait.
+- **M12 shadow power box** (`power.box`; row Character -> Movement / display -> Shadow power box ([Power])), top right,
+  read only: meter value / max / start value / flags (TruShadowPowerMeterApi v4; max and the fade spans = tuning +0x10 /
+  +0x60 / +0x64 of object 858), start time (only while the plugin's struct has today's layout), TU clock 0xe7f158 and
+  "on for", look fade (TruShadowPower's formula) and the uploaded GlobalParams[7] (renderer + 0xfb18 + 0x70), world /
+  player time scale, the 7 requests, refill delay, condition 1046 (TruDlc2PlayerDoppelganger), 1055 as meter flag 4
+  (unproven), gt+0x1280, `[Meter] Infinite` from TruShadowPower.ini (its drain / fill counts are not exported), and
+  "picture effects: none found yet" (M10). `[Power]` line on a change + every 1 s.
+- **M13 Solve the puzzle** (`puzzle.solve <intro>`, row under a multibody target, Actions on): the anchor's own command
+  entry whose every record sets a node named `...solved...` (dragon puzzle 9584: entry 0, locks 6 / 3 / 0); sent only
+  when every link has an instance within 100 m of the anchor - never past missing parts (28.11. 22:27); records + nodes
+  before / 1 s later (as `uber.cmd`). "The last stage of a chain" for puzzles without such an entry is not built.
+- **M14 `[Light]`** (`log.light`; row Level data -> Light build to log ([Light])): the only call of the light build
+  0x5c6530 (record in eax) at 0x5cf030 in PreStreamIn 0x5cec60 goes through a stub that copies the record's bytes
+  +0x50 .. +0x57, +0x88 .. +0x8f, +0xa4 .. +0xab, +0xd4 and +0x48 into a ring of 512 and jumps on to 0x5c6530 with the
+  game's return address. One line per light record at a unit's stream-in (switch on, then load), at most 2000.
+- **M15 `[SoundPlex]` guard** (`log.soundplex`; row Level data -> SoundPlex guard ([SoundPlex])), read only, nothing
+  skipped: the walker's per-node jump 0x5920d5 into the B138 guard cave 0x83df40 goes through a stub first. A node the
+  walker will fault on (node / data not readable, an Indirect id >= 0x8000) is logged at once, before the fault; an
+  Indirect id that is not loaded and every new Indirect hop "section -> id" (at most 400) are logged; null data (the
+  cave answers NULL) is counted. Then the stub jumps on into the cave. Whether a hop into another DRM's section can be
+  told apart from a legal one is open: the hop lines give section, id, node offset for the comparison with the data.
+- **Q2 `[Focus]`** (`log.focus`, default 1; `log.clipcallers`, default 0; rows Debug / display -> Bar / mouse (0.22.71)),
+  log only: WM_ACTIVATE / WM_ACTIVATEAPP / WM_SETFOCUS / WM_KILLFOCUS of the game window; every 250 ms the clip rect,
+  the foreground window and the game thread's active / focus / capture window (GetGUIThreadInfo), a line per change and
+  `TRAPPED` when the clip is the game's client rect while another window is in front (at most 40 lines a minute).
+  `log.clipcallers`: the USER32 ClipCursor import slot of every loaded module that holds user32!ClipCursor (re-scanned
+  every 5 s) points to a pass-through that notes the caller - the first 20 calls per caller, then a count every 10 s;
+  the slots go back when it is off (only while they still hold ours). Callers through GetProcAddress are not seen.
+- Checker: `check_02271` in `tools/trumenu_ini_check.py`; `check_02268`'s rune rule accepts the 0.22.71 form (RbTick
+  hands the hold to RbAnimHold and writes nothing itself).
+
+### TO TEST 0.22.71
+
+- workspace `docs/Testanleitung-02271-2911.md`.
+
+| # | Test | Expected | Log |
+|---|---|---|---|
+| 1 | any level: Debug / display -> Bar / mouse (0.22.71) -> LT / RT scroll in the bar on, open the bar, LT / RT | 10 rows per press, Lara does not aim | `quick.triggers 1`, `[Quick] LT .. kept from the game` |
+| 2 | Alt+Tab out and back | lines per change, no TRAPPED with the mouse free | `[Focus] WM_ACTIVATE`, `[Focus] foreground ...` |
+| 3 | Character -> Movement / display -> Shadow power box (DLC 2) | the box top right follows the power | `[Power]` |
+| 4 | DLC 1 crusher hall: Chapters -> Puzzles nearby | `[+] dlc1_uo_crushers (6)`, right opens | - |
+| 5 | Hold the crusher open | the half pair stays open | `[Crusher] ... -> 'crush' - hold entry 0 sent` |
+| 6 | DLC 1 dragon puzzle, all parts there: Solve the puzzle | gate 9670 At_Top | `puzzle.solve 9584`, `uber.cmd 9584 0 1 s later` |
+| 7 | DLC 2 rune blocks: Hold the rune blocks | both stay up | `[Rune] hold: block .. up` |
+| 8 | jumps to ledges with Grab tries / Hang to log | one line per try / hang | `[GrabTry]`, `[Hang]` |
+| 9 | Light build / SoundPlex guard on, then Reload last checkpoint | lines per light, hops | `[Light]`, `[SoundPlex] Indirect` |
+
 ## 0.22.70 - build B5: costume switch with a checkpoint reload, cursor only in play, gate hold by node names, B274, evidence lines (2026-11-21)
 
 Package B5 after the owner's test night 20./21.11. (workspace `docs/Testergebnis-2011-Abend.md`, the analyses
