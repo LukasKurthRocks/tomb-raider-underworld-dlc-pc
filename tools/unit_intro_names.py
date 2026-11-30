@@ -2,7 +2,7 @@
 for the Xbox DLC original and a PC file side by side (read-only; N15 / package E 2026-11-09: which thralls are placed
 in dlc_yggdrasil_end, and does the PC copy differ from the Xbox one).
 
-Intro records and the unit DTP are read by work/endb270_0811/unit_dtp.py (unit(), intros()); object names: PC ids from
+Intro records and the unit DTP are read by tools/unit_dtp.py (unit(), intros()); object names: PC ids from
 work/generic/merged/tr8/pc-w/objectlist.txt ("id,name"). Position = the three floats at intro +0x10 (assumed layout
 {rotation vec4 +0x00, position vec4 +0x10}; printed as read).
 
@@ -22,7 +22,6 @@ os.environ.setdefault('TRUDLC_PACK_FIRST', 'pack11')
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.join(HERE, '..')
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(ROOT, 'work', 'endb270_0811'))
 import unit_dtp as UD
 
 NAMES = os.path.join(ROOT, 'work', 'generic', 'merged', 'tr8', 'pc-w', 'objectlist.txt')

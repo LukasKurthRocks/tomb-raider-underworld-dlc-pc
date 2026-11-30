@@ -15,7 +15,6 @@ Exit code: 0 = done, 1 = a file not readable, 2 = usage error.
 import sys, os, struct, time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
-sys.path.insert(0, os.path.join(HERE, '..', 'work', 'endb270_0811'))
 import drm
 
 LOG = {'level': 0, 'fh': None}

@@ -6,7 +6,7 @@ Usage (from the repository root):
   ../bin/pyt -t 900 tools/drm_section_cmp.py SID A.drm B.drm [...] [--base REL BASE_SID] [--len N]
     prints size / md5 of the section payload in every file, the number of differing 4-byte words against the first
     file and (with --base) against the PC base section BASE_SID of base unit REL (bigfile, like
-    work/endb270_0811/unit_dtp.load('pc', REL)); --len compares only the first N bytes (hex).
+    tools/unit_dtp.load('pc', REL)); --len compares only the first N bytes (hex).
 """
 import sys, os, hashlib
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -36,7 +36,6 @@ def main():
     base = None
     if '--base' in a:
         i = a.index('--base')
-        sys.path.insert(0, os.path.join(HERE, '..', 'work', 'endb270_0811'))
         import unit_dtp as UD
         base = section(UD.load('pc', a[i + 1])[0], 'le', int(a[i + 2]))
         a = a[:i] + a[i + 3:]

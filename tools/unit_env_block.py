@@ -3,7 +3,7 @@
 PC files (read-only; N15 / package E 2026-11-09, X14 "blue haze" in dlc_yggdrasil_end on the Xbox).
 
 Sections / relocations: tools/drm.py, tools/drm_reloc.py; Xbox DLC raw: convert_dlc.raw_dlc (pack11), as
-work/endb270_0811/unit_dtp.py does.
+tools/unit_dtp.py does.
 
 Usage (from the repository root):
   ../bin/pyt -t 900 tools/unit_env_block.py REL PC.drm [PC2.drm ...] [--len 0x200]
@@ -43,8 +43,7 @@ def main():
     rel, pcs = a[0], a[1:]
     sides = []
     if pcs == ['BASE']:
-        # base-game pair (Xbox layer1 / layer2 vs PC bigfile) through work/endb270_0811/unit_dtp.load
-        sys.path.insert(0, os.path.join(HERE, '..', 'work', 'endb270_0811'))
+        # base-game pair (Xbox layer1 / layer2 vs PC bigfile) through tools/unit_dtp.load
         import unit_dtp as UD
         xd = UD.load('xbox', rel)[0]
         s, o, p = env(UD.load('pc', rel)[0], 'le')
