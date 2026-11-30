@@ -155,6 +155,15 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              0xe0 B}): the byte fields +0x50 .. +0xb4 / +0xd4 (read as single bytes by 0x5c6530, tools/reader_width.py)
              = the Xbox bytes, the colour word +0x50 also when its value was changed (base proof 79 units / 573
              records, 0 byte order, 1 re-authored value pinned; Audit 2811 / 2911: 82 + 96 words in 11 DLC units)
+  D2_STEPS (2026-11-30, workspace docs Befund-D2-Regeln-3011.md; after D5_STEPS, in the default check gate):
+  symplace   tools/script_symbol_rules.py   Symbol halves still holding a B138 calibration placeholder whose PC Symbol
+             the generalbank base pairs prove (docs/data/symbol_placeholder_evidence.json: Xbox 2047 / 2048 = PC 2108 /
+             2109, 2 + 2 votes, 0 other; 12 DLC 1 level copies of script 72 +0x6a40 / +0x6a5c, 24 words)
+  uireauth   tools/ui_init_fix.py           UI init words of a DLC copy of a base script (same name, same size) that
+             the DLC kept and the PC base re-authored = the PC base word (text id / id leaves never; 72 +0x3774 1 -> 2)
+  gbsym      tools/script_symbol_rules.py   generalbank.drm only: Symbol halves of the ported TU scripts 6 / 9 / 37 /
+             213 naming ANOTHER Xbox Symbol -> DlcIds.sym (script 6 +0xb414 3181 -> 42932); the converter's guess
+             never takes a calibration / evidence name (dlc_generic.DlcIds, D2 rule 3)
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -254,6 +263,12 @@ ALL = ALL + REPAIR29_STEPS
 # 2026-11-29 (D5, workspace docs Befund-Werkzeuge-D5-D9-2911.md): unit light record byte fields, after the repairs
 D5_STEPS = ('unitrec',)
 ALL = ALL + D5_STEPS
+# 2026-11-30 (D2, workspace docs Befund-D2-Regeln-3011.md): the script word repairs of 30.11. as steps, after unitrec:
+# Symbol placeholders of the B138 calibration (rule 1), UI init words of base-script copies re-authored on the PC
+# (rule 2), ported generalbank Symbol halves naming another Xbox Symbol (rule 3, generalbank.drm only)
+D2_STEPS = ('symplace', 'uireauth', 'gbsym')
+GB_STEPS = ('gbsym',)          # run on generalbank.drm (no DLC Xbox original; the TU generalbank is its source)
+ALL = ALL + D2_STEPS
 
 
 def quiet(fn, *a):
@@ -1048,12 +1063,66 @@ class Steps:
         return new, 'unitrec %s: %d words (%s)%s; %s' % (rel, len(changes), ', '.join(
             '%s %d' % kv for kv in sorted(cl.items())), tail, lines[0])
 
+    # ---- 2026-11-30 (D2, workspace docs Befund-D2-Regeln-3011.md): script word rules
+    def _d2_proven(self, name):
+        import script_symbol_rules as SR
+        ok, lines = SR.proven()
+        if not ok:
+            raise SystemExit('%s: base proof FAILED - %s' % (name, ' / '.join(lines[-3:])))
+        return SR, lines
+
+    def s_symplace(self, rel, xf, XD, cur):
+        """Symbol halves of converted DLC scripts still holding a B138 calibration placeholder whose PC Symbol the base
+        pairs prove (tools/script_symbol_rules.py rule 1; docs/data/symbol_placeholder_evidence.json: Xbox 2047 / 2048
+        = PC 2108 / 2109; 12 DLC 1 level copies of generalbank script 72 +0x6a40 / +0x6a5c). A half of such a Symbol
+        with another value is left and logged NOT PAIRED (the check fails on it)"""
+        SR, lines = self._d2_proven('symplace')
+        new, changes, unexpected = SR.fix_symplace(XD, cur)
+        tail = ''
+        if unexpected: tail = '; NOT PAIRED (other values %d: %s)' % (len(unexpected), ', '.join(
+            'script %d +0x%x h%d Xbox %d PC %d' % r for r in unexpected[:6]))
+        if new is None: return None, ('symplace %s: 0 words%s' % (rel, tail)) if tail else None
+        words = len({(sid, o) for sid, o, *_ in changes})
+        return encode(new, cur), 'symplace %s: %d words (%d halves: %s)%s; %s' % (rel, words, len(changes), self._wlist(
+            'script %d +0x%x h%d %d -> %d' % c for c in changes), tail, lines[0])
+
+    def s_uireauth(self, rel, xf, XD, cur):
+        """UI init words of a DLC script whose Xbox data is a copy of a base script (same name, same size), kept by
+        the DLC, re-authored on the PC base: the PC base value (tools/ui_init_fix.py reauth_*, D2 rule 2; text id and id
+        leaves never; uitext ut 301 [0, 112] generalbank 72 +0x3774 Xbox 1 -> PC 2 in the 12 DLC 1 level copies)"""
+        import ui_init_fix as UF
+        new, changes, note = UF.reauth_fix(rel, cur)
+        if note: return None, 'uireauth %s: proof failed (%s) - nothing changed' % (rel, note)
+        if new is None: return None, None
+        return encode(new, cur), 'uireauth %s: %d words (%s)' % (rel, len(changes), self._wlist(
+            'script %d +0x%x %s -> %s' % (sid, o, a.hex(), b.hex()) for sid, o, a, b in changes))
+
+    def s_gbsym(self, rel, xf, XD, cur):
+        """generalbank.drm only: Symbol halves of the ported title-update scripts (script_symbol_rules.GB_PORTS) whose
+        PC value names ANOTHER Xbox Symbol -> DlcIds.sym of their Xbox Symbol (D2 rule 3; script 6 +0xb414 3181 ->
+        42932)"""
+        if os.path.basename(rel).lower() != 'generalbank.drm': return None, None
+        SR, lines = self._d2_proven('gbsym')
+        new, plan, st = SR.fix_gb(cur)
+        if new is None: return None, None
+        return encode(new, cur), 'gbsym %s: %d words (%s); %s' % (rel, len({(p[1], p[2]) for p in plan}), self._wlist(
+            'script %d +0x%x h%d Xbox %d %d -> %d' % p[1:] for p in plan), lines[-1])
+
     def process(self, rel, path, steps, log, st):
         from convert_dlc import raw_dlc
         from drm import cdrm_decode
         raw, pk = raw_dlc(rel.replace('/', '\\'))
         if raw is None: raw, pk = raw_dlc(os.path.basename(rel))
-        if raw is None: return None
+        if raw is None:
+            # generalbank.drm (D2 rule 3): no DLC Xbox original, the step reads the TU generalbank itself
+            gb = [s for s in steps if s in GB_STEPS] if os.path.basename(rel).lower() == 'generalbank.drm' else []
+            if not gb: return None
+            cur = open(path, 'rb').read(); orig = cur
+            for name in gb:
+                new, line = getattr(self, 's_' + name)(rel, None, None, cur)
+                if line: log.append(line)
+                if new is not None: cur = new; st[name] += 1
+            return cur if cur != orig else None
         # pack label of the Xbox source ('.../pack11.000' -> 'pack11'; genintro reads that pack's object list)
         self.xpack = os.path.basename(pk.replace('\\', '/')).split('.')[0]
         xraw = cdrm_decode(raw, 'be'); XD = DW.read(xraw, 'be')
@@ -1125,6 +1194,7 @@ def run_twins(srcs, out, names, tmp):
 
 CHECK_STEPS = ('objtex', 'objrec', 'objid') + DATAFIX_STEPS + TYPED_STEPS + Q5_STEPS + Q32_STEPS + ('seqrepeat', 'navraw') + REPAIR29_STEPS   # REPAIR29_STEPS since 2026-11-29; steps with a check mode (no tool run, no shared corpus pass); Q5_STEPS since 2026-11-11
 CHECK_STEPS = CHECK_STEPS + D5_STEPS   # unitrec in the default gate since 2026-11-29 (D5)
+CHECK_STEPS = CHECK_STEPS + D2_STEPS   # symplace / uireauth / gbsym in the default gate since 2026-11-30 (D2)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
@@ -1160,7 +1230,8 @@ def run_check(tree, steps, names=None, report=None):
                     rep['objtex']['lines'] += ['objtex %s: structural (pack independent): %s' % (
                         rel, ' | '.join(x.strip() for x in buf.getvalue().splitlines()))]
             if raw_dlc(rel.replace('/', '\\'))[0] is None and raw_dlc(os.path.basename(rel))[0] is None:
-                nox.append(rel); continue
+                if not (os.path.basename(rel).lower() == 'generalbank.drm' and any(s in GB_STEPS for s in steps)):
+                    nox.append(rel); continue
             for s in steps:
                 log = []
                 if S.process(rel, path, [s], log, collections.Counter()) is not None and rel not in rep[s]['files']:
@@ -1170,7 +1241,7 @@ def run_check(tree, steps, names=None, report=None):
                 if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS or s in REPAIR29_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
-                if s in D5_STEPS and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                if (s in D5_STEPS or s in D2_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
                 rep[s]['lines'] += log

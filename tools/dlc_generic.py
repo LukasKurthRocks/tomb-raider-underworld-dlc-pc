@@ -70,6 +70,8 @@ class DlcIds:
     SYM_CALIBRATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'data',
                                    'b138_symbol_calibration.json')
     SYM_TWINS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'data', 'symbol_twins.json')
+    SYM_PLACEHOLDER = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'data',
+                                   'symbol_placeholder_evidence.json')
 
     def _sym_setup(self):
         m = self.base.get(SYM, {})
@@ -106,13 +108,34 @@ class DlcIds:
             drop = [a for a, b in self.sym_extra.items() if b in tv and a not in self.sym_twins]
             for a in drop: del self.sym_extra[a]
             self.sym_extra_dropped = len(drop)
+        # D2 rule 1 (2026-11-30, workspace docs Befund-D2-Regeln-3011.md): a calibration entry >= 40000 (collision
+        # placeholder of B138) yields to the PC Symbol the base pairs prove for the same Xbox Symbol
+        # (docs/data/symbol_placeholder_evidence.json, tools/script_symbol_rules.py build / check: Xbox 2047 / 2048 =
+        # PC 2108 / 2109, prototypes 3 / 4 of generalbank script 72). TRUDLC_SYM_PLACEHOLDER = another file, or 'off'.
+        self.sym_placeholder = {}
+        ph = os.environ.get('TRUDLC_SYM_PLACEHOLDER') or self.SYM_PLACEHOLDER
+        if ph != 'off' and not os.path.exists(ph):
+            raise SystemExit('symbol placeholder evidence not found: %s (TRUDLC_SYM_PLACEHOLDER=%s; "off" disables it)'
+                             % (ph, os.environ.get('TRUDLC_SYM_PLACEHOLDER', '')))
+        if ph != 'off':
+            d = json.load(open(ph, encoding='utf-8'))
+            for a, b in d.get('symbols', {}).items():
+                a = int(a)
+                if self.sym_extra.get(a, -1) >= 40000 and b < 40000:
+                    self.sym_extra[a] = b; self.sym_placeholder[a] = b
         self.sks = sorted(m)
         self.sused = set(m.values()) | set(self.sym_twins.values())
+        # D2 rule 3 (2026-11-30): a guess never takes a PC Symbol the calibration / placeholder evidence already gives
+        # another Xbox Symbol (two Xbox Symbols must not share one PC name; generalbank script 6 +0xb414: Xbox 2932 had
+        # taken 3181 = the twin of Xbox 3012)
+        # (entries shadowed by a twin never act and are left out)
+        self.sused |= {b for a, b in self.sym_extra.items() if a not in self.sym_twins}
         self.xs_max = max(m); self.ps_max = max(max(m.values()), self.PC_SYM_MAX)
         self.sym_shift = self.DLC_SYM_SHIFT if self.DLC_SYM_SHIFT is not None else self.ps_max - self.xs_max
         self.sym_info = dict(mapped=len(m), xbox_max=self.xs_max, pc_max=self.ps_max, shift=self.sym_shift,
                              collision_base=40000, extra_entries=len(self.sym_extra))
         if self.sym_twins: self.sym_info.update(twin_entries=len(self.sym_twins), extra_dropped=self.sym_extra_dropped)
+        if self.sym_placeholder: self.sym_info.update(placeholder_evidence=len(self.sym_placeholder))
         self.sym_stats = collections.Counter()
 
     def sym(self, xs):

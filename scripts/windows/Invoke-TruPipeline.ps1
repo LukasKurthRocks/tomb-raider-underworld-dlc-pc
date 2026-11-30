@@ -544,6 +544,9 @@ $steps = @{
         # 2026-11-09 uiinit: byte order of UI element init words (userTypes 301 / 303 / 316 / 320) proven on generalbank
         # Xbox <-> PC (exit 1 on a contradiction or another count than pinned)
         @('tools\ui_init_fix.py', 'proof'),
+        # 2026-11-30 (D2): Symbol placeholder evidence (rule 1, = docs/data/symbol_placeholder_evidence.json) and the
+        # guess collision guard (rule 3) on the generalbank base pairs (exit 1 on a contradicting vote or another count)
+        @('tools\script_symbol_rules.py', 'proof'),
         # 2026-11-11 (Q58): the twin Symbol entries the converter reads (docs/data/symbol_twins.json) re-derive from the
         # base pairs (exit 1 when they differ or a twin vote disagrees with the learned base map)
         @('tools\symbol_twins.py', 'check'),
@@ -676,6 +679,9 @@ $steps = @{
         # Q7 / Q10 (2026-11-17): loading screen script 6 start-list count = the title update's 193 (refuses unless 182)
         @('tools\script_word_set.py', "$gbPcOut/mods/generalbank.drm", "$gbPcOut/mods/generalbank.drm", '6', '11b20=000000b6:000000c1')
     ) + $gbPanel + @(
+        # D2 rule 3 (2026-11-30): ported TU Symbol halves that name another Xbox Symbol -> DlcIds.sym (script 6 +0xb414
+        # 3181 -> 42932; the recorded knowledge predates the twins), in place, every write re-read
+        @('tools\script_symbol_rules.py', 'gbfix', "$gbPcOut/mods/generalbank.drm", "$gbPcOut/mods/generalbank.drm"),
         # gate: no script of the result has start-list entries after its count (exit 1 on a finding)
         @('tools\script_sfi_members.py', '--scan', "$gbPcOut/mods/generalbank.drm"),
         # gate (2026-11-19, T1): every structural count word of the scripts that keep the title update's layout = the

@@ -464,6 +464,13 @@ for _s in REPAIR29_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # bytes (tools/unit_light_fix.py), after the repairs (no other step writes these records), before uirecord
 D5_STEPS = ('unitrec',)
 for _s in D5_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# symplace / uireauth / gbsym (2026-11-30, D2, workspace docs Befund-D2-Regeln-3011.md): the script word repairs of
+# 30.11. (calibration placeholders 2047 / 2048, UI init words of base copies re-authored on the PC, ported generalbank
+# Symbols naming another Xbox Symbol) as structure steps after unitrec, before uirecord; ui_init_fix apply (after this
+# build) plans the same uireauth words, gbsym only touches a generalbank.drm (the Generalbank chain runs
+# tools/script_symbol_rules.py gbfix on its own result)
+D2_STEPS = ('symplace', 'uireauth', 'gbsym')
+for _s in D2_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -531,6 +538,7 @@ FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('clo
          ] + [(s, globals()['fix_' + s]) for s in STRUCT_STEPS] + [(s, globals()['fix_' + s]) for s in FAULT_STEPS] + [
          (s, globals()['fix_' + s]) for s in REPAIR29_STEPS] + [
          (s, globals()['fix_' + s]) for s in D5_STEPS] + [
+         (s, globals()['fix_' + s]) for s in D2_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 

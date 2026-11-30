@@ -69,6 +69,9 @@ PINNED = {'base script pairs': 148, 'UI members paired': 573, 'observations': 33
           'locals text ids: PC prompt ids learned': 3}
 
 _IDS = None
+REAUTH_POS = {}         # learn: {Xbox base script name: (Xbox size, [(Xbox offset, key, Xbox word, PC word)]) or None}
+REAUTH = {}             # D2 rule 2: {Xbox base script name: (Xbox size, {Xbox offset: (Xbox word, PC word, key)})}
+_RULES = None
 
 
 def ids():
@@ -104,6 +107,7 @@ def learn():
     I = ids()
     obs = collections.defaultdict(list)
     st = collections.Counter()
+    REAUTH_POS.clear()
     for name in BASE_SRC:
         X, xe = FL.sections('xbox:' + name)
         P, pe = FL.sections('pc:' + name)
@@ -124,6 +128,9 @@ def learn():
             # (script_member_pairs.align), not by the converter's guessed name Symbol
             twin, _ = MP.align(xd, xrl, pd, prl, I, None, Wx=Wx, Wp=Wp)
             st['base script pairs'] += 1
+            xname = (a, b)
+            if xname in REAUTH_POS: REAUTH_POS[xname] = None        # two Xbox base scripts of one name: no copy rule
+            else: REAUTH_POS[xname] = (len(xd), [])
             for (arr, nm, tag, ut), la in mx.items():
                 put = I.sym(ut)
                 if put not in UI_UTS: continue
@@ -141,6 +148,8 @@ def learn():
                     for (path, ox), (_, op) in zip(lx, lp):
                         if ox in nx or op in np_ or ox + 4 > len(xd) or op + 4 > len(pd): continue
                         obs[(put, tag, path)].append((bytes(xd[ox:ox + 4]), bytes(pd[op:op + 4])))
+                        if REAUTH_POS.get(xname) is not None:
+                            REAUTH_POS[xname][1].append((ox, (put, tag, path), bytes(xd[ox:ox + 4]), bytes(pd[op:op + 4])))
     rules, contra = {}, []
     for key, Lo in obs.items():
         st['observations'] += len(Lo)
@@ -191,8 +200,40 @@ def learn():
             if struct.pack('<I', pv) != L.apply_word(struct.pack('>HH', hi, 0), r[1], I):
                 LOC_PC.setdefault(key, {})[hi] = pv
         st['locals text ids: PC prompt ids learned'] += len(LOC_PC.get(key, {}))
+    reauth_learn(rules, st, I)
     st['contradictions'] = len(contra)
     return rules, st, contra
+
+
+def reauth_learn(rules, st, I):
+    """D2 rule 2 (2026-11-30, workspace docs Befund-D2-Regeln-3011.md): the re-authored base observations (no word
+    class turns the Xbox word into the PC word: the PC set another VALUE) per Xbox base script name and Xbox offset ->
+    REAUTH. Text id leaves (LOC_CLASSES: the PC base holds test texts there, generalbank 72 +0x51d0 429) and id / Symbol
+    leaves (ID_CLASSES, id-mixed) are never taken. Applied by plan_drm only to a DLC script whose Xbox data is a copy
+    of that base script (same name, same size) and only where the DLC kept the Xbox base word."""
+    REAUTH.clear()
+    for xname, v in REAUTH_POS.items():
+        if v is None: st['re-authored copy rule: base names with several Xbox scripts (no rule)'] += 1; continue
+        n, rows = v
+        words = {}
+        for ox, key, x, p in rows:
+            r = rules.get(key)
+            if r is not None and (r[1] in LOC_CLASSES or r[1] in ID_CLASSES or r[1] == 'id-mixed'): continue
+            if any(L.apply_word(x, c, I) == p for c in L.CLASSES): continue
+            words[ox] = (x, p, key)
+        if words:
+            REAUTH[xname] = (n, words)
+            st['re-authored copy rule: base words'] += len(words)
+    st['re-authored copy rule: base scripts'] = len(REAUTH)
+
+
+def reauth_word(xd, o, xw):
+    """the PC base word for a UI init leaf at Xbox offset o of a DLC script that is a copy of a base script and kept
+    the Xbox base word there (None otherwise)"""
+    r = REAUTH.get(script_name(xd, 'be'))
+    if r is None or r[0] != len(xd) or o not in r[1]: return None
+    x, p, _ = r[1][o]
+    return p if xw == x else None
 
 
 def xbox_sections(name, cache):
@@ -205,11 +246,12 @@ def xbox_sections(name, cache):
     return cache[name]
 
 
-def plan_drm(path, rules, cache, st):
-    """[(section index, offset, old, new, script id, key, class)] for one PC DRM"""
+def plan_drm(path, rules, cache, st, raw=None):
+    """[(section index, offset, old, new, script id, key, class)] for one PC DRM (raw = its bytes when not read from
+    path; path then only names the Xbox source)"""
     import dlc_script_pairs as SP
     I = ids()
-    D = DW.read(open(path, 'rb').read(), 'le')
+    D = DW.read(raw if raw is not None else open(path, 'rb').read(), 'le')
     out = []
     pm = None
     for si, s in enumerate(D.sections):
@@ -238,6 +280,12 @@ def plan_drm(path, rules, cache, st):
                 seen.add(o)
                 r = rules.get((ut, tag, path_))
                 pw = bytes(s.data[o:o + 4]); xw = bytes(xd[o:o + 4])
+                ra = reauth_word(xd, o, xw)
+                if ra is not None:
+                    # D2 rule 2: copy of a base script, word kept by the DLC, PC base re-authored it -> the PC value
+                    st['UI words of a base copy re-authored on the PC'] += 1
+                    if ra != pw: out.append((si, o, pw, ra, s.id, (ut, tag, path_), REAUTH_CLASS, xw))
+                    continue
                 if r is None: st['UI words without a base rule (kept)'] += 1; continue
                 _, c, _, zr = r
                 if zr is not None and xw == b'\0\0\0\0':
@@ -258,6 +306,31 @@ def plan_drm(path, rules, cache, st):
                 if new == pw: st['UI words already right'] += 1; continue
                 out.append((si, o, pw, new, s.id, (ut, tag, path_), c, xw))
     return D, out
+
+
+REAUTH_CLASS = 'reauthored-copy'
+
+
+def rules_once():
+    """learn() once per process -> (rules, stats, contradictions)"""
+    global _RULES
+    if _RULES is None: _RULES = learn()
+    return _RULES
+
+
+def reauth_fix(rel, cur):
+    """step uireauth of tools/dlc_struct_fixes.py: only the D2 rule 2 words of one PC DRM (bytes) ->
+    (changed drm_write object or None, [(script id, offset, old, new)], note)"""
+    rules, st0, contra = rules_once()
+    if contra: return None, [], 'base rule has %d contradictions' % len(contra)
+    st = collections.Counter()
+    D, plan = plan_drm(os.path.basename(rel), rules, {}, st, raw=cur)
+    plan = [q for q in plan if q[6] == REAUTH_CLASS]
+    if not plan: return None, [], None
+    for si, o, oldw, new, *_ in plan:
+        s = D.sections[si]
+        d = bytearray(s.data); d[o:o + 4] = new; s.data = bytes(d)
+    return D, [(q[4], q[1], q[2], q[3]) for q in plan], None
 
 
 def drms(tree):
