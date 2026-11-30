@@ -29,8 +29,11 @@ import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))
-TAGS = ('Perch', 'Vein', 'Tempo', 'Jump', 'Press')
-LINE = re.compile(r'^([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?) \[(%s)\] ?(.*)$' % '|'.join(TAGS))
+TAGS = ('Perch', 'Vein', 'Tempo', 'Jump', 'Press', 'Target', 'Chart')
+STAMP = r'([0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}(?:\.[0-9]+)?)'
+LINE = re.compile(r'^%s \[(%s|Mark)\] ?(.*)$' % (STAMP, '|'.join(TAGS)))
+# xmove 2026-11-30: the PC chart lines of TruRockVein ('chart: player machine ... record A -> B (...)') = Xbox [Chart]
+CHART_PC = re.compile(r'^%s chart: player (machine .*)$' % STAMP)
 NUM = r'([-+]?[\d.]+(?:e[-+]?\d+)?|\?)'
 REC = r'(-?\d+) \[[^\]]*\]'
 STEP = r'(?:frame|sample)'
@@ -95,6 +98,23 @@ def bits(text):
 def parse_event(tag, rest):
     """(kind, signature, fields) or None for info lines (ring, dword diffs, fly samples)"""
     f = {}
+    if tag == 'Mark':
+        return 'mark', 'mark', {'text': rest.split(' | ')[0]}
+    if tag == 'Target':                                   # xmove: one search = the header line (candidate lines: info)
+        m = re.match(r'^search #\d+ in %s: (\d+) candidate\(s\).*?ids \{([^}]*)\}, result gt\+0xa64 (\S+?),?(?: #(\S+?),?)?'
+                     r'(?: type \S+?)?, ' % REC, rest)
+        if not m:
+            return None
+        ids = tuple(sorted(set(x for x in m.group(3).split() if x != '?'), key=lambda s: (len(s), s)))
+        res = '0' if m.group(4) in ('0', '0,') else (m.group(5) or '?')
+        return 'search', 'search %s' % m.group(1), {'n': int(m.group(2)), 'ids': ids, 'result': res}
+    if tag == 'Chart':
+        m = re.match(r'^machine 0x[0-9a-f]+ record (-?\d+) -> (-?\d+) \(Lara states \[([^\]]*)\]; \+0xa64 0x([0-9a-f]+), '
+                     r'attach box \+0xc94 0x([0-9a-f]+)\)', rest)
+        if not m:
+            return None
+        return 'chart', 'chart %s>%s' % (m.group(1), m.group(2)), {
+            'states': m.group(3).strip(), 'a64': int(m.group(4), 16) != 0, 'c94': int(m.group(5), 16) != 0}
     if tag == 'Perch':
         m = re.match(r'^enter %s \(from ([^)]*)\): Lara %s %s %s yaw %s, stick \S+ \S+, jump target gt\+0xa64 '
                      r'0x([0-9a-f]+), t gt\+0xc98 %s \| (.*)$' % (REC, NUM, NUM, NUM, NUM, NUM), rest)
@@ -225,9 +245,13 @@ def read_log(path, since, until, mark, log):
             log.w('I', '%s: %s' % (path, info))
     for ln in lines[start:]:
         m = LINE.match(ln)
-        if not m:
-            continue
-        ts, tag, rest = m.group(1), m.group(2), m.group(3)
+        if m:
+            ts, tag, rest = m.group(1), m.group(2), m.group(3)
+        else:
+            m = CHART_PC.match(ln)
+            if not m:
+                continue
+            ts, tag, rest = m.group(1), 'Chart', m.group(2)
         if since and cut(ts, since) < since:
             continue
         if until and cut(ts, until) > until:
@@ -252,6 +276,11 @@ def compare_fields(a, b):
         x, y = a.get(k), b.get(k)
         if x is None or y is None or x == '?' or y == '?':
             continue
+        if k == 'ids':                                    # xmove: candidate id sets of one search
+            px, py = set(x), set(y)
+            if px != py:
+                diffs.append('ids only PC {%s} only Xbox {%s}' % (' '.join(sorted(px - py)), ' '.join(sorted(py - px))))
+            continue
         if k == 'a20':
             if any(p is not None and q is not None and abs(p - q) > 0.5 for p, q in zip(x, y)):
                 diffs.append('a20 %s / %s' % (' '.join('%.2f' % v for v in x if v is not None),
@@ -272,6 +301,8 @@ def short(ev):
     for k, v in ev['f'].items():
         if isinstance(v, float):
             parts.append(('%s %.1f' if abs(v) >= 10 else '%s %.3f') % (k, v))
+        elif isinstance(v, tuple) and k == 'ids':
+            parts.append('ids {%s}' % ' '.join(v))
         elif isinstance(v, tuple):
             parts.append('%s %s' % (k, ' '.join('?' if q is None else '%.2f' % q for q in v)))
         else:
@@ -311,7 +342,21 @@ def md_cell(s):
     return s.replace('|', '/').replace('\n', ' ')
 
 
-def report(res, args, pc_info, xb_info):
+def marks_of(pc_rows, xb_rows):
+    return [r for r in pc_rows if r['tag'] == 'Mark'], [r for r in xb_rows if r['tag'] == 'Mark']
+
+
+def read_pc(args, log):
+    """the PC TruMenu.log (+ the TruRockVein.log chart lines with --pc-chart, cut at its own session mark)"""
+    pr, pinfo = read_log(args.pc, args.pc_since, args.pc_until, None if args.pc_all else args.pc_session_mark, log)
+    if getattr(args, 'pc_chart', None):
+        cr, cinfo = read_log(args.pc_chart, args.pc_since, args.pc_until, None if args.pc_all else args.pc_chart_mark, log)
+        pr = sorted(pr + [r for r in cr if r['tag'] == 'Chart'], key=lambda r: r['ts'])
+        pinfo = '%s; chart lines from %s %s' % (pinfo or 'whole file', args.pc_chart, cinfo or 'whole file')
+    return pr, pinfo
+
+
+def report(res, args, pc_info, xb_info, marks=((), ())):
     out = ['# PC / Xenia move log comparison', '',
            '- PC: `%s` (%s%s%s)' % (args.pc, pc_info or 'whole file', ', since %s' % args.pc_since if args.pc_since else '',
                                     ', until %s' % args.pc_until if args.pc_until else ''),
@@ -325,11 +370,26 @@ def report(res, args, pc_info, xb_info):
         for _, _, r in rows:
             c['DIFF' if r.startswith('DIFF') else r] += 1
         out.append('| [%s] | %d | %d | %d | %d |' % (tag, c['ok'], c['DIFF'], c['PC only'], c['Xbox only']))
+    for side, rows in (('PC', marks[0]), ('Xbox', marks[1])):
+        if rows:
+            out += ['', '### [Mark] %s' % side, ''] + ['- %s %s' % (r['ts'][11:], md_cell(r['f']['text'])) for r in rows]
     for tag, rows in res.items():
         out += ['', '## [%s]' % tag, '']
         if not rows:
             out.append('(no lines on either side)')
             continue
+        if tag == 'Target':                               # xmove: the candidate sets side by side
+            out += ['Candidate sets per search (markup ids; PC lines come with the proposed TruMenu [Target] build):', '',
+                    '| # | PC time | PC ids | Xbox time | Xbox ids | only PC | only Xbox | result PC / Xbox |',
+                    '|---|---|---|---|---|---|---|---|']
+            for i, (a, b, r) in enumerate(rows, 1):
+                pa, pb = set(a['f']['ids']) if a else set(), set(b['f']['ids']) if b else set()
+                out.append('| %d | %s | %s | %s | %s | %s | %s | %s / %s |' % (
+                    i, a['ts'][11:] if a else '-', ' '.join(a['f']['ids']) if a else '-', b['ts'][11:] if b else '-',
+                    ' '.join(b['f']['ids']) if b else '-', ' '.join(sorted(pa - pb)) if a and b else '-',
+                    ' '.join(sorted(pb - pa)) if a and b else '-', a['f']['result'] if a else '-',
+                    b['f']['result'] if b else '-'))
+            out.append('')
         out += ['| # | PC | Xbox | Result |', '|---|---|---|---|']
         for i, (a, b, r) in enumerate(rows, 1):
             out.append('| %d | %s | %s | %s |' % (i, md_cell(short(a)), md_cell(short(b)), md_cell(r)))
@@ -363,6 +423,11 @@ def selftest(log, folder):
           d + '21:00:03.000 [Jump] launch via=0x0073f0d3 (aimed) who=Lara rec=913 [606] p0=0 0 0 v=0.00 0.00 0.00 u/frame '
                'world (...) g=5.724 target=0x00000000 aim=0 0 0 (before this call) t=14.86',
           d + '21:00:04.000 [Press] jump pressed in 1191 [236] (record the frame before 1191): T+0xb00 19 T+0xc90 0, kind A',
+          d + '21:00:05.000 [Mark] jetzt Sprung nach rechts | Lara 1 2 3 in 311 []',
+          d + '21:00:05.100 [Target] search #1 in 1486 []: 2 candidate(s) (list 0x00fae35c cap 8), ids {2527 2528}, result '
+               'gt+0xa64 0x196b2420 #2527 type 1, attach gt+0xc94 0x196b23e0 #2528 type 22, T+0xb00 19 T+0xc90 0, Lara 1 2 3',
+          d + '21:00:05.200 chart: player machine 0x18773b40 record 1477 -> 1486 (Lara states []; +0xa64 0x196b2420, attach '
+               'box +0xc94 0x196b23e0)',
           ]
     xb = [d + '21:10:00.000 [Perch] enter 841 [] (from 1191 [236]): Lara 0.0 0.0 2460.0 yaw 0.000, stick ? ?, jump target '
                'gt+0xa64 0x00000000, t gt+0xc98 0.023 | box 0x45000000 rec #2170 type 15 item #? type -1 flags 0x00000010 '
@@ -382,6 +447,13 @@ def selftest(log, folder):
           d + '21:10:03.000 [Jump] launch via=? (xbox: T+0xa20 written) who=Lara rec=913 [606] p0=0 0 0 T+0xa20 world 0 0 0 '
                '(local) target=0x00000000 (0) t=14.86 T+0xb00 19 T+0xc90 0',
           d + '21:10:04.000 [Press] jump pressed in 1191 [236] (record the sample before 1191): T+0xb00 19 T+0xc90 0, kind A',
+          d + '21:10:05.000 [Mark] jetzt Sprung nach rechts | Lara 1 2 3 in 311 []',
+          d + '21:10:05.100 [Target] search #4 in 1486 []: 3 candidate(s) (list 0x8302af28 cap 8), ids {2528 2527 2374}, '
+               'result gt+0xa64 0x45000000 #2374 type 1, attach gt+0xc94 0x45000040 #2528 type 22, T+0xb00 19 T+0xc90 0, '
+               'Lara 1 2 3 yaw 0.000 (xbox: last search of any caller, TU 0x823fb314 / 0x8241e79c)',
+          d + '21:10:05.100 [Target]   cand 1/3: box 0x45000000 #2374 (rec #2374 item #2374) type 1 ... | CHOSEN (gt+0xa64)',
+          d + '21:10:05.200 [Chart] machine 0x43100000 record 1477 -> 1486 (Lara states []; +0xa64 0x45000000, attach box '
+               '+0xc94 0x45000040) | xbox: 1486 [], via own slot 6: kinds [] conds {400,405,450}',
           ]
     pcp, xbp = os.path.join(folder, 'pc_example.log'), os.path.join(folder, 'xbox_example.log')
     open(pcp, 'w', encoding='utf-8').write('\n'.join(pc) + '\n')
@@ -390,7 +462,7 @@ def selftest(log, folder):
     pr, pinfo = read_log(pcp, None, None, r'TruMenu.*loaded', log)
     xr, xinfo = read_log(xbp, None, None, None, log)
     res = compare(pr, xr, TAGS)
-    md = report(res, a, pinfo, xinfo)
+    md = report(res, a, pinfo, xinfo, marks_of(pr, xr))
     outp = os.path.join(folder, 'compare_example.md')
     open(outp, 'w', encoding='utf-8').write(md)
     ok = True
@@ -425,6 +497,14 @@ def selftest(log, folder):
     ps = find('Press', 'press 1191')
     need(len(ps) == 1 and ps[0][2] == 'ok', 'press equal: %r' % (ps and ps[0][2]))
     need('| [Perch] |' in md and '## [Vein]' in md, 'report sections')
+    tg = find('Target', 'search 1486')
+    need(len(tg) == 1 and 'ids only PC {} only Xbox {2374}' in tg[0][2] and 'result 2527 / 2374' in tg[0][2],
+         'Target candidate sets / result: %r' % (tg and tg[0][2]))
+    need('| 1 | 21:00:05.100 | 2527 2528 | 21:10:05.100 | 2374 2527 2528 |  | 2374 | 2527 / 2374 |' in md,
+         'Target table side by side')
+    ch = find('Chart', 'chart 1477>1486')
+    need(len(ch) == 1 and ch[0][2] == 'ok', 'Chart: TruRockVein PC line = Xbox [Chart]: %r' % (ch and ch[0][2]))
+    need('### [Mark] PC' in md and '### [Mark] Xbox' in md and 'jetzt Sprung nach rechts' in md, 'marks listed')
     log.w('I', 'compare selftest %s (%s)' % ('PASSED' if ok else 'FAILED', outp))
     return 0 if ok else 1
 
@@ -439,6 +519,8 @@ def main():
     ap.add_argument('--xbox-since')
     ap.add_argument('--xbox-until')
     ap.add_argument('--pc-session-mark', default=r'TruMenu.*loaded')
+    ap.add_argument('--pc-chart', help='xmove: TruRockVein.log - its "chart: player machine" lines = Xbox [Chart]')
+    ap.add_argument('--pc-chart-mark', default=r'TruRockVein.*loaded')
     ap.add_argument('--pc-all', action='store_true')
     ap.add_argument('--tags', default=','.join(TAGS))
     ap.add_argument('--out')
@@ -460,9 +542,9 @@ def main():
         ap.print_usage()
         return 2
     tags = [t for t in a.tags.split(',') if t in TAGS]
-    pr, pinfo = read_log(a.pc, a.pc_since, a.pc_until, None if a.pc_all else a.pc_session_mark, log)
+    pr, pinfo = read_pc(a, log)
     xr, xinfo = read_log(a.xbox, a.xbox_since, a.xbox_until, None, log)
-    md = report(compare(pr, xr, tags), a, pinfo, xinfo)
+    md = report(compare(pr, xr, tags), a, pinfo, xinfo, marks_of(pr, xr))
     outp = a.out or os.path.join(logdir, 'compare_%s.md' % st)
     open(outp, 'w', encoding='utf-8').write(md)
     log.w('I', 'PC %d event(s), Xbox %d event(s) -> %s' % (len(pr), len(xr), outp))

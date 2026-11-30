@@ -37,6 +37,7 @@ From the repository root (`../bin/pyt` = the project's Python runner; any Python
 ../bin/pyt -t 60 tools/truxenia.py --dumpfile work/xenia_dump/tu_image_82000000.bin --check   # proof words vs a dump
 ../bin/pyt -t 0  tools/truxenia.py --camtrace --camtrace-seconds 300   # camera trace TSV only (next to a running TruXenia)
 ../bin/pyt -t 0  tools/truxenia.py --movelog --movelog-seconds 900     # move log (section "Move log"), next to TruXenia
+../bin/pyt -t 30 tools/truxenia_cmd.py --port 47012 mark jump right    # marker line into a running move log ("Extended move log")
 ../bin/pyt -t 120 tools/truxenia_moves.py --selftest                   # offline: move log lines on a simulated TU memory
 ../bin/pyt -t 120 tools/compare_pc_xenia_logs.py --selftest            # offline: the PC / Xbox comparison
 ```
@@ -275,6 +276,40 @@ are aligned by their record signature; a pair is `ok`, `DIFF: <field> pc / xbox`
 Tolerances: z / dz 5 u, t 0.02, time scale 0.02, vectors 0.5; pointers only as "0 / set" and "jump target == attach
 box"; `?` is never a difference.
 
+## Extended move log (xmove, 2026-11-30)
+
+For the N10 question "can Lara jump to the right off the rock vein in `dlc2_goo_room` on the Xbox, and which target
+does the search find there that the PC lacks": the move log (`--movelog`) now also writes the lines below (code
+`tools/truxenia_xmove.py`; address-file sections `move_search` 53, `move_pad` 11, `move_chart` 12 proof words, all
+`"optional"`; both TU dumps 76 / 76, retail 0 / 76). TU twins: ENGINE.md row "TU xmove twins".
+
+| Line | When | Content (Xbox values) | `?` on the Xbox side |
+|---|---|---|---|
+| `[Target] search #n` + one `[Target]   cand k/N` per candidate | the candidate list of the jump target search changed (or gt+0xa64) | list 0x8302af28 of TU 0x823fa8b0 (= PC 0x70f300 / 0xfae35c): markup id (record s16 +0x2e, else item u16 +0x48, TU 0x82148870), record / item id, type, flags, owner, segment index and its two points, flat distance and height to Lara (computed, not a game value), checks: record +0x32, box valid (0x8227b430), segment range of the vein types 21 / 22 / 23; result `CHOSEN (gt+0xa64)`, `attach box gt+0xc94`, `dropped: <check>` or `not chosen` | class filter X+0x94, exclusion list Q+0x70, arc test (search stack values), segment range of the other types (flag switch 0x8229eb78 not decoded), the line point count (raw value shown) |
+| `[Markup] start` / `box set changed` / `dump` | at start, once a second when the set of used box slots changes (a unit loads / unloads), and on `markup [m]` | MarkupManager `[0x829bffc4]` (+0x18 count, +0x20 boxes of 0x40 B): every box within the radius (default 15 m = 4350 u at 290 u/m; owner boxes by the owner position): id, record / item id, type, flags, owner, bone, distance, item byte +0x50 (the PC 00 / Xbox 02 difference of edges 2566 / 2567), points, then raw hex of box (0x40), record (0x5c), item (0xb0) | unit name (box +0x3c not proven); points of owner boxes are in the owner frame |
+| `[Pad]` | action 52 bits changed, or the stick moved > 0.05 (at most 10 lines / s) | action 52 bits + `A press #n` on each rising 0x10, the raw 0x30-byte action record, stick x / y / magnitude / direction from I = `[[0x829ca64c]+0xb0]` (TU stick update 0x823f4870 = PC 0x6f7c10; floats -1 .. 1) | raw XInput A / thumb shorts (host-side pad; the XamInputGetState thunk is not identified). Compare presses with TruMenu's raw A by the `A press #n` count |
+| `[Chart]` | every record change of Lara's machine | the TruRockVein `chart:` layout (`machine ... record A -> B (Lara states [...]; +0xa64 ..., attach box +0xc94 ...)`), then `xbox:` gt+0xa64 / gt+0xc94 with markup id and type, the pending transition of the sample before, Lara, and `via`: the transitions of the old record and its parents whose target is the new record, with kinds and all conditions `{key,id,value[,NOT]}` (`FROM THE BUFFER` when the pending transition led there) | which of several matching transitions fired (all are listed) |
+| `[Mark] <text>` | the tester types `mark <text>` + Enter into the move log console, or sends `tools/truxenia_cmd.py --port 47012 mark <text>` | the text, Lara's position and record | - |
+| `[Watch]` | no new game frame for 30 s (once per 30 s), or a read error | what happened; the log goes on | - |
+
+Options: `--movelog-port N` (default 47012, 0 = console only), `--movelog-radius M` (15), `--movelog-rotate-mb N` (50:
+a full part continues in `moves_<time>_part2.log` ..., never a stop), `--movelog-nostdin`. Commands (console or port):
+`mark <text>`, `markup [radius in m]`, `status`. A progress line every 10 s goes to the console and the run log.
+
+The PC side has no `[Target]` / `[Markup]` / `[Mark]` lines yet (proposal for the next TruMenu build in the workspace
+package list); `[Chart]` is compared with TruRockVein's chart lines:
+
+```
+../bin/pyt -t 300 tools/compare_pc_xenia_logs.py --pc <game>/TruMenu.log --pc-chart <game>/TruRockVein.log
+      --xbox ../logs/truxenia/moves_<time>.log --out ../logs/compare_vein.md
+```
+
+The report gets a `[Target]` table with the candidate id sets side by side (only PC / only Xbox / result) and the
+`[Mark]` lines of both sides as anchors. Checked offline: `truxenia_moves.py --selftest` (B3 lines + the xmove lines on
+a simulated TU memory: two candidates, a type-22 tuning block, two A presses, a buffered 311 -> 1477, a unit load,
+`mark` / `markup`, a part change), `compare_pc_xenia_logs.py --selftest`, `truxenia.py --selftest`. The DLC 2 dump holds
+the list 0x8302af28 as {0, 0, 0} (no search had run since the load) - the list contents are not yet seen live.
+
 ## State (2026-11-09)
 
 - First live session 09.11. 17:35-18:10 (hit log, values readable, proof words passed).
@@ -294,5 +329,7 @@ box"; `?` is never a difference.
   words (both TU dumps 69 / 69, retail 0 / 69); `truxenia_moves.py --selftest` and `compare_pc_xenia_logs.py
   --selftest` pass, `truxenia.py --selftest` still passes; the comparison parses a real TruMenu 0.22.65 log of
   19.11. (788 / 788 `[Perch]` lines). Not yet run live; villa switch 🔶.
+- 2026-11-30 (offline, xmove): section "Extended move log"; 76 optional proof words (both TU dumps 76 / 76, retail
+  0 / 76); the three selftests pass. Not yet run live; raw pad `?`.
 - Open: `Ko` meaning, camera look-at point, units / sections / shaders, Xenia function-trace reader (stage 2).
 - TU addresses: ENGINE.md section 13 rows "TU combat addresses", "TU brain shift", "TU TruXenia stage 1b".

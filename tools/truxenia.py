@@ -22,6 +22,8 @@ Usage (from the repository root):
                                                        columns; tools/cam_compare.py) - no window, no link, may run
                                                        next to a running TruXenia
   ../bin/pyt -t 0 tools/truxenia.py --movelog [PATH] [--movelog-seconds 600] [--movelog-interval 0.005]
+        [--movelog-port 47012] [--movelog-radius 15] [--movelog-rotate-mb 50] [--movelog-nostdin]
+        (xmove 2026-11-30: + [Target] / [Markup] / [Pad] / [Chart] / [Mark], tools/truxenia_xmove.py)
                                                        2026-11-20 (B3): the Xbox side of TruMenu's [Perch] / [Vein] /
                                                        [Tempo] / [Jump] / [Press] lines (tools/truxenia_moves.py, default
                                                        logs/truxenia/moves_<time>.log; compare with
@@ -1839,6 +1841,11 @@ def main():
                          'logs/truxenia/moves_<time>.log); no window, no link - may run next to a running TruXenia')
     ap.add_argument('--movelog-seconds', type=float, default=600.0)
     ap.add_argument('--movelog-interval', type=float, default=0.005)
+    ap.add_argument('--movelog-port', type=int, default=47012,
+                    help='xmove: tester commands (mark <text> | markup [m] | status) on 127.0.0.1:N, 0 = console only')
+    ap.add_argument('--movelog-radius', type=float, default=15.0, help='xmove: [Markup] radius in m (290 u/m)')
+    ap.add_argument('--movelog-rotate-mb', type=float, default=50.0, help='xmove: a new part file after N MB')
+    ap.add_argument('--movelog-nostdin', action='store_true', help='xmove: no commands from the console')
     a = ap.parse_args()
     if a.selftest_gui:
         a.selftest = True
@@ -1891,8 +1898,10 @@ def main():
     if a.movelog is not None and not a.selftest:
         import truxenia_moves as MV
         mpath = a.movelog or os.path.join(os.path.dirname(a.log), 'moves_%s.log' % stamp)
-        ml = MV.run(mem, A, log, mpath, a.movelog_seconds, a.movelog_interval, opt, once=bool(a.once or a.dumpfile))
-        return 0 if all(ml.ok.values()) else 1
+        ml = MV.run(mem, A, log, mpath, a.movelog_seconds, a.movelog_interval, opt, once=bool(a.once or a.dumpfile),
+                    port=a.movelog_port, use_stdin=not a.movelog_nostdin, radius_m=a.movelog_radius,
+                    rotate_mb=a.movelog_rotate_mb)
+        return 0 if all(ml.ok.values()) and all(ml.x.ok.values()) else 1
     hp = a.hitlog or os.path.join(os.path.dirname(a.log), 'hits_%s%s.log' % (stamp, '_selftest' if a.selftest else ''))
     model.hitlog = open(hp, 'a', encoding='utf-8')
     log.w('I', 'hit log %s' % hp)

@@ -18,6 +18,9 @@ point count: no TU reader found). Differences to the PC that are not values:
   - Villa switch (+32 / bit 0x200 / target node): not on the Xbox side (script object and node layout of the TU not
     proven) - see docs/TRUXENIA.md section "Move log".
 
+Since 2026-11-30 (xmove) the same file also gets [Target] / [Markup] / [Pad] / [Chart] / [Mark] / [Watch] lines
+(tools/truxenia_xmove.py), part files instead of a stop, tester commands on port 47012 and a watchdog.
+
 Usage: through tools/truxenia.py --movelog [PATH] [--movelog-seconds N] [--movelog-interval S], or
   ../bin/pyt -t 120 tools/truxenia_moves.py --selftest     offline: simulated TU memory, every line kind checked
 """
@@ -88,11 +91,15 @@ class Blk:
 
 
 class MoveLog:
-    def __init__(self, mem, A, log, path, optional_ok=None, interval=0.005):
+    bits_text = staticmethod(bits_text)
+
+    def __init__(self, mem, A, log, path, optional_ok=None, interval=0.005, rotate_bytes=50 * 1024 * 1024, radius_m=15.0):
         self.mem, self.A, self.log, self.path = mem, A, log, path
         ok = optional_ok or {}
         self.ok = {s: bool(ok.get(s)) for s in MOVE_SECTIONS}
+        self.ok_all = dict(ok)
         self.out = open(path, 'a', encoding='utf-8') if path else None
+        self.base_path, self.parts, self.rotate_bytes, self.nlines = path, 1, rotate_bytes, 0
         self.lines = []                                  # every line written (selftest, link)
         self.interval = interval
         self.arrays = {}
@@ -118,20 +125,39 @@ class MoveLog:
         self.j_kind = None
         self.pr_bits = None
         self.idx_last_frame = None
+        self.last_pos = None
         for s in MOVE_SECTIONS:
             if not self.ok[s]:
                 self.w('[Moves] section %s: proof words differ or not checked - its values are ?' % s)
         if not (self.ok['move_machine'] and self.ok['move_tracker']):
             self.w('[Moves] move_machine / move_tracker not proven - no [Perch] / [Vein] / [Jump] / [Press] lines')
+        import truxenia_xmove as X
+        self.x = X.XMove(self, radius_m)                 # [Target] / [Markup] / [Pad] / [Chart] / [Mark] (xmove 2026-11-30)
 
     # -- output
     def w(self, text, t=None):
         line = '%s %s' % (stamp(t), text)
         self.lines.append(line)
+        self.nlines += 1
         if self.out:
             self.out.write(line + '\n')
             self.out.flush()
+            if self.rotate_bytes and self.out.tell() > self.rotate_bytes:
+                self.rotate()
         self.log.w('D', 'move %s' % text)
+
+    def rotate(self):
+        """a new part file instead of a stop when the part is full (one session = moves_<time>.log, _part2, ...)"""
+        self.parts += 1
+        root, ext = os.path.splitext(self.base_path)
+        nxt = '%s_part%d%s' % (root, self.parts, ext or '.log')
+        self.out.write('%s [Moves] part full (%d bytes) - continued in %s\n' % (stamp(), self.out.tell(), nxt))
+        self.out.close()
+        self.path = nxt
+        self.out = open(nxt, 'a', encoding='utf-8')
+        self.out.write('%s [Moves] part %d of %s\n' % (stamp(), self.parts, self.base_path))
+        self.out.flush()
+        self.log.w('I', 'move log continued in %s' % nxt)
 
     def lim(self, key, cap):
         self.cnt[key] += 1
@@ -328,6 +354,7 @@ class MoveLog:
             self.c = None
             return False
         self.tempo(now, tb, lb)                          # [Tempo] has its own once-a-second rule
+        self.x.poll(now, tb, lb)                         # [Pad] / [Target] / [Markup] watch: every sample
         sig = (tb.b, mb.b, lb.b)
         if sig == self.prev_sig:
             return False                                 # no new game frame since the last sample
@@ -347,6 +374,8 @@ class MoveLog:
         self.chart(now, m, mb, tb, pos)
         self.jump(now, tb, pos, yaw)
         self.press(now, tb)
+        self.last_pos = pos
+        self.x.tick(now, tb, mb, pos, yaw, m, rec)
         return True
 
     # -- [Perch] (TruMenu PchTick)
@@ -620,23 +649,54 @@ class MoveLog:
             self.out = None
 
 
-def run(mem, A, log, path, seconds, interval, optional_ok, once=False):
-    ml = MoveLog(mem, A, log, path, optional_ok, interval)
-    log.w('I', 'move log %s: %.0f s every %.3f s (stop with Ctrl+C)' % (path, seconds, interval))
+def run(mem, A, log, path, seconds, interval, optional_ok, once=False, port=47012, use_stdin=True, radius_m=15.0,
+        rotate_mb=50.0, watchdog_s=30.0, progress_s=10.0):
+    """sampling loop: every `interval` one tick; tester commands (console / port) between ticks; progress line every
+    `progress_s`, a [Watch] line when no new game frame came for `watchdog_s` (never silent); a read error is logged
+    and the loop goes on"""
+    import truxenia_xmove as X
+    ml = MoveLog(mem, A, log, path, optional_ok, interval, rotate_bytes=int(rotate_mb * 1024 * 1024), radius_m=radius_m)
+    cmds = None if once else X.Commands(log, port, use_stdin)
+    log.w('I', 'move log %s: %.0f s every %.3f s (stop with Ctrl+C); type "mark <text>" + Enter here or send it with '
+               'tools/truxenia_cmd.py --port %d mark <text>' % (path, seconds, interval, port))
     end = time.time() + seconds
+    last_new, last_samples, last_progress, last_watch = time.time(), 0, time.time(), 0.0
     try:
         while time.time() < end:
             if not mem.alive():
                 log.w('I', 'Xenia exited - stop')
                 break
-            ml.tick()
+            try:
+                ml.tick()
+            except Exception as ex:
+                ml.w('[Watch] sample error %s: %s (the log goes on)' % (type(ex).__name__, ex))
+            now = time.time()
+            for line, box in (cmds.pending() if cmds else []):
+                ans = ml.x.command(line, ml.last_pos)
+                log.w('I', 'command %r: %s' % (line, ' / '.join(ans)))
+                if box is not None:
+                    box.put(ans)
+            if ml.samples != last_samples:
+                last_samples, last_new = ml.samples, now
+            elif now - last_new >= watchdog_s and now - last_watch >= watchdog_s:
+                last_watch = now
+                ml.w('[Watch] no new game frame for %.0f s (Xenia paused, menu, loading or the game not running) - '
+                     'still sampling, %d changed sample(s) so far' % (now - last_new, ml.samples))
+                log.w('I', 'watchdog: no new game frame for %.0f s' % (now - last_new))
+            if now - last_progress >= progress_s:
+                last_progress = now
+                log.w('I', 'moves: %d changed sample(s), %d line(s), record %s, part %d (%s)' % (
+                    ml.samples, ml.nlines, ml.p_txt, ml.parts, ml.path))
             if once:
                 break
             time.sleep(interval)
     except KeyboardInterrupt:
         pass
+    if cmds:
+        cmds.stop.set()
     ml.close()
-    log.w('I', 'move log end: %d changed sample(s), %d line(s) in %s' % (ml.samples, len(ml.lines), path))
+    log.w('I', 'move log end: %d changed sample(s), %d line(s) in %d part(s), last %s' % (ml.samples, ml.nlines, ml.parts,
+                                                                                         ml.path))
     return ml
 
 
@@ -722,6 +782,9 @@ class FakeMem:
 
     def set_pos(self, x, y, z):
         self.wf(self.lara + 0x20, x); self.wf(self.lara + 0x24, y); self.wf(self.lara + 0x28, z)
+
+    def u32m(self, a):
+        return struct.unpack('>I', bytes(self.m.get(a + i, 0) for i in range(4)))[0]
 
     def read(self, guest, n):
         if not guest or guest not in self.m:
@@ -837,7 +900,17 @@ def selftest(A, log, path):
     ml3 = MoveLog(fm, A, log, None, {})
     need(any('no [Perch] / [Vein] / [Jump] / [Press] lines' in x for x in ml3.lines), 'missing proofs not reported')
     log.w('I', 'moves selftest %s (%d lines, %s)' % ('PASSED' if ok else 'FAILED', len(ml.lines), path))
-    return 0 if ok else 1
+    import truxenia_xmove as X                                        # [Target] / [Markup] / [Pad] / [Chart] / [Mark]
+    root, ext = os.path.splitext(path)
+    rx = X.selftest_x(FakeMem(A), A, log, '%s_xmove%s' % (root, ext), MoveLog)
+    # the sampling loop on a memory that never changes: a [Watch] line instead of silence, the loop ends on time
+    t0 = time.time()
+    mw = run(FakeMem(A), A, log, '%s_watch%s' % (root, ext), 1.2, 0.01, {s: True for s in MOVE_SECTIONS}, port=0,
+             use_stdin=False, watchdog_s=0.4, progress_s=0.5)
+    need(any('[Watch] no new game frame for' in x for x in mw.lines) and time.time() - t0 < 5.0,
+         'watchdog line in the sampling loop')
+    log.w('I', 'watchdog check %s' % ('PASSED' if ok else 'FAILED'))
+    return 0 if ok and rx == 0 else 1
 
 
 def main():
