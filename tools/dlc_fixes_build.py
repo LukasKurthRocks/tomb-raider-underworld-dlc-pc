@@ -476,6 +476,11 @@ for _s in D2_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # uirecord; no other step writes these words (thrallext: the extension's own fields, meleelink: enemy data sections)
 D7_STEPS = ('thrallmove',)
 for _s in D7_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# castmember (2026-12-01, T2a, workspace docs Befund-Absturz-Maschinenraum-0112.md): member operands of cast accesses
+# (op7e T; op13 / op14 / op15 X) to classes laid out differently on the PC (tools/script_cast_member_fix.py), after
+# thrallmove, before uirecord; script_rebase writes only the cast class's own code, no other step writes these words
+T2A_STEPS = ('castmember',)
+for _s in T2A_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -545,6 +550,7 @@ FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('clo
          (s, globals()['fix_' + s]) for s in D5_STEPS] + [
          (s, globals()['fix_' + s]) for s in D2_STEPS] + [
          (s, globals()['fix_' + s]) for s in D7_STEPS] + [
+         (s, globals()['fix_' + s]) for s in T2A_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 

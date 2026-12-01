@@ -170,6 +170,12 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              table (base proof `proof --move`: 22 pairs, 0 contradicting, 94 / 94 base records with the anchor);
              records no extension pointer reaches are not touched (night-6 moverec stays out); yeti extensions +0x21c
              / +0x220 list entries s16 (old trees: 5 words in 2 DRMs; B281 33)
+  T2A_STEPS (2026-12-01, workspace docs Befund-Absturz-Maschinenraum-0112.md; after D7_STEPS, in the default check gate):
+  castmember tools/script_cast_member_fix.py member operand of `op7e <script T>; op13 / op14 / op15 X` (cast, then a
+             member of the cast object) = the offset of the same member (chain level + index, or name Symbol in a
+             re-authored class) in T's PC class chain; script_rebase moves the members of a DLC class but not the
+             cast accesses of other scripts (base proof 2156 pairs, 23 moved, 0 wrong; DLC 2 room script 25417 +0x1b0
+             cast 25894 108 -> 120 in 10 DRMs, crash tru+0x3b35de after "Machine power turned off")
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -279,6 +285,10 @@ ALL = ALL + D2_STEPS
 # data (h+48 / r+08), typed by the meleelink table; only the extension sections (meleelink: enemy data sections)
 D7_STEPS = ('thrallmove',)
 ALL = ALL + D7_STEPS
+# 2026-12-01 (T2a, workspace docs Befund-Absturz-Maschinenraum-0112.md): member operands of cast accesses to script
+# classes the PC lays out differently (tools/script_cast_member_fix.py), after thrallmove
+T2A_STEPS = ('castmember',)
+ALL = ALL + T2A_STEPS
 
 
 def quiet(fn, *a):
@@ -675,6 +685,23 @@ class Steps:
             rel, len(changes), len(info['moves']), self._wlist(
                 'DTP %d +0x%x %s %s -> %s' % (sid, q, key, a.hex(), b.hex()) for k, q, a, b, sid, key, what in changes),
             tail, self.PROOF_NOTE)
+
+    def s_castmember(self, rel, xf, XD, cur):
+        """member operand of `op7e <script T>; op13 / op14 / op15 X` = the offset of the same member in T's PC class
+        chain (tools/script_cast_member_fix.py; base proof once per process, SystemExit when it fails; T2a 2026-12-01:
+        room script 25417 +0x1b0 cast 25894 108 -> 120). A PC operand that is neither the Xbox nor the rule's offset
+        is left and logged NOT PAIRED (the check fails on it)"""
+        import script_cast_member_fix as CM
+        ok, lines = CM.proven()
+        if not ok:
+            raise SystemExit('castmember: base proof FAILED - %s' % ' / '.join(lines[:3]))
+        new, changes, unexpected = CM.fix_drm(XD, cur)
+        tail = ''
+        if unexpected: tail = '; NOT PAIRED (%d: %s)' % (len(unexpected), ', '.join(
+            'script %d +0x%x cast %d Xbox %d PC %d rule %d' % u for u in unexpected[:6]))
+        if new is None: return None, ('castmember %s: 0 words%s' % (rel, tail)) if tail else None
+        return encode(new, cur), 'castmember %s: %d words (%s)%s; %s' % (rel, len(changes), self._wlist(
+            'script %d +0x%x cast %d %d -> %d' % (c[0], c[1], c[2], c[4], c[5]) for c in changes), tail, lines[0])
 
     def s_meleelink(self, rel, xf, XD, cur):
         """melee attack records incl. those reached only through the follow-up link +0x1c8: typed byte order per field
@@ -1227,6 +1254,7 @@ CHECK_STEPS = ('objtex', 'objrec', 'objid') + DATAFIX_STEPS + TYPED_STEPS + Q5_S
 CHECK_STEPS = CHECK_STEPS + D5_STEPS   # unitrec in the default gate since 2026-11-29 (D5)
 CHECK_STEPS = CHECK_STEPS + D2_STEPS   # symplace / uireauth / gbsym in the default gate since 2026-11-30 (D2)
 CHECK_STEPS = CHECK_STEPS + D7_STEPS   # thrallmove in the default gate since 2026-11-30 (D7)
+CHECK_STEPS = CHECK_STEPS + T2A_STEPS  # castmember in the default gate since 2026-12-01 (T2a)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
@@ -1273,7 +1301,7 @@ def run_check(tree, steps, names=None, report=None):
                 if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS or s in REPAIR29_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
-                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS or s in T2A_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
                 rep[s]['lines'] += log
