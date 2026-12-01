@@ -276,8 +276,9 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
-QB_PAGES_MAX = 17                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
-                                             # 0.21.6: + Kostueme (16); 0.21.11: + Rettung (= g_qbRow[17], the limit)
+QB_PAGES_MAX = 18                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
+                                             # 0.21.6: + Kostueme (16); 0.21.11: + Rettung (17);
+                                             # 0.22.74: + Exe patches (= g_qbRow[18], the limit)
 # 0.21.6 (2026-11-07): bar page Kostueme, flight key line ([Cheat] FlightHint), quick command line
 Q216_COS_NAMES = ('Classic Lara', 'Blue Bikini', 'Black and White Bikini', 'Red Bikini', 'Camo Bikini', 'Casual Explorer',
                   'Grey Jungle Shorts', 'Legend Lara', 'Bright Blue Bikini', 'Gold Bikini', 'Red Drysuit',
@@ -2994,7 +2995,8 @@ def check_02216(ini_path):
         if want not in names: problems.append('TruMenu.cpp: page %s missing' % want)
         elif names.index(want) < pos: problems.append('TruMenu.cpp: page %s out of the plan\'s order' % want)
         else: pos = names.index(want)
-    if len(names) != 17: problems.append('TruMenu.cpp: kQbPages must keep 17 pages (has %d)' % len(names))
+    if len(names) != 18:                       # 0.22.74 (M1b): + page Exe patches (was 17 since 0.22.16)
+        problems.append('TruMenu.cpp: kQbPages must have 18 pages (has %d)' % len(names))
     return problems, '%d byte checks, %d settings items in kGsDefs order, ApplySettings only in GfTick (PadHook), ' \
                      '[Settings] keys, U3, %d pages' % (n_checks, len(defs), len(names))
 
@@ -3187,7 +3189,8 @@ def check_02219(ini_path, switches_path):
     pages = re.findall(r'(?:QB_PAGE\(|\{)"((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)", (?:kQb\w+|nullptr)',
                        src[src.find('const QbPage kQbPages[] = {'):src.find('#undef QB_PAGE')])
     names = [n.lower() for de, en in pages for n in {de, en}]
-    if len(pages) != 17: problems.append('TruMenu.cpp: kQbPages: 17 pages expected, %d' % len(pages))
+    if len(pages) != 18:                       # 0.22.74 (M1b): + page Exe patches
+        problems.append('TruMenu.cpp: kQbPages: 18 pages expected, %d' % len(pages))
     if len(names) != len(set(names)): problems.append('TruMenu.cpp: a bar page name is used twice (LastPage)')
     for de, en in pages:
         if not re.match(r'^[ -~]+$', en) or en != en.strip() or en.isdigit():
@@ -7878,15 +7881,16 @@ def check_02273():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.73 (build M1a' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.73 (build M1a ..."')
+    if '0.22.73 (build M1a' not in ver:   # 0.22.74: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.73 part "0.22.73 (build M1a ..."')
     chk = fn_body(src, 'void B5Check(')
     if 'i == 0 && HexBytesAt(kB5Checks[0].at, kB5LimTuHex)' not in chk or 'const char kB5LimTuHex[] = "0a131ac4";' not in src:
         problems.append('TruMenu.cpp: B5Check must accept only row 0 with the TU value 0a 13 1a c4 as "in exe"')
     if '{0x0085e4ac, "213c1dc4"},' not in src:
         problems.append('TruMenu.cpp: kB5Checks row 0 must keep the original bytes 21 3c 1d c4')
     run = fn_body(src, 'bool RunLedgeTu(')
-    if run.find('if (g_b5LimInExe)') < 0 or run.find('if (g_b5LimInExe)') > run.find('WriteBytes('):
+    write_at = max(run.find('WriteBytes('), run.find('ExpSetById('))   # 0.22.74: the write goes through ExpSetById
+    if run.find('if (g_b5LimInExe)') < 0 or run.find('if (g_b5LimInExe)') > write_at:
         problems.append('TruMenu.cpp: RunLedgeTu must stop before any write when B274 is in the exe')
     if 'g_b5LimInExe' not in fn_body(src, 'void ValLedgeTu('):
         problems.append('TruMenu.cpp: ValLedgeTu must show "in exe"')
@@ -7913,6 +7917,79 @@ def check_02273():
     if '## 0.22.73' not in readme or 'TO TEST 0.22.73' not in readme:
         problems.append('README.md: section "## 0.22.73" with "TO TEST 0.22.73" missing')
     return problems, 'build M1a (B274 in exe, quick.step, [Hang] cam=)'
+
+
+def check_02274():
+    """0.22.74 (build M1b, workspace docs/Pakete-2811.md M36): kVersion starts with 0.22.74; TruExePatches.h equals what
+    tools/exe_patches_header.py builds from docs/data/exe_patches.json; page Exe patches (kQsExePatches), items exe.list
+    (info) / exe.set (game thread); A/B only for toggle entries, every site checked before the first write, one
+    WriteBytes (ExpWriteSite, read back), [ExePatch] ok / refused / FAILED lines; nothing written at the start (ExpSetById
+    only from exe.set and ledge.tu); ledge.tu has no own write any more. Part B: sticky.log (default on) - the four byte
+    check rows of the T2e spec, the two stubs end with the moved push + cmp and the jump back, hooks only over the
+    expected bytes, none after failed checks, one line per code pointer, at most 50"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.74 (build M1b' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.74 (build M1b ..."')
+    import importlib.util            # ../bin/pyt runs isolated (no tools/ on sys.path)
+    spec = importlib.util.spec_from_file_location('exe_patches_header', os.path.join(ROOT, 'tools', 'exe_patches_header.py'))
+    eph = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(eph)
+    text, gen_problems = eph.build()
+    problems += ['exe_patches_header: %s' % p for p in gen_problems]
+    have = open(eph.HEADER, encoding='ascii', newline='').read().replace('\r\n', '\n') if os.path.exists(eph.HEADER) else ''
+    if text is not None and have != text:
+        problems.append('TruExePatches.h differs from docs/data/exe_patches.json (../bin/pyt tools/exe_patches_header.py write)')
+    if '#include "TruExePatches.h"' not in src:
+        problems.append('TruMenu.cpp: #include "TruExePatches.h" missing')
+    if '{"Exe-Patches", "Exe patches", nullptr, 0, kQsExePatches},' not in src or \
+            'else if (special == kQsExePatches) n = QbExeRows(' not in fn_body(src, 'int QbSpecialBuild('):
+        problems.append('TruMenu.cpp: page Exe patches (kQsExePatches, QbExeRows) missing')
+    if '{"exe.list", "info",' not in src or not re.search(r'\{"exe\.set", "action",[^}]*true, nullptr, RunExeSet\}', src):
+        problems.append('TruMenu.cpp: items exe.list (info) and exe.set (action, game thread) missing')
+    sl = fn_body(src, 'bool ExpSetLocked(')
+    guard, sites, write = sl.find('if (!x.toggle)'), sl.find('s == target || s == source'), sl.find('ExpWriteSite(')
+    if min(guard, sites, write) < 0 or not guard < sites < write:
+        problems.append('TruMenu.cpp: ExpSetLocked must refuse display-only entries, then check every site, then write')
+    ws = fn_body(src, 'bool ExpWriteSite(')
+    if 'WriteBytes(s.va, want, s.len)' not in ws or 'ExpRead(s.va, s.len, back)' not in ws:
+        problems.append('TruMenu.cpp: ExpWriteSite must write with WriteBytes and read back')
+    sec = src[src.find('// ---- 0.22.74 exe patches'):src.find('// ---- end of 0.22.74 exe patches')]
+    if sec.count('WriteBytes(') != 1:
+        problems.append('TruMenu.cpp: section "0.22.74 exe patches" must hold exactly one WriteBytes (ExpWriteSite)')
+    if src.count('ExpSetById(') != 4:   # declaration, definition, RunExeSet, RunLedgeTu - nothing at the start
+        problems.append('TruMenu.cpp: ExpSetById only from exe.set and ledge.tu (found %d uses)' % src.count('ExpSetById('))
+    for line in ('"[ExePatch] %s %s -> %s ok (%d site(s)', '"[ExePatch] %s %s -> %s refused: %s (src=%s)"',
+                 '"[ExePatch] %s %s -> %s FAILED'):
+        if line not in sec: problems.append('TruMenu.cpp: log line %s... missing' % line)
+    if 'WriteBytes(' in fn_body(src, 'bool RunLedgeTu('):
+        problems.append('TruMenu.cpp: ledge.tu must write through ExpSetById only (one write path for 0x85e4ac)')
+    # part B: sticky guard log (workspace docs/Befund-Cast-Member-2-0112.md, T2e part 2)
+    stg = src[src.find('// ---- 0.22.74 sticky guard log'):src.find('// ---- end of 0.22.74 sticky guard log ----')]
+    for row in ('{0x007b35a0, "83790800 56 8d7108 7527 8b11"}', '{0x007b3520, "83790800 53 56 8d7108 57 7527"}',
+                '{0x007b6220, "8b4c2404 e877d3ffff"}', '{0x0057ce95, "8b6c243c 8b450c"}'):
+        if row not in stg: problems.append('TruMenu.cpp: sticky byte check row %s missing' % row)
+    if 'volatile LONG g_stgLog = 1;' not in stg or 'const LONG kStgLineMax = 50;' not in stg:
+        problems.append('TruMenu.cpp: sticky.log must default to on, at most 50 lines per session')
+    if 'StgSeen(vm ? code : ret)' not in fn_body(src, 'void StgBad('):
+        problems.append('TruMenu.cpp: one [Sticky] line per code pointer (StgSeen)')
+    for name, push in (('StgGetStub', 'push esi'), ('StgSetStub', 'push ebx')):   # naked: read from the section text
+        at = stg.find('void %s() {' % name)
+        body = stg[at:stg.find('\n}', at)] if at >= 0 else ''
+        if not re.search(push + r'[^\n]*\n\s*cmp dword ptr \[ecx \+ 8\], 0\s*\n\s*jmp dword ptr \[g_stgBack', body):
+            problems.append('TruMenu.cpp: %s must end with %s, cmp [ecx+8],0 and the jump back' % (name, push))
+    if stg.count('WriteBytes(') != 1 or 'memcmp(now, on ? kStgOld[k] : jmp, 5)' not in fn_body(src, 'bool StgHookOne('):
+        problems.append('TruMenu.cpp: sticky hooks only through StgHookOne, only over the expected bytes')
+    if 'StgTick();' not in fn_body(src, 'void B5Tick(') or 'if (g_stgChk < 0) return;' not in fn_body(src, 'void StgTick('):
+        problems.append('TruMenu.cpp: StgTick (game thread, B5Tick) must not hook after failed byte checks')
+    if '"sticky.log", "", kQbBool' not in src or '{"sticky.log", "bool",' not in src:
+        problems.append('TruMenu.cpp: item sticky.log (bool) and its Debug row missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.74' not in readme or 'TO TEST 0.22.74' not in readme:
+        problems.append('README.md: section "## 0.22.74" with "TO TEST 0.22.74" missing')
+    return problems, 'build M1b (page Exe patches, exe.list / exe.set, header = catalogue, ledge.tu via exe.set B274; ' \
+                     'sticky.log hooks)'
 
 
 def check_02272():
@@ -8070,7 +8147,7 @@ def check_02271():
                         (chk.count('{0x00'), len(want)))
     # M1
     if 'return B6PzFoldRows(v, d, n, max, de);' not in fn_body(src, 'int QbPzRows(') or \
-            'B6PzFoldAct(q, dir);' not in src or 'kQdPzFold };' not in src:
+            'B6PzFoldAct(q, dir);' not in src or ('kQdPzFold };' not in src and 'kQdPzFold,' not in src):   # 0.22.74: + kQdExe
         problems.append('TruMenu.cpp: QbPzRows must build its rows through B6PzFoldRows, kQdPzFold must reach B6PzFoldAct')
     done.append('M1 fold')
     # M2
@@ -8252,7 +8329,10 @@ def check_02270():
     done.append('3 hold')
     # (4) B274
     lt = fn_body(src, 'bool RunLedgeTu(')
-    if 'memcmp(b, from, 4)' not in lt or 'WriteBytes(0x0085e4ac, to, 4)' not in lt or lt.count('WriteBytes(') != 1:
+    # 0.22.74 (M1b): the one write goes through the exe patch switch (ExpSetById("B274", ...), byte check + read-back)
+    one_write = lt.count('WriteBytes(') == 1 and 'WriteBytes(0x0085e4ac, to, 4)' in lt
+    via_exp = 'WriteBytes(' not in lt and lt.count('ExpSetById("B274"') == 1
+    if 'memcmp(b, from, 4)' not in lt or not (one_write or via_exp):
         problems.append('TruMenu.cpp: RunLedgeTu writes 0x85e4ac once, only over the expected old bytes')
     if 'kB5LimOld[4] = {0x21, 0x3c, 0x1d, 0xc4}, kB5LimTu[4] = {0x0a, 0x13, 0x1a, 0xc4}' not in src:
         problems.append('TruMenu.cpp: the B274 bytes 21 3c 1d c4 -> 0a 13 1a c4 missing')
@@ -9485,6 +9565,10 @@ def main(argv):
     for p in cproblems73: print('Q02273 %s' % p)
     if not cproblems73: print('ok: 0.22.73 %s' % csummary73)
     problems += cproblems73
+    cproblems74, csummary74 = check_02274()   # 0.22.74 (build M1b: page Exe patches, exe.list / exe.set)
+    for p in cproblems74: print('Q02274 %s' % p)
+    if not cproblems74: print('ok: 0.22.74 %s' % csummary74)
+    problems += cproblems74
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

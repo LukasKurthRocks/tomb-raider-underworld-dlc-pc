@@ -2928,6 +2928,63 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.74 - build M1b: page Exe patches, A/B switches for exe patches, sticky guard log (2026-12-01)
+
+Built on 0.22.73 into `work/asi/menu02274`. The exe patch catalogue `docs/data/exe_patches.json` (docs/EXE_PATCHES.md,
+tools/exe_patches.py) now has a live view inside the game.
+
+- **Generated table:** `TruExePatches.h` is written by `../bin/pyt tools/exe_patches_header.py write` from the
+  catalogue (one entry per patch, one site per patch site, hex or md5 exactly as the catalogue keeps them);
+  `... exe_patches_header.py check` = exit 0 when the header equals the catalogue (also part of
+  `tools/trumenu_ini_check.py`). Change the catalogue, run `write`, rebuild.
+- **Page Exe patches** (after Fixes, 18 pages now): one row per entry - `<id> [<origin>, <Needed for>] <title>`, the
+  state in memory now and in the last column `A/B` or why the entry is display only (`PE header`, `needs sections`,
+  `md5 only`, `hook + cave`, `not analysed`; the help line gives the long reason). State rule = `exe_patches.py check`:
+  every site with the patched bytes = patched, with the original bytes = original, other bytes = unknown (a site of a
+  new section that is not in the exe image = original), mixed = some sites patched; `replaced` = mixed / unknown while
+  an alternative (conflicts) is patched (up.k13a / up.k13b / up.s7.wallrun next to ours.k13a / ours.k13b /
+  ours.tu6fe790). Long sites are compared by md5. A plugin hook over a site shows that site as unknown. The page reads
+  the sites at most twice a second, only while it is open; the first read writes one summary line
+  `[ExePatch] catalogue <md5>, 45 entries in memory: patched n (...), replaced ..., unknown ..., original n`.
+- **A/B switch** (page: right = patched, left = original, X = the other state; or `exe.set <id> 0|1`, game thread,
+  needs `[Cheat] Experimental=1`): only four entries - `B274` (float constant 0x85e4ac, read only by fcomp 0x726354 /
+  0x7263eb), `ours.k13a` (getter 0x5d5930 rewritten in place, its calls keep their targets, TruMenu only calls it),
+  `ours.tu5e7db0` (two in-place sites, the 0xcc tail first), `ours.tu6fe790` (hook 0x6fe798 + cave 0x83dee8 in the
+  existing .text zero tail, the cave first). All four: no new section, no plugin hook over a site
+  (`work/exe_0112/hook_overlap.py`), both byte strings in the catalogue, written on the game thread (not inside the
+  patched code). Every site must hold the old or the new bytes, else `refused`; padding / cave sites are written first
+  when patching and last when restoring; WriteBytes (VirtualProtect) per site, then a read-back (a failed site puts the
+  written ones back). One line per switch: `[ExePatch] <id> <old> -> <new> ok (<n> site(s) written + read back: ...;
+  src=...)`, `... refused: <why>` or `... FAILED: ...`. Nothing is written at the start; the A/B state is not saved.
+- **exe.list** (info, TruLink `menu exe.list`): the counts and `<id> <state> [A/B | reason];` for every entry.
+- **ledge.tu** has no write of its own any more: with the original bytes it switches through `exe.set B274` (same
+  byte check, now with read-back); in an exe that holds B274 it still writes nothing and shows `in exe`, or
+  `in exe, off (A/B)` after `exe.set B274 0`.
+- **Sticky guard log** (`sticky.log`, row Debug / display -> Script (0.22.74) -> Sticky guard log, session, default on;
+  spec: workspace docs/Befund-Cast-Member-2-0112.md part 2): read-only 5-byte hooks on the stickybool getter 0x7b35a0
+  (`cmp dword [ecx+8],0; push esi`) and setter 0x7b3520 (`...; push ebx`); the stub saves the registers, notes the
+  access, restores them and runs the two moved instructions with the cmp last (its flags feed the jne). Byte checks
+  first (getter, setter, native get 0x7b6220, VM fetch 0x57ce95); a mismatch: no hook, one line
+  `[Sticky] sticky.log off: bytes ...`. A member whose store `[ecx+8]` is neither 0 nor the bool store `[[0xa13f18]+4]`
+  gives `[Sticky] bad get|set script=<class symbol> +0x<code offset> cast=<target symbol> size=<target size>
+  off=<member offset> data=<ecx - offset> mem={owner key kind store idx} store_ok=<bool store>` - at most one line per
+  code pointer and 50 per session; the VM frame (ebp) is read only when the return address is the native's. The first
+  good get / set each give one `[Sticky] first get|set ok (hook live)` line. No "answer false" in this build: the game
+  still reads / writes the bad member. `sticky.log 0` takes the hooks out at the next game frame. Hook sites: no
+  catalogue site and no plugin literal near them.
+
+### TO TEST 0.22.74
+
+- [ ] Exe ours_b138: page Exe patches shows B274, ours.k13a, ours.k13b, ours.tu5e7db0, ours.tu6fe790 (and up.laa,
+  up.fmodinit, up.lighttex, up.soundplex, up.reticle) as patched, up.k13a / up.k13b / up.s7.wallrun as replaced;
+  TruMenu.log has the `[ExePatch] catalogue` summary line.
+- [ ] `exe.set B274 0` at ledge 2580 (dlc2_goo_room): the grab from the platform fails as before B274; `exe.set B274 1`:
+  it works again; two `[ExePatch] B274 ... ok` lines.
+- [ ] `exe.set ours.k13a 0` / `1` at ledge 2527 -> vein 2569 the same way.
+- [ ] `exe.set up.sap 1` is refused (display only) with a `[ExePatch] up.sap ... refused` line.
+- [ ] TruMenu.log after the start of a level: `[Sticky] byte checks ok`, `[Sticky] hooks on`, `[Sticky] first get ok`;
+  DLC 2 machine room, third switch: no `[Sticky] bad` line (the data fix is in).
+
 ## 0.22.73 - build M1a: B274 in the exe, scroll step, camera mode in [Hang] (2026-12-01)
 
 Small build for the exe profile `ours_b138` (docs/data/exe_patches.json: B138 + B274 + K13a / K13b in place + TU
