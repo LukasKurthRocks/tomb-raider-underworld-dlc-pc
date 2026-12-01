@@ -481,6 +481,11 @@ for _s in D7_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # thrallmove, before uirecord; script_rebase writes only the cast class's own code, no other step writes these words
 T2A_STEPS = ('castmember',)
 for _s in T2A_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# markuppoly (2026-12-01, T2c, workspace docs Befund-Kantenlinien-Objekte-0112.md): object markup poly line words = the
+# Xbox word byte-reversed (tools/markup_poly_fix.py), after castmember, before uirecord; `markup` writes only the record
+# words, float_fix only floats it can prove from two neighbours (it kept the last ring point of DTP 22645)
+T2C_STEPS = ('markuppoly',)
+for _s in T2C_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -551,6 +556,7 @@ FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('clo
          (s, globals()['fix_' + s]) for s in D2_STEPS] + [
          (s, globals()['fix_' + s]) for s in D7_STEPS] + [
          (s, globals()['fix_' + s]) for s in T2A_STEPS] + [
+         (s, globals()['fix_' + s]) for s in T2C_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 

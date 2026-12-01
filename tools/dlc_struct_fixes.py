@@ -178,6 +178,12 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              re-authored class) in T's PC class chain; script_rebase moves the members of a DLC class but not the
              cast accesses of other scripts (base proof 2156 pairs, 23 moved, 0 wrong; DLC 2 room script 25417 +0x1b0
              cast 25894 108 -> 120 in 10 DRMs, crash tru+0x3b35de after "Machine power turned off")
+  T2C_STEPS (2026-12-01, workspace docs Befund-Kantenlinien-Objekte-0112.md; after T2A_STEPS, in the default check gate):
+  markuppoly tools/markup_poly_fix.py      object markup poly lines (DTP +0x58 records -> record +0x58 {s32 count, 3 zero
+             words, points {f32 x, y, z, w}}): every word u32 = the Xbox word byte-reversed (base proof 79 object DTPs /
+             265 poly lines / 3876 words, 2311 informative ok, 0 other); the type-7 table wrote poly offsets no base poly
+             line reached as u16 pairs and float_fix kept the last point (dlc2_uo_gooconverter DTP 22645 +0x938 ring z
+             3273.258 -> -0.0, the ledge seam of the upper goo ring)
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -291,6 +297,10 @@ ALL = ALL + D7_STEPS
 # classes the PC lays out differently (tools/script_cast_member_fix.py), after thrallmove
 T2A_STEPS = ('castmember',)
 ALL = ALL + T2A_STEPS
+# 2026-12-01 (T2c, workspace docs Befund-Kantenlinien-Objekte-0112.md): object markup poly line words (u32), after
+# castmember (tools/markup_poly_fix.py); `markup` owns the record words, no other step writes the poly lines
+T2C_STEPS = ('markuppoly',)
+ALL = ALL + T2C_STEPS
 
 
 def quiet(fn, *a):
@@ -704,6 +714,27 @@ class Steps:
         if new is None: return None, ('castmember %s: 0 words%s' % (rel, tail)) if tail else None
         return encode(new, cur), 'castmember %s: %d words (%s)%s; %s' % (rel, len(changes), self._wlist(
             'script %d +0x%x cast %d %d -> %d' % (c[0], c[1], c[2], c[4], c[5]) for c in changes), tail, lines[0])
+
+    def s_markuppoly(self, rel, xf, XD, cur):
+        """object markup poly lines: every word u32 = the Xbox word byte-reversed (tools/markup_poly_fix.fix_drm; base
+        proof once per process, SystemExit when it fails; T2c 2026-12-01: dlc2_uo_gooconverter DTP 22645 +0x938). A
+        PC word that is no byte order of the wanted word, or a section that cannot be paired, is left and logged NOT
+        PAIRED (the check fails on it)"""
+        import markup_poly_fix as MP
+        ok, lines = MP.proven()
+        if not ok:
+            raise SystemExit('markuppoly: base proof FAILED - %s' % ' / '.join(lines[:3]))
+        try:
+            new, changes, others, notes = MP.fix_drm(XD, cur)
+        except AssertionError as e:
+            return None, 'markuppoly %s: proof failed (%s) - nothing changed' % (rel, e)
+        tail = ''
+        if others: tail += '; NOT PAIRED (other values %d: %s)' % (len(others), ', '.join(
+            'DTP %d +0x%x %s/%s' % (c[0], c[1], c[3].hex(), c[4].hex()) for c in others[:6]))
+        if notes: tail += '; %s' % ', '.join(notes[:6])
+        if new is None: return None, ('markuppoly %s: 0 words%s' % (rel, tail)) if tail else None
+        return new, 'markuppoly %s: %d words (%s)%s; %s' % (rel, len(changes), self._wlist(
+            'DTP %d +0x%x %s %s -> %s' % (c[0], c[1], c[2], c[4].hex(), c[5].hex()) for c in changes), tail, lines[0])
 
     def s_meleelink(self, rel, xf, XD, cur):
         """melee attack records incl. those reached only through the follow-up link +0x1c8: typed byte order per field
@@ -1257,6 +1288,7 @@ CHECK_STEPS = CHECK_STEPS + D5_STEPS   # unitrec in the default gate since 2026-
 CHECK_STEPS = CHECK_STEPS + D2_STEPS   # symplace / uireauth / gbsym in the default gate since 2026-11-30 (D2)
 CHECK_STEPS = CHECK_STEPS + D7_STEPS   # thrallmove in the default gate since 2026-11-30 (D7)
 CHECK_STEPS = CHECK_STEPS + T2A_STEPS  # castmember in the default gate since 2026-12-01 (T2a)
+CHECK_STEPS = CHECK_STEPS + T2C_STEPS  # markuppoly in the default gate since 2026-12-01 (T2c)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
@@ -1303,7 +1335,7 @@ def run_check(tree, steps, names=None, report=None):
                 if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS or s in REPAIR29_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
-                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS or s in T2A_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS or s in T2A_STEPS or s in T2C_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
                 rep[s]['lines'] += log
