@@ -1,4 +1,4 @@
-"""Byte order of two uber record fields in converted DLC object DRMs, checked / fixed against the decoded Xbox
+"""Byte order of uber record fields in converted DLC object DRMs, checked / fixed against the decoded Xbox
 original (work/generic/dlc_drms.pkl). Read-only unless --out is given; never writes into the input tree.
 
 Rules, both proven on the base game's own Xbox -> PC pairs (207 objects with an uber block,
@@ -28,6 +28,14 @@ Rule added 2026-11-29 (D6, DLC 2 machine column, workspace docs Befund-Werkzeuge
      running transition uber +0x80 in 0x4d0000-0x4da000 / 0x6d0000-0x6e0000 read +0x4, +0x18 .. +0x34 only) - the
      meaning is open; the rule comes from the data. DLC: dlc2_uo_machine_column DTP 25548 +0x11e0 (condition 16)
      had 00 00 00 01.
+Rule added 2026-12-01 (T2b, DLC 2 machine column, workspace docs Befund-Saeule-Maschinenraum-0112.md):
+  R8 object command table (uber block +0x10 count, +0x14 entries 12 B {+0 word, +4 record count, +8 records},
+     records 12 B {link index, message kind, value}; X vf+4 0x4d77a0 -> 0x4d7680): every word is a u32 - the PC has
+     it byte-reversed (base: 1214 informative words ok, 0 kept / other). Walked on the Xbox section (its counts), the
+     PC section paired only when its relocations give the same pointer slots / targets. DLC: dlc2_uo_machine_column
+     DTP 25548 had 5 wrong words: entry 2 record 2 value 00 00 02 00 (u16 pair) -> command 0x20000 never reached link
+     2 (stuck in idle_two after the third switch), entry 5 record 1 kept in Xbox order (link 0x01000000: skipped by
+     the bounds check 0x4d77e1) and record 2 value 00 00 00 05.
 A word is only rewritten when the PC word is a byte permutation of the Xbox word (so a remapped id or a changed value
 is never touched) and the PC / Xbox sections have the same size.
   --selftest applies all rules to the real PC bytes of the base game's uber DTPs (Xbox -> PC pairs, read from the
@@ -57,7 +65,7 @@ import drm_reloc as R
 
 PKL = os.path.join(HERE, '..', 'work', 'generic', 'dlc_drms.pkl')
 UBER_MAGIC = (0x8080b00b, 0xb00b8080)
-RULES = ('R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7')
+RULES = ('R1', 'R2', 'R3', 'R4', 'R5', 'R6', 'R7', 'R8')
 
 
 def uber_records(data, reloc, e):
@@ -131,6 +139,32 @@ def transition_records(data, reloc, e):
     return out
 
 
+def cmdtable_words(data, reloc, e):
+    """R8: offsets of the u32 words of the object command table (uber block +0x10 count, +0x14 entries 12 B {+0 word,
+    +4 record count, +8 records}, records 12 B {link index, message kind, value}; engine 0x4d77a0 -> 0x4d7680) and the
+    pointer slots it walked ({slot: target}: uber block +0xc8, table +0x14, entry +8). Walked on the Xbox section (its
+    counts are the authority); the PC section is paired when its relocations give the same slots / targets.
+    ([], {}) when the DTP has no uber block or the table cannot be walked"""
+    E = '>' if e == 'be' else '<'
+    d = bytes(data); it = dict(R.parse(bytes(reloc), e).internal)
+    u = lambda o: struct.unpack_from(E + 'I', d, o)[0] if 0 <= o <= len(d) - 4 else None
+    U = it.get(0xc8)
+    if U is None or u(U + 4) not in UBER_MAGIC or U + 0x18 > len(d): return [], {}
+    cnt = u(U + 0x10); lst = it.get(U + 0x14)
+    if not cnt or cnt > 64 or lst is None: return [], {}
+    words = [U + 0x10]; ptrs = {0xc8: U, U + 0x14: lst}
+    for c in range(cnt):
+        eo = lst + 12 * c
+        if eo + 12 > len(d): return [], {}
+        rn = u(eo + 4); r = it.get(eo + 8)
+        if rn > 32 or (rn and (r is None or r + 12 * rn > len(d))): return [], {}
+        words += [eo, eo + 4]
+        if r is not None: ptrs[eo + 8] = r
+        for j in range(rn):
+            words += [r + 12 * j, r + 12 * j + 4, r + 12 * j + 8]
+    return words, ptrs
+
+
 def _u8_word(b, o):
     """Xbox word at o holds one u8 (bytes 1..3 zero)"""
     return o + 4 <= len(b) and b[o + 1:o + 4] == b'\0\0\0'
@@ -168,6 +202,11 @@ def check_section(pc, xb, stats=None):
     if TA == TB:
         for tt in TA: cand.setdefault(tt + 0x34, ('R6', b[tt + 0x34:tt + 0x38]))   # R6: transition +0x34 kept
         for tt in TA: cand.setdefault(tt + 0x10, ('R7', b[tt + 0x10:tt + 0x14]))   # R7: transition +0x10 kept
+    CW, CP = cmdtable_words(b, xb['reloc'], 'be')
+    if CW:
+        ip = dict(R.parse(bytes(pc.reloc), 'le').internal)
+        if all(ip.get(slot) == tgt for slot, tgt in CP.items()):
+            for o in CW: cand.setdefault(o, ('R8', b[o:o + 4][::-1]))   # R8: command table words are u32
     for o, (rule, want) in cand.items():
         have = a[o:o + 4]
         if have == want: st = 'ok'

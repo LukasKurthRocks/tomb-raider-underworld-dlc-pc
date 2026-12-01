@@ -149,7 +149,9 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              = the Xbox bytes (base proof 49 units / 1779 pairs, 0 other; dlc2_goo_room 18 ledgegrab items u32-swapped)
   uberorder  tools/uber_record_order_fix.py uber record byte order R1 - R6 (--selftest on 207 base objects: 0 words;
              dragon slider 10, raft bridge 1, machine column 4 words); R7 (2026-11-29, D6) transition +0x10 kept
-             (base 1145 informative / 0; machine column DTP 25548 +0x11e0)
+             (base 1145 informative / 0; machine column DTP 25548 +0x11e0); R8 (2026-12-01, T2b) object command
+             table words (uber block +0x10 count, entries {+0, +4 count}, records {link, kind, value}) are u32 (base
+             1214 informative / 0; machine column DTP 25548 5 words: command 2 never reached link 2)
   D5_STEPS (2026-11-29, workspace docs Befund-Werkzeuge-D5-D9-2911.md; after REPAIR29_STEPS, in the default check gate):
   unitrec    tools/unit_light_fix.py        unit light records (Level+0x74 -> unit DTP {+0 count, +4 list, +8 records
              0xe0 B}): the byte fields +0x50 .. +0xb4 / +0xd4 (read as single bytes by 0x5c6530, tools/reader_width.py)
