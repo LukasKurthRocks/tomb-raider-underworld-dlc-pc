@@ -2928,6 +2928,46 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.75 - build M1c: sound distance, mark / markup.dump (2026-12-01)
+
+Built on 0.22.74 into `work/asi/menu02275`. Workspace package list M32 / M33 (rest of M1).
+
+- **Sound distance (M32):** the distance column of `snd.now` / `snd.dump` / the sound list / the sound log box /
+  `snd.monitor` was |voice +0x30 - Lara|, and nearly every voice showed about |Lara - origin| (live 30.11.). Cause, from
+  the code of tru.exe: voice +0x30 .. +0x38 is not a world position. 0x5850e0 (called through 0x5854b0 from 0x58e100)
+  builds `source +0x20 + ([0x5e7850()] +0x30 - listener +0x30)`, transforms it with the matrix of 0x5e7870 (0x48a3f0,
+  camera matrix - unproven), multiplies y by -1.0 (double 0x841658) and 0x58e2ee stores that vector at voice +0x30 - a camera-space
+  vector for FMOD. The world position of a 3D voice is its source +0x20: 0x5850e0 itself takes |source +0x20 -
+  listener [0x8a7f40]| (0x585260 .. 0x585288) as the fall-off distance (stored at voice +0x28). Now every distance is
+  |source +0x20 - Lara +0x20| in game units, shown in metres (290 units per metre); a 3D voice without a source position
+  or without Lara shows `?` instead of a number. New byte check row 0x585260 in the sound checks. `snd.dump` lines:
+  `pos` = source +0x20 (world), new `dist <n>u` and `rel x y z` (voice +0x30, the camera-space vector, for comparison).
+  `snd.start` lines (`[Sound] HistoryLog=1`) carry `3D <n.n> m` / `3D ? m` / `2D` in place of `3D` / `2D` (the
+  `wave_heard.py` pattern still matches). Not traced: which code moves source +0x20 for a moving emitter (the game uses
+  the same field for its own fall-off, so the value is the one the mix uses).
+- **`mark <text>` (M33 c):** one line `[Mark] <text> | Lara x y z in <record [state ids]>` (any thread; TruLink
+  `menu mark <text>` - TruLink itself has no top-level `mark` command). Same layout as TruXenia's `[Mark]`, so
+  `tools/compare_pc_xenia_logs.py` lists the marks of both sides as anchors.
+- **`markup.dump [m]` (M33 b):** (game thread; row Lara -> Jump / fall (display) -> Markup boxes to log (15 m);
+  TruLink `menu markup.dump 20`) every box of the MarkupManager list ([0xdb94cc] +0x14, next +4) within the radius
+  (default 15 m, 1 .. 200): `[Markup] dump #n (src=...): radius ... around Lara ... in <record>`, per box
+  `[Markup]   box 0x.. #<id> (rec #.. item #..) type <t> flags 0x.. owner <inst intro 'name' bone b | -> dist <n>u
+  item+0x50 0x.. | <k> point(s): x y z; ...` (id = record +0x2e, else item +0x48; owner boxes measured from the owner,
+  points through the owner's bone matrix like [GrabTry]), then the raw dwords of box (0x40), record (0x5c) and item
+  (0xb0); at most 200 boxes per dump; end line with the counts. Read only.
+- **Dead counter:** `g_b7Visible` (0.22.72, written by the bar, never read since 0.22.73) removed.
+- Not in this build (M33 a / d / auto): `log.target` ([Target] hook in the search 0x70f300), `[Chart]` lines in
+  TruMenu and the automatic `markup.dump` on a unit change.
+
+### TO TEST 0.22.75
+
+- [ ] DLC 2 `dlc2_goo_room` next to the cannonball spawner: `menu snd.now` - the 3D voices show metres that fit the
+  place (a few metres for sounds next to Lara, not ~100 m for all); `snd.dump` lines `pos` near the spawner position
+  of `obj.near`.
+- [ ] `[Sound] HistoryLog=1`: `snd.start` lines end their 3D / 2D part with `3D <n.n> m`.
+- [ ] `menu mark jump right` -> one `[Mark] jump right | Lara ... in <record> [...]` line, answer `ok mark #1: jump right`.
+- [ ] `menu markup.dump` at vein 2569 -> `[Markup] dump #1`, box lines with ids 2527 / 2569 and raw lines, end line.
+
 ## 0.22.74 - build M1b: page Exe patches, A/B switches for exe patches, sticky guard log (2026-12-01)
 
 Built on 0.22.73 into `work/asi/menu02274`. The exe patch catalogue `docs/data/exe_patches.json` (docs/EXE_PATCHES.md,

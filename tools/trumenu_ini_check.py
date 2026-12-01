@@ -7930,8 +7930,8 @@ def check_02274():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.74 (build M1b' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.74 (build M1b ..."')
+    if '0.22.74 (build M1b' not in ver:   # 0.22.75: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.74 part "0.22.74 (build M1b ..."')
     import importlib.util            # ../bin/pyt runs isolated (no tools/ on sys.path)
     spec = importlib.util.spec_from_file_location('exe_patches_header', os.path.join(ROOT, 'tools', 'exe_patches_header.py'))
     eph = importlib.util.module_from_spec(spec)
@@ -7990,6 +7990,50 @@ def check_02274():
         problems.append('README.md: section "## 0.22.74" with "TO TEST 0.22.74" missing')
     return problems, 'build M1b (page Exe patches, exe.list / exe.set, header = catalogue, ledge.tu via exe.set B274; ' \
                      'sticky.log hooks)'
+
+
+def check_02275():
+    """0.22.75 (build M1c, workspace docs/Pakete-2811.md M32 / M33): kVersion starts with 0.22.75; the sound distance
+    comes from the source position (source +0x20, byte check 0x585260) through SnVoiceDistLara in SnBuild and
+    W8HistExtra - no distance from voice +0x30 any more; snd.start lines carry '3D <m> m' / '3D ? m' / '2D'; items mark
+    (any thread) and markup.dump (game thread, row on the Lara page), [Mark] / [Markup] lines; the dead counter
+    g_b7Visible is gone"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.75 (build M1c' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.75 (build M1c ..."')
+    if '{0x00585260, "0f280b 0f284720 0f5cc1 8d4c2430 0f29442430 e818cfeaff"},' not in src:
+        problems.append('TruMenu.cpp: kSnChecks row 0x585260 (|source +0x20 - listener|) missing')
+    pos = fn_body(src, 'bool SnVoiceWorldPos(')
+    if 'ReadFloats(source + 0x20, pos, 3)' not in pos or '(srcFlags & 0x100)' not in pos:
+        problems.append('TruMenu.cpp: SnVoiceWorldPos must read source +0x20 of a 3D source')
+    for head in ('int SnBuild(', 'void W8HistExtra('):
+        body = fn_body(src, head)
+        if 'SnVoiceDistLara(' not in body:
+            problems.append('TruMenu.cpp: %s must take the distance from SnVoiceDistLara' % head)
+        if re.search(r'ReadFloats\([^,]*voice \+ 0x30, (v\.)?pos', body):
+            problems.append('TruMenu.cpp: %s still takes the position from voice +0x30' % head)
+    add = fn_body(src, 'void W7HistAdd(')
+    if '"3D %.1f m"' not in add or '"3D ? m"' not in add:
+        problems.append('TruMenu.cpp: snd.start lines must carry the distance (3D <m> m / 3D ? m / 2D)')
+    if '{"mark", "action",' not in src or not re.search(r'false, ValMkMark, RunMkMark\}', src):
+        problems.append('TruMenu.cpp: item mark (action, any thread) missing')
+    if not re.search(r'\{"markup\.dump", "action",[^}]*true, ValMarkupDump, RunMarkupDump\}', src):
+        problems.append('TruMenu.cpp: item markup.dump (action, game thread) missing')
+    if '"markup.dump", "", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},' not in src:
+        problems.append('TruMenu.cpp: row Markup boxes to log missing')
+    if '"[Mark] %s | Lara %.0f %.0f %.0f in %s"' not in fn_body(src, 'bool RunMkMark('):
+        problems.append('TruMenu.cpp: [Mark] line must be "[Mark] <text> | Lara x y z in <record>" (compare_pc_xenia_logs)')
+    dump = fn_body(src, 'bool RunMarkupDump(')
+    if '[Markup] dump #%ld' not in dump or 'kMkDumpMax' not in dump or 'WriteBytes(' in dump:
+        problems.append('TruMenu.cpp: markup.dump must write [Markup] lines, at most kMkDumpMax boxes, read only')
+    if 'g_b7Visible' in src:
+        problems.append('TruMenu.cpp: g_b7Visible was written only, never read - must be gone')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.75' not in readme or 'TO TEST 0.22.75' not in readme:
+        problems.append('README.md: section "## 0.22.75" with "TO TEST 0.22.75" missing')
+    return problems, 'build M1c (sound distance from source +0x20, snd.start distance, mark / markup.dump, g_b7Visible gone)'
 
 
 def check_02272():
@@ -9569,6 +9613,10 @@ def main(argv):
     for p in cproblems74: print('Q02274 %s' % p)
     if not cproblems74: print('ok: 0.22.74 %s' % csummary74)
     problems += cproblems74
+    cproblems75, csummary75 = check_02275()   # 0.22.75 (build M1c: sound distance, mark / markup.dump)
+    for p in cproblems75: print('Q02275 %s' % p)
+    if not cproblems75: print('ok: 0.22.75 %s' % csummary75)
+    problems += cproblems75
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
