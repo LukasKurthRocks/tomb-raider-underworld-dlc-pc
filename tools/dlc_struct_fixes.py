@@ -184,6 +184,12 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              265 poly lines / 3876 words, 2311 informative ok, 0 other); the type-7 table wrote poly offsets no base poly
              line reached as u16 pairs and float_fix kept the last point (dlc2_uo_gooconverter DTP 22645 +0x938 ring z
              3273.258 -> -0.0, the ledge seam of the upper goo ring)
+  T2F_STEPS (2026-12-01, workspace docs Befund-16Bit-Haelften-0112.md; after T2C_STEPS, in the default check gate):
+  halfswap   tools/halfswap_value_fix.py   rule VF: a plausible f32 (low 24 bits non-zero, not name text, not a byte-pair
+             run) that the PC holds as a u16 pair while the same Xbox value is a u32 elsewhere in the same section
+             (types 0 / 2 / 7 / 13) = u32 (base proof: 990 retail pairs, 115 980 such f32 u16-pair words tested, 0
+             would change); the learned type-7 table's coarse keys; DLC 2 yeti thrall data DTP 24577 / 24890 17 words
+             (60.0 read as 1.2e-41 etc.)
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -301,6 +307,11 @@ ALL = ALL + T2A_STEPS
 # castmember (tools/markup_poly_fix.py); `markup` owns the record words, no other step writes the poly lines
 T2C_STEPS = ('markuppoly',)
 ALL = ALL + T2C_STEPS
+# 2026-12-01 (T2f, workspace docs Befund-16Bit-Haelften-0112.md): f32 words written as u16 pairs while the same Xbox
+# value is a u32 in the same section (tools/halfswap_value_fix.py), after markuppoly; only words whose PC bytes are the
+# u16-pair form of the Xbox word
+T2F_STEPS = ('halfswap',)
+ALL = ALL + T2F_STEPS
 
 
 def quiet(fn, *a):
@@ -735,6 +746,21 @@ class Steps:
         if new is None: return None, ('markuppoly %s: 0 words%s' % (rel, tail)) if tail else None
         return new, 'markuppoly %s: %d words (%s)%s; %s' % (rel, len(changes), self._wlist(
             'DTP %d +0x%x %s %s -> %s' % (c[0], c[1], c[2], c[4].hex(), c[5].hex()) for c in changes), tail, lines[0])
+
+    def s_halfswap(self, rel, xf, XD, cur):
+        """rule VF: f32 words the PC holds as a u16 pair while the same Xbox value is a u32 in the same section = u32
+        (tools/halfswap_value_fix.fix_drm; base proof once per process, SystemExit when it fails; T2f 2026-12-01)"""
+        import halfswap_value_fix as HV
+        ok, lines = HV.proven()
+        if not ok:
+            raise SystemExit('halfswap: base proof FAILED - %s' % ' / '.join(lines[:3]))
+        try:
+            new, changes = HV.fix_drm(XD, cur)
+        except AssertionError as e:
+            return None, 'halfswap %s: proof failed (%s) - nothing changed' % (rel, e)
+        if new is None: return None, None
+        return new, 'halfswap %s: %d words (%s); %s' % (rel, len(changes), self._wlist(
+            'DTP %d +0x%x %s -> %s' % (c[0], c[1], c[3].hex(), c[4].hex()) for c in changes), lines[0])
 
     def s_meleelink(self, rel, xf, XD, cur):
         """melee attack records incl. those reached only through the follow-up link +0x1c8: typed byte order per field
@@ -1289,6 +1315,7 @@ CHECK_STEPS = CHECK_STEPS + D2_STEPS   # symplace / uireauth / gbsym in the defa
 CHECK_STEPS = CHECK_STEPS + D7_STEPS   # thrallmove in the default gate since 2026-11-30 (D7)
 CHECK_STEPS = CHECK_STEPS + T2A_STEPS  # castmember in the default gate since 2026-12-01 (T2a)
 CHECK_STEPS = CHECK_STEPS + T2C_STEPS  # markuppoly in the default gate since 2026-12-01 (T2c)
+CHECK_STEPS = CHECK_STEPS + T2F_STEPS  # halfswap in the default gate since 2026-12-01 (T2f)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
@@ -1335,7 +1362,7 @@ def run_check(tree, steps, names=None, report=None):
                 if (s == 'navraw' or s in DATAFIX_STEPS or s in TYPED_STEPS or s in Q5_STEPS or s in Q32_STEPS or s in REPAIR29_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
-                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS or s in T2A_STEPS or s in T2C_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
+                if (s in D5_STEPS or s in D2_STEPS or s in D7_STEPS or s in T2A_STEPS or s in T2C_STEPS or s in T2F_STEPS) and any('NOT PAIRED' in l or 'proof failed' in l for l in log) \
                         and rel not in rep[s]['files']:
                     rep[s]['files'].append(rel)
                 rep[s]['lines'] += log

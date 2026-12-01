@@ -486,6 +486,11 @@ for _s in T2A_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # words, float_fix only floats it can prove from two neighbours (it kept the last ring point of DTP 22645)
 T2C_STEPS = ('markuppoly',)
 for _s in T2C_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# halfswap (2026-12-01, T2f, workspace docs Befund-16Bit-Haelften-0112.md): f32 words the converter wrote as u16 pairs
+# while the same Xbox value is a u32 in the same section (tools/halfswap_value_fix.py), after markuppoly, before
+# uirecord; it rewrites only u16-pair forms of plausible f32 words, which no earlier step rules as u16 (gate: 0)
+T2F_STEPS = ('halfswap',)
+for _s in T2F_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -557,6 +562,7 @@ FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('clo
          (s, globals()['fix_' + s]) for s in D7_STEPS] + [
          (s, globals()['fix_' + s]) for s in T2A_STEPS] + [
          (s, globals()['fix_' + s]) for s in T2C_STEPS] + [
+         (s, globals()['fix_' + s]) for s in T2F_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 
