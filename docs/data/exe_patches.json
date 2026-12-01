@@ -1,0 +1,1840 @@
+{
+ "format": 1,
+ "generated_by": "work/exe_0112/make_catalog.py (exe compare Steamless -> B270 + proposal tools)",
+ "image_base": "0x400000",
+ "base": {
+  "steam_md5": "b36da327a320eab8b5c8464b27685840",
+  "steamless_md5": "56d1ce2dffa62f16354063da2df44d5a"
+ },
+ "patches": [
+  {
+   "id": "up.laa",
+   "order": 1,
+   "title": "LARGE_ADDRESS_AWARE flag (FileHeader.Characteristics 0x103 -> 0x123)",
+   "origin": "guard",
+   "stage": "laa",
+   "fixed_since": "upstream <=B138",
+   "aliases": "",
+   "known_since": "2026-11-10 (B138 exe, Befund-Kit-Unabhaengigkeit-1011)",
+   "where": "our installed exe (B138), tools/exe_build.py; upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "yes: our installed exe since 2026-10-27 (B138)",
+   "status": "tested in exe (B138)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x400116",
+     "len": 1,
+     "file_off": "0x116",
+     "orig": "03",
+     "patched": "23"
+    }
+   ]
+  },
+  {
+   "id": "up.fmodinit",
+   "order": 2,
+   "title": "fmod_init_guard: FMOD init failure leaves three locals 0 (AV 0x7b92fb)",
+   "origin": "guard",
+   "stage": "fmodinit",
+   "fixed_since": "upstream B87-B90",
+   "aliases": "tools/fmod_init_guard.py",
+   "known_since": "2026-11-10 (B138 exe, Befund-Kit-Unabhaengigkeit-1011)",
+   "where": "our installed exe (B138), tools/exe_build.py; upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "yes: our installed exe since 2026-10-27 (B138)",
+   "status": "tested in exe (B138)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x582200",
+     "len": 6,
+     "file_off": "0x182200",
+     "orig": "83ec0c568bf1",
+     "patched": "e9fbbb2b0090"
+    },
+    {
+     "va": "0x83de00",
+     "len": 14,
+     "file_off": "0x43de00",
+     "orig": "0000000000000000000000000000",
+     "patched": "6a006a006a00568bf1e9f843d4ff"
+    }
+   ]
+  },
+  {
+   "id": "up.lighttex",
+   "order": 3,
+   "title": "light_tex_guard: projected light X+0x418 points at a render view (AV 0x5076fa); .text made writable for counters",
+   "origin": "guard",
+   "stage": "lighttex",
+   "fixed_since": "upstream B87-B90",
+   "aliases": "tools/light_tex_guard.py",
+   "known_since": "2026-11-10 (B138 exe, Befund-Kit-Unabhaengigkeit-1011)",
+   "where": "our installed exe (B138), tools/exe_build.py; upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "yes: our installed exe since 2026-10-27 (B138)",
+   "status": "tested in exe (B138)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x40021f",
+     "len": 1,
+     "file_off": "0x21f",
+     "orig": "60",
+     "patched": "e0"
+    },
+    {
+     "va": "0x50a645",
+     "len": 6,
+     "file_off": "0x10a645",
+     "orig": "8b9018040000",
+     "patched": "e81638330090"
+    },
+    {
+     "va": "0x50a683",
+     "len": 6,
+     "file_off": "0x10a683",
+     "orig": "8b9018040000",
+     "patched": "e8d837330090"
+    },
+    {
+     "va": "0x83de20",
+     "len": 4,
+     "file_off": "0x43de20",
+     "orig": "00000000",
+     "patched": "4c544731"
+    },
+    {
+     "va": "0x83de60",
+     "len": 128,
+     "file_off": "0x43de60",
+     "orig_md5": "f09f35a5637839458e462e6350ecbce4",
+     "patched": "8b9018040000ff0524de83005131c980b8500c00000074068b88540c000039ca745c85d27458508b023d0010400072343d0050cd00732d8b40303d0010400072233d00e08300731c8b028b40343d0010400072103d00e08300730958ff052cde8300eb1a58891530de8300a334de830089881804000089caff0528de830059c3"
+    }
+   ]
+  },
+  {
+   "id": "up.soundplex",
+   "order": 4,
+   "title": "soundplex_guard: SoundPlex node without data plays nothing (AV 0x592218)",
+   "origin": "guard",
+   "stage": "soundplex",
+   "fixed_since": "upstream B87-B90",
+   "aliases": "tools/soundplex_guard.py",
+   "known_since": "2026-11-10 (B138 exe, Befund-Kit-Unabhaengigkeit-1011)",
+   "where": "our installed exe (B138), tools/exe_build.py; upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "yes: our installed exe since 2026-10-27 (B138)",
+   "status": "tested in exe (B138)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5920d5",
+     "len": 7,
+     "file_off": "0x1920d5",
+     "orig": "8b0733f683f80d",
+     "patched": "e966be2a009090"
+    },
+    {
+     "va": "0x83df00",
+     "len": 4,
+     "file_off": "0x43df00",
+     "orig": "00000000",
+     "patched": "53504731"
+    },
+    {
+     "va": "0x83df40",
+     "len": 68,
+     "file_off": "0x43df40",
+     "orig_md5": "7c909b3e2820c8b47ed418753698a6da",
+     "patched": "8b0733f6ff0504df830083f80d772d83f802742883f8087423518b4f0481f900000100597316ff0508df8300893d0cdf8300a310df8300e9a741d5ff83f80de95841d5ff"
+    }
+   ]
+  },
+  {
+   "id": "up.reticle",
+   "order": 5,
+   "title": "lock-on target guard in playerDrawCombatLock 0x71e710 (handle resolver 0x5b39d0)",
+   "origin": "guard",
+   "stage": "reticle",
+   "fixed_since": "upstream B117",
+   "aliases": "tools/combat_lock_guard.py (ours, rebuilt 1:1)",
+   "known_since": "2026-11-10 (B138 exe, Befund-Kit-Unabhaengigkeit-1011)",
+   "where": "our installed exe (B138), tools/exe_build.py; upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "yes: our installed exe since 2026-10-27 (B138)",
+   "status": "tested in exe (B138)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x71e710",
+     "len": 6,
+     "file_off": "0x31e710",
+     "orig": "558bec83e4f0",
+     "patched": "e9bbf8110090"
+    },
+    {
+     "va": "0x83dfd0",
+     "len": 44,
+     "file_off": "0x43dfd0",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "85c9741d8b410885c074165150e8ee59d7ff83c4045985c07507c7410800000000558bec83e4f0e91a07eeff"
+    }
+   ]
+  },
+  {
+   "id": "up.nullret",
+   "order": 6,
+   "title": "member id path 0x4d08e0: member not found -> return 0 (je target 0x4d097d -> 0x4d09a1)",
+   "origin": "guard",
+   "stage": "nullret",
+   "fixed_since": "upstream B139-B157",
+   "aliases": "row 3 of the K list",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x4d095a",
+     "len": 1,
+     "file_off": "0xd095a",
+     "orig": "22",
+     "patched": "46"
+    }
+   ]
+  },
+  {
+   "id": "up.dlc2data",
+   "order": 7,
+   "title": "Lara binder natives 0x46..0x49 + native class dlc2data (incl. patch_exe_wall)",
+   "origin": "upstream",
+   "stage": "dlc2data",
+   "fixed_since": "upstream B157",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7ab6a3",
+     "len": 5,
+     "file_off": "0x3ab6a3",
+     "orig": "e85836ddff",
+     "patched": "e968260900"
+    },
+    {
+     "va": "0x7b5d23",
+     "len": 4,
+     "file_off": "0x3b5d23",
+     "orig": "5f5ec204",
+     "patched": "e9587f08"
+    },
+    {
+     "va": "0x83dc80",
+     "len": 383,
+     "file_off": "0x43dc80",
+     "orig_md5": "e33688bb1ac37935479d2776e748674a",
+     "patched_md5": "0ebd059645d82f0502587d9cdf71bd91"
+    }
+   ]
+  },
+  {
+   "id": "up.sections",
+   "order": 8,
+   "title": "four new sections .tuload / .tuext / .tufx / .tufin (code + data of every later stage)",
+   "origin": "upstream",
+   "stage": "tuload / s1 / fx / fin",
+   "fixed_since": "upstream B158-B245",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x400106",
+     "len": 1,
+     "file_off": "0x106",
+     "orig": "06",
+     "patched": "0a"
+    },
+    {
+     "va": "0x40011d",
+     "len": 2,
+     "file_off": "0x11d",
+     "orig": "d043",
+     "patched": "9044"
+    },
+    {
+     "va": "0x400151",
+     "len": 2,
+     "file_off": "0x151",
+     "orig": "60e3",
+     "patched": "30e4"
+    },
+    {
+     "va": "0x4002e8",
+     "len": 23,
+     "file_off": "0x2e8",
+     "orig": "0000000000000000000000000000000000000000000000",
+     "patched": "2e74756c6f616400000400000060e30000100000000062"
+    },
+    {
+     "va": "0x40030c",
+     "len": 27,
+     "file_off": "0x30c",
+     "orig": "000000000000000000000000000000000000000000000000000000",
+     "patched": "200000602e7475657874000000a000000070e30000a00000001062"
+    },
+    {
+     "va": "0x400334",
+     "len": 27,
+     "file_off": "0x334",
+     "orig": "000000000000000000000000000000000000000000000000000000",
+     "patched": "600000e02e74756678000000001000000010e4000010000000b062"
+    },
+    {
+     "va": "0x40035c",
+     "len": 27,
+     "file_off": "0x35c",
+     "orig": "000000000000000000000000000000000000000000000000000000",
+     "patched": "600000e02e747566696e0000001000000020e4000010000000c062"
+    },
+    {
+     "va": "0x400384",
+     "len": 4,
+     "file_off": "0x384",
+     "orig": "00000000",
+     "patched": "600000e0"
+    },
+    {
+     "va": "0x1236000",
+     "len": 4096,
+     "file_off": "0x620000",
+     "kind": "section",
+     "patched_md5": "5a005c88324173263ea932e1054c5c7f"
+    },
+    {
+     "va": "0x1237000",
+     "len": 40960,
+     "file_off": "0x621000",
+     "kind": "section",
+     "patched_md5": "6f20cd62103682ba971d2dda7d092d93"
+    },
+    {
+     "va": "0x1241000",
+     "len": 4096,
+     "file_off": "0x62b000",
+     "kind": "section",
+     "patched_md5": "ed9ba56b1151968d726827feccf6ad01"
+    },
+    {
+     "va": "0x1242000",
+     "len": 4096,
+     "file_off": "0x62c000",
+     "kind": "section",
+     "patched_md5": "ce70838bb534dd8d237e03bdc581a8ad"
+    }
+   ]
+  },
+  {
+   "id": "up.tuload",
+   "order": 9,
+   "title": "player object lara_doppelganger -> doppelganger_casual (spawn, level init, .data name pointer)",
+   "origin": "TU (upstream translation)",
+   "stage": "tuload",
+   "fixed_since": "upstream B158",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5d4469",
+     "len": 8,
+     "file_off": "0x1d4469",
+     "orig": "6a005668a0f2e700",
+     "patched": "e9921cc600909090"
+    },
+    {
+     "va": "0x5de3a3",
+     "len": 6,
+     "file_off": "0x1de3a3",
+     "orig": "56e8f7730600",
+     "patched": "e9d87cc50090"
+    },
+    {
+     "va": "0x8abe50",
+     "len": 4,
+     "file_off": "0x4abe50",
+     "orig": "884a8500",
+     "patched": "00602301"
+    }
+   ]
+  },
+  {
+   "id": "up.s1.tables",
+   "order": 10,
+   "title": "Lara condition / action / state tables and doppelganger builder tables replaced by TU copies in .tuext",
+   "origin": "TU (upstream translation)",
+   "stage": "s1",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x768b82",
+     "len": 28,
+     "file_off": "0x368b82",
+     "orig": "e82c8b008bcee893c501006880228b008bcee8f7c7010068500a8b00",
+     "patched": "007023018bcee893c5010068008623018bcee8f7c7010068008d2301"
+    },
+    {
+     "va": "0x768bd7",
+     "len": 16,
+     "file_off": "0x368bd7",
+     "orig": "38288b008bcee83ec5010068e0268b00",
+     "patched": "008023018bcee83ec5010068008b2301"
+    },
+    {
+     "va": "0x787343",
+     "len": 4,
+     "file_off": "0x387343",
+     "orig": "e0578b00",
+     "patched": "00a22301"
+    },
+    {
+     "va": "0x78735a",
+     "len": 4,
+     "file_off": "0x38735a",
+     "orig": "50668b00",
+     "patched": "00b22301"
+    },
+    {
+     "va": "0x78736b",
+     "len": 3,
+     "file_off": "0x38736b",
+     "orig": "428b00",
+     "patched": "c02301"
+    }
+   ]
+  },
+  {
+   "id": "up.s2.frame",
+   "order": 11,
+   "title": "per-frame player hook (shadow module, hook_lara chain)",
+   "origin": "TU (upstream translation)",
+   "stage": "s2",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7228af",
+     "len": 4,
+     "file_off": "0x3228af",
+     "orig": "1dffffff",
+     "patched": "8cb7b100"
+    }
+   ]
+  },
+  {
+   "id": "up.s2.pred",
+   "order": 12,
+   "title": "predicates 1046 / 1047: doppelganger meter bit 0 / bit 6",
+   "origin": "TU (upstream translation)",
+   "stage": "s2",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7655c0",
+     "len": 4,
+     "file_off": "0x3655c0",
+     "orig": "a158dbfa",
+     "patched": "e9848aad"
+    },
+    {
+     "va": "0x765600",
+     "len": 4,
+     "file_off": "0x365600",
+     "orig": "a158dbfa",
+     "patched": "e96e8aad"
+    }
+   ]
+  },
+  {
+   "id": "up.s4.tm10",
+   "order": 13,
+   "title": "targeting list 7 -> 10, mask 0x71 -> 0x3f1, array 0x1c -> 0x28 (10 sites)",
+   "origin": "TU (upstream translation)",
+   "stage": "s4 (inferred)",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x716845",
+     "len": 1,
+     "file_off": "0x316845",
+     "orig": "07",
+     "patched": "0a"
+    },
+    {
+     "va": "0x716916",
+     "len": 2,
+     "file_off": "0x316916",
+     "orig": "7100",
+     "patched": "f103"
+    },
+    {
+     "va": "0x716948",
+     "len": 1,
+     "file_off": "0x316948",
+     "orig": "07",
+     "patched": "0a"
+    },
+    {
+     "va": "0x7169a3",
+     "len": 2,
+     "file_off": "0x3169a3",
+     "orig": "7100",
+     "patched": "f103"
+    },
+    {
+     "va": "0x7169d2",
+     "len": 1,
+     "file_off": "0x3169d2",
+     "orig": "07",
+     "patched": "0a"
+    },
+    {
+     "va": "0x71acab",
+     "len": 1,
+     "file_off": "0x31acab",
+     "orig": "07",
+     "patched": "0a"
+    },
+    {
+     "va": "0x71dc7a",
+     "len": 1,
+     "file_off": "0x31dc7a",
+     "orig": "07",
+     "patched": "0a"
+    },
+    {
+     "va": "0x71dcd0",
+     "len": 1,
+     "file_off": "0x31dcd0",
+     "orig": "07",
+     "patched": "0a"
+    },
+    {
+     "va": "0x722631",
+     "len": 1,
+     "file_off": "0x322631",
+     "orig": "1c",
+     "patched": "28"
+    },
+    {
+     "va": "0x7228a5",
+     "len": 1,
+     "file_off": "0x3228a5",
+     "orig": "07",
+     "patched": "0a"
+    }
+   ]
+  },
+  {
+   "id": "up.s4.slot7",
+   "order": 14,
+   "title": "targeting slot index 6 -> 7 at 4 callers (TU numbering)",
+   "origin": "TU (upstream translation)",
+   "stage": "s4 (inferred)",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x71d8c2",
+     "len": 1,
+     "file_off": "0x31d8c2",
+     "orig": "06",
+     "patched": "07"
+    },
+    {
+     "va": "0x765a0d",
+     "len": 1,
+     "file_off": "0x365a0d",
+     "orig": "06",
+     "patched": "07"
+    },
+    {
+     "va": "0x765a29",
+     "len": 1,
+     "file_off": "0x365a29",
+     "orig": "06",
+     "patched": "07"
+    },
+    {
+     "va": "0x76d9b6",
+     "len": 1,
+     "file_off": "0x36d9b6",
+     "orig": "06",
+     "patched": "07"
+    }
+   ]
+  },
+  {
+   "id": "up.k13a",
+   "order": 15,
+   "title": "K13a markup tuning getter 0x5d5930: types 21 / 22 / 23 -> [P+0x5c0] + 0 / 0xa0 / 0x140 (jmp to .tuext)",
+   "origin": "TU (upstream translation)",
+   "stage": "s6 (inferred)",
+   "fixed_since": "upstream B159",
+   "aliases": "upstream #15",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [
+    "ours.k13a"
+   ],
+   "sites": [
+    {
+     "va": "0x5d593f",
+     "len": 5,
+     "file_off": "0x1d593f",
+     "orig": "83f815750e",
+     "patched": "e9dc9bc600"
+    }
+   ]
+  },
+  {
+   "id": "up.k13b",
+   "order": 16,
+   "title": "K13b jump / grab tuning 0x759a90: types 22 / 23 like 15 (jmp to .tuext)",
+   "origin": "TU (upstream translation)",
+   "stage": "s6 (inferred)",
+   "fixed_since": "upstream B159",
+   "aliases": "upstream #60",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [
+    "ours.k13b"
+   ],
+   "sites": [
+    {
+     "va": "0x759b74",
+     "len": 5,
+     "file_off": "0x359b74",
+     "orig": "83f80f7525",
+     "patched": "e9d65bae00"
+    }
+   ]
+  },
+  {
+   "id": "up.s6.markup",
+   "order": 17,
+   "title": "markup types 22 / 23: markup slots 0 / 1 / +8, type limit + table, Geo5, wall move, conditions 607 / 608",
+   "origin": "TU (upstream translation)",
+   "stage": "s6 (inferred)",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5d6e68",
+     "len": 4,
+     "file_off": "0x1d6e68",
+     "orig": "7503c204",
+     "patched": "e96e86c6"
+    },
+    {
+     "va": "0x5d6e98",
+     "len": 4,
+     "file_off": "0x1d6e98",
+     "orig": "7503c204",
+     "patched": "e95686c6"
+    },
+    {
+     "va": "0x5d70ab",
+     "len": 1,
+     "file_off": "0x1d70ab",
+     "orig": "14",
+     "patched": "16"
+    },
+    {
+     "va": "0x5d7124",
+     "len": 8,
+     "file_off": "0x1d7124",
+     "orig": "cccccccccccccccc",
+     "patched": "b5705d00b5705d00"
+    },
+    {
+     "va": "0x5dba3e",
+     "len": 3,
+     "file_off": "0x1dba3e",
+     "orig": "860000",
+     "patched": "c93ac6"
+    },
+    {
+     "va": "0x74d4b8",
+     "len": 7,
+     "file_off": "0x34d4b8",
+     "orig": "a9000040007416",
+     "patched": "e94b22af009090"
+    },
+    {
+     "va": "0x770dce",
+     "len": 5,
+     "file_off": "0x370dce",
+     "orig": "a810740f57",
+     "patched": "e959e9ac00"
+    },
+    {
+     "va": "0x782a6c",
+     "len": 8,
+     "file_off": "0x382a6c",
+     "orig": "192a7800192a7800",
+     "patched": "a7f42301c1f42301"
+    }
+   ]
+  },
+  {
+   "id": "up.s7.wallrun",
+   "order": 18,
+   "title": "wall run on type 22: segment range, segment step 0x6fe790 (type 22 -> -1 = TU 0x82400598), TNode hold point, corner x2, bone hold point",
+   "origin": "TU (upstream translation)",
+   "stage": "s7 (inferred)",
+   "fixed_since": "upstream B159",
+   "aliases": "site 0x6fe798 = TU 0x82400598",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x6fe0e5",
+     "len": 9,
+     "file_off": "0x2fe0e5",
+     "orig": "f74628000040007403",
+     "patched": "e9bd14b40090909090"
+    },
+    {
+     "va": "0x6fe798",
+     "len": 8,
+     "file_off": "0x2fe798",
+     "orig": "f7c6000040007405",
+     "patched": "e9e90db400909090"
+    },
+    {
+     "va": "0x6feb05",
+     "len": 4,
+     "file_off": "0x2feb05",
+     "orig": "a194f0e7",
+     "patched": "e9620ab4"
+    },
+    {
+     "va": "0x707fc8",
+     "len": 7,
+     "file_off": "0x307fc8",
+     "orig": "8b0789068b4f04",
+     "patched": "e9fe75b3009090"
+    },
+    {
+     "va": "0x7097d0",
+     "len": 6,
+     "file_off": "0x3097d0",
+     "orig": "0f85ad000000",
+     "patched": "e9f95eb30090"
+    },
+    {
+     "va": "0x709899",
+     "len": 6,
+     "file_off": "0x309899",
+     "orig": "0f85b4000000",
+     "patched": "e94d5eb30090"
+    },
+    {
+     "va": "0x7117e3",
+     "len": 7,
+     "file_off": "0x3117e3",
+     "orig": "8b0789068b4f04",
+     "patched": "e963deb2009090"
+    }
+   ]
+  },
+  {
+   "id": "up.s8.nullkey",
+   "order": 19,
+   "title": "null action key guard (edi = 0 -> skip)",
+   "origin": "guard",
+   "stage": "s8",
+   "fixed_since": "upstream B159",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x785dc6",
+     "len": 9,
+     "file_off": "0x385dc6",
+     "orig": "8b574c3b152cf0fa00",
+     "patched": "e9a499ab0090909090"
+    }
+   ]
+  },
+  {
+   "id": "up.fmodempty",
+   "order": 20,
+   "title": "fmod_empty_guard: empty FMOD list at boot (AV 0x7c4984) -> error 0x25",
+   "origin": "guard",
+   "stage": "fmodempty",
+   "fixed_since": "upstream B159-B225",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7c497b",
+     "len": 6,
+     "file_off": "0x3c497b",
+     "orig": "8d71546a1759",
+     "patched": "e9c094070090"
+    },
+    {
+     "va": "0x83de40",
+     "len": 23,
+     "file_off": "0x43de40",
+     "orig": "0000000000000000000000000000000000000000000000",
+     "patched": "85c975086a2558e9d36bf8ff8d71546a1759e92a6bf8ff"
+    }
+   ]
+  },
+  {
+   "id": "up.cs",
+   "order": 21,
+   "title": "camerashakes guard 1 (missing camerashakes data)",
+   "origin": "guard",
+   "stage": "cs",
+   "fixed_since": "upstream B225",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5ee94d",
+     "len": 6,
+     "file_off": "0x1ee94d",
+     "orig": "8b40088b505c",
+     "patched": "e93ef6240090"
+    },
+    {
+     "va": "0x83df90",
+     "len": 22,
+     "file_off": "0x43df90",
+     "orig": "00000000000000000000000000000000000000000000",
+     "patched": "8b400885c0750731c9e9b709dbff8b505ce9ad09dbff"
+    }
+   ]
+  },
+  {
+   "id": "up.s8n",
+   "order": 22,
+   "title": "null markup filter guards (pointer < 0x10000 rejected)",
+   "origin": "guard",
+   "stage": "s8n",
+   "fixed_since": "upstream B234",
+   "aliases": "script rebuilt upstream from the delta",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x723330",
+     "len": 5,
+     "file_off": "0x323330",
+     "orig": "568b74240c",
+     "patched": "e9cbc4b100"
+    },
+    {
+     "va": "0x723380",
+     "len": 5,
+     "file_off": "0x323380",
+     "orig": "568b74240c",
+     "patched": "e99bc4b100"
+    },
+    {
+     "va": "0x7295a0",
+     "len": 7,
+     "file_off": "0x3295a0",
+     "orig": "8b14ab8b442410",
+     "patched": "e99b62b1009090"
+    }
+   ]
+  },
+  {
+   "id": "up.log",
+   "order": 23,
+   "title": "diagnostics: animation logger + chart condition logger (ring buffers in .tuext)",
+   "origin": "upstream (diagnostics)",
+   "stage": "log",
+   "fixed_since": "upstream B234",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x441fb0",
+     "len": 6,
+     "file_off": "0x41fb0",
+     "orig": "558bec83e4f0",
+     "patched": "e94beedf0090"
+    },
+    {
+     "va": "0x785967",
+     "len": 7,
+     "file_off": "0x385967",
+     "orig": "ff54242083c40c",
+     "patched": "e9f49eab009090"
+    }
+   ]
+  },
+  {
+   "id": "up.btnmap",
+   "order": 24,
+   "title": "K8 input condition 150: logical buttons 141..147 from the PC records of the same key (doppelganger mode)",
+   "origin": "TU (upstream translation)",
+   "stage": "loge (re-hooked by fin)",
+   "fixed_since": "upstream B234 / B245",
+   "aliases": "K8, upstream #75",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7820e0",
+     "len": 9,
+     "file_off": "0x3820e0",
+     "orig": "8b4c2404668139e803",
+     "patched": "e96d03ac0090909090"
+    }
+   ]
+  },
+  {
+   "id": "up.logf",
+   "order": 25,
+   "title": "diagnostics: wall probe logger",
+   "origin": "upstream (diagnostics)",
+   "stage": "logf",
+   "fixed_since": "upstream B234",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7594c0",
+     "len": 6,
+     "file_off": "0x3594c0",
+     "orig": "558bec83e4f0",
+     "patched": "e94364ae0090"
+    },
+    {
+     "va": "0x7595a7",
+     "len": 5,
+     "file_off": "0x3595a7",
+     "orig": "83f8037409",
+     "patched": "e9bc79ae00"
+    }
+   ]
+  },
+  {
+   "id": "up.att608",
+   "order": 26,
+   "title": "action case 608: attach to markup type 22 (vein)",
+   "origin": "TU (upstream translation)",
+   "stage": "att",
+   "fixed_since": "upstream B236",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x772f8a",
+     "len": 6,
+     "file_off": "0x372f8a",
+     "orig": "8d83a7fdffff",
+     "patched": "e9f1dfac0090"
+    }
+   ]
+  },
+  {
+   "id": "up.g0",
+   "order": 27,
+   "title": "native script 0 guard (index / null pointer -> call skipped; cave in .shad)",
+   "origin": "guard",
+   "stage": "g0",
+   "fixed_since": "upstream B236",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x448100",
+     "len": 8,
+     "file_off": "0x48100",
+     "orig": "83ec50a1e8d78b00",
+     "patched": "e9fb1dc900909090"
+    },
+    {
+     "va": "0x10d9f00",
+     "len": 214,
+     "file_off": "0x4c3f00",
+     "orig_md5": "30746881da58fa0e6b7786a056bda009",
+     "patched": "8b4424048b50048b480c8b4c91f48b501c8b9210030000ff05b80f240131c0a3c40f2401a3cc0f2401a3d00f2401890dc00f24018915c80f24018b0424a3d40f240185d20f84410000000fbf4238a3c40f24018b4258a3cc0f240185c00f84280000008b00a3d00f240185c00f84190000000fbf423839c10f830d00000083ec50a1e8d78b00e97de136ffff05bc0f2401a1c00f2401a3d80f2401a1c40f2401a3dc0f2401a1c80f2401a3e00f2401a1cc0f2401a3e40f2401a1d00f2401a3e80f2401a1d40f2401a3ec0f24018b44240483680404c3"
+    }
+   ]
+  },
+  {
+   "id": "up.fx.cm",
+   "order": 28,
+   "title": "K11 CombatManager::Update: skip adrenaline tick + bar in doppelganger mode (TU 0x823dca00)",
+   "origin": "TU (upstream translation)",
+   "stage": "fx (inferred)",
+   "fixed_since": "upstream B236",
+   "aliases": "K11, upstream #50 / #51",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7227db",
+     "len": 4,
+     "file_off": "0x3227db",
+     "orig": "f163ffff",
+     "patched": "77ebb100"
+    },
+    {
+     "va": "0x722866",
+     "len": 4,
+     "file_off": "0x322866",
+     "orig": "c600fdff",
+     "patched": "13ebb100"
+    }
+   ]
+  },
+  {
+   "id": "up.fx.null",
+   "order": 29,
+   "title": "null pointer guard edi = 0 in 0x625f60",
+   "origin": "guard",
+   "stage": "fx (inferred)",
+   "fixed_since": "upstream B236",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "inferred from the target section / CATENA stage text",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x625ff5",
+     "len": 6,
+     "file_off": "0x225ff5",
+     "orig": "8b8768010000",
+     "patched": "e9aab3c10090"
+    }
+   ]
+  },
+  {
+   "id": "up.fx2",
+   "order": 30,
+   "title": "instance pointer guard before 0x597690 (RemoveInstance)",
+   "origin": "guard",
+   "stage": "fx2",
+   "fixed_since": "upstream B236",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5bc70e",
+     "len": 4,
+     "file_off": "0x1bc70e",
+     "orig": "7eaffdff",
+     "patched": "704dc800"
+    }
+   ]
+  },
+  {
+   "id": "up.keep",
+   "order": 31,
+   "title": "K12 player keep list: current player object into GlobalInfo +4 list",
+   "origin": "TU (upstream translation)",
+   "stage": "keep",
+   "fixed_since": "upstream B236",
+   "aliases": "K12, upstream #22",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5de3b6",
+     "len": 4,
+     "file_off": "0x1de3b6",
+     "orig": "a633feff",
+     "patched": "4632c600"
+    }
+   ]
+  },
+  {
+   "id": "up.gp7",
+   "order": 32,
+   "title": "GlobalParams[7] TU + shadow sounds / meter HUD",
+   "origin": "TU (upstream translation)",
+   "stage": "gp7",
+   "fixed_since": "upstream B245",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x773bea",
+     "len": 5,
+     "file_off": "0x373bea",
+     "orig": "5f5e8be55d",
+     "patched": "e95edeac00"
+    }
+   ]
+  },
+  {
+   "id": "up.dmg",
+   "order": 33,
+   "title": "K14 enemy damage switch 0..16 -> 0..27 (TU 0x822f60e0 1:1)",
+   "origin": "TU (upstream translation)",
+   "stage": "dmg",
+   "fixed_since": "upstream B245",
+   "aliases": "K14, upstream #27 / #28",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x63761b",
+     "len": 1,
+     "file_off": "0x23761b",
+     "orig": "10",
+     "patched": "1b"
+    },
+    {
+     "va": "0x6376d5",
+     "len": 11,
+     "file_off": "0x2376d5",
+     "orig": "cccccccccccccccccccccc",
+     "patched": "0200000000000000000000"
+    }
+   ]
+  },
+  {
+   "id": "up.splash",
+   "order": 34,
+   "title": "K9 CombatManager::MeleeSplashDamage: damage type 0x1a -> 0x10, 0x10 -> 0x16 in doppelganger mode",
+   "origin": "TU (upstream translation)",
+   "stage": "fin",
+   "fixed_since": "upstream B245",
+   "aliases": "K9, upstream #30",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x6e68dc",
+     "len": 6,
+     "file_off": "0x2e68dc",
+     "orig": "8b480c83ec0c",
+     "patched": "e926bbb50090"
+    }
+   ]
+  },
+  {
+   "id": "up.fin",
+   "order": 35,
+   "title": "finisher package: targeting 9 parameters, condition 2011, message 0x11c handlers, player init wrapper",
+   "origin": "upstream",
+   "stage": "fin",
+   "fixed_since": "upstream B245",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x71dc5e",
+     "len": 4,
+     "file_off": "0x31dc5e",
+     "orig": "aeeffcff",
+     "patched": "bd45b200"
+    },
+    {
+     "va": "0x7659ed",
+     "len": 4,
+     "file_off": "0x3659ed",
+     "orig": "70597600",
+     "patched": "54222401"
+    },
+    {
+     "va": "0x85b0fc",
+     "len": 4,
+     "file_off": "0x45b0fc",
+     "orig": "90246800",
+     "patched": "eb222401"
+    },
+    {
+     "va": "0x85b15c",
+     "len": 4,
+     "file_off": "0x45b15c",
+     "orig": "80266800",
+     "patched": "01232401"
+    },
+    {
+     "va": "0x8abe54",
+     "len": 4,
+     "file_off": "0x4abe54",
+     "orig": "801f7200",
+     "patched": "00222401"
+    }
+   ]
+  },
+  {
+   "id": "up.dtpg",
+   "order": 36,
+   "title": "DTP id range guard in the section getters (id >= 0x8000 -> 0)",
+   "origin": "guard",
+   "stage": "dtpg",
+   "fixed_since": "upstream B246",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x54df80",
+     "len": 11,
+     "file_off": "0x14df80",
+     "orig": "8b4424048b0485286fc300",
+     "patched": "e97b4ccf00cccccccccccc"
+    },
+    {
+     "va": "0x54dfa0",
+     "len": 11,
+     "file_off": "0x14dfa0",
+     "orig": "8b4424048b0485286fc300",
+     "patched": "e98a4ccf00cccccccccccc"
+    }
+   ]
+  },
+  {
+   "id": "up.chunk",
+   "order": 37,
+   "title": "no ChunkDoll while the physics world is locked",
+   "origin": "guard",
+   "stage": "chunk",
+   "fixed_since": "upstream B247",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x624d0b",
+     "len": 7,
+     "file_off": "0x224d0b",
+     "orig": "83c40484c074bb",
+     "patched": "e9cedfc100cccc"
+    },
+    {
+     "va": "0x697067",
+     "len": 8,
+     "file_off": "0x297067",
+     "orig": "32db33ff85ed7e49",
+     "patched": "e914bcba00cccccc"
+    }
+   ]
+  },
+  {
+   "id": "up.hairdt",
+   "order": 38,
+   "title": "player cloth dt divided by the world time scale (TU 0x82278120), only in doppelganger mode",
+   "origin": "TU (upstream translation)",
+   "stage": "hairdt",
+   "fixed_since": "upstream B262",
+   "aliases": "K1",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5bbec2",
+     "len": 6,
+     "file_off": "0x1bbec2",
+     "orig": "d90588f1e700",
+     "patched": "e93958c80090"
+    }
+   ]
+  },
+  {
+   "id": "up.sap",
+   "order": 39,
+   "title": "SweepAndPrune pool 1000 / 200 -> 3000 / 500 (TU 0x8227b9f0)",
+   "origin": "TU (upstream translation)",
+   "stage": "sap",
+   "fixed_since": "upstream B265",
+   "aliases": "K2",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5be3a8",
+     "len": 7,
+     "file_off": "0x1be3a8",
+     "orig": "c800000068e803",
+     "patched": "f401000068b80b"
+    },
+    {
+     "va": "0x5be3c7",
+     "len": 2,
+     "file_off": "0x1be3c7",
+     "orig": "c800",
+     "patched": "f401"
+    }
+   ]
+  },
+  {
+   "id": "up.cs2",
+   "order": 40,
+   "title": "camerashakes guard 2",
+   "origin": "guard",
+   "stage": "cs2",
+   "fixed_since": "upstream B269",
+   "aliases": "",
+   "known_since": "2026-11-06 (B270 exe compare, Befund-Exe-Vergleich-0511); stage: CATENA.md (upstream, 14.11.)",
+   "where": "upstream exe B270 (fix_exe.py bsdiff)",
+   "in_game": "upstream played B270 (VM); here not in game",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "VA named in CATENA.md / chain.py stage",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5ee9bc",
+     "len": 6,
+     "file_off": "0x1ee9bc",
+     "orig": "8b40088b505c",
+     "patched": "e9e7f5240090"
+    },
+    {
+     "va": "0x83dfa8",
+     "len": 26,
+     "file_off": "0x43dfa8",
+     "orig": "0000000000000000000000000000000000000000000000000000",
+     "patched": "85c0740f8b400885c074088b505ce9070adbff31c9e9020adbff"
+    }
+   ]
+  },
+  {
+   "id": "B274",
+   "order": 50,
+   "title": "B274 ledge floor limit (float read by 0x7260b0 at 0x726354 / 0x7263eb): -628.9395 -> -616.2975 as the TU",
+   "origin": "TU",
+   "stage": "-",
+   "fixed_since": "upstream B274 (exe stage tu616, work/ws/b274_tu616/patch_tu616.py)",
+   "aliases": "",
+   "known_since": "2026-11-21 (upstream B274 note); 2026-11-30 TU check (check_tu_parity.py)",
+   "where": "upstream exe (not published); TruMenu ledge.tu (run time); Apply-TruLivePatches.ps1",
+   "in_game": "yes 2026-11-30: DLC 2 dlc2_goo_room ledge 2580 (grab from the platform)",
+   "status": "tested live (TruLink) 2026-11-30; exe: to test",
+   "stage_evidence": "-",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x85e4ac",
+     "len": 4,
+     "file_off": "0x45e4ac",
+     "orig": "213c1dc4",
+     "patched": "0a131ac4"
+    }
+   ]
+  },
+  {
+   "id": "ours.k13a",
+   "order": 51,
+   "title": "K13a markup tuning getter 0x5d5930 in place (TU 0x8229ed50): 21 / 22 / 23 -> [P+0x5c0] + 0 / 0xa0 / 0x140",
+   "origin": "TU (own in-place translation)",
+   "stage": "-",
+   "fixed_since": "- (upstream: #15 at 0x5d593f, jmp to .tuext, B159)",
+   "aliases": "",
+   "known_since": "2026-11-30 (Befund-Goo-Zielsuche-3011, work/tsearch_3011/patch_getter.py)",
+   "where": "Apply-TruLivePatches.ps1 (TruLink live); exe_patches.py build",
+   "in_game": "yes 2026-11-30: DLC 2 dlc2_uo_piston_a ledge 2517, dlc2_goo_room ledge 2527 -> vein 2569",
+   "status": "tested live (TruLink) 2026-11-30; exe: to test",
+   "stage_evidence": "-",
+   "requires": [],
+   "conflicts": [
+    "up.k13a"
+   ],
+   "sites": [
+    {
+     "va": "0x5d5930",
+     "len": 64,
+     "file_off": "0x1d5930",
+     "orig": "56578b7c240c8bcf33f6e8018afeff83f815750ea194f0e7008b48508bb1c005000085f67508e845feffff5f5ec35f8bc65ec3cccccccccccccccccccccccccc",
+     "patched": "56578b7c240c8bcf33f6e8018afeff83e81583f80277208b0d94f0e7008b49508bb1c005000085f6740d69c0a000000003f08bc65f5ec3e834feffff5f5ec3cc"
+    }
+   ]
+  },
+  {
+   "id": "ours.k13b",
+   "order": 52,
+   "title": "K13b jump / grab tuning 0x759a90 in place (TU 0x82452198): types 22 / 23 -> [P+0x214] like 1 / 4 / 6 / 9 / 15 / 16..20",
+   "origin": "TU (own in-place translation)",
+   "stage": "-",
+   "fixed_since": "- (upstream: #60 at 0x759b74, jmp to .tuext, B159)",
+   "aliases": "",
+   "known_since": "2026-11-30 (Befund-TU-Paritaet-3011, check_tu_parity.py)",
+   "where": "exe_patches.py build",
+   "in_game": "no",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "-",
+   "requires": [],
+   "conflicts": [
+    "up.k13b"
+   ],
+   "sites": [
+    {
+     "va": "0x759b01",
+     "len": 120,
+     "file_off": "0x359b01",
+     "orig_md5": "0c7514e725839ffadbb0151f968aec78",
+     "patched": "8bcee83848e6ff8d48f083f904766983f801746483f806745f83f804745a83f809745583f80f745083f816744b83f8177446eb69cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
+    }
+   ]
+  },
+  {
+   "id": "ours.tu5e7db0",
+   "order": 53,
+   "title": "markup interaction class 0x5e7db0 (TU 0x822ac0c8): type 22 -> 0x3d",
+   "origin": "TU (own in-place translation)",
+   "stage": "-",
+   "fixed_since": "-",
+   "aliases": "",
+   "known_since": "2026-11-30 (Befund-TU-Paritaet-3011, check_tu_parity.py)",
+   "where": "exe_patches.py build",
+   "in_game": "no",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "-",
+   "requires": [],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5e7e4a",
+     "len": 16,
+     "file_off": "0x1e7e4a",
+     "orig": "83f806740583f8047510b809000000c3",
+     "patched": "83f816741b83c80283f806750db009c3"
+    },
+    {
+     "va": "0x5e7e6a",
+     "len": 3,
+     "file_off": "0x1e7e6a",
+     "orig": "cccccc",
+     "patched": "b03dc3"
+    }
+   ]
+  }
+ ],
+ "profiles": {
+  "steamless": {
+   "ids": [],
+   "md5": "56d1ce2dffa62f16354063da2df44d5a",
+   "note": "Steamless --realign output of the Steam exe (no patch)"
+  },
+  "build_exe_sh": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex"
+   ],
+   "md5": "f47814ff116a4a33842bdb846bf97982",
+   "note": "upstream scripts/build_exe.sh"
+  },
+  "b138": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex",
+    "up.reticle"
+   ],
+   "md5": "5560abacbc6968cdc17871c3ec8ca21c",
+   "note": "upstream B138 kit exe = our installed exe"
+  },
+  "b270": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex",
+    "up.reticle",
+    "up.nullret",
+    "up.dlc2data",
+    "up.sections",
+    "up.tuload",
+    "up.s1.tables",
+    "up.s2.frame",
+    "up.s2.pred",
+    "up.s4.tm10",
+    "up.s4.slot7",
+    "up.k13a",
+    "up.k13b",
+    "up.s6.markup",
+    "up.s7.wallrun",
+    "up.s8.nullkey",
+    "up.fmodempty",
+    "up.cs",
+    "up.s8n",
+    "up.log",
+    "up.btnmap",
+    "up.logf",
+    "up.att608",
+    "up.g0",
+    "up.fx.cm",
+    "up.fx.null",
+    "up.fx2",
+    "up.keep",
+    "up.gp7",
+    "up.dmg",
+    "up.splash",
+    "up.fin",
+    "up.dtpg",
+    "up.chunk",
+    "up.hairdt",
+    "up.sap",
+    "up.cs2"
+   ],
+   "md5": "2b7ee74c37394be208195efd0952cd5f",
+   "note": "upstream B269 / B270 exe (fix_exe.py)"
+  },
+  "b274": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex",
+    "up.reticle",
+    "up.nullret",
+    "up.dlc2data",
+    "up.sections",
+    "up.tuload",
+    "up.s1.tables",
+    "up.s2.frame",
+    "up.s2.pred",
+    "up.s4.tm10",
+    "up.s4.slot7",
+    "up.k13a",
+    "up.k13b",
+    "up.s6.markup",
+    "up.s7.wallrun",
+    "up.s8.nullkey",
+    "up.fmodempty",
+    "up.cs",
+    "up.s8n",
+    "up.log",
+    "up.btnmap",
+    "up.logf",
+    "up.att608",
+    "up.g0",
+    "up.fx.cm",
+    "up.fx.null",
+    "up.fx2",
+    "up.keep",
+    "up.gp7",
+    "up.dmg",
+    "up.splash",
+    "up.fin",
+    "up.dtpg",
+    "up.chunk",
+    "up.hairdt",
+    "up.sap",
+    "up.cs2",
+    "B274"
+   ],
+   "md5": "eee91f786b7d198a51de2b2d7c7cddab",
+   "note": "upstream chain.py last stage tu616 (not published)"
+  },
+  "ours": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex",
+    "up.reticle",
+    "up.nullret",
+    "up.dlc2data",
+    "up.sections",
+    "up.tuload",
+    "up.s1.tables",
+    "up.s2.frame",
+    "up.s2.pred",
+    "up.s4.tm10",
+    "up.s4.slot7",
+    "up.s6.markup",
+    "up.s7.wallrun",
+    "up.s8.nullkey",
+    "up.fmodempty",
+    "up.cs",
+    "up.s8n",
+    "up.log",
+    "up.btnmap",
+    "up.logf",
+    "up.att608",
+    "up.g0",
+    "up.fx.cm",
+    "up.fx.null",
+    "up.fx2",
+    "up.keep",
+    "up.gp7",
+    "up.dmg",
+    "up.splash",
+    "up.fin",
+    "up.dtpg",
+    "up.chunk",
+    "up.hairdt",
+    "up.sap",
+    "up.cs2",
+    "B274",
+    "ours.k13a",
+    "ours.k13b",
+    "ours.tu5e7db0"
+   ],
+   "md5": "6f795ed40271b3d91a45e654486b3de8",
+   "note": "upstream B274 state with K13 as our in-place TU translation + TU 0x5e7db0"
+  },
+  "ours_b138": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex",
+    "up.reticle",
+    "B274",
+    "ours.k13a",
+    "ours.k13b",
+    "ours.tu5e7db0"
+   ],
+   "md5": "2ce1444f1a2bded1b6a7ac5ced9b3e1e",
+   "note": "our installed B138 exe + B274 + K13 in place + TU 0x5e7db0 (no upstream payload; plugin sites untouched)"
+  }
+ }
+}

@@ -1284,6 +1284,39 @@ looks like a slot inserted into a TU table, no patch; enemy switch-data senders 
 (map pairs them with PC 0x63d560 `EnemyMoveHitSwitchData` / 0x63d5c0 `EnemyAttackSwitchData`, likely swapped look-alikes);
 sound literal TU 0x8218a720 / 0x8218ab48. 915 listed functions are still `open` (raw ranking `tu_weight.tsv`, local).
 
+### 14.2 Exe patch catalogue (upstream chain B138 -> B274, own sites)
+
+2026-12-01, `docs/EXE_PATCHES.md` + `docs/data/exe_patches.json` (44 entries, 115 sites), tool `tools/exe_patches.py`
+(`check` / `build` / `diff`, selftest 20 checks exit 0). Every byte the upstream exe chain changes (Steamless
+`56d1ce2d...` -> B270 `2b7ee74c...`: 1306 bytes in the old sections + 4 new sections `.tuload` 0x1236000 / `.tuext`
+0x1237000 / `.tufx` 0x1241000 / `.tufin` 0x1242000) is assigned to one entry per upstream chain stage (upstream
+`work/ws/exe_chain/CATENA.md`, `tools/chain.py`: 35 stages + `tu616`). Gates: `build` from the Steamless output gives
+exactly build_exe.sh `f47814ff...`, B138 `5560abac...` (stage `reticle` B117 = the exe we play), B270 `2b7ee74c...` and
+B274 `eee91f78...` (stage `tu616`, never published). ✅ (md5)
+
+| Upstream build (chain.py reference exe) | Stages (entries) |
+|---|---|
+| <= B138 (B87-B90, B117) | laa, fmodinit, lighttex, soundplex, reticle |
+| B139-B157 | nullret (0x4d095a, row 3) |
+| B157 / B158 | dlc2data (natives 0x46..0x49, class `dlc2data`); tuload (player object, section `.tuload`) |
+| B159 | s1..s8 (`.tuext`: TU tables, per-frame hook, predicates 1046 / 1047, targeting 7 -> 10 and slot 6 -> 7, K13 #15 / #60, markup 22 / 23, wall run, null key guard); fmodempty (B159-B225) |
+| B225 / B234 | cs (camerashakes 1); s8n, log, loge (K8), logf |
+| B236 | att (608), g0, fx (K11 0x7227db / 0x722866, guard 0x625ff5), fx2, keep (K12) |
+| B245 / B246 / B247 | gp7, dmg (K14), fin (K9 0x6e68dc, finisher, `.tufin`); dtpg; chunk |
+| B262 / B265 / B269 / B274 | hairdt (K1); sap (K2); cs2; tu616 (B274 0x85e4ac) |
+
+Findings: (1) **TU 0x82400598 (segment step 0x6fe790, 14.1 "no room") is in upstream since B159**: stage s7 hooks
+0x6fe798 (`test esi,0x400000; je` -> `jmp 0x123f586`), the `.tuext` code returns -1 for flag 0x400000 **or** type
+(0x5be340) == 22 - the TU logic. ✅ (code read) (2) K13 upstream vs our in-place getter: same result for 21 / 22 / 23,
+upstream adds null tests of `[0xe7f094]` / `[+0x50]`; K13b upstream 15 / 22 / 23 -> 0x759b79 = ours. ✅ (code read)
+(3) Our plugins check or hook the bytes of 18 upstream entries (TruRockVein, TruShadowCombat, TruShadowPower,
+TruDataGuard, TruDlc2Player, TruDoppelganger, TruMenu; `work/exe_0112/hook_overlap.py`, 223 address hits in 12 plugins,
+7 more entries only near a plugin address, harmless): each plugin part refuses on upstream bytes,
+upstream code runs; targeting slot numbering (upstream 6 -> 7 vs TruShadowCombat TU 6 = slot 7) and the TNode z offset
+(upstream 2.02423, TU 474.075) differ. Built here (not installed): `ours_b138` md5 `2ce1444f...` = B138 + B274 + K13a /
+K13b in place + TU 0x5e7db0 (touches only TruMenu's B274 check row 0) and `ours` md5 `6f795ed4...` = B274 state with
+K13 in place + TU 0x5e7db0.
+
 ---
 
 ## 15. Navmesh (NavPower / BabelFlux)
