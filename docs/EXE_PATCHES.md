@@ -10,6 +10,24 @@ Addresses are PC virtual addresses (image base 0x400000; header bytes = 0x400000
 Steamless-unpacked Steam `tru.exe` v1.1. TU / retail addresses are Xbox 360 (base 0x82000000). `tru+X` in older notes =
 VA - 0x400000.
 
+## What belongs here (and what does not)
+
+A fault belongs in this catalogue when it lives in **code** (or in constants inside the executable): the PC exe
+never received the Xbox title update, so TU logic and TU constants are missing and can only be added by patching the
+exe (in place or in a new section). Upstream crash guards and upstream code fixes are exe changes for the same reason.
+The fix is a byte patch of the player's own Steam exe, applied by `tools/exe_patches.py build` after checking the
+original bytes.
+
+A fault in a **file the game loads** (DLC DRMs converted from the Xbox originals, TU data files) does not belong here,
+even when the symptom looks the same in game: the game takes those values from the file at load time, so patching
+memory or the exe does not fix them (2026-11-30: writing the corrected ledge word at run time had no effect). Those
+faults are conversion faults; the fix is a rule in the converter pipeline that rebuilds the file correctly from the
+player's Xbox originals. They are catalogued in `docs/DATA_FIXES.md`. The DLC files themselves are never shipped or
+patched as files.
+
+Rule of thumb: where the wrong value lives decides the catalogue (exe code / constant -> here; loaded file -> data
+fixes); the origin (TU, conversion, upstream) is a separate column.
+
 ## Reference executables
 
 | Name | md5 | What | Catalogue profile |
