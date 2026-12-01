@@ -177,7 +177,11 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              member of the cast object) = the offset of the same member (chain level + index, or name Symbol in a
              re-authored class) in T's PC class chain; script_rebase moves the members of a DLC class but not the
              cast accesses of other scripts (base proof 2156 pairs, 23 moved, 0 wrong; DLC 2 room script 25417 +0x1b0
-             cast 25894 108 -> 120 in 10 DRMs, crash tru+0x3b35de after "Machine power turned off")
+             cast 25894 108 -> 120 in 10 DRMs, crash tru+0x3b35de after "Machine power turned off"). Since T2e
+             (2026-12-01, Befund-Cast-Member-2-0112.md) every member path: other-object ops op11 / op12 / op13 /
+             op14 / op15 after a cast, an own member push or op13 / op15, and the own ops op0c .. op10 (script_rebase
+             skips op0d / op0e); base proof 21148 accesses, 53 moved, 0 wrong, 0 untyped; an untyped access is NOT
+             PAIRED; an op00 in the PC word (call neutralised by step achievement) is skipped
   T2C_STEPS (2026-12-01, workspace docs Befund-Kantenlinien-Objekte-0112.md; after T2A_STEPS, in the default check gate):
   markuppoly tools/markup_poly_fix.py      object markup poly lines (DTP +0x58 records -> record +0x58 {s32 count, 3 zero
              words, points {f32 x, y, z, w}}): every word u32 = the Xbox word byte-reversed (base proof 79 object DTPs /
@@ -713,7 +717,8 @@ class Steps:
         """member operand of `op7e <script T>; op13 / op14 / op15 X` = the offset of the same member in T's PC class
         chain (tools/script_cast_member_fix.py; base proof once per process, SystemExit when it fails; T2a 2026-12-01:
         room script 25417 +0x1b0 cast 25894 108 -> 120). A PC operand that is neither the Xbox nor the rule's offset
-        is left and logged NOT PAIRED (the check fails on it)"""
+        is left and logged NOT PAIRED (the check fails on it). T2e 2026-12-01: every member path (own ops op0c .. op10,
+        other-object ops op11 .. op15 after a cast / own member / op13 / op15), see the tool's docstring"""
         import script_cast_member_fix as CM
         ok, lines = CM.proven()
         if not ok:
@@ -721,10 +726,10 @@ class Steps:
         new, changes, unexpected = CM.fix_drm(XD, cur)
         tail = ''
         if unexpected: tail = '; NOT PAIRED (%d: %s)' % (len(unexpected), ', '.join(
-            'script %d +0x%x cast %d Xbox %d PC %d rule %d' % u for u in unexpected[:6]))
+            'script %d +0x%x type %d Xbox %d PC %d rule %d' % u for u in unexpected[:6]))
         if new is None: return None, ('castmember %s: 0 words%s' % (rel, tail)) if tail else None
         return encode(new, cur), 'castmember %s: %d words (%s)%s; %s' % (rel, len(changes), self._wlist(
-            'script %d +0x%x cast %d %d -> %d' % (c[0], c[1], c[2], c[4], c[5]) for c in changes), tail, lines[0])
+            'script %d +0x%x type %d %d -> %d' % (c[0], c[1], c[2], c[4], c[5]) for c in changes), tail, lines[0])
 
     def s_markuppoly(self, rel, xf, XD, cur):
         """object markup poly lines: every word u32 = the Xbox word byte-reversed (tools/markup_poly_fix.fix_drm; base

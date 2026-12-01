@@ -478,7 +478,9 @@ D7_STEPS = ('thrallmove',)
 for _s in D7_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # castmember (2026-12-01, T2a, workspace docs Befund-Absturz-Maschinenraum-0112.md): member operands of cast accesses
 # (op7e T; op13 / op14 / op15 X) to classes laid out differently on the PC (tools/script_cast_member_fix.py), after
-# thrallmove, before uirecord; script_rebase writes only the cast class's own code, no other step writes these words
+# thrallmove, before uirecord; script_rebase writes only the cast class's own code, no other step writes these words.
+# T2e (2026-12-01, Befund-Cast-Member-2-0112.md): every member path (own ops op0c .. op10, other-object ops op11 ..
+# op15 after a cast / own member / op13 / op15); an op00 left by step achievement is skipped
 T2A_STEPS = ('castmember',)
 for _s in T2A_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # markuppoly (2026-12-01, T2c, workspace docs Befund-Kantenlinien-Objekte-0112.md): object markup poly line words = the

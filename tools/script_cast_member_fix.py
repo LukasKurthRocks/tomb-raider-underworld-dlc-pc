@@ -19,8 +19,18 @@ same member count at that level, else the word is not touched and reported). The
 copy in the same PC DRM, then its supers in that DRM, then the PC base store (resident / base-game scripts).
 Only words whose PC operand is still the Xbox operand are changed; a PC operand that is neither is NOT PAIRED.
 
-Base proof (`--selftest`): every op7e T + op13/14/15 X of the base Xbox / PC script pairs (generic_store, same
-length): the PC operand must equal the rule's offset. Exit 0 only when 0 are wrong and at least one pair moves.
+All member paths (T2e 2026-12-01, workspace docs Befund-Cast-Member-2-0112.md; handlers read through the jump table
+0x57e52c): the member ops of ANOTHER object are op11 u8 / op12 u16 / op13 u32 / op14 address / op15 u32
+(`[[obj]+0xc] + X`, 0x57cfcf / 0x57cffa / 0x57d029 / 0x57d04b / 0x57d06d); the member ops of the RUNNING object are
+op0c u8 / op0d u16 / op0e u32 / op0f address / op10 u32 (`[self data] + X`, 0x57cf68 / 0x57cf82 / 0x57cf9e /
+0x57cfb8; op0e and op10 share 0x57cf9e). T of an other-object op = the instruction before it: op7e T (cast), an own
+u32 push op0c..op10 N (declared type of own member N), or op13 / op15 N (declared type of member N of the previous
+object). In the base pairs nothing else precedes a member op (locals, arguments, return values and array elements
+are always cast with op7e first). T of an own op = the running script. dlc_generic.script_rebase shifts op0c / op0f /
+op10 only (not op0d / op0e); this tool checks every own op as well.
+
+Base proof (`--selftest`): every member op of the base Xbox / PC script pairs (generic_store, same length): the PC
+operand must equal the rule's offset. Exit 0 only when 0 are wrong, 0 untyped and at least one pair moves.
 
 Usage (from the repository root):
   ../bin/pyt -t 1800 tools/script_cast_member_fix.py --selftest
@@ -33,7 +43,12 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drm_write as DW, drm_reloc as R
 
 CAST = 0x7e
-MEMBER_OPS = (0x13, 0x14, 0x15)
+MEMBER_OPS = (0x11, 0x12, 0x13, 0x14, 0x15)      # member of the object on the stack (u8 / u16 / u32 / address / u32)
+OWN_OPS = (0x0c, 0x0d, 0x0e, 0x0f, 0x10)         # member of the running object (u8 / u16 / u32 / address / u32)
+OBJ_OWN = (0x0c, 0x0d, 0x0e, 0x10)               # own member pushes that can feed a member op (value, not address)
+OBJ_CHAIN = (0x13, 0x15)                         # other-object u32 loads that can feed a member op
+EXTRA_WORDS = {0x02: 1, 0x05: 1, 0x34: 1, 0x65: 1, 0x66: 1, 0x67: 2, 0x68: 1, 0x69: 1, 0x6a: 1, 0x6b: 1, 0x77: 1,
+               0x7e: 1}                          # script_conv.Walk.EXTRA plus op02 (float literal)
 _ST = None
 
 
@@ -46,8 +61,19 @@ def store():
     return _ST
 
 
-def layout(d, rl, e):
-    """(super script id or None, [(own member offset, name Symbol)]) of one script section"""
+def _dm_type(d, a, E, it, ids):
+    """script id of a DataMember's declared type (DataType union +8: id reference, or Compound {ScriptType, sub}), or
+    None"""
+    if a + 12 > len(d): return None
+    if ids.get(a + 8) == 8: return struct.unpack_from(E + 'I', d, a + 8)[0]
+    if struct.unpack_from(E + 'I', d, a)[0] & 0x80:
+        t = it.get(a + 8)
+        if t is not None and ids.get(t) == 8 and t + 4 <= len(d): return struct.unpack_from(E + 'I', d, t)[0]
+    return None
+
+
+def layout_typed(d, rl, e):
+    """(super script id or None, [(own member offset, name Symbol, declared type script id or None)])"""
     E = '>' if e == 'be' else '<'
     if len(d) < 0x30: return None, []
     rel = R.parse(rl, e)
@@ -59,11 +85,17 @@ def layout(d, rl, e):
         for k in range(struct.unpack_from(E + 'I', d, t - 4)[0]):
             a = t + 20 * k
             if a + 20 > len(d): break
-            mem.append(struct.unpack_from(E + 'HH', d, a + 12))
+            mem.append(struct.unpack_from(E + 'HH', d, a + 12) + (_dm_type(d, a, E, it, ids),))
     return sup, mem
 
 
-def chain(sid, getters, e, limit=32):
+def layout(d, rl, e):
+    """(super script id or None, [(own member offset, name Symbol)]) of one script section"""
+    sup, mem = layout_typed(d, rl, e)
+    return sup, [m[:2] for m in mem]
+
+
+def chain(sid, getters, e, limit=32, typed=False):
     """[[(own member offset, name Symbol)] per level, T first]; None when a level cannot be found"""
     out = []; seen = set()
     while sid and sid not in seen and len(out) < limit:
@@ -73,10 +105,31 @@ def chain(sid, getters, e, limit=32):
             q = g(sid)
             if q is not None: break
         if q is None: return None
-        sup, mem = layout(q[0], q[1], e)
-        out.append(mem)
+        sup, mem = layout_typed(q[0], q[1], e)
+        out.append(mem if typed else [m[:2] for m in mem])
         sid = sup
     return out
+
+
+class Chains:
+    """cached class chains of one platform; getters = [sid -> (data, reloc) or None, ...]"""
+    def __init__(self, getters, e):
+        self.g, self.e, self.c = getters, e, {}
+
+    def typed(self, sid):
+        if sid not in self.c: self.c[sid] = chain(sid, self.g, self.e, typed=True)
+        return self.c[sid]
+
+    def plain(self, sid):
+        q = self.typed(sid) if sid is not None else None
+        return None if q is None else [[m[:2] for m in mem] for mem in q]
+
+    def member_type(self, sid, off):
+        q = self.typed(sid) if sid is not None else None
+        for mem in q or ():
+            for m in mem:
+                if m[0] == off: return m[2]
+        return None
 
 
 def map_member(xc, pc, xo, sym):
@@ -95,20 +148,53 @@ def map_member(xc, pc, xo, sym):
     return None
 
 
-def casts(xd, rel):
-    """[(offset of the member op, Xbox cast target id, member op, Xbox operand)] of one big-endian script"""
-    import script_conv as S
-    W = S.walk(xd, rel)
+def code_arrays(d, rel):
+    """[(code start, word count)] of the functions (root +0x38, Function +0x18) of one big-endian script"""
+    it = dict(rel.internal)
+    def arr(o):
+        t = it.get(o)
+        if t is None or t < 4 or t > len(d): return None, 0
+        return t, struct.unpack_from('>I', d, t - 4)[0]
+    out = []
+    t, n = arr(0x38)
+    for k in range(n if t else 0):
+        a = t + 28 * k
+        if a + 28 > len(d): break
+        ct, cn = arr(a + 0x18)
+        if ct is not None and ct + 4 * cn <= len(d): out.append((ct, cn))
+    return out
+
+
+def accesses(xd, rel, own, member_type):
+    """[(offset of the member op, Xbox class id T or None, member op, Xbox operand, path)] of one big-endian script;
+    own = its Xbox script id, member_type(T, offset) = declared type of that member of T's Xbox chain. path = 'own',
+    'cast', 'self' (an own member pushed before), 'chain' (op13 / op15 before) or 'op<xx>' (anything else: untyped)"""
     ids = rel.id_offsets()
     out = []
-    for o, lab in W.lab.items():
-        if lab[:2] != ('code.op', CAST) or o + 12 > len(xd): continue
-        a = o + 4
-        if ids.get(a) != 8: continue                      # cast target = an id reference to a script
-        t = struct.unpack_from('>I', xd, a)[0]
-        w = struct.unpack_from('>I', xd, o + 8)[0]
-        if W.lab.get(o + 8, ('',))[:1] != ('code.op',) or (w >> 24) not in MEMBER_OPS: continue
-        out.append((o + 8, t, w >> 24, w & 0xffffff))
+    for ct, cn in code_arrays(xd, rel):
+        prev = None; prev_t = None; j = 0
+        while j < cn:
+            o = ct + 4 * j
+            w = struct.unpack_from('>I', xd, o)[0]; op, arg = w >> 24, w & 0xffffff
+            x = EXTRA_WORDS.get(op, 0)
+            t = None
+            if op in OWN_OPS:
+                out.append((o, own, op, arg, 'own'))
+                if op in OBJ_OWN: t = member_type(own, arg)
+            elif op in MEMBER_OPS:
+                if prev == CAST:
+                    path, ty = 'cast', (struct.unpack_from('>I', xd, prev_o + 4)[0] if ids.get(prev_o + 4) == 8 else None)
+                elif prev in OBJ_OWN:
+                    path, ty = 'self', prev_t
+                elif prev in OBJ_CHAIN:
+                    path, ty = 'chain', prev_t
+                else:
+                    path, ty = 'op%02x' % (prev if prev is not None else 0xff), None
+                if path != 'cast' and ty is None and path in ('self', 'chain'): path += '?'
+                out.append((o, ty, op, arg, path))
+                if op in OBJ_CHAIN and ty is not None: t = member_type(ty, arg)
+            prev, prev_o, prev_t = op, o, t
+            j += 1 + x
     return out
 
 
@@ -121,16 +207,18 @@ def _sec(stmap, t):
 
 def selftest():
     st, ids = store()
-    xg, pg = _sec(st['xb_store'], 8), _sec(st['pc_store'], 8)
-    c = collections.Counter(); bad = []
+    XC, PC = Chains([_sec(st['xb_store'], 8)], 'be'), Chains([_sec(st['pc_store'], 8)], 'le')
+    c = collections.Counter(); per = collections.Counter(); bad = []
     for (t, x), xb in st['xb_store'].items():
         if t != 8 or len(xb['data']) < 0x54: continue
         pc = st['pc_store'].get((8, ids.base[8].get(x)))
         if pc is None or len(pc['data']) != len(xb['data']): continue
         rel = R.parse(xb['reloc'], 'be')
-        for o, tx, op, xo in casts(xb['data'], rel):
+        for o, tx, op, xo, path in accesses(xb['data'], rel, x, XC.member_type):
+            per[path] += 1
+            if tx is None: c['untyped'] += 1; bad.append((x, o, -1, xo, -1, -1)); continue
             tp = ids.base[8].get(tx)
-            want = map_member(chain(tx, [xg], 'be'), chain(tp, [pg], 'le') if tp is not None else None, xo, ids.sym)
+            want = map_member(XC.plain(tx), PC.plain(tp), xo, ids.sym)
             if want is None: c['unprovable'] += 1; continue
             pw = struct.unpack_from('<I', pc['data'], o)[0]
             if pw >> 24 != op: c['op_differs'] += 1; continue
@@ -139,9 +227,9 @@ def selftest():
             if (pw & 0xffffff) == want: c['ok'] += 1
             else:
                 c['wrong'] += 1; bad.append((x, o, tx, xo, pw & 0xffffff, want))
-    ok = c['wrong'] == 0 and c['moved'] > 0
-    lines = ['cast member base proof: %s' % dict(sorted(c.items()))]
-    lines += ['  WRONG script %d +0x%x cast %d Xbox %d PC %d rule %d' % b for b in bad[:20]]
+    ok = c['wrong'] == 0 and c['untyped'] == 0 and c['moved'] > 0
+    lines = ['member base proof: %s; paths %s' % (dict(sorted(c.items())), dict(sorted(per.items())))]
+    lines += ['  WRONG / UNTYPED script %d +0x%x type %d Xbox %d PC %d rule %d' % b for b in bad[:20]]
     return ok, lines
 
 
@@ -161,8 +249,8 @@ def fix_drm(XD, cur):
     PD = DW.read(cur, 'le'); ids.local = {}
     xloc = {s.id: (s.data, s.reloc) for s in XD.sections if s.type == 8}
     ploc = {s.id: (s.data, s.reloc) for s in PD.sections if s.type == 8}
-    xg = [xloc.get, _sec(st['xb_store'], 8)]
-    pg = [ploc.get, _sec(st['pc_store'], 8)]
+    XC = Chains([xloc.get, _sec(st['xb_store'], 8)], 'be')
+    PC = Chains([ploc.get, _sec(st['pc_store'], 8)], 'le')
     pool = collections.defaultdict(list)
     for o in PD.sections: pool[o.type, o.id].append(o)
     changes, unexpected = [], []
@@ -172,14 +260,19 @@ def fix_drm(XD, cur):
         if not lst: continue
         o = lst.pop(0)
         if len(o.data) != len(s.data): continue
-        hits = casts(s.data, R.parse(s.reloc, 'be'))
+        hits = accesses(s.data, R.parse(s.reloc, 'be'), s.id, XC.member_type)
         if not hits: continue
         b = bytearray(o.data)
-        for off, tx, op, xo in hits:
-            want = map_member(chain(tx, xg, 'be'), chain(ids(8, tx), pg, 'le'), xo, ids.sym)
+        for off, tx, op, xo, path in hits:
+            if tx is None: unexpected.append((o.id, off, -1, xo, -1, -1)); continue
+            want = map_member(XC.plain(tx), PC.plain(ids(8, tx)), xo, ids.sym)
             if want is None: continue
             pw = struct.unpack_from('<I', b, off)[0]
-            if pw >> 24 != op: unexpected.append((o.id, off, tx, xo, pw, want)); continue
+            if pw >> 24 != op:
+                # op00 = line marker / nop: a call sequence neutralised on purpose (step achievement,
+                # tools/script_missing_native_fix.py) - no member access left
+                if pw >> 24 == 0: continue
+                unexpected.append((o.id, off, tx, xo, pw, want)); continue
             got = pw & 0xffffff
             if got == want: continue
             if got != xo: unexpected.append((o.id, off, tx, xo, got, want)); continue
@@ -221,9 +314,9 @@ def main(argv):
         new, changes, unexpected = fix_drm(XD, cur)
         total += 1
         for c in changes:
-            print('  %s script %d +0x%x cast %d Xbox %d PC %d -> %d' % ((os.path.basename(p),) + c))
+            print('  %s script %d +0x%x type %d Xbox %d PC %d -> %d' % ((os.path.basename(p),) + c))
         for u in unexpected:
-            print('  %s NOT PAIRED script %d +0x%x cast %d Xbox %d PC %d rule %d' % ((os.path.basename(p),) + u))
+            print('  %s NOT PAIRED script %d +0x%x type %d Xbox %d PC %d rule %d' % ((os.path.basename(p),) + u))
         print('%s: %d words wrong, %d not paired' % (os.path.basename(p), len(changes), len(unexpected)))
         wrong += len(changes) + len(unexpected)
         if out_dir and new is not None:
