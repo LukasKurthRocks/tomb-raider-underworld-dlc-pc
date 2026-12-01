@@ -30,7 +30,9 @@
      "orig": "03",
      "patched": "23"
     }
-   ]
+   ],
+   "needed_for": "unknown",
+   "needed_for_evidence": "no record why upstream set the flag (no crash or memory figure in CHANGELOG / ENGINE)"
   },
   {
    "id": "up.fmodinit",
@@ -62,7 +64,9 @@
      "orig": "0000000000000000000000000000",
      "patched": "6a006a006a00568bf1e9f843d4ff"
     }
-   ]
+   ],
+   "needed_for": "base game",
+   "needed_for_evidence": "boot crash before any DLC content (FMOD System::init fails, AV 0x7b92fb); upstream B138 CHANGELOG \"Rare crash right at game start\""
   },
   {
    "id": "up.lighttex",
@@ -115,7 +119,9 @@
      "orig_md5": "f09f35a5637839458e462e6350ecbce4",
      "patched": "8b9018040000ff0524de83005131c980b8500c00000074068b88540c000039ca745c85d27458508b023d0010400072343d0050cd00732d8b40303d0010400072233d00e08300731c8b028b40343d0010400072103d00e08300730958ff052cde8300eb1a58891530de8300a334de830089881804000089caff0528de830059c3"
     }
-   ]
+   ],
+   "needed_for": "unknown",
+   "needed_for_evidence": "AV 0x5076fa seen in PC dumps (2 of 36 lights); level / data of the light not recorded (ENGINE 16)"
   },
   {
    "id": "up.soundplex",
@@ -154,7 +160,9 @@
      "orig_md5": "7c909b3e2820c8b47ed418753698a6da",
      "patched": "8b0733f6ff0504df830083f80d772d83f802742883f8087423518b4f0481f900000100597316ff0508df8300893d0cdf8300a310df8300e9a741d5ff83f80de95841d5ff"
     }
-   ]
+   ],
+   "needed_for": "DLC 1",
+   "needed_for_evidence": "AV 0x592218 in the upstream user test of B89 (2026-10-17), a DLC 1 build (DLC 2 converted from B139); the file of the null node is not named (tools/soundplex_guard.py)"
   },
   {
    "id": "up.reticle",
@@ -186,7 +194,9 @@
      "orig": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
      "patched": "85c9741d8b410885c074165150e8ee59d7ff83c4045985c07507c7410800000000558bec83e4f0e91a07eeff"
     }
-   ]
+   ],
+   "needed_for": "unknown",
+   "needed_for_evidence": "B117 guard; what triggered it is not recorded (Befund-Kit-Unabhaengigkeit-1011 section 3)"
   },
   {
    "id": "up.nullret",
@@ -211,7 +221,9 @@
      "orig": "22",
      "patched": "46"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B139-B157 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.dlc2data",
@@ -250,7 +262,9 @@
      "orig_md5": "e33688bb1ac37935479d2776e748674a",
      "patched_md5": "0ebd059645d82f0502587d9cdf71bd91"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "natives 0x46..0x49 of the native class `dlc2data`, upstream B157 (DLC 2 work)"
   },
   {
    "id": "up.sections",
@@ -352,7 +366,9 @@
      "kind": "section",
      "patched_md5": "ce70838bb534dd8d237e03bdc581a8ad"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "carries the code of the DLC 2 TU entries (every entry with requires up.sections)"
   },
   {
    "id": "up.tuload",
@@ -393,7 +409,9 @@
      "orig": "884a8500",
      "patched": "00602301"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "player object 857 doppelganger_casual = the DLC 2 player (ENGINE 19, Knowledge 2.3)"
   },
   {
    "id": "up.s1.tables",
@@ -448,7 +466,9 @@
      "orig": "428b00",
      "patched": "c02301"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "doppelganger condition / action / state tables = the DLC 2 player (Knowledge 2.3)"
   },
   {
    "id": "up.s2.frame",
@@ -473,7 +493,9 @@
      "orig": "1dffffff",
      "patched": "8cb7b100"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "shadow power module = DLC 2 (Knowledge 4)"
   },
   {
    "id": "up.s2.pred",
@@ -505,7 +527,9 @@
      "orig": "a158dbfa",
      "patched": "e96e8aad"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "shadow meter predicates 1046 / 1047 = DLC 2 shadow power (Knowledge 4)"
   },
   {
    "id": "up.s4.tm10",
@@ -593,7 +617,9 @@
      "orig": "07",
      "patched": "0a"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "upstream CHANGELOG B269: TU code \"needed by DLC2 (wall-run, attacks)\"; TruShadowCombat ports the same list for the DLC 2 combat"
   },
   {
    "id": "up.s4.slot7",
@@ -639,7 +665,9 @@
      "orig": "06",
      "patched": "07"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "upstream CHANGELOG B269 \"attacks\"; TruShadowCombat maps TU slot 6 for the DLC 2 combat"
   },
   {
    "id": "up.k13a",
@@ -668,7 +696,9 @@
      "orig": "83f815750e",
      "patched": "e9dc9bc600"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "same logic as ours.k13a: live 2026-11-30 DLC 2 ledges 2517 / 2527 -> vein 2569"
   },
   {
    "id": "up.k13b",
@@ -697,7 +727,9 @@
      "orig": "83f80f7525",
      "patched": "e9d65bae00"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, Knowledge 13)"
   },
   {
    "id": "up.s6.markup",
@@ -773,7 +805,9 @@
      "orig": "192a7800192a7800",
      "patched": "a7f42301c1f42301"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, Knowledge 13)"
   },
   {
    "id": "up.s7.wallrun",
@@ -791,7 +825,9 @@
    "requires": [
     "up.sections"
    ],
-   "conflicts": [],
+   "conflicts": [
+    "ours.tu6fe790"
+   ],
    "sites": [
     {
      "va": "0x6fe0e5",
@@ -842,7 +878,9 @@
      "orig": "8b0789068b4f04",
      "patched": "e963deb2009090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "wall run on veins (Knowledge 3 \"Wall run (DLC 2)\"); upstream CHANGELOG B269 \"wall-run\""
   },
   {
    "id": "up.s8.nullkey",
@@ -869,7 +907,9 @@
      "orig": "8b574c3b152cf0fa00",
      "patched": "e9a499ab0090909090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B159 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.fmodempty",
@@ -901,7 +941,9 @@
      "orig": "0000000000000000000000000000000000000000000000",
      "patched": "85c975086a2558e9d36bf8ff8d71546a1759e92a6bf8ff"
     }
-   ]
+   ],
+   "needed_for": "base game",
+   "needed_for_evidence": "boot crash before any DLC content (empty FMOD list, AV 0x7c4984); B269 still lists \"Rare FMOD crash at start-up\""
   },
   {
    "id": "up.cs",
@@ -933,7 +975,9 @@
      "orig": "00000000000000000000000000000000000000000000",
      "patched": "8b400885c0750731c9e9b709dbff8b505ce9ad09dbff"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B225 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it; DLC 2 pack11 ships its own camerashakes.drm (+ shake 26087, ENGINE 22)"
   },
   {
    "id": "up.s8n",
@@ -974,7 +1018,9 @@
      "orig": "8b14ab8b442410",
      "patched": "e99b62b1009090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B234 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.log",
@@ -1008,7 +1054,9 @@
      "orig": "ff54242083c40c",
      "patched": "e9f49eab009090"
     }
-   ]
+   ],
+   "needed_for": "tool",
+   "needed_for_evidence": "diagnostics: animation / chart condition logger"
   },
   {
    "id": "up.btnmap",
@@ -1035,7 +1083,9 @@
      "orig": "8b4c2404668139e803",
      "patched": "e96d03ac0090909090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "K8: TU buttons 141..147 of the DLC 2 chart attacks and shadow power (DATA_FIXES K8)"
   },
   {
    "id": "up.logf",
@@ -1069,7 +1119,9 @@
      "orig": "83f8037409",
      "patched": "e9bc79ae00"
     }
-   ]
+   ],
+   "needed_for": "tool",
+   "needed_for_evidence": "diagnostics: wall probe logger"
   },
   {
    "id": "up.att608",
@@ -1096,7 +1148,9 @@
      "orig": "8d83a7fdffff",
      "patched": "e9f1dfac0090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "action 608 attaches to a type 22 vein; live 2026-11-19 dlc2_goo_room (ENGINE 14 N10)"
   },
   {
    "id": "up.g0",
@@ -1130,7 +1184,9 @@
      "orig_md5": "30746881da58fa0e6b7786a056bda009",
      "patched": "8b4424048b50048b480c8b4c91f48b501c8b9210030000ff05b80f240131c0a3c40f2401a3cc0f2401a3d00f2401890dc00f24018915c80f24018b0424a3d40f240185d20f84410000000fbf4238a3c40f24018b4258a3cc0f240185c00f84280000008b00a3d00f240185c00f84190000000fbf423839c10f830d00000083ec50a1e8d78b00e97de136ffff05bc0f2401a1c00f2401a3d80f2401a1c40f2401a3dc0f2401a1c80f2401a3e00f2401a1cc0f2401a3e40f2401a1d00f2401a3e80f2401a1d40f2401a3ec0f24018b44240483680404c3"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B236 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.fx.cm",
@@ -1162,7 +1218,9 @@
      "orig": "c600fdff",
      "patched": "13ebb100"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "K11 doppelganger mode only (Knowledge 3: no adrenaline in the DLC 2 doppelganger mode)"
   },
   {
    "id": "up.fx.null",
@@ -1189,7 +1247,9 @@
      "orig": "8b8768010000",
      "patched": "e9aab3c10090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B236 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.fx2",
@@ -1214,7 +1274,9 @@
      "orig": "7eaffdff",
      "patched": "704dc800"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B236 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.keep",
@@ -1239,7 +1301,9 @@
      "orig": "a633feff",
      "patched": "4632c600"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "K12: object 857 (DLC 2 player) must be in the keep list, else camera crash 0x5ff851 (ENGINE 20.1)"
   },
   {
    "id": "up.gp7",
@@ -1266,7 +1330,9 @@
      "orig": "5f5e8be55d",
      "patched": "e95edeac00"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "shadow sounds / shadow meter HUD (Knowledge 4)"
   },
   {
    "id": "up.dmg",
@@ -1298,7 +1364,9 @@
      "orig": "cccccccccccccccccccccc",
      "patched": "0200000000000000000000"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "K14: DLC 2 damage types 17..27; on PC 1.1 DLC 2 hits do nothing (Knowledge 13, live)"
   },
   {
    "id": "up.splash",
@@ -1325,7 +1393,9 @@
      "orig": "8b480c83ec0c",
      "patched": "e926bbb50090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "K9: doppelganger damage types 0x10 / 0x16 (ENGINE 13.7)"
   },
   {
    "id": "up.fin",
@@ -1380,7 +1450,9 @@
      "orig": "801f7200",
      "patched": "00222401"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "finisher on thralls (DLC 2 enemies, Knowledge 3 / 13); upstream CHANGELOG B269 \"attacks\""
   },
   {
    "id": "up.dtpg",
@@ -1414,7 +1486,9 @@
      "orig": "8b4424048b0485286fc300",
      "patched": "e98a4ccf00cccccccccccc"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B246 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it"
   },
   {
    "id": "up.chunk",
@@ -1448,7 +1522,9 @@
      "orig": "32db33ff85ed7e49",
      "patched": "e914bcba00cccccc"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ChunkDoll \"failed to create geom\" live 2026-11-07 hall02 (DLC 2), first thrall shatter (CHANGELOG 2026-11-07)"
   },
   {
    "id": "up.hairdt",
@@ -1475,7 +1551,9 @@
      "orig": "d90588f1e700",
      "patched": "e93958c80090"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "K1 doppelganger mode only; upstream CHANGELOG B269 \"cloth time step for the doppelganger's hair\""
   },
   {
    "id": "up.sap",
@@ -1507,7 +1585,9 @@
      "orig": "c800",
      "patched": "f401"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B265 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it; upstream CHANGELOG B269 \"larger SweepAndPrune pool\""
   },
   {
    "id": "up.cs2",
@@ -1539,7 +1619,9 @@
      "orig": "0000000000000000000000000000000000000000000000000000",
      "patched": "85c0740f8b400885c074088b505ce9070adbff31c9e9020adbff"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "ELIM: upstream guard added in B269 during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it; DLC 2 pack11 ships its own camerashakes.drm (ENGINE 22)"
   },
   {
    "id": "B274",
@@ -1564,7 +1646,9 @@
      "orig": "213c1dc4",
      "patched": "0a131ac4"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "live 2026-11-30 dlc2_goo_room ledge 2580 (TruLink); base-game ledges 616 - 629 deep not checked"
   },
   {
    "id": "ours.k13a",
@@ -1591,7 +1675,9 @@
      "orig": "56578b7c240c8bcf33f6e8018afeff83f815750ea194f0e7008b48508bb1c005000085f67508e845feffff5f5ec35f8bc65ec3cccccccccccccccccccccccccc",
      "patched": "56578b7c240c8bcf33f6e8018afeff83e81583f80277208b0d94f0e7008b49508bb1c005000085f6740d69c0a000000003f08bc65f5ec3e834feffff5f5ec3cc"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "live 2026-11-30 dlc2_uo_piston_a ledge 2517, dlc2_goo_room ledge 2527 -> vein 2569 (TruLink)"
   },
   {
    "id": "ours.k13b",
@@ -1618,7 +1704,9 @@
      "orig_md5": "0c7514e725839ffadbb0151f968aec78",
      "patched": "8bcee83848e6ff8d48f083f904766983f801746483f806745f83f804745a83f809745583f80f745083f816744b83f8177446eb69cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, Knowledge 13)"
   },
   {
    "id": "ours.tu5e7db0",
@@ -1650,7 +1738,45 @@
      "orig": "cccccc",
      "patched": "b03dc3"
     }
-   ]
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "type 22 -> camera mode 61, a TU climb mode of the doppelganger camera settings (DTP 21237, ENGINE 22); markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, Knowledge 13)"
+  },
+  {
+   "id": "ours.tu6fe790",
+   "order": 54,
+   "title": "markup segment step 0x6fe790 (TU 0x82400598): type 22 box -> -1 like flag 0x400000; hook 0x6fe798 -> cave 0x83dee8 in the .text zero tail (no new section)",
+   "origin": "TU (own translation, hook + cave)",
+   "stage": "-",
+   "fixed_since": "- (upstream: s7 hook 0x6fe798 -> .tuext 0x123f586, B159)",
+   "aliases": "",
+   "known_since": "2026-11-30 (Befund-TU-Paritaet-3011); bytes 2026-12-01 (work/t2d_0112/patch_segstep.py)",
+   "where": "exe_patches.py build",
+   "in_game": "no",
+   "status": "offline / to test (exe)",
+   "stage_evidence": "-",
+   "requires": [],
+   "conflicts": [
+    "up.s7.wallrun"
+   ],
+   "sites": [
+    {
+     "va": "0x6fe798",
+     "len": 8,
+     "file_off": "0x2fe798",
+     "orig": "f7c6000040007405",
+     "patched": "e84bf71300750690"
+    },
+    {
+     "va": "0x83dee8",
+     "len": 22,
+     "file_off": "0x43dee8",
+     "orig": "00000000000000000000000000000000000000000000",
+     "patched": "f7c600004000740333c0c38bcae84604d8ff83f816c3"
+    }
+   ],
+   "needed_for": "DLC 2",
+   "needed_for_evidence": "type 22 vein boxes get no neighbour segment (TU 0x82400598); markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, Knowledge 13)"
   }
  ],
  "profiles": {
@@ -1821,7 +1947,7 @@
    "md5": "6f795ed40271b3d91a45e654486b3de8",
    "note": "upstream B274 state with K13 as our in-place TU translation + TU 0x5e7db0"
   },
-  "ours_b138": {
+  "ours_b138_0112": {
    "ids": [
     "up.laa",
     "up.fmodinit",
@@ -1834,7 +1960,97 @@
     "ours.tu5e7db0"
    ],
    "md5": "2ce1444f1a2bded1b6a7ac5ced9b3e1e",
-   "note": "our installed B138 exe + B274 + K13 in place + TU 0x5e7db0 (no upstream payload; plugin sites untouched)"
+   "note": "first ours_b138 (2026-12-01 T0): B138 + B274 + K13 in place + TU 0x5e7db0"
+  },
+  "ours_b138": {
+   "ids": [
+    "up.laa",
+    "up.fmodinit",
+    "up.lighttex",
+    "up.soundplex",
+    "up.reticle",
+    "B274",
+    "ours.k13a",
+    "ours.k13b",
+    "ours.tu5e7db0",
+    "ours.tu6fe790"
+   ],
+   "md5": "a077a515b3d674faab281e8651a0d065",
+   "note": "our installed B138 exe + B274 + K13 in place + TU 0x5e7db0 + TU 0x6fe790 (cave 0x83dee8) (no upstream payload; plugin sites untouched)"
   }
- }
+ },
+ "candidates": [
+  {
+   "tu": "0x823e0568",
+   "retail": "-",
+   "pc": "-",
+   "kind": "new function (124 B; TU callers 0x823e0758, 0x823e07d8, 0x823eca24)",
+   "what": "bool predicate: doppelganger flag [[0x829892b0]+0x1244] -> bit 1 of [[tracker+0x508]+4], else CM +0x1fc bit 20; then bit 7 of the u16 [[obj]+0x40]",
+   "needed_for": "DLC 2 (code: doppelganger branch)",
+   "state": "what it gates not identified; no PC twin"
+  },
+  {
+   "tu": "0x82451de0",
+   "retail": "-",
+   "pc": "-",
+   "kind": "new function (132 B; TU callers 0x8246dd8c, 0x8246dda0)",
+   "what": "object [r3+0] passes 0x8227b430, then a timer test: GameTracker word +0xcc scaled minus obj +0x34 below a limit",
+   "needed_for": "unknown",
+   "state": "callers and objects not identified"
+  },
+  {
+   "tu": "0x823a3d20",
+   "retail": "0x823a4098",
+   "pc": "-",
+   "kind": "changed (open, tu_weight 39, markup / navigation)",
+   "what": "two new code blocks (68 / 76 B) with GameTracker and player tracker reads, li 0x30 / 0x1f",
+   "needed_for": "unknown",
+   "state": "PC twin not determined"
+  },
+  {
+   "tu": "0x824a28c0",
+   "retail": "0x8249ced0",
+   "pc": "-",
+   "kind": "changed (partial, tu_weight 51, player / chart)",
+   "what": "2028 B rewritten block",
+   "needed_for": "unknown",
+   "state": "not read"
+  },
+  {
+   "tu": "0x8240a430",
+   "retail": "0x824077e0",
+   "pc": "0x716f30",
+   "kind": "changed (partial, tu_weight 31, player / chart)",
+   "what": "220 B new block (calls 0x8240a1c0, 0x82415518; li 0x94 / 0x8f)",
+   "needed_for": "unknown",
+   "state": "not read"
+  },
+  {
+   "tu": "0x8225de30",
+   "retail": "0x8225fbc8",
+   "pc": "-",
+   "kind": "changed (open, tu_weight 31, enemy / combat)",
+   "what": "1716 B changed block",
+   "needed_for": "unknown",
+   "state": "not read"
+  },
+  {
+   "tu": "0x8233b580",
+   "retail": "-",
+   "pc": "-",
+   "kind": "new function (1452 B, enemy / combat)",
+   "what": "enemy jump animation alignment (calls ENEMY_IsValidJumpAnimTranslation, AlignData::UpdateAlignmentParams)",
+   "needed_for": "unknown",
+   "state": "callers not identified"
+  },
+  {
+   "tu": "0x82406390, 0x823c3eb8, 0x823c6790",
+   "retail": "0x82403850",
+   "pc": "0x716860",
+   "kind": "list length 7 -> 10 (up.s4.tm10 in upstream; TruShadowCombat at run time)",
+   "what": "receiver list [0x829ca648]: the TU list has 3 more objects",
+   "needed_for": "DLC 2 (via up.s4.tm10)",
+   "state": "the 3 extra objects still unidentified (ENGINE 14.1)"
+  }
+ ]
 }

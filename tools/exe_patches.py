@@ -9,6 +9,9 @@ stage, title-update translation, crash guard, own fix), each with one or more si
   orig      expected original bytes (hex), or orig_md5 for long sites; kind "section" = absent in the original
   patched   patched bytes (hex), or patched_md5 for long sites (the bytes then come from --upstream-exe)
 Entries may name `requires` (other entries that must be in the same exe) and `conflicts` (alternatives).
+Every entry names `needed_for` (base game / DLC 1 / DLC 2 / DLCs / tool / unknown) with `needed_for_evidence`;
+`list` counts them and refuses (exit 1) a catalogue with a missing or unknown value. Top-level `candidates`: TU
+functions without evidence, not patched (listed only).
 
 Commands (from the repository root):
   ../bin/pyt tools/exe_patches.py check EXE [--json OUT] [--catalog CAT]
@@ -21,7 +24,8 @@ Commands (from the repository root):
       Default selection: --profile ours. Exit 0 = OUT written and verified, 1 = refused (OUT not written).
   ../bin/pyt tools/exe_patches.py diff OLD_EXE NEW_EXE [--gap N] [--json OUT]
       changed ranges (gap <= N merged, default 8) and new sections; per range the catalogue entry (ID) or "new".
-  ../bin/pyt tools/exe_patches.py list [--catalog CAT]          entries and profiles
+  ../bin/pyt tools/exe_patches.py list [--catalog CAT]          entries, profiles, Needed for / origin counts,
+                                                                 candidates; exit 1 = an entry without a valid Needed for
   ../bin/pyt tools/exe_patches.py --selftest                     synthetic PE + catalogue, no game data; exit 0 = pass
 Only addresses, lengths, md5 values and states are printed - never game bytes.
 """
@@ -37,6 +41,7 @@ REPO = os.path.dirname(HERE)
 DEFAULT_CATALOG = os.path.join(REPO, 'docs', 'data', 'exe_patches.json')
 LONG_ORIG = 64        # original bytes longer than this are kept as md5 only (game code)
 LONG_PATCHED = 256    # patched bytes longer than this are kept as md5 only (taken from the upstream exe)
+NEEDED_FOR = ('base game', 'DLC 1', 'DLC 2', 'DLCs', 'tool', 'unknown')
 
 
 def md5(data):
@@ -450,13 +455,39 @@ def run_check(args, cat):
     return 1 if unknown_rows(rows) else 0
 
 
+def needed_for_problems(cat):
+    """entries without a valid needed_for value or without evidence"""
+    bad = []
+    for entry in cat['patches']:
+        if entry.get('needed_for') not in NEEDED_FOR:
+            bad.append('%s: needed_for %r' % (entry['id'], entry.get('needed_for')))
+            continue
+        if not str(entry.get('needed_for_evidence', '')).strip():
+            bad.append('%s: no needed_for_evidence' % entry['id'])
+    return bad
+
+
+def tally(cat, key):
+    count = {}
+    for entry in cat['patches']:
+        count[entry.get(key, '-')] = count.get(entry.get(key, '-'), 0) + 1
+    return ', '.join('%s %d' % (name, count[name]) for name in sorted(count))
+
+
 def run_list(cat):
     for entry in cat['patches']:
-        print('%-22s %-9s %-10s %2d site(s)  %s' % (entry['id'], entry['origin'], entry.get('fixed_since', '-'),
-                                                    len(entry['sites']), entry['title']))
+        print('%-22s %-9s %-10s %-10s %2d site(s)  %s' % (entry['id'], entry['origin'], entry.get('fixed_since', '-'),
+                                                          entry.get('needed_for', '-'), len(entry['sites']), entry['title']))
     for name, prof in cat.get('profiles', {}).items():
-        print('profile %-12s %3d entries  md5 %s' % (name, len(prof['ids']), prof.get('md5') or '-'))
-    return 0
+        print('profile %-14s %3d entries  md5 %s' % (name, len(prof['ids']), prof.get('md5') or '-'))
+    print('needed for: %s' % tally(cat, 'needed_for'))
+    print('origin: %s' % tally(cat, 'origin'))
+    for cand in cat.get('candidates', []):
+        print('candidate TU %s / PC %s: %s (%s)' % (cand['tu'], cand['pc'], cand['needed_for'], cand['state']))
+    bad = needed_for_problems(cat)
+    for text in bad:
+        print('NEEDED FOR %s' % text)
+    return 1 if bad else 0
 
 
 # ---------------------------------------------------------------- self-test (synthetic data only)
@@ -512,7 +543,8 @@ def synth_catalog(base, table):
 
 def site_entry(ident, order, sites, requires=(), conflicts=()):
     return {'id': ident, 'title': ident, 'origin': 'test', 'order': order, 'sites': sites,
-            'requires': list(requires), 'conflicts': list(conflicts)}
+            'requires': list(requires), 'conflicts': list(conflicts), 'needed_for': 'tool',
+            'needed_for_evidence': 'synthetic'}
 
 
 def prepare(cat):
@@ -592,6 +624,10 @@ def selftest():
     expect('diff: unknown change reported as candidate', any(not owners(cat, va, n) for _, va, n, _ in ranges2))
     expect('merge: two ranges 3 bytes apart merge with gap 8',
            len(merge([('bytes', 0x10, 1, 's'), ('bytes', 0x14, 1, 's')], 8)) == 1)
+    expect('needed for: every synthetic entry has a valid value', not needed_for_problems(cat))
+    cat['patches'][0]['needed_for'] = 'DLC 3'
+    cat['patches'][1]['needed_for_evidence'] = ''
+    expect('needed for: invalid value and empty evidence reported', len(needed_for_problems(cat)) == 2)
     failed = [name for name, ok in results if not ok]
     print('selftest: %d checks, %d failed' % (len(results), len(failed)))
     return 1 if failed else 0

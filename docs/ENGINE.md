@@ -1277,13 +1277,14 @@ missed them and K13 was judged "no TU template". All four: PC = retail.
 |---|---|---|---|---|---|
 | 0x8229ed50 / 0x822a1ff8 | 0x5d5930 (35 callers) | types 21 / 22 / 23 -> `[P+0x5c0]` + 0 / 0xa0 / 0x140 (P = `[[0xe7f094]+0x50]`) | type 21 only | in place, `work/tsearch_3011/patch_getter.py` (= upstream K13 #15) | ✅ static |
 | 0x82452198 / 0x8244eed0 | 0x759a90 (callers 0x7238ad, 0x759bbc) | jump / grab tuning per type: 16..20, 1, 6, 4, 9, 15 **and 22 / 23** -> `[P+0x214]`; else `[[0xfad764]+0x1f8]` / +0x194 / +0x164 by flags | stops at 15 | 0x759b01..0x759b78 (120 B, ten calls of 0x5be340 -> one): `lea ecx,[eax-0x10]; cmp ecx,4; jbe 0x759b79`, then 1 / 6 / 4 / 9 / 0xf / 0x16 / 0x17 -> 0x759b79, else 0x759b9e (= upstream K13 #60; 0x759b79 and 0x759b8b return the same) | ✅ static |
-| 0x822ac0c8 / 0x822af088 | 0x5e7db0 (caller 0x5e8295 = TU 0x822ad5a8, result -> object +0x54) | class of the tracked box (tracker `[0xfadb58]` +0xa64 target, +0xa80 state): ... 4 / 6 -> 9, **22 -> 0x3d**, else 1 | 22 -> 1 | 0x5e7e4a `83f806 7405 83f804 7510 b809000000 c3` -> `83f816 741b 83c802 83f806 750d b009 c3`, padding 0x5e7e6a `cc cc cc` -> `b03d c3` | ✅ static / 🔶 meaning of 0x3d |
-| 0x82400598 / 0x823fdc60 | 0x6fe790 (callers 0x5d01fb, 0x708494, 0x709307) | neighbour segment (box, index, dir): -1 when box flag 0x400000 **or type 22**, else index -/+ 1 with wrap (flag bit 2) | no type test | no room in place (1 byte padding): hook / code cave at entry, type via 0x5be340 == 22 -> -1. Inlined copies at 0x7097cb / 0x709894 (TU twin not determined) | ✅ static / ⬜ inline copies |
+| 0x822ac0c8 / 0x822af088 | 0x5e7db0 (caller 0x5e8295 = TU 0x822ad5a8 in 0x5e8210; result -> `[this+0x58]` = camera mode of the camera manager 0xe804f0, TU +0x54; 22 -> 0x3d = camera mode 61, a TU climb mode of DTP 21237 (section 22); corrected 2026-12-01 from "object +0x54") | class of the tracked box (tracker `[0xfadb58]` +0xa64 target, +0xa80 state): ... 4 / 6 -> 9, **22 -> 0x3d**, else 1 | 22 -> 1 | 0x5e7e4a `83f806 7405 83f804 7510 b809000000 c3` -> `83f816 741b 83c802 83f806 750d b009 c3`, padding 0x5e7e6a `cc cc cc` -> `b03d c3` | ✅ static / 🔶 meaning of 0x3d |
+| 0x82400598 / 0x823fdc60 | 0x6fe790 (callers 0x5d01fb, 0x708494, 0x709307) | neighbour segment (box, index, dir): -1 when box flag 0x400000 **or type 22**, else index -/+ 1 with wrap (flag bit 2) | no type test | no room in place (1 byte padding): `ours.tu6fe790` (2026-12-01, section 14.2) hooks 0x6fe798 into a 22-byte cave 0x83dee8 (= upstream s7's `.tuext` logic). Inlined copies at 0x7097cb / 0x709894 = TU 0x82400bc0 sites 0x82400dc0 / 0x82400ea0, ported by TruRockVein (corner 1 / 2: type 22 skips the angle) | ✅ static / ⬜ live |
 | 0x82406390, 0x823c3eb8, 0x823c6790 / 0x82403850 | 0x716860 (0x716946 / 0x7169d0 `cmp esi,7`, masks 0x716915 / 0x7169a2 `0x71`) | receiver list `[0x829ca648]` has 10 entries, mask 0x3f1 (retail / PC 7, 0x71) | retail | none: structural (3 more list objects in the TU), identify them first | ✅ code / 🔶 meaning |
 | 0x822f60e0 / 0x822f87d8 (K14) | 0x637619 `cmp esi,0x10` | damage types 0..27 | retail in the exe | ported at run time: TruShadowCombat 0.6.3 `[Damage] Translate` | ✅ |
 
-Not settled: index 6 -> 7 (TU 0x8245fde8 / 0x8246f280, object `[tracker+0x504]`; PC 0x765a00 / 0x76d9a0 `push 6`) -
-looks like a slot inserted into a TU table, no patch; enemy switch-data senders TU 0x8230bea8 / 0x8230bf78 / 0x8230bfe0
+Settled 2026-12-01: index 6 -> 7 (TU 0x8245fde8 / 0x8246f280, object `[tracker+0x504]`; PC 0x765a00 / 0x76d9a0
+`push 6`) is upstream `up.s4.slot7` (sites 0x765a0d / 0x765a29 / 0x76d9b6 / 0x71d8c2), at run time TruShadowCombat.
+Not settled: enemy switch-data senders TU 0x8230bea8 / 0x8230bf78 / 0x8230bfe0
 (map pairs them with PC 0x63d560 `EnemyMoveHitSwitchData` / 0x63d5c0 `EnemyAttackSwitchData`, likely swapped look-alikes);
 sound literal TU 0x8218a720 / 0x8218ab48. 915 listed functions are still `open` (raw ranking `tu_weight.tsv`, local).
 
@@ -1319,6 +1320,21 @@ upstream code runs; targeting slot numbering (upstream 6 -> 7 vs TruShadowCombat
 (upstream 2.02423, TU 474.075) differ. Built here (not installed): `ours_b138` md5 `2ce1444f...` = B138 + B274 + K13a /
 K13b in place + TU 0x5e7db0 (touches only TruMenu's B274 check row 0) and `ours` md5 `6f795ed4...` = B274 state with
 K13 in place + TU 0x5e7db0.
+
+2026-12-01 (T2d): (4) **Needed for** per entry (`needed_for` + evidence in the JSON, column in `EXE_PATCHES.md`): 45
+entries = base game 2 (`fmodinit`, `fmodempty`: boot crashes), DLC 1 1 (`soundplex`: AV 0x592218 in upstream's B89
+user test), DLC 2 37, tool 2 (`log`, `logf`), unknown 3 (`laa`, `lighttex`, `reticle`). Upstream crash guards added
+after B138 count as DLC 2 by elimination (base game = retail exe; DLC 1 played to the end on B132 = chain stage
+`reticle`); `list` refuses a catalogue entry without a value. (5) **`ours.tu6fe790`**: TU 0x82400598 without a new
+section - 0x6fe798 `test esi,0x400000; je 0x6fe7a5` -> `call 0x83dee8; jne 0x6fe7a5; nop` (`e8 4b f7 13 00 75 06 90`),
+cave 0x83dee8 22 B `f7c600004000 7403 33c0 c3 8bca e84604d8ff 83f816 c3` (ZF 1 = flag or type 22 -> falls into
+`or eax,-1`); the cave lies in the `.text` zero tail between the `lighttex` cave (ends 0x83dee0) and the `soundplex`
+counters 0x83df00, zero in Steamless / B138 / B270, no plugin address. Alternative to `up.s7.wallrun` (same hook). New
+`ours_b138` md5 `a077a515...` (10 entries, 20 sites); the first one is profile `ours_b138_0112`. Source
+`work/t2d_0112/patch_segstep.py`. ✅ static (decode, branch targets, build read-back) / ⬜ live. (6) 0x5e7db0's result
+goes to camera manager +0x58 (camera mode; 22 -> 61). (7) Candidates without evidence (TU 0x823e0568 doppelganger
+predicate, 0x82451de0, 0x823a3d20, 0x824a28c0, 0x8240a430, 0x8225de30, 0x8233b580, receiver list 7 -> 10): JSON
+`candidates`, `EXE_PATCHES.md` "Candidates".
 
 ---
 

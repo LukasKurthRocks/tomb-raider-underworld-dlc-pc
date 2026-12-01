@@ -30,7 +30,100 @@ MD5 = {'steam': 'b36da327a320eab8b5c8464b27685840', 'steamless': '56d1ce2dffa62f
        'build_exe_sh': 'f47814ff116a4a33842bdb846bf97982', 'b138': '5560abacbc6968cdc17871c3ec8ca21c',
        'b270': '2b7ee74c37394be208195efd0952cd5f', 'b274': 'eee91f786b7d198a51de2b2d7c7cddab',
        # measured with exe_patches.py build (2026-12-01), reproducible from the Steamless output (+ the B270 exe)
-       'ours': '6f795ed40271b3d91a45e654486b3de8', 'ours_b138': '2ce1444f1a2bded1b6a7ac5ced9b3e1e'}
+       'ours': '6f795ed40271b3d91a45e654486b3de8', 'ours_b138_0112': '2ce1444f1a2bded1b6a7ac5ced9b3e1e',
+       'ours_b138': 'a077a515b3d674faab281e8651a0d065'}   # 2026-12-01 T2d: + ours.tu6fe790
+
+# Needed for: where a missing patch shows (base game = also without DLC; DLC 1 / DLC 2 / DLCs = the DLC does not work
+# or not as on the Xbox; tool = guard / diagnostics; unknown = no evidence). Every value names its evidence; ELIM =
+# the elimination rule in docs/EXE_PATCHES.md ("Needed for"): an upstream crash guard added after B138, while upstream
+# converted DLC 2 (B139-B269) - the base game runs on the retail exe and DLC 1 was played start to end on B132, whose
+# exe is chain stage `reticle` (= B138), so neither needs it.
+ELIM = 'ELIM: upstream guard added in %s during the DLC 2 work; base game = retail exe, DLC 1 played to the end on B132 without it'
+TYPES2223 = 'markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, Knowledge 13)'
+NEEDED_FOR = {
+    'up.laa': ('unknown', 'no record why upstream set the flag (no crash or memory figure in CHANGELOG / ENGINE)'),
+    'up.fmodinit': ('base game', 'boot crash before any DLC content (FMOD System::init fails, AV 0x7b92fb); upstream '
+                                 'B138 CHANGELOG "Rare crash right at game start"'),
+    'up.lighttex': ('unknown', 'AV 0x5076fa seen in PC dumps (2 of 36 lights); level / data of the light not recorded '
+                               '(ENGINE 16)'),
+    'up.soundplex': ('DLC 1', 'AV 0x592218 in the upstream user test of B89 (2026-10-17), a DLC 1 build (DLC 2 '
+                              'converted from B139); the file of the null node is not named (tools/soundplex_guard.py)'),
+    'up.reticle': ('unknown', 'B117 guard; what triggered it is not recorded (Befund-Kit-Unabhaengigkeit-1011 section 3)'),
+    'up.nullret': ('DLC 2', ELIM % 'B139-B157'),
+    'up.dlc2data': ('DLC 2', 'natives 0x46..0x49 of the native class `dlc2data`, upstream B157 (DLC 2 work)'),
+    'up.sections': ('DLC 2', 'carries the code of the DLC 2 TU entries (every entry with requires up.sections)'),
+    'up.tuload': ('DLC 2', 'player object 857 doppelganger_casual = the DLC 2 player (ENGINE 19, Knowledge 2.3)'),
+    'up.s1.tables': ('DLC 2', 'doppelganger condition / action / state tables = the DLC 2 player (Knowledge 2.3)'),
+    'up.s2.frame': ('DLC 2', 'shadow power module = DLC 2 (Knowledge 4)'),
+    'up.s2.pred': ('DLC 2', 'shadow meter predicates 1046 / 1047 = DLC 2 shadow power (Knowledge 4)'),
+    'up.s4.tm10': ('DLC 2', 'upstream CHANGELOG B269: TU code "needed by DLC2 (wall-run, attacks)"; TruShadowCombat '
+                            'ports the same list for the DLC 2 combat'),
+    'up.s4.slot7': ('DLC 2', 'upstream CHANGELOG B269 "attacks"; TruShadowCombat maps TU slot 6 for the DLC 2 combat'),
+    'up.k13a': ('DLC 2', 'same logic as ours.k13a: live 2026-11-30 DLC 2 ledges 2517 / 2527 -> vein 2569'),
+    'up.k13b': ('DLC 2', TYPES2223),
+    'up.s6.markup': ('DLC 2', TYPES2223),
+    'up.s7.wallrun': ('DLC 2', 'wall run on veins (Knowledge 3 "Wall run (DLC 2)"); upstream CHANGELOG B269 "wall-run"'),
+    'up.s8.nullkey': ('DLC 2', ELIM % 'B159'),
+    'up.fmodempty': ('base game', 'boot crash before any DLC content (empty FMOD list, AV 0x7c4984); B269 still lists '
+                                  '"Rare FMOD crash at start-up"'),
+    'up.cs': ('DLC 2', ELIM % 'B225' + '; DLC 2 pack11 ships its own camerashakes.drm (+ shake 26087, ENGINE 22)'),
+    'up.s8n': ('DLC 2', ELIM % 'B234'),
+    'up.log': ('tool', 'diagnostics: animation / chart condition logger'),
+    'up.btnmap': ('DLC 2', 'K8: TU buttons 141..147 of the DLC 2 chart attacks and shadow power (DATA_FIXES K8)'),
+    'up.logf': ('tool', 'diagnostics: wall probe logger'),
+    'up.att608': ('DLC 2', 'action 608 attaches to a type 22 vein; live 2026-11-19 dlc2_goo_room (ENGINE 14 N10)'),
+    'up.g0': ('DLC 2', ELIM % 'B236'),
+    'up.fx.cm': ('DLC 2', 'K11 doppelganger mode only (Knowledge 3: no adrenaline in the DLC 2 doppelganger mode)'),
+    'up.fx.null': ('DLC 2', ELIM % 'B236'),
+    'up.fx2': ('DLC 2', ELIM % 'B236'),
+    'up.keep': ('DLC 2', 'K12: object 857 (DLC 2 player) must be in the keep list, else camera crash 0x5ff851 (ENGINE 20.1)'),
+    'up.gp7': ('DLC 2', 'shadow sounds / shadow meter HUD (Knowledge 4)'),
+    'up.dmg': ('DLC 2', 'K14: DLC 2 damage types 17..27; on PC 1.1 DLC 2 hits do nothing (Knowledge 13, live)'),
+    'up.splash': ('DLC 2', 'K9: doppelganger damage types 0x10 / 0x16 (ENGINE 13.7)'),
+    'up.fin': ('DLC 2', 'finisher on thralls (DLC 2 enemies, Knowledge 3 / 13); upstream CHANGELOG B269 "attacks"'),
+    'up.dtpg': ('DLC 2', ELIM % 'B246'),
+    'up.chunk': ('DLC 2', 'ChunkDoll "failed to create geom" live 2026-11-07 hall02 (DLC 2), first thrall shatter '
+                          '(CHANGELOG 2026-11-07)'),
+    'up.hairdt': ('DLC 2', 'K1 doppelganger mode only; upstream CHANGELOG B269 "cloth time step for the doppelganger\'s hair"'),
+    'up.sap': ('DLC 2', ELIM % 'B265' + '; upstream CHANGELOG B269 "larger SweepAndPrune pool"'),
+    'up.cs2': ('DLC 2', ELIM % 'B269' + '; DLC 2 pack11 ships its own camerashakes.drm (ENGINE 22)'),
+    'B274': ('DLC 2', 'live 2026-11-30 dlc2_goo_room ledge 2580 (TruLink); base-game ledges 616 - 629 deep not checked'),
+    'ours.k13a': ('DLC 2', 'live 2026-11-30 dlc2_uo_piston_a ledge 2517, dlc2_goo_room ledge 2527 -> vein 2569 (TruLink)'),
+    'ours.k13b': ('DLC 2', TYPES2223),
+    'ours.tu5e7db0': ('DLC 2', 'type 22 -> camera mode 61, a TU climb mode of the doppelganger camera settings (DTP '
+                               '21237, ENGINE 22); ' + TYPES2223),
+    'ours.tu6fe790': ('DLC 2', 'type 22 vein boxes get no neighbour segment (TU 0x82400598); ' + TYPES2223),
+}
+
+# TU functions next to the DLC areas (work/tudiff_3011/tu_weight.py ranking) that the catalogue does not cover and
+# that have no evidence yet - not patched. pc '-' = no PC twin determined.
+CANDIDATES = [
+    {'tu': '0x823e0568', 'retail': '-', 'pc': '-', 'kind': 'new function (124 B; TU callers 0x823e0758, 0x823e07d8, 0x823eca24)',
+     'what': 'bool predicate: doppelganger flag [[0x829892b0]+0x1244] -> bit 1 of [[tracker+0x508]+4], else CM +0x1fc '
+             'bit 20; then bit 7 of the u16 [[obj]+0x40]',
+     'needed_for': 'DLC 2 (code: doppelganger branch)', 'state': 'what it gates not identified; no PC twin'},
+    {'tu': '0x82451de0', 'retail': '-', 'pc': '-', 'kind': 'new function (132 B; TU callers 0x8246dd8c, 0x8246dda0)',
+     'what': 'object [r3+0] passes 0x8227b430, then a timer test: GameTracker word +0xcc scaled minus obj +0x34 below a '
+             'limit',
+     'needed_for': 'unknown', 'state': 'callers and objects not identified'},
+    {'tu': '0x823a3d20', 'retail': '0x823a4098', 'pc': '-', 'kind': 'changed (open, tu_weight 39, markup / navigation)',
+     'what': 'two new code blocks (68 / 76 B) with GameTracker and player tracker reads, li 0x30 / 0x1f',
+     'needed_for': 'unknown', 'state': 'PC twin not determined'},
+    {'tu': '0x824a28c0', 'retail': '0x8249ced0', 'pc': '-', 'kind': 'changed (partial, tu_weight 51, player / chart)',
+     'what': '2028 B rewritten block', 'needed_for': 'unknown', 'state': 'not read'},
+    {'tu': '0x8240a430', 'retail': '0x824077e0', 'pc': '0x716f30', 'kind': 'changed (partial, tu_weight 31, player / chart)',
+     'what': '220 B new block (calls 0x8240a1c0, 0x82415518; li 0x94 / 0x8f)', 'needed_for': 'unknown',
+     'state': 'not read'},
+    {'tu': '0x8225de30', 'retail': '0x8225fbc8', 'pc': '-', 'kind': 'changed (open, tu_weight 31, enemy / combat)',
+     'what': '1716 B changed block', 'needed_for': 'unknown', 'state': 'not read'},
+    {'tu': '0x8233b580', 'retail': '-', 'pc': '-', 'kind': 'new function (1452 B, enemy / combat)',
+     'what': 'enemy jump animation alignment (calls ENEMY_IsValidJumpAnimTranslation, AlignData::UpdateAlignmentParams)',
+     'needed_for': 'unknown', 'state': 'callers not identified'},
+    {'tu': '0x82406390, 0x823c3eb8, 0x823c6790', 'retail': '0x82403850', 'pc': '0x716860',
+     'kind': 'list length 7 -> 10 (up.s4.tm10 in upstream; TruShadowCombat at run time)',
+     'what': 'receiver list [0x829ca648]: the TU list has 3 more objects', 'needed_for': 'DLC 2 (via up.s4.tm10)',
+     'state': 'the 3 extra objects still unidentified (ENGINE 14.1)'},
+]
 
 # id, order, stage, upstream build, ranges [(lo, hi)], title, aliases / note
 UP = [
@@ -241,7 +334,8 @@ def upstream_meta(ident, order, stage, build, title, note, sites, needs):
         'stage_evidence': 'inferred from the target section / CATENA stage text' if inferred
         else 'VA named in CATENA.md / chain.py stage',
         'requires': ['up.sections'] if needs else [],
-        'conflicts': {'up.k13a': ['ours.k13a'], 'up.k13b': ['ours.k13b']}.get(ident, []),
+        'conflicts': {'up.k13a': ['ours.k13a'], 'up.k13b': ['ours.k13b'],
+                      'up.s7.wallrun': ['ours.tu6fe790']}.get(ident, []),
         'sites': sites}
 
 
@@ -306,6 +400,16 @@ def own_entries(steamless, live_ps1):
     ]
     if pe.read(seg[1], len(bytes.fromhex(seg[2]))) != bytes.fromhex(seg[2]):
         raise SystemExit('segment step 0x6fe790: Steamless bytes differ from check_tu_parity.py')
+    segstep = load_module(os.path.join(REPO, 'work', 't2d_0112', 'patch_segstep.py'), 'patch_segstep')
+    if segstep.check_proposal():
+        raise SystemExit('segment step proposal (work/t2d_0112/patch_segstep.py) does not decode as listed')
+    rows.append(own('ours.tu6fe790', 54, 'markup segment step 0x6fe790 (TU 0x82400598): type 22 box -> -1 like flag '
+                    '0x400000; hook 0x6fe798 -> cave 0x83dee8 in the .text zero tail (no new section)',
+                    'TU (own translation, hook + cave)', '- (upstream: s7 hook 0x6fe798 -> .tuext 0x123f586, B159)',
+                    '2026-11-30 (Befund-TU-Paritaet-3011); bytes 2026-12-01 (work/t2d_0112/patch_segstep.py)',
+                    'exe_patches.py build', 'no', 'offline / to test (exe)',
+                    [site(segstep.SITE, segstep.SITE_OLD, segstep.SITE_NEW, pe),
+                     site(segstep.CAVE, segstep.CAVE_OLD, segstep.CAVE_NEW, pe)], ['up.s7.wallrun']))
     return rows
 
 
@@ -340,9 +444,20 @@ def profiles(entries):
         'b274': {'ids': up + ['B274'], 'md5': MD5['b274'], 'note': 'upstream chain.py last stage tu616 (not published)'},
         'ours': {'ids': ours, 'md5': MD5['ours'],
                  'note': 'upstream B274 state with K13 as our in-place TU translation + TU 0x5e7db0'},
-        'ours_b138': {'ids': b138 + own_fix, 'md5': MD5['ours_b138'],
-                      'note': 'our installed B138 exe + B274 + K13 in place + TU 0x5e7db0 (no upstream payload; plugin sites untouched)'},
+        'ours_b138_0112': {'ids': b138 + own_fix, 'md5': MD5['ours_b138_0112'],
+                           'note': 'first ours_b138 (2026-12-01 T0): B138 + B274 + K13 in place + TU 0x5e7db0'},
+        'ours_b138': {'ids': b138 + own_fix + ['ours.tu6fe790'], 'md5': MD5['ours_b138'],
+                      'note': 'our installed B138 exe + B274 + K13 in place + TU 0x5e7db0 + TU 0x6fe790 (cave 0x83dee8) '
+                              '(no upstream payload; plugin sites untouched)'},
     }
+
+
+def apply_needed_for(entries):
+    missing = [e['id'] for e in entries if e['id'] not in NEEDED_FOR]
+    if missing:
+        raise SystemExit('no Needed for value: %s' % ', '.join(missing))
+    for e in entries:
+        e['needed_for'], e['needed_for_evidence'] = NEEDED_FOR[e['id']]
 
 
 def check_overlaps(entries):
@@ -363,16 +478,17 @@ def check_overlaps(entries):
 
 
 def markdown(entries):
-    lines = ['| ID | Site(s) | Origin | What | Original / patched bytes | Known since | Fixed since | Where | In game | Status |',
-             '|---|---|---|---|---|---|---|---|---|---|']
+    lines = ['| ID | Site(s) | Origin | Needed for | What | Original / patched bytes | Known since | Fixed since | Where | In game | Status |',
+             '|---|---|---|---|---|---|---|---|---|---|---|']
     for e in entries:
         sites = ', '.join('0x%x %d B' % (int(s['va'], 16), s['len']) for s in e['sites'][:4])
         if len(e['sites']) > 4:
             sites += ', ... (%d sites)' % len(e['sites'])
         if e['aliases']:
             sites += ' (%s)' % e['aliases']
-        lines.append('| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
-            e['id'], sites, e['origin'] + ('' if e['stage'] == '-' else ', stage ' + e['stage']), e['title'],
+        lines.append('| %s | %s | %s | %s | %s | %s | %s | %s | %s | %s | %s |' % (
+            e['id'], sites, e['origin'] + ('' if e['stage'] == '-' else ', stage ' + e['stage']),
+            '%s (%s)' % (e['needed_for'], e['needed_for_evidence']), e['title'],
             bytes_cell(e), e['known_since'], e['fixed_since'], e['where'], e['in_game'], e['status']))
     return '\n'.join(lines) + '\n'
 
@@ -413,12 +529,13 @@ def main(argv):
         return 1
     up, nbytes = upstream_entries(old, new)
     entries = up + own_entries(old, a.live_ps1)
+    apply_needed_for(entries)
     bad = check_overlaps(entries)
     for text in bad:
         print('OVERLAP %s' % text)
     cat = {'format': 1, 'generated_by': 'work/exe_0112/make_catalog.py (exe compare Steamless -> B270 + proposal tools)',
            'image_base': '0x400000', 'base': {'steam_md5': MD5['steam'], 'steamless_md5': MD5['steamless']},
-           'patches': entries, 'profiles': profiles(entries)}
+           'patches': entries, 'profiles': profiles(entries), 'candidates': CANDIDATES}
     X.write_json(a.out, cat)
     if a.md:
         os.makedirs(os.path.dirname(os.path.abspath(a.md)), exist_ok=True)
