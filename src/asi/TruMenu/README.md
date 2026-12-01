@@ -2928,6 +2928,32 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.73 - build M1a: B274 in the exe, scroll step, camera mode in [Hang] (2026-12-01)
+
+Small build for the exe profile `ours_b138` (docs/data/exe_patches.json: B138 + B274 + K13a / K13b in place + TU
+0x5e7db0 + TU 0x6fe790, md5 a077a515). Built on 0.22.72 into `work/asi/menu02273`. Of all byte check rows of TruMenu
+only kB5Checks row 0 (0x85e4ac) overlaps a site of that profile (`work/m1a_0112/check_sites.py`, untracked).
+
+- **B5 row 0 "in exe":** when 0x85e4ac already holds the TU value `0a 13 1a c4` (-616.2975) the B5 check passes with the
+  log line `0.22.73 B5: 0x0085e4ac holds the TU value ... - B274 in exe` and the summary `B274 ledge floor limit in exe`;
+  `ledge.tu` then shows `in exe` (bar row Tests -> TU candidates (testing) -> Ledge floor limit as TU (B274)) and writes
+  nothing in either direction. With the original bytes `21 3c 1d c4` the switch works as before; other bytes are still
+  refused.
+- **M2c** LT / RT scroll the open bar by a fixed step again (0.22.72: a whole page, too much). New value row Debug /
+  display -> Bar / mouse (0.22.71) -> Scroll step (directly under "LT / RT scroll in the bar"): left / right 1 .. 30,
+  default 10, X = default; item `quick.step <1 .. 30>` (session).
+- **M2b** `quick.triggers` default 1 (since 0.22.72; help text corrected).
+- **[Hang] camera mode:** every `[Hang]` line (box, carrier, released) ends with `cam=<s32 at 0xe80548>` (camera manager
+  0xe804f0 + 0x58). That this word is the camera mode is derived from offsets only (unproven); with TU 0x5e7db0 in the
+  exe a hang at a vein should show 61 (before 1). A failed read gives `cam=?`, a value outside -1 .. 255 is marked.
+
+### TO TEST 0.22.73
+
+- [ ] Start with exe ours_b138: TruMenu.log shows `B274 ledge floor limit in exe`, no `does not match the PC exe (row 0)`;
+  the bar row Ledge floor limit as TU (B274) says `in exe`.
+- [ ] LT / RT in the open bar move 10 rows; Scroll step 5 -> 5 rows.
+- [ ] `log.hang 1`, hang at vein 2569 in dlc2_goo_room: `[Hang]` lines end with `cam=61` (or show which value it is).
+
 ## 0.22.72 - build B7: test tools first - live values, checks before known faults, input overlay, log limits, crusher group (2026-11-29)
 
 Package list of the workspace `docs/Pakete-2811.md` (M25, M24, M21, Q1 log limits, M3b / M3c, M2b, M13, Q2, M23 switches;

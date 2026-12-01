@@ -271,7 +271,8 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
                   'menu.attracticon',                                            # 0.22.40 (Q126b) styles 0 .. 7
                   'sonar.fade', 'sonar.area',                                    # 0.22.51 S5
                   'sonar.tint',                                                  # 0.22.52 aus / ein / je Bereich
-                  'snd.hear')                                                    # 0.22.53 W11 (kQvHear, arg = key)
+                  'snd.hear',                                                    # 0.22.53 W11 (kQvHear, arg = key)
+                  'quick.step')                                                  # 0.22.73 (M1a M2c) scroll step
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
@@ -4913,9 +4914,9 @@ def check_02240(ini_path, switches_path):
     if '"menu.attracticon", "", kQbBool' in src: problems.append('TruMenu.cpp: the bool bar row menu.attracticon must be gone')
     # 0.22.51: kQvSoFade / kQvSoArea follow kQvAtStyle (was: kQvAtStyle closed the enum)
     # 0.22.52: kQvSoTint after kQvSoArea; 0.22.53: kQvHear after kQvSoTint
-    # 0.22.56: kQvChapKeep after kQvHear
+    # 0.22.56: kQvChapKeep after kQvHear; 0.22.73: kQvScrollStep after kQvChapKeep
     if not re.search(r'kQvAtStyle,[^\n]*\n\s*kQvSoFade, kQvSoArea(,[^\n]*\n\s*kQvSoTint(,[^\n]*\n\s*kQvHear'
-                     r'(,[^\n]*\n\s*kQvChapKeep)?)?)? \};', src):
+                     r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep)?)?)?)? \};', src):
         problems.append('TruMenu.cpp: kQvAtStyle must be in the QbVal enum (0.22.51: before kQvSoFade, kQvSoArea)')
     if ': val == kQvAtStyle ? kAtStyleN ' not in fn_body(src, 'int QbValueCount('):
         problems.append('TruMenu.cpp: QbValueCount must give kAtStyleN for kQvAtStyle')
@@ -7870,6 +7871,50 @@ def check_02269():
     return problems, 'build B4 (%s)' % ', '.join(done)
 
 
+def check_02273():
+    """0.22.73 (build M1a, workspace docs/Pakete-2811.md M2b / M2c, exe profile ours_b138): kVersion starts with 0.22.73;
+    B5 row 0 accepts the TU value as "in exe" (and only row 0), ledge.tu writes nothing then; LT / RT scroll quick.step
+    rows (1 .. 30, default 10, value row under "LT / RT scroll in the bar"); every [Hang] line carries cam= (0xe80548)"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.73 (build M1a' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.73 (build M1a ..."')
+    chk = fn_body(src, 'void B5Check(')
+    if 'i == 0 && HexBytesAt(kB5Checks[0].at, kB5LimTuHex)' not in chk or 'const char kB5LimTuHex[] = "0a131ac4";' not in src:
+        problems.append('TruMenu.cpp: B5Check must accept only row 0 with the TU value 0a 13 1a c4 as "in exe"')
+    if '{0x0085e4ac, "213c1dc4"},' not in src:
+        problems.append('TruMenu.cpp: kB5Checks row 0 must keep the original bytes 21 3c 1d c4')
+    run = fn_body(src, 'bool RunLedgeTu(')
+    if run.find('if (g_b5LimInExe)') < 0 or run.find('if (g_b5LimInExe)') > run.find('WriteBytes('):
+        problems.append('TruMenu.cpp: RunLedgeTu must stop before any write when B274 is in the exe')
+    if 'g_b5LimInExe' not in fn_body(src, 'void ValLedgeTu('):
+        problems.append('TruMenu.cpp: ValLedgeTu must show "in exe"')
+    if 'volatile LONG g_b6Trig = 1;' not in src or 'volatile LONG g_qbScrollStep = kQbScrollStepDefault;' not in src or \
+            'const int kQbScrollStepMax = 30, kQbScrollStepDefault = 10;' not in src:
+        problems.append('TruMenu.cpp: quick.triggers default 1, quick.step default 10 (1 .. 30)')
+    ts = fn_body(src, 'int B6TrigScroll(')
+    if 'g_qbScrollStep' not in ts or 'g_b7Visible' in ts:
+        problems.append('TruMenu.cpp: B6TrigScroll must step by quick.step, not by the visible page')
+    dbg = src[src.find('const QbRow kQbDebug[] = {'):]
+    dbg = dbg[:dbg.find('\n};')]
+    a, b = dbg.find('"quick.triggers"'), dbg.find('"quick.step", "", kQbValue')
+    if a < 0 or b < 0 or b < a or '"log.focus"' in dbg[a:b]:
+        problems.append('TruMenu.cpp: the Scroll step row (quick.step, value) must follow "LT / RT scroll in the bar"')
+    if '{"quick.step", "action",' not in src:
+        problems.append('TruMenu.cpp: item quick.step (action) missing')
+    hang = fn_body(src, 'void B6HangTick(')
+    if hang.count(', cam);') != 3 or hang.count('Log(1, "[Hang]') != 3 or 'B8CamText(cam, sizeof(cam));' not in hang or \
+            'const DWORD kB8CamMode = 0x00e80548;' not in src:
+        problems.append('TruMenu.cpp: every [Hang] line must end with cam= (0xe80548)')
+    if 'ReadDword(kB8CamMode, &raw)' not in fn_body(src, 'void B8CamText('):
+        problems.append('TruMenu.cpp: the camera mode word must be read through the guarded ReadDword')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.73' not in readme or 'TO TEST 0.22.73' not in readme:
+        problems.append('README.md: section "## 0.22.73" with "TO TEST 0.22.73" missing')
+    return problems, 'build M1a (B274 in exe, quick.step, [Hang] cam=)'
+
+
 def check_02272():
     """0.22.72 (build B7, workspace docs/Pakete-2811.md M25 / M24 / M21 / M3b / M3c / M2b / M13 / Q2 / M23): kVersion
     starts with 0.22.72; the 15 byte checks kB7Checks (= work/menu_0272/precheck_02272.txt); M24 no exception handler of
@@ -7885,8 +7930,8 @@ def check_02272():
         at = src.find('const QbRow %s[] = {' % table_name)
         return src[at:src.find('\n};', at)] if at >= 0 else ''
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.72 (build B7' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.72 (build B7 ..."')
+    if '0.22.72 (build B7' not in ver:   # 0.22.73: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.72 part "0.22.72 (build B7 ..."')
     at = src.find('const ChCheck kB7Checks[] = {')
     chk = src[at:src.find('\n};', at)] if at >= 0 else ''
     pre = os.path.join(ROOT, 'work', 'menu_0272', 'precheck_02272.txt')
@@ -9436,6 +9481,10 @@ def main(argv):
     for p in cproblems72: print('Q02272 %s' % p)
     if not cproblems72: print('ok: 0.22.72 %s' % csummary72)
     problems += cproblems72
+    cproblems73, csummary73 = check_02273()   # 0.22.73 (build M1a: B274 in exe, scroll step, [Hang] cam=)
+    for p in cproblems73: print('Q02273 %s' % p)
+    if not cproblems73: print('ok: 0.22.73 %s' % csummary73)
+    problems += cproblems73
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
