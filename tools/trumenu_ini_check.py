@@ -8047,8 +8047,8 @@ def check_02276():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.76 (build B1' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.76 (build B1 ..."')
+    if '0.22.76 (build B1' not in ver:   # 0.22.77: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.76 part "0.22.76 (build B1 ..."')
     rows = ['{0x005b3a20, "53 8b5c240c 55 56 57 8b7c2414"}', '{0x005b3aa8, "e8a3e00000 83c404 83b8d400000000"}',
             '{0x005dfc88, "8b1548f1e700 3b90e0000000 7417 6a00 6a39"}', '{0x005dfca3, "e8481ffeff e84343ffff"}',
             '{0x005dfc49, "a043f1e700 3c06 0f841c030000 3c0a"}', '{0x005dfc6c, "833dc0f1e70000 740a e8467f0000 83f80b"}',
@@ -8104,6 +8104,82 @@ def check_02276():
     if '## 0.22.76' not in readme or 'TO TEST 0.22.76' not in readme:
         problems.append('README.md: section "## 0.22.76" with "TO TEST 0.22.76" missing')
     return problems, 'build B1 (unit.enter / unit.here / unit.where / unit.follow / unit.posgo, uber.cmdlog, live bone place)'
+
+
+def check_02277():
+    """0.22.77 (build B2, workspace docs/Befund-M39-Puzzle-Halter-0212.md, Befund-M40-Goo-Tropfen-0212.md): kVersion starts
+    with 0.22.77; the 4 byte checks kB2Checks (0x4d77c4 record count 0 -> return, 0x4d77d6 records from [entry+8], both
+    vtable slots = 0x4d77a0); item uber.hold on the game thread; the holder writes game memory only in HoWrite (12 bytes,
+    only over the expected bytes, read back) and adds no code hook (no new jmp / WriteBytes over code in the B2 section);
+    a restore only while the object is loaded (HoAlive -> object tracker 0xdb7400 state 2), an unloaded table forgotten;
+    HoTick on the game thread from B5Tick, every hold released when the level is left; the six presets with the shapes of
+    the installed DRMs (entry counts, records, node names) checked before any write; the rows in Puzzles nearby; README
+    section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.77 (build B2' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.77 (build B2 ..."')
+    rows = ['{0x004d77c4, "8b4114 395c9004 57 8d3c90 895c2410 766b"}', '{0x004d77d6, "8b7708 8b041e 8b4d70"}',
+            '{0x00847f74, "a0774d00"}', '{0x0085d560, "a0774d00"}']
+    at = src.find('const ChCheck kB2Checks[] = {')
+    table = src[at:src.find('\n};', at)] if at >= 0 else ''
+    for r in rows:
+        if r not in table:
+            problems.append('TruMenu.cpp: kB2Checks row %s missing' % r)
+    if not re.search(r'\{"uber\.hold", "action",[^}]*true, ValUberHold, RunUberHold\}', src):
+        problems.append('TruMenu.cpp: item uber.hold (game thread) missing')
+    b2 = src[src.find('// 0.22.77 build B2: puzzle holders'):src.find('// ---- end of 0.22.77 build B2 ----')]
+    if not b2:
+        problems.append('TruMenu.cpp: section "0.22.77 build B2" missing')
+    if b2.count('WriteBytes(') != 1 or 'WriteBytes(addr, want, 12)' not in fn_body(src, 'bool HoWrite('):
+        problems.append('TruMenu.cpp: the B2 section may write game memory only in HoWrite (WriteBytes(addr, want, 12))')
+    write = fn_body(src, 'bool HoWrite(')
+    if 'memcmp(cur, expect, 12)' not in write or write.find('memcmp(cur, expect, 12)') > write.find('WriteBytes('):
+        problems.append('TruMenu.cpp: HoWrite must compare the expected bytes before the write')
+    if '!memcmp(cur, want, 12)' not in write:
+        problems.append('TruMenu.cpp: HoWrite must read the bytes back')
+    for bad in ('0xe9', 'UcHook(', 'VirtualProtect('):
+        if bad in b2:
+            problems.append('TruMenu.cpp: the B2 section must add no code hook (%s found)' % bad)
+    if 'HoTracked(t.object, obj)' not in fn_body(src, 'bool HoAlive('):
+        problems.append('TruMenu.cpp: HoAlive must ask the object tracker')
+    if 'kHoTracker = 0x00db7400, kHoTrackerStride = 0x24' not in src or "e[0xe] == 2" not in fn_body(src, 'bool HoTracked('):
+        problems.append('TruMenu.cpp: HoTracked must read the tracker 0xdb7400 (0x24 B, state 2)')
+    restore = fn_body(src, 'void HoRestoreTab(')
+    if 'if (HoAlive(t, h.obj)) HoUndoChanges(' not in restore:
+        problems.append('TruMenu.cpp: HoRestoreTab must write back only while the object is loaded')
+    if 'HoAlive(h.tab[k], h.obj)' not in fn_body(src, 'void HoCheckTabs('):
+        problems.append('TruMenu.cpp: HoCheckTabs must forget a table whose object is gone')
+    tick = fn_body(src, 'void HoTick(')
+    if '!InLevel()' not in tick or 'HoRelease(g_ho[k], "level left / loading")' not in tick:
+        problems.append('TruMenu.cpp: HoTick must release every hold when the level is left')
+    if 'HoTick(now);' not in fn_body(src, 'void B5Tick('):
+        problems.append('TruMenu.cpp: B5Tick must call HoTick')
+    bind = fn_body(src, 'bool HoBindTable(')
+    if bind.find('HoShapeOk(') < 0 or bind.find('HoShapeOk(') > bind.find('HoWriteTab('):
+        problems.append('TruMenu.cpp: HoBindTable must check the preset shape before any write')
+    if 'tlobj::kCmdExec' not in bind:
+        problems.append('TruMenu.cpp: HoBindTable must check X vf+4 = 0x4d77a0')
+    if 'memset(c.now + 4, 0, 4)' not in fn_body(src, 'bool HoPlan('):
+        problems.append('TruMenu.cpp: block must write the record count 0 (entry +4)')
+    shapes = ['{"crushers", ', '{980, 2, 2, {{0, 0, 4, 0, 1, "crush"}, {1, 0, 4, 1, 2, "retract"}}}',
+              '{981, 2, 2, {{0, 0, 4, 0, 1, "crush"}, {1, 0, 4, 1, 2, "retract"}}}',
+              '{"cannons", ', '{962, 2, 2, {{1, 0, 4, 0, 1, "Fire"}, {0, 0, 4, 1, 3, "Malfunction"}}}',
+              '"map 1=0,2=0"', '"block 0,1,2"',
+              '{939, 3, 3, {{0, 0, 1, 1, 1, "spawn"}, {1, 0, 1, 2, 2, "faulty_a"}, {2, 0, 1, 3, 3, "faulty_b"}}}',
+              '{968, 5, 1, {{3, 0, 4, 3, 7, "snap_left"}}}', '"block 1,2,3", 0, 2,',
+              '{926, 4, 4, {{0, 0, 1, 3, 3, "goo_off"}, {3, 0, 1, 6, 6, "spawn_one"}',
+              '{937, 4, 4, {{0, 0, 1, 3, 3, "goo_off"}, {3, 0, 1, 6, 6, "spawn_one"}']
+    for s in shapes:
+        if s not in b2:
+            problems.append('TruMenu.cpp: preset shape %s missing' % s)
+    if 'if (!HoRows(o, de)) return;' not in src or 'HoRowsReset();' not in src:
+        problems.append('TruMenu.cpp: the holder rows in Puzzles nearby are missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.77' not in readme or 'TO TEST 0.22.77' not in readme:
+        problems.append('README.md: section "## 0.22.77" with "TO TEST 0.22.77" missing')
+    return problems, 'build B2 (uber.hold: puzzle holders by command table data, six presets)'
 
 
 def check_02272():
@@ -9691,6 +9767,10 @@ def main(argv):
     for p in cproblems76: print('Q02276 %s' % p)
     if not cproblems76: print('ok: 0.22.76 %s' % csummary76)
     problems += cproblems76
+    cproblems77, csummary77 = check_02277()   # 0.22.77 (build B2: uber.hold puzzle holders)
+    for p in cproblems77: print('Q02277 %s' % p)
+    if not cproblems77: print('ok: 0.22.77 %s' % csummary77)
+    problems += cproblems77
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

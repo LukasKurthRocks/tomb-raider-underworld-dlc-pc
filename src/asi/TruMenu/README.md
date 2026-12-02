@@ -2928,6 +2928,69 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.77 - build B2: puzzle holders for all (uber.hold) (2026-12-02)
+
+Built on 0.22.76 into the workspace folder `local_results/b2_0212` (TruLink unchanged). Workspace findings
+`docs/Befund-M39-Puzzle-Halter-0212.md` (M39 / M42 / M43) and `Befund-M40-Goo-Tropfen-0212.md` (M40). New byte checks
+`kB2Checks` (4 rows: 0x4d77c4, 0x4d77d6, 0x847f74, 0x85d560) - on a difference `uber.hold` refuses with one log line.
+
+- **`uber.hold`** (game thread, cheat): one mechanism for every puzzle that a dispatcher or a script drives with object
+  commands. It changes the **object command table in memory** - data, no code hook (`uber.cmdlog` keeps its own hook at
+  0x4d77a0, the two do not collide). The table lies in the object data `[[X+0x58]+0x50]` (+0x10 count, +0x14 entries of
+  12 B {+0 word, +4 record count, +8 records}), so a hold acts on **every instance of the object** (the menu rows say
+  so). Static basis (exe, `kB2Checks`): the executor X vf+4 0x4d77a0 compares the record count with 0 at 0x4d77c7 and
+  returns at 0x4d77d3 before any record is read; the records come from `[entry+8]` (0x4d77d6).
+  - `uber.hold <intro|o<object id>> block <e,..>`: the entries' record count becomes 0 - every sender (script
+    `uberobjectcommand`, uber action 11, `uber.cmd`) still calls the entry and nothing happens (`uber.cmdlog` shows
+    `0 record(s)`).
+  - `uber.hold <intro|o<object id>> map <e>=<f>[,..]`: entry e gets f's record count and records pointer (its +0 word
+    stays, the executor does not read it) - e acts as f.
+  - `uber.hold off [<preset>|<intro>|o<id>|all]`, `uber.hold list` (one `[Hold] list` line per held entry).
+  - The 12 original bytes per entry are kept and go back at `off` and when the level is left (no player = level exit /
+    loading: every hold is released) - only while the object is still loaded (object tracker 0xdb7400: the same object
+    pointer and id in state 2, and object +0x5c = the table data when that held at the start) and the entry still holds
+    our bytes. The table of an unloaded object is forgotten without a write (never into freed memory). While a hold is
+    on, every 0.5 s: a table whose entry shows the original bytes again (reloaded) is written again, a newly loaded table
+    of the object is checked and written. Lines: `[Hold] <name> obj <id> entry <e> @0x<addr>: <old 12 bytes> -> <new>
+    (block | map | back: <why> | again: ...)`, `[Hold] ... table 0x... forgotten ...`.
+- **Presets** (`uber.hold <preset>` / `uber.hold off <preset>`), each checked against the loaded table before the first
+  write (entry count, each named entry's single record {link, kind, value}, the link's node names) - any difference =
+  `err` and a `[Hold] ... refused` line, nothing written. Shapes from the installed DRMs (`local_results/b2_0212/
+  table_dump.py`):
+  - `crushers` - "Hold the crushers open (all crushers)" / "Stampfer offen halten": objects 980 / 981 (2 entries, both
+    command 0 / 1 to link 0, nodes 1 `crush` / 2 `retract`), block 0, 1. Nothing is sent: `crush -> retract` runs at
+    once in the graph, and `retract` leaves only on command 0 / 1.
+  - `cannons` - "Cannons silent (all goo cannons)": 962 (entry 1 = command 0 -> `Fire`), block 1. The dispatcher keeps
+    running (also its water volumes).
+  - `wholeblocks` - "Only whole blocks (treadmill)": 939 (entries 0 / 1 / 2 = set node `spawn` / `faulty_a` /
+    `faulty_b`), map 1=0, 2=0.
+  - `treadmill` - "Stop treadmill (no new blocks)": 939, block 0, 1, 2. Blocks already on the belt ride on (their own
+    animation). `wholeblocks` and `treadmill` replace each other.
+  - `cobra` - "Keep cobra turned (all corkscrews)": 968 (5 entries, entry 3 = command 3 -> `snap_left`), block 3 - acts
+    on all seven corkscrews, also on the power switch's `snap_left`.
+  - `goo` - "Goo drips off (all drips)": 926 / 937 (4 entries: 0 = set node `goo_off`, 1 / 2 = command 0 / 1, 3 = set
+    node `spawn_one`), block 1, 2, 3 and **once** entry 0 to every loaded anchor of a held table (also to anchors that
+    load later). At off the graph sources stay in `goo_off` until their unit reloads (`uber.cmd <intro> 2` restarts the
+    easy loop); script sources drip again by themselves. The fallback of the finding (remove the 929 / 942 copies) is
+    not built.
+- **Puzzles nearby**: under the first target of a preset's object one row per preset ("Hold the crushers open (all
+  crushers)", "Cannons silent ...", "Only whole blocks ...", "Stop treadmill ...", "Keep cobra turned ...", "Goo drips
+  off ..."), state `right 2x (cheat, acts on all of its kind)` or `HOLDING (<n> table(s), all of its kind) - right 2x =
+  off`; German labels with the language switch.
+
+### TO TEST 0.22.77
+
+- [ ] `dlc2_hall_machine_ceremony`, power on: `menu uber.hold crushers` -> `[Hold] crushers obj 980 entry 0 ... -> ...
+  00000000 ... (block)` (4 lines), crushers stay in `retract`; `menu uber.cmdlog 980 10` shows `entry 0 ... 0 record(s)`.
+- [ ] `menu uber.hold off crushers` -> `back:` lines, crushers run again.
+- [ ] `menu uber.hold cannons`: no shots; off -> shots at the next 1.2 s beat.
+- [ ] `menu uber.hold wholeblocks` with power off: only `dlc2_uo_treadmill_block_spawned` (982); `treadmill`: no new blocks.
+- [ ] `dlc2_machine_room`: `menu uber.hold cobra`, turn a timed cobra: no `snap_left` after `clock three`.
+- [ ] `dlc2_hall_ceremony_goo`: `menu uber.hold goo` -> `entry 0 sent once` lines, no new 929 copies; off -> script
+  sources drip again.
+- [ ] Unit change with a hold on: `forgotten` line when the object unloads, `loaded again - written` when it returns;
+  level exit: `off (level left / loading)`.
+
 ## 0.22.76 - build B1: unit switch, uber.cmdlog, live place of spawned instances (2026-12-02)
 
 Built on 0.22.75 into the workspace folder `local_results/b1_0212` (with TruLink 0.5.4). Workspace findings
