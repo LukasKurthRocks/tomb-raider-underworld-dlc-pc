@@ -4,7 +4,8 @@ transitions 607 / 608 never evaluated).
 
 State record (0x28 bytes, both platforms, found in doppelganger_casual DTP 20212 and the base lara.drm):
   +0x00 u16 state id, +0x02 u16, +0x04 u16, +0x06 u16, +0x08 u16, +0x0a u16, +0x0c u16, +0x0e u16 transition count,
-  +0x10 u32 0, +0x14 / +0x18 pointers, +0x1c = +0x20 pointer to the transition list, +0x24 u32 0.
+  +0x10 u32 0, +0x14 / +0x18 pointers, +0x1c = +0x20 pointer to the transition list, +0x24 u32 0 - or, in the
+  converted DLC costume charts (dlc_costume_a / h / k / l / m / p), a relocated pointer to the state's name (2026-12-02).
 Transition list = `count` u16 indices into the machine's transition pointer array (e.g. state 3 of DTP 20212: 61
 entries at +0x4dec0, among them 88 / 89 = the rock-vein transitions {610, 610, 607} / {610, 610, 608}).
 Correct PC bytes = every u16 byte-swapped on its own. Proof on the base pair (x_lara 12647 / pc_lara 850, different
@@ -29,9 +30,24 @@ def load(path, e, sid):
     raise SystemExit('DTP %d not in %s' % (sid, path))
 
 
+def is_name(d, t):
+    """printable ASCII text of at least 2 bytes ending in NUL at offset t"""
+    end = d.find(b'\0', t, t + 200)
+    return end - t >= 2 and all(32 <= c < 127 for c in d[t:end])
+
+
+def word24_ok(d, it, f, r):
+    """+0x24 of a state record: u32 0 (base lara.drm / DLC 2 charts) or a relocated pointer to the state's name
+    (the converted DLC costume charts dlc_costume_a / h / k / l / m / p, e.g. 'default', 'cheat', 'ground'; 2026-12-02,
+    F3: with the old rule `+0x24 not a pointer and zero` these charts showed 0 state records, the 1548 records carry
+    the same content as base Xbox 12647 in the same order)"""
+    if (r + 0x24) in it: return is_name(d, it[r + 0x24])
+    return struct.unpack_from(f + 'I', d, r + 0x24)[0] == 0
+
+
 def state_records(s, e):
     """[(offset, id, count, list_offset)] - 0x28-byte records with pointers at +0x14 / +0x18 / +0x1c / +0x20,
-    +0x1c and +0x20 to the same target, +0x10 / +0x24 not pointers and zero"""
+    +0x1c and +0x20 to the same target, +0x10 not a pointer and zero, +0x24 zero or a name pointer (word24_ok)"""
     f = '>' if e == 'be' else '<'
     d = bytes(s.data)
     it = dict(R.parse(bytes(s.reloc), e).internal)
@@ -40,8 +56,8 @@ def state_records(s, e):
         r = o - 0x1c
         if r < 0 or r % 4: continue
         if not all((r + k) in it for k in (0x14, 0x18, 0x1c, 0x20)): continue
-        if it[r + 0x1c] != it[r + 0x20] or (r + 0x10) in it or (r + 0x24) in it: continue
-        if struct.unpack_from(f + 'I', d, r + 0x10)[0] or struct.unpack_from(f + 'I', d, r + 0x24)[0]: continue
+        if it[r + 0x1c] != it[r + 0x20] or (r + 0x10) in it: continue
+        if struct.unpack_from(f + 'I', d, r + 0x10)[0] or not word24_ok(d, it, f, r): continue
         sid, cnt = struct.unpack_from(f + 'H', d, r)[0], struct.unpack_from(f + 'H', d, r + 0xe)[0]
         out.append((r, sid, cnt, it[r + 0x1c]))
     return out

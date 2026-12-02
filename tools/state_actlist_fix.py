@@ -81,8 +81,9 @@ def exe_ids(path):
 
 def records(s, e, narrow=False):
     """[(rec, sid, hdr, p14, p18, p1c, p20)] for every state record: 0x28 bytes, relocated pointers at +0x14 / +0x18 /
-    +0x1c / +0x20 and nowhere else in the record; hdr = 10 u16 (+0x00..+0x12; +0x0a / +0x0c / +0x0e / +0x10 count the
-    lists +0x14 (8-byte entries) / +0x18 (u16) / +0x1c (u16) / +0x20 (u16)).
+    +0x1c / +0x20 and nowhere else in the record except +0x24, which is u32 0 or (converted DLC costume charts) a
+    relocated pointer to the state's name (state_translist_fix.word24_ok, 2026-12-02 F3); hdr = 10 u16 (+0x00..+0x12;
+    +0x0a / +0x0c / +0x0e / +0x10 count the lists +0x14 (8-byte entries) / +0x18 (u16) / +0x1c (u16) / +0x20 (u16)).
     state_translist_fix.state_records additionally wants +0x10 == 0 and +0x1c == +0x20 and so misses the records
     with a non-empty +0x20 list - among them the root state +0x36250 of DTP 20212 (283 activities). narrow=True
     gives that older set."""
@@ -98,9 +99,9 @@ def records(s, e, narrow=False):
     for o in sorted(it):
         r = o - 0x14
         if r < 0 or r % 8 or r + 0x28 > len(d): continue
-        if struct.unpack_from(f + 'I', d, r + 0x24)[0]: continue
+        if not ST.word24_ok(d, it, f, r): continue
         if not all((r + k) in it for k in (0x14, 0x18, 0x1c, 0x20)): continue
-        if any((r + k) in it for k in (0, 4, 8, 0xc, 0x10, 0x24)): continue
+        if any((r + k) in it for k in (0, 4, 8, 0xc, 0x10)): continue
         hdr = struct.unpack_from(f + '10H', d, r)
         p = [it[r + k] for k in (0x14, 0x18, 0x1c, 0x20)]
         if p[0] + 8 * hdr[5] > len(d) or p[1] + 2 * hdr[6] > len(d) or p[2] + 2 * hdr[7] > len(d) or \
