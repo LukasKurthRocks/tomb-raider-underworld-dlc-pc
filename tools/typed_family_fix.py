@@ -93,6 +93,9 @@ Usage (from the repository root):
         base proof of every rule (exit 1 when a pinned count differs or a base word contradicts a rule)
   ../bin/pyt -t 3600 tools/typed_family_fix.py scan TREE [--rules a,b] [--pack pack11] [--names a.drm,b.drm]
         per DRM / rule the words a fix would change (nothing written); exit 1 when any
+  ../bin/pyt -t 3600 tools/typed_family_fix.py fix TREE OUT_DIR [--rules a,b] [--pack pack11] [--names a.drm,b.drm]
+        the rules one after another on every DRM; changed files go to OUT_DIR/<relative path> (each write proven as in
+        fix_drm), then the written files are re-scanned with all rules; exit 1 when a re-scan still finds words
 Library (steps of tools/dlc_struct_fixes.py): fix_drm(rule, XD, raw, rel, pack) -> (new raw or None, changes [(section index,
   offset, old, new, section id, tag)], info dict(rows, kept, notes)); proven(rule) -> (ok, lines) once per process.
 """
@@ -1536,6 +1539,54 @@ def fix_drm(rule, XD, raw, rel='', pack=None):
 
 
 # ------------------------------------------------------------------------------------------------ CLI
+def _xbox_source(rel):
+    """(decoded Xbox Drm, pack label) of a converted DRM by its relative name, or (None, None)"""
+    from convert_dlc import raw_dlc
+    from drm import cdrm_decode
+    xr, src = raw_dlc(rel.replace('/', '\\'))
+    if xr is None: xr, src = raw_dlc(os.path.basename(rel))
+    if xr is None: return None, None
+    return DW.read(cdrm_decode(xr, 'be'), 'be'), os.path.basename(src.replace('\\', '/')).split('.')[0]
+
+
+def _fix_one(XD, raw, rel, pack, rules):
+    """the rules one after another on one DRM -> (final raw or None, [(rule, changes)])"""
+    cur, done = raw, []
+    for r in rules:
+        new, ch, info = fix_drm(r, XD, cur, rel, pack)
+        if ch:
+            cur = new
+            done.append((r, ch))
+    return (cur if done else None), done
+
+
+def fix_tree(tree, out_dir, rules, names=None):
+    """write every DRM of TREE that a rule changes to OUT_DIR/<rel> (each write proven by fix_drm), then re-scan the
+    written files with all rules: exit 0 = every written file plans 0 words, 1 = a re-scan found words"""
+    import dtp_audit as DA
+    tot = collections.Counter(); written = []
+    for rel, path in sorted(DA.overlay([os.path.abspath(t) for t in tree.split(',')], names).items()):
+        XD, pack = _xbox_source(rel)
+        if XD is None: continue
+        new, done = _fix_one(XD, open(path, 'rb').read(), rel, pack, rules)
+        if new is None: continue
+        dst = os.path.join(out_dir, rel)
+        os.makedirs(os.path.dirname(dst) or '.', exist_ok=True)
+        open(dst, 'wb').write(new)
+        written.append((rel, dst))
+        for r, ch in done: tot[r] += len(ch)
+        print('%-55s %s' % (rel, ', '.join('%s %d' % (r, len(ch)) for r, ch in done)), flush=True)
+    left = 0
+    for rel, dst in written:
+        XD, pack = _xbox_source(rel)
+        again, done = _fix_one(XD, open(dst, 'rb').read(), rel, pack, rules)
+        if done:
+            left += sum(len(ch) for r, ch in done)
+            print('RE-SCAN %s: %s' % (rel, ', '.join('%s %d' % (r, len(ch)) for r, ch in done)), flush=True)
+    print('fix: %d file(s) written to %s, words %s, re-scan %d word(s) left' % (len(written), out_dir, dict(tot), left))
+    return 1 if left else 0
+
+
 def main(argv):
     a = list(argv)
     rules = list(RULES)
@@ -1547,6 +1598,7 @@ def main(argv):
     if '--names' in a: k = a.index('--names'); names = set(a[k + 1].split(',')); del a[k:k + 2]
     if any(r not in RULES for r in rules): raise SystemExit(__doc__)
     if a == ['proof']: sys.exit(proof(rules, True, rep))
+    if len(a) == 3 and a[0] == 'fix': sys.exit(fix_tree(a[1], a[2], rules, names))
     if len(a) != 2 or a[0] != 'scan': raise SystemExit(__doc__)
     import dtp_audit as DA
     from convert_dlc import raw_dlc
