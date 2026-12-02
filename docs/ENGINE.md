@@ -775,6 +775,28 @@ lists 24418 / 24419 / 24421 hold only kind-1 events {3, n}). The particle record
 205 (f1 "Heads up!!!": f24 + f23; copied into every DLC DRM) and 3583 (a base-game script, see 20.2), so the source of the Xbox world 1.0 at the drips
 is still open ⬜. Logging plan (drip node / time via the live read path above, nearest 929 copy position + node, Lara damage
 call 0x637590): workspace `Befund-Goo-Tropfen-1011.md` §3.
+**Script-driven drips while the node reads `goo_off` (M40, 2026-12-02, offline):** `goo_off` (node 3) is only the idle
+node between script spawns: command table entry 3 sets node 6 `spawn_one`, which spawns one 929 copy and returns to 3.
+Instance scripts call class 24346 prototypes 0-3 (vt 55-58 = f0 hard, f1 goo_off, f2 easy, f3 spawn_one). (1)
+`dlc2_hall_ceremony_goo` intro **11355** (script 24784; 11356 = 24785 has no code) f0: bind member +40 (instanceref
+11356), read the sticky of member +36 = dispatcher **11425** in `dlc2_machine_room` (script 24811, "Machine power
+turned on / off"; key Symbol PC 0x4871 / Xbox 0x4691) through `instanceref` f15 **once**; true -> endless loop
+`self.f3; 11356.f3 (cast 24785); wait 0.75` (op02 + op80; jumps: target = next word + 4 * operand, op63 -23 -> 0x138
+= `op04 1 / op64 20`), false -> f1 goo_off for both. (2) Intro 11353 (24782): f3 whenever its type-125 timer member
++40 (0.8 s) expires (125 f10). (3) `dlc2_hall_goo_machine` intros **11608 / 11620 / 11621** (25283 / 25295 / 25296,
+subclasses of 24346): f0 = goo_off; f1 enters state 1; f2 = four f3 calls with random waits (230 f9) 0.35-0.5 /
+0.4-0.55 / 0.45-0.6 s and debug prints "single drip 1 / 2 / 3" (230 f7) after drips 1, 2 and 4; dispatcher **11615**
+(25290) f4 calls f1 of all three after two conditional jumps (conditions not decoded 🔶). Log 2026-11-30 22:08:56:
+1 -> 2 0.42 s, 2 -> 3 0.90 s, each line x3 (three sources), next burst ~4.9 s later. (4) `_sml` 11354 / 11363
+(24783 / 24792, no code) run the graph alone - only these stay off after entry 0. **Xbox = PC** (`script_block_cmp.py
+dlc:<unit>.drm`): 0 differing code words in 24784 / 24782 / 25283 / 25290 / 24346; the rest are Symbol renumbering,
+text bytes, type ids (`uberobjectcommand` 4449 -> 5841, 909 -> 913) and the converter classes b2s16 / s16b2; init
+values (object 926, entries 0-3, intros 11425 / 11356, 0.75 s, 0.8 s) equal; `uber_record_order_fix.py` on the four
+drip DRMs: 0 wrong words - original behaviour, no data fix. **Switch-off design (not built 🔶):** holding node 3 does
+not help (f3 sets node 6 directly); drop entries 1 / 2 / 3 for objects 926 / 937 on the object command path X vf+4
+0x4d77a0 (rule R8; 🔶 that `uberobjectbase` f1 from scripts goes through it) and send entry 0 once to every loaded
+926 / 937 (remember them, entry 2 on switch-off for the code-less `_sml` sources); fallback: remove new 929 / 942
+copies. Workspace `Befund-M40-Goo-Tropfen-0212.md`.
 
 **Reward grate 4836 hold and the villa lever (owner test 2026-11-20 evening, TruMenu 0.22.69):** `puzzle.hold 4836 counter`
 logged "link 0 now 'Lower'" without "closed" and sent **0** counter commands: `PzCounterOf` takes the current node as the
