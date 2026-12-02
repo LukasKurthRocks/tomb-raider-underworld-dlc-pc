@@ -797,6 +797,55 @@ not help (f3 sets node 6 directly); drop entries 1 / 2 / 3 for objects 926 / 937
 0x4d77a0 (rule R8; 🔶 that `uberobjectbase` f1 from scripts goes through it) and send entry 0 once to every loaded
 926 / 937 (remember them, entry 2 on switch-off for the code-less `_sml` sources); fallback: remove new 929 / 942
 copies. Workspace `Befund-M40-Goo-Tropfen-0212.md`.
+**DLC 2 puzzle drivers and the puzzle holder (M39 / M42 / M43, 2026-12-02, offline):** graphs read with the
+`puzzle_switch_scan.py` uber reader (TRANS +0x34 / +0x28 added by hand), scripts with `script_dis.py` /
+`script_members_list.py`. (1) **Crushers** `dlc2_uo_crushers` 980 / `_alt` 981 (DTP 25648 / 25662,
+`dlc2_hall_machine_ceremony` intros 11789-11800 / 11801-11812): Initial -> retract (immediately); retract (action 2 =
+its anim) -> crush on command 0 **or** 1 (TRANS flags 3, anim 1 = the stroke); crush -> retract immediately; entry 0 =
+command 0, entry 1 = command 1. No `draw_none` / `restart` node, so the DLC 1 rule of `puzzle.crusher` (row "Crusher
+halves") cannot apply. Driver: dispatcher **11788** (script 25609) f0 binds the 24 halves, then loops: read the
+machine-power sticky of 11425 (`instanceref` f15) and call the crusher class 25645 proto (= entry 0) pair by pair, 230
+f19 + op80 waits with 2.7 (one branch) / 2.6 (other branch) between pairs (whether f19 randomises 🔶). Retract is the
+rest pose between strokes (open 🔶 visual). (2) **Pacman blades** 940 (DTP 25667): two nodes without transitions,
+"death blades rotating forever and they will kill you" / "... malfunctioning and they will still kill you", entries 0 /
+1 = set node 1 / 0 - no harmless node, nothing to hold. (3) **Treadmill spawner** 939 (DTP 25679, intro 11429, instance
+script 24819 without code, class 24848): entries 0 / 1 / 2 = set node `spawn` / `faulty_a` / `faulty_b`, each node
+action 19 (spawn) and back to Initial. Class f3: when its type-125 timer member +32 (f32 0.57) expires: sticky of 11425
+true -> entry 0 only (whole blocks); false -> counter +36: 0, 1 -> entry 0, 2 -> entry 1, 3 -> entry 2 and reset = the
+whole, whole, faulty_a, faulty_b pattern seen after power off (branch polarity op64 = jump if false, as in M40).
+Spawned blocks 982 / 983 / 984 (DTP 25683 / 25688 / 25692): Initial -> Die immediately with TRANS flags 3 anim 0, Die
+action 4 (remove self) - the ride over the goo is **one transition animation**; the instance never moves. (4) **Goo
+cannons** 962 (DTP 25321, intros 11813-11816, class 25318): birthed -> idle after 3.0 s; idle -> Fire on command 0 (=
+entry 1, anim 1; Fire action 19 spawns the cannonball 964) / -> Malfunction on command 1 (= entry 0, anim 0); both
+return to idle immediately - Malfunction is a one-shot animation, not a state to hold. Driver: dispatcher **11787**
+(25608) on each expiry of its 1.2 s timer: entry 1 (Fire) to the four cannons, 0.3 s apart (sticky true) / 0.25 s
+(false). (5) **Corkscrew** 968 (DTP 25532, 2 links): link 0 `stopped` -> `spin_right` (command 1) / `spin_left` (0) /
+`snap_left` (3, back to `stopped` after 2.5 s); link 1 (the part Lara hangs on, 1073741917 live) `initial` (action 16)
+-> `delay` on command 4 (1.5 s) -> `disable` (action 17, 5.0 s) -> `initial`; entries 0..4 = commands 2 / 1 / 0 / 3 /
+4; no static sender of entry 4 found 🔶. The timed return is a **script clock**: dispatcher **11426** (24818) holds
+11680 / 11679 and the spouts 11264-11267 (`dlc2_goo_spout_lrg` 1026, DTP 26545: hub -> turn_on on command 0 = entry 1,
+-> turn_off on command 1 = entry 0) and two type-125 timers +44 / +48 (f32 3.0); f9 / f10 start them after calling proto
+2 / 3 with 0; f11 on expiry prints "clock three" / "clock four", calls proto 2 / 3 with 1 and sends `snap_left` (class
+25502 f9 = entry 3) to 11680 / 11679. Protos 2 / 3 = spout pair off / on 🔶 (24818 f3-f6 call the spout class 26458).
+Instance 25409 (11680) f0 calls 24818 proto 6 (= f9 🔶). Live log 2026-12-01: `script: clock three` 22:05:50.555 /
+22:06:34.571 and `clock four` 22:07:09.808, the first 1.7 s after Lara left part 1073741917 of 11680 ([Hang] carrier
+line 22:05:48). (6) **TruLink `obj.near`** (`tlobj::Near`) filters and prints `inst+0x20`; an object that moves by
+animation keeps its birth point there, so `obj.near 40 block` found no treadmill block near Lara. The live position is
+the animated model, bone matrices `[inst+0x90]` (0x40 B per bone, translation +0x30; the rune hold reads bone 1, +0x70);
+which bone carries the treadmill ride 🔶. **Puzzle holder design (not built 🔶):** every sender above selects an entry of
+the object's command table (scripts `uberobjectcommand` {object, entry}, uber action 11, TruLink `uber.send`), whose
+records lie in the object data `[[X+0x58]+0x50]` +0x14, shared by all instances of the object. One mechanism: rewrite
+records in memory while the switch is on and put the saved 12 bytes back on off (only when the record still holds the
+written bytes - the DTP can be gone after a unit change). Block = kind 4 with a value no transition argument matches
+(dropped silently, row R8; safer than an out-of-range link, which only the X vf+4 path checks); remap = a set-node
+value. Rows: crushers 980 / 981 block entries 0 / 1 (they stay in retract, no edge wait needed); cannons 962 block 1;
+spawner 939 remap 1 / 2 (values 2 / 3 -> 1 = whole blocks only), to stop the belt block 0-2 and hold the animation time
+of the live 982-984 like the rune blocks (TRANS play anim uses the same processor `[[inst+0x280]+0x14]`, 0x4d4a26);
+corkscrew 968 block 3 + spout 1026 block 1 (cobra stays turned, spouts stay off; release = send entry 3 / entry 1 once to
+the held ones, the clock has run out); goo drips 926 / 937 (M40: entries 1 / 2 block, entry 3 value 6 -> 3). Limits: per
+object, not per instance (all five corkscrews; also 10141 -> 11676 `snap_left` and 11426 f1 at a power change while
+on); a per-instance scope needs the hook on X vf+4 0x4d77a0 (🔶 script path, M40 P2). Workspace
+`Befund-M39-Puzzle-Halter-0212.md`.
 
 **Reward grate 4836 hold and the villa lever (owner test 2026-11-20 evening, TruMenu 0.22.69):** `puzzle.hold 4836 counter`
 logged "link 0 now 'Lower'" without "closed" and sent **0** counter commands: `PzCounterOf` takes the current node as the
