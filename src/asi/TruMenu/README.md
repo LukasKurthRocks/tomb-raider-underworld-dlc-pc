@@ -2928,6 +2928,67 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.76 - build B1: unit switch, uber.cmdlog, live place of spawned instances (2026-12-02)
+
+Built on 0.22.75 into the workspace folder `local_results/b1_0212` (with TruLink 0.5.4). Workspace findings
+`docs/Befund-M37-Nachladen-0212.md` (M37 / M44), `Befund-M40-Goo-Tropfen-0212.md`, `Befund-M39-Puzzle-Halter-0212.md`.
+New byte checks `kB1Checks` (9 rows: 0x5b3a20, 0x5b3aa8, 0x5dfc88, 0x5dfca3, 0x5dfc49, 0x5dfc6c, 0x5d3001 for the unit
+switch; 0x4d77a0, 0x847f74 for the command log) - a failed group stays off with one log line.
+
+- **`unit.enter <unit>|<id>`** (game thread, cheat, needs `[Cheat] Experimental=1`): makes a loaded portal neighbour N
+  of the main unit Lara's unit with the game's own switch `INSTANCE_SetCurrentStreamUnitID` 0x5b3a20(Lara, id) (cdecl) -
+  what walking through the portal does (`SIGNAL_HandleStreamLevel` 0x5d2aa0); the game loop 0x5dfc88 then runs MoveInto
+  (dump, world shift by -P, N's neighbours requested). Guards (all before the call, any failure = `err`, nothing done,
+  `[Unit] ... refused` line): experimental, a level, no level change pending, GameTracker +0xbb not 6 / 10,
+  `[0xe7f1c0]` = 0 (stricter than the game loop, which only skips when 0x5e7bc0() = 0xb - unproven whether that word is
+  0 in normal play), player +0x214 = 0, player +0xe0 = `[0xe7f148]`, N state 2, not resident (+6 bit 0), not overlay
+  (+5), not the main unit, no slot in state 1 / 4, at least 4 free slots, N in the main unit's portal names. The call
+  waits until Lara's old position +0xc0 equals +0x20 (no ping-pong back through N's portal), at most 1.5 s. Lines:
+  `[Unit] enter <old> -> <new> (<reason>): 0x5b3a20(...)`, then `[Unit] main unit now <new> (was <old>) after <n> ms
+  ...; cell [0xcdcc80] 0x.. -> 0x..`, or `... after 5 s the main unit is still ...`.
+- **`unit.here`** (game thread, bar page Lara -> Movement / display -> "Abschnitt nachladen" / "Reload area"): finds the
+  unit Lara stands in and runs `unit.enter` for it. For every stream portal of the main unit towards a loaded neighbour:
+  the plane of the quad (+0xb0, 4 x vec4: centre, normal from two edges) and Lara's signed distance. Which side belongs
+  to N comes from the data: every instance of N (+0xe0 = N) and of the main unit within 12000 units of the portal votes
+  by its side. Lara counts as in N more than 30 units on N's side (the farthest such neighbour wins). Nothing to do when
+  she is in the main unit (answer says so; `cp.reload` reloads the unit itself).
+- **`unit.where`** (read only): main unit, Lara +0xe0, the unit she stands in, per portal `d` / side / votes, whether
+  +0xc0 = +0x20, +0x214, cell `[0xcdcc80]`, the nearest instance of a loaded unit; one `[Unit] where` line.
+- **`unit.follow`** (bool, `[Unit] Follow`, default 0; bar row "Einheit folgt Lara" / "Unit follows Lara"): every 0.5 s
+  `unit.here`; switches only after two equal results in a row and at most once per 3 s (also after a refusal: no retry
+  storm). **`unit.posgo`** (bool, `[Unit] AfterPosGo`, default 0; bar row "Nach pos.go Einheit wechseln"): after every
+  `pos.go`, once Lara has settled (+0xc0 = +0x20, at most 2 s), one `unit.here`.
+- **Overlay unit line** (position overlay top left, `overlay.position`): `unit <main unit>` under Lara's position and,
+  when she stands in another loaded unit, `(here: <unit>)` in orange - from the same read as `unit.here` (state-2 units
+  only), refreshed every 0.5 s on the game thread while the overlay or `unit.follow` is on.
+- **`uber.cmdlog <object id|intro|all|off> [s]`** (any thread; TruLink `menu uber.cmdlog 11355 5`): a read-only jump hook
+  over the 7 bytes at the object command path X vf+4 0x4d77a0 (`push ebx; push ebp; mov ebp, ecx; mov eax, [ebp+0x58]`)
+  for s seconds (default 10, 1 .. 600). One line per call whose instance has that object id or intro:
+  `[UberCmd] obj <id> <name> intro <n> entry <e> -> link <l> command <value> (kind <k> event|broadcast|command, <n>
+  record(s) +{further records}) from 0x<return address> (uber action 11, 0x4d886d | <module>)`; at most 120 lines a minute
+  (a dropped count line). The hook is written on the game thread when the window opens and the original bytes come back
+  when it closes. The script id of a script caller is not traced (the return address names the native). While the hook
+  is on, a byte check of 0x4d77a0 run by another tool (TruLink's `kTlChecks` group "command") would fail.
+- **Spawned instances at their bone (M43 side finding):** `obj.near` (TruLink and TruMenu share `TruLinkObj.h`) and
+  the `dbg.labels` markers measure a runtime-born instance (intro >= 0x40000000) at the bone matrix `[inst+0x90]`
+  (translation +0x30) whose translation is farthest from +0x20, when more than 50 units - the treadmill blocks 982 - 984
+  ride one transition animation and keep +0x20 at the spawner. The bone is chosen from the data per instance; without a
+  bone count only bone 0 is read and `obj.near` says so. `obj.near` keeps `pos` (+0x20) and adds `live bone ...`.
+
+### TO TEST 0.22.76
+
+- [ ] `menu unit.where` in `dlc2_goo_room` next to the door: main = Lara +0xe0 = goo_room, `here` = goo_room, the
+  portal towards `dlc2_hall_goo_machine` with a side (votes on both sides).
+- [ ] `menu pos.go goo_cannonball_spawner` (M37), then `menu unit.where`: `here dlc2_hall_goo_machine`, overlay line
+  `unit dlc2_goo_room (here: dlc2_hall_goo_machine)` in orange; `menu unit.here` -> `[Unit] enter ... -> main unit now
+  dlc2_hall_goo_machine`, textures back, `snd.now` names the new unit.
+- [ ] `menu unit.enter dlc2_machine_room` when it is not a neighbour / not loaded -> `err ... refused`, nothing changes.
+- [ ] `menu unit.follow 1`, fly (cheat.flight) through a door without touching the portal quad -> one switch, no
+  flapping at the plane.
+- [ ] `menu uber.cmdlog 11355 5` in `dlc2_hall_ceremony_goo` -> `[UberCmd] obj 926 ... entry 3` about every 0.75 s and
+  `hook on` / `hook off` lines.
+- [ ] Machine room, treadmill: `obj.near 40 block` lists blocks in front of Lara with `live bone`, labels on the blocks.
+
 ## 0.22.75 - build M1c: sound distance, mark / markup.dump (2026-12-01)
 
 Built on 0.22.74 into `work/asi/menu02275`. Workspace package list M32 / M33 (rest of M1).

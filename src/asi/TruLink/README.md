@@ -10,6 +10,22 @@ Version 0.3 - built and checked with `dumpbin` only, not yet tried in the game (
 `diff`) to find unknown values (health, ammo, walking speed) live without a debugger - see
 [Memory search](#memory-search-03).
 
+## 0.5.4: obj.near at the live place of spawned instances (2026-12-02)
+
+- **`obj.near`** (shared code `TruLinkObj.h`, also in TruMenu 0.22.76): a runtime-born instance (intro >= 0x40000000)
+  whose animation carries it - the treadmill blocks 982 / 983 / 984 ride one transition animation and keep +0x20 at the
+  spawner (workspace `docs/Befund-M39-Puzzle-Halter-0212.md` section 4) - is filtered and measured at its bone: the bone
+  matrices `[inst+0x90]` (0x40 B each, translation +0x30), the bone whose translation is farthest from +0x20 (more than
+  50 units) wins. The line keeps `pos` = +0x20 and adds `live bone <b> of <n> at x y z (<d> u from +0x20)`; without a
+  bone count only bone 0 is read and the line says so (unproven). Placed instances are unchanged.
+
+### TO TEST 0.5.4
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | `ping` | `pong TruLink 0.5.4` |
+| 2 | Machine room, treadmill running: `obj.near 40 block` | blocks in front of Lara with `live bone ...`, distances that fit the picture (not all at the spawner) |
+
 ## 0.5.3: obj.msg (2026-11-18)
 
 - **`obj.msg <id> <msg> [<arg id>|0]`**: one game message to an instance through the game's send 0x5b3750 (cdecl inst,

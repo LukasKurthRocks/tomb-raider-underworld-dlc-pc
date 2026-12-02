@@ -5488,13 +5488,13 @@ def check_02244(switches_path):
     # 0.22.51 the three keys of S5_KEYS_02251, 0.22.53 the six keys of W11_KEYS_02253, 0.22.54 [Sound] ResetAtStart,
     # 0.22.55 [Cheat] FlightKeepOnLoad, 0.22.58 [Chapter] UnitFresh + [Costume] DoppelLive, 0.22.59 [Puzzle] Help + HintFile,
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
-    # ThorStep + ThorFoot + ThorGalleryDirect
+    # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
-            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3:
+            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2:
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
-                        '0.22.68 adds 3' % (
+                        '0.22.68 adds 3, 0.22.76 adds 2' % (
                             len(opt_rows), len(W6_KEYS_02245), len(W7_KEYS_02247), len(SO_KEYS_02248), len(W8_KEYS_02250),
                             len(S5_KEYS_02251), len(W11_KEYS_02253)))
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
@@ -8001,8 +8001,8 @@ def check_02275():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.75 (build M1c' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.75 (build M1c ..."')
+    if '0.22.75 (build M1c' not in ver:   # 0.22.76: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.75 part "0.22.75 (build M1c ..."')
     if '{0x00585260, "0f280b 0f284720 0f5cc1 8d4c2430 0f29442430 e818cfeaff"},' not in src:
         problems.append('TruMenu.cpp: kSnChecks row 0x585260 (|source +0x20 - listener|) missing')
     pos = fn_body(src, 'bool SnVoiceWorldPos(')
@@ -8034,6 +8034,76 @@ def check_02275():
     if '## 0.22.75' not in readme or 'TO TEST 0.22.75' not in readme:
         problems.append('README.md: section "## 0.22.75" with "TO TEST 0.22.75" missing')
     return problems, 'build M1c (sound distance from source +0x20, snd.start distance, mark / markup.dump, g_b7Visible gone)'
+
+
+def check_02276():
+    """0.22.76 (build B1, workspace docs/Befund-M37-Nachladen-0212.md, Befund-M40-Goo-Tropfen-0212.md,
+    Befund-M39-Puzzle-Halter-0212.md): kVersion starts with 0.22.76; the 9 byte checks kB1Checks; the unit switch only
+    through UnCallSet (0x5b3a20) after UnGuards and only once +0xc0 = +0x20; UnGuards holds every guard of
+    Befund-Unit-Streaming-0611.md section 7; items unit.enter / unit.here (game thread), unit.where, unit.follow,
+    unit.posgo, uber.cmdlog; [Unit] Follow / AfterPosGo default 0; the cmdlog hook only over the 7 expected bytes, the
+    stub runs the moved instructions, no write of game memory in UcNote; the overlay unit line; tlobj::LivePos in obj.near
+    and the labels; bar rows on page Lara; README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.76 (build B1' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.76 (build B1 ..."')
+    rows = ['{0x005b3a20, "53 8b5c240c 55 56 57 8b7c2414"}', '{0x005b3aa8, "e8a3e00000 83c404 83b8d400000000"}',
+            '{0x005dfc88, "8b1548f1e700 3b90e0000000 7417 6a00 6a39"}', '{0x005dfca3, "e8481ffeff e84343ffff"}',
+            '{0x005dfc49, "a043f1e700 3c06 0f841c030000 3c0a"}', '{0x005dfc6c, "833dc0f1e70000 740a e8467f0000 83f80b"}',
+            '{0x005d3001, "8b96e0000000"}', '{0x004d77a0, "53 55 8be9 8b4558 8b4850 8b44240c"}', '{0x00847f74, "a0774d00"}']
+    for r in rows:
+        if r not in src:
+            problems.append('TruMenu.cpp: kB1Checks row %s missing' % r)
+    if src.count('kB1SetUnit') != 2 or 'reinterpret_cast<SetUnitFn>(kB1SetUnit)(player, id)' not in fn_body(src, 'bool UnCallSet('):
+        problems.append('TruMenu.cpp: 0x5b3a20 must be called only in UnCallSet')
+    if src.count('UnCallSet(') != 2:
+        problems.append('TruMenu.cpp: UnCallSet must have exactly one caller (UnPendTick)')
+    pend = fn_body(src, 'void UnPendTick(')
+    if 'UnGuards(to, player' not in pend or 'lag >= 0.5f' not in pend or pend.find('lag >= 0.5f') > pend.find('UnCallSet('):
+        problems.append('TruMenu.cpp: UnPendTick must check the guards and +0xc0 = +0x20 before the call')
+    guards = fn_body(src, 'bool UnGuards(')
+    for need in ('g_experimental', 'LevelChangePending(', 'kB1LoopState', 'kB1ModeWord', 'player + 0x214', 'player + 0xe0',
+                 'to.state != 2', 'to.flags & 1', 'to.overlay', 'busyN', 'freeN < 4', 'UnIsNeighbour('):
+        if need not in guards:
+            problems.append('TruMenu.cpp: UnGuards misses %s' % need)
+    items = [(r'\{"unit\.enter", "action",[^}]*true, ValUnitEnter, RunUnitEnter\}', 'unit.enter (game thread)'),
+             (r'\{"unit\.here", "action",[^}]*true, ValUnitEnter, RunUnitHere\}', 'unit.here (game thread)'),
+             (r'\{"unit\.where", "action",[^}]*false, ValUnitWhere, RunUnitWhere\}', 'unit.where'),
+             (r'\{"unit\.follow", "bool",[^}]*ValUnitFollow, RunUnitFollow\}', 'unit.follow'),
+             (r'\{"unit\.posgo", "bool",[^}]*ValUnitPosGo, RunUnitPosGo\}', 'unit.posgo'),
+             (r'\{"uber\.cmdlog", "action",[^}]*ValUberCmdLog,\s*RunUberCmdLog\}', 'uber.cmdlog')]
+    for pattern, what in items:
+        if not re.search(pattern, src):
+            problems.append('TruMenu.cpp: item %s missing' % what)
+    if '{"Unit", "Follow", "0",' not in src or '{"Unit", "AfterPosGo", "0",' not in src:
+        problems.append('TruMenu.cpp: options [Unit] Follow / AfterPosGo (default 0) missing')
+    hook = fn_body(src, 'bool UcHook(')
+    if 'memcmp(now, on ? kUcOld : jmp, 7)' not in hook:
+        problems.append('TruMenu.cpp: the cmdlog hook must write only over the expected 7 bytes')
+    if 'const BYTE kUcOld[7] = {0x53, 0x55, 0x8b, 0xe9, 0x8b, 0x45, 0x58};' not in src:
+        problems.append('TruMenu.cpp: kUcOld must be the 7 bytes at 0x4d77a0')
+    stub = fn_body(src, '__declspec(naked) void UcStub(')
+    if 'mov eax, dword ptr [ebp + 0x58]' not in stub or 'jmp dword ptr [g_ucBack]' not in stub:
+        problems.append('TruMenu.cpp: UcStub must run the moved instructions and jump back to 0x4d77a7')
+    if 'WriteBytes(' in fn_body(src, 'void __cdecl UcNote(') or 'kUcLineMax' not in fn_body(src, 'void __cdecl UcNote('):
+        problems.append('TruMenu.cpp: UcNote must be read only and keep the line limit')
+    if 'DrawOverlayUnit();' not in fn_body(src, 'void DrawOverlay('):
+        problems.append('TruMenu.cpp: the overlay must show the unit line')
+    if 'LabelLivePos(inst, p);' not in fn_body(src, 'void DrawLabels('):
+        problems.append('TruMenu.cpp: dbg.labels must place spawned instances at their bone')
+    if '"unit.here", "", kQbAction' not in src or '"unit.follow", "", kQbBool' not in src:
+        problems.append('TruMenu.cpp: bar rows Abschnitt nachladen / Einheit folgt Lara missing')
+    if 'UnAfterPosGo(r.name);' not in fn_body(src, 'bool RunPosGo('):
+        problems.append('TruMenu.cpp: pos.go must arm unit.posgo')
+    obj = open(os.path.join(ROOT, 'src', 'asi', 'TruLink', 'TruLinkObj.h'), encoding='utf-8-sig').read()
+    if 'inline void LivePos(' not in obj or 'LivePos(inst, pos, &live);' not in obj:
+        problems.append('TruLinkObj.h: obj.near must measure at LivePos')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.76' not in readme or 'TO TEST 0.22.76' not in readme:
+        problems.append('README.md: section "## 0.22.76" with "TO TEST 0.22.76" missing')
+    return problems, 'build B1 (unit.enter / unit.here / unit.where / unit.follow / unit.posgo, uber.cmdlog, live bone place)'
 
 
 def check_02272():
@@ -9617,6 +9687,10 @@ def main(argv):
     for p in cproblems75: print('Q02275 %s' % p)
     if not cproblems75: print('ok: 0.22.75 %s' % csummary75)
     problems += cproblems75
+    cproblems76, csummary76 = check_02276()   # 0.22.76 (build B1: unit switch, uber.cmdlog, live bone place)
+    for p in cproblems76: print('Q02276 %s' % p)
+    if not cproblems76: print('ok: 0.22.76 %s' % csummary76)
+    problems += cproblems76
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

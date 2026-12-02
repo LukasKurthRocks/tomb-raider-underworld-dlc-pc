@@ -688,8 +688,60 @@ inline void MemberValue(const Member &m, DWORD data, DWORD ownerIntro, char *out
     }
 }
 
+// ---- live place of a spawned instance (TruMenu 0.22.76 B1; workspace docs/Befund-M39-Puzzle-Halter-0212.md section 4) ----
+// A runtime-born instance (intro +0x58 >= 0x40000000, INSTANCE_BirthObject) that rides one animation (treadmill blocks
+// 982 - 984: transition Initial -> Die with anim 0, ENGINE 9) keeps +0x20 at its birth place; its model is where its bone
+// matrices are: [inst+0x90] + bone * 0x40, translation +0x30 (bone count = model +0x68 ? [[model+0x68]] : [model+4],
+// model = [[[inst+0x230]+0x10]+0x40][s8 inst+0x235], the TruMenu arachno read of 0x5b956b). The carrying bone is taken
+// from the data: the bone whose translation is farthest from +0x20, if more than kLiveMinMove units. Without a bone
+// count only bone 0 is read (guess = true). Placed instances keep +0x20 (bone = -1).
+const float kLiveMinMove = 50.0f;
+struct LiveAt { int bone, count; bool guess; float p[3], move; };
+inline int BoneCount(DWORD inst) {
+    const DWORD a = D(inst + 0x230), b = a ? D(a + 0x10) : 0, list = b ? D(b + 0x40) : 0;
+    const signed char idx = static_cast<signed char>((D(inst + 0x234) >> 8) & 0xff);   // s8 [inst+0x235]
+    if (!list || idx < 0) return 0;
+    const DWORD model = D(list + 4u * static_cast<DWORD>(idx));
+    if (!model) return 0;
+    const DWORD cntp = D(model + 0x68);
+    const DWORD n = cntp ? D(cntp) : D(model + 4);
+    return n <= 64 ? static_cast<int>(n) : 0;
+}
+inline bool BonePos(DWORD mats, int bone, float out[3]) {
+    if (!TlRead(mats + static_cast<DWORD>(bone) * 0x40 + 0x30, out, 12)) return false;
+    for (int k = 0; k < 3; ++k)
+        if (!(out[k] == out[k]) || fabsf(out[k]) > 1.0e6f) return false;   // NaN or not a world position
+    return true;
+}
+inline void LivePos(DWORD inst, const float pos[3], LiveAt *at) {
+    at->bone = -1;
+    at->count = 0;
+    at->guess = false;
+    at->move = 0.0f;
+    for (int k = 0; k < 3; ++k) at->p[k] = pos[k];
+    if (D(inst + 0x58) < 0x40000000u) return;               // placed instance: +0x20 is its place
+    const DWORD mats = D(inst + 0x90);
+    if (mats < 0x10000) return;
+    int n = BoneCount(inst);
+    if (n <= 0) { n = 1; at->guess = true; }
+    at->count = n;
+    float best = kLiveMinMove;
+    for (int i = 0; i < n; ++i) {
+        float q[3];
+        if (!BonePos(mats, i, q)) continue;
+        const float dx = q[0] - pos[0], dy = q[1] - pos[1], dz = q[2] - pos[2], d = sqrtf(dx * dx + dy * dy + dz * dz);
+        if (!(d > best)) continue;
+        best = d;
+        at->bone = i;
+        at->move = d;
+        for (int k = 0; k < 3; ++k) at->p[k] = q[k];
+    }
+}
+
 // ---- answers ----
-// obj.near: instances within radius (units) of Lara, nearest first; filter: "" all, "uber", "multi", or a name part
+// obj.near: instances within radius (units) of Lara, nearest first; filter: "" all, "uber", "multi", or a name part.
+// 0.22.76: distance and filter use the live place (LivePos) - a spawned instance carried by its animation counts where
+// its bones are; the line names that bone and keeps +0x20 next to it
 struct NearRow { DWORD inst; float d2; int index; };
 inline void Near(float radius, const char *filter, int maxRows) {
     const DWORD player = D(kPlayer);
@@ -701,8 +753,11 @@ inline void Near(float radius, const char *filter, int maxRows) {
     if (filter) { strncpy_s(low, sizeof(low), filter, _TRUNCATE); _strlwr_s(low, sizeof(low)); }
     const float r2 = radius * radius;
     walked = ForInstances([&](DWORD inst, int i) {
-        float p[3];
-        if (!TlRead(inst + 0x20, p, 12)) return true;
+        float pos[3];
+        if (!TlRead(inst + 0x20, pos, 12)) return true;
+        LiveAt live;
+        LivePos(inst, pos, &live);
+        const float *p = live.p;
         const float dx = p[0] - lara[0], dy = p[1] - lara[1], dz = p[2] - lara[2], d2 = dx * dx + dy * dy + dz * dz;
         if (!(d2 <= r2)) return true;
         ++inRadius;
@@ -727,14 +782,15 @@ inline void Near(float radius, const char *filter, int maxRows) {
     }
     const int shown = count < maxRows ? count : maxRows;
     TlAdd("ok+ obj.near %.1f m (%.0f units) filter '%s': %d of %d in radius shown (%d instances walked); "
-          "#index instance intro object unit pos distance [uber node] [multibody links] [flags]\n",
+          "#index instance intro object unit pos (+0x20) distance (live place) [uber node] [multibody links] [flags] "
+          "[live bone]\n",
           static_cast<double>(radius / kUnitsPerMetre), static_cast<double>(radius), filter ? filter : "", shown,
           inRadius, walked);
     for (int k = 0; k < shown; ++k) {
         const DWORD inst = rows[k].inst;
         float p[3] = {0, 0, 0};
         TlRead(inst + 0x20, p, 12);
-        char name[64], unit[64], extra[192] = "";
+        char name[64], unit[64], extra[320] = "";
         InstName(inst, name, sizeof(name));
         const DWORD uid = D(inst + 0xe0);
         if (!UnitName(uid, unit, sizeof(unit))) _snprintf_s(unit, sizeof(unit), _TRUNCATE, "?");
@@ -752,7 +808,14 @@ inline void Near(float radius, const char *filter, int maxRows) {
         if ((fl & 0x800) && used < sizeof(extra)) used += _snprintf_s(extra + used, sizeof(extra) - used, _TRUNCATE, " hidden");
         if ((fl & 0x20) && used < sizeof(extra)) used += _snprintf_s(extra + used, sizeof(extra) - used, _TRUNCATE, " kill");
         if (parent && parent != player && used < sizeof(extra))
-            _snprintf_s(extra + used, sizeof(extra) - used, _TRUNCATE, " parent %lu", D(parent + 0x58));
+            used += _snprintf_s(extra + used, sizeof(extra) - used, _TRUNCATE, " parent %lu", D(parent + 0x58));
+        LiveAt live;
+        LivePos(inst, p, &live);
+        if (live.bone >= 0 && used < sizeof(extra))          // 0.22.76: carried by its animation - the bone is the place
+            _snprintf_s(extra + used, sizeof(extra) - used, _TRUNCATE, " live bone %d of %d%s at %.1f %.1f %.1f (%.0f u from +0x20)",
+                        live.bone, live.count, live.guess ? " (bone count unknown, bone 0 only - unproven)" : "",
+                        static_cast<double>(live.p[0]), static_cast<double>(live.p[1]), static_cast<double>(live.p[2]),
+                        static_cast<double>(live.move));
         const float d = sqrtf(rows[k].d2);
         TlAdd("#%d 0x%08lx intro %ld obj %d %s unit %ld %s pos %.1f %.1f %.1f dist %.0f (%.1f m)%s\n", rows[k].index, inst,
               static_cast<LONG>(D(inst + 0x58)), ObjectId(inst), name, static_cast<LONG>(uid), unit, static_cast<double>(p[0]),

@@ -45,7 +45,8 @@
 
 namespace {
 
-const char kVersion[] = "0.5.3";           // 0.5.3: obj.msg (forwarded to TruMenu 0.22.61's obj.msg, the game's send 0x5b3750);
+const char kVersion[] = "0.5.4";           // 0.5.4: obj.near uses the live place of spawned instances (bones);
+                                           // 0.5.3: obj.msg (forwarded to TruMenu 0.22.61's obj.msg, the game's send 0x5b3750);
                                            // 0.5.2: puzzle.list, hinge 180 wrap in joint.drive, uber.events time text;
                                            // 0.5.1: mark.* (TruMenu notes), TruLinkAct.h shared with TruMenu; 0.5:
                                            // obj.place / obj.refs / hold-until-off; 0.4: obj / uber / sticky / joint
