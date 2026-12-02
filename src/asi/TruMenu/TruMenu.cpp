@@ -30487,11 +30487,12 @@ void HtMark(ImDrawList *dl, const DvCam &c, M20Mark &m, bool de) {
     if (object) ReadDword(object + 0x14, &oid);
     ReadDword(m.inst + 0x58, &intro);
     if (!ObjectName(static_cast<int>(oid & 0xffff), name, sizeof(name))) Out(name, sizeof(name), "obj %lu", oid & 0xffff);
-    MbPart part;
+    MbPart part;                             // " <middle dot> Teil 0/2 (enableTarget)", else the node after the id
     if (MbPartOf(m.inst, &part)) MbPartText(part, de, partText, sizeof(partText));
+    else Out(partText, sizeof(partText), " (%s)", kHtNode);
     DvDistText(m.pos, DvOwnerUnitAny(m.inst), dist, sizeof(dist), true);
     Out(m.line1, sizeof(m.line1), "%s", de ? "hier schlagen" : "hit here");
-    Out(m.line2, sizeof(m.line2), "%s%s %ld (%s)%s", name, partText, static_cast<LONG>(intro), kHtNode, dist);
+    Out(m.line2, sizeof(m.line2), "%s%s %ld%s", name, partText, static_cast<LONG>(intro), dist);
     m.line3[0] = 0;
     m.hpMax = 0.0f;
     m.colour = kHtColour;
