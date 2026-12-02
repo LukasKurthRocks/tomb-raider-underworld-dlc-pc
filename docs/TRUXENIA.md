@@ -16,7 +16,7 @@ Xbox"). No plugin runs inside Xenia; the Xbox game behaves as it should.
   2026-11-14) are counted apart: a mismatch there does not stop TruXenia, it shows that section's values as `?`.
 - **Unproven fields are `?`.** Fields marked `"proven": false` (target slot, coordinator `Ko`) are shown as `?`; the
   check box "show unproven fields" shows them marked with `~`. Camera position / look-at / FOV are `?` (not proven).
-- **Writes are locked.** `set <inst> lp|stamina <value>` exists, but only with `--allow-write` and an explicit unlock
+- **Writes are locked.** `set <inst> lp|stamina <value>`, `cp reload` and `cp <unit> <id>` exist, but only with `--allow-write` and an explicit unlock
   (GUI button with confirmation, or the link command `unlock yes`). Data words only, never code (Xenia translates the
   code ahead of time); every write is read back. Security software may flag `WriteProcessMemory`
   into another process - that is expected; nothing is hidden or obfuscated.
@@ -135,12 +135,33 @@ start / stop, 1 meter target, 2 strike look, 3 adrenaline look, 4 player event s
 
 `tools/truxenia_cmd.py <command>` sends one line to 127.0.0.1:47011 and prints the answer (also logged):
 `status`, `enemies`, `lara`, `objects [kind]`, `loaded`, `hits [n]`, `snapshot <file.json>`,
-`watch <seconds> <file.tsv>`, `saves`, `set <inst> lp|stamina <value>` (locked), `sonar`, `peek <addr> <len>`, `quit`.
+`watch <seconds> <file.tsv>`, `saves`, `set <inst> lp|stamina <value>` (locked), `sonar`, `peek <addr> <len>`,
+`cp` / `cp reload` / `cp <unit> <id>` (2026-12-02, section "Checkpoint"; the two write forms locked), `quit`.
 
 `peek <guest address hex> <length>` (2026-11-14) is a generic **read-only** memory view: 1..4096 bytes inside guest RAM
 0x00010000..0xffffffff (anything else is refused, an unmapped page answers `unreadable`), printed as hex + ASCII
 lines and then every aligned word as big-endian u32 and float. It reads like every other value (ReadProcessMemory);
 there is no matching write command.
+
+## Checkpoint (T3b, 2026-12-02)
+
+For the DLC 2 end comparison (workspace package M44: which checkpoint, unit and start position the Xbox uses after the
+end scene). Code `tools/truxenia_cp.py`, address-file section `checkpoint` (42 proof words, `"optional"`; both TU dumps
+42 / 42, retail 0 / 42), TU twins: ENGINE.md section 4 row "TU checkpoint twins (T3b)".
+
+| Command | What | Write |
+|---|---|---|
+| `cp` | stream flags `[0x82efb458+0x30]` (bit 0x80000 reload request, 0x1000 pause, 0x200000 keep info), start unit GameTracker+0x38, player instance; the record {unit, id} three times: player tracker `[0x829892b0]+0x648`, live game block `[0x829be4a8]` +0x10 / +0x90, snapshot block (same offset in the snapshot arena `[0x8287aa7c]`); versions (0x0c2c), word +0x1f4 (`~`, no TU reader found), play time, chapter, the arena check words 0xdeadbeef | no |
+| `cp reload` | sets bit 0x80000 - what the TU death code 0x82457720 does; the in-game frame 0x822996ec serves it while the pause bit is clear and restores the snapshot checkpoint (in place 0x82298ef0 when its unit is loaded, else a full load). As TruMenu `cp.reload` (PC, live 4 x in place) | locked |
+| `cp <unit> <id>` | writes the record (unit, id) into the snapshot block, the live block and the tracker (TruMenu `chapter.cp` record way), reads each back, then `cp reload`. Only the 11 DLC 2 units and only when the current record is a DLC 2 unit | locked |
+
+Writes need `--allow-write` and `unlock yes`; the old values go to the run log first. Refused: no player instance,
+the bit already set, the game paused, a version other than 0x0c2c, word +0x1f4 != 0, an arena check word other than
+0xdeadbeef, a game block outside its arena. A request not served within 3 s (main menu, loading screen) is taken back
+and the old records are written back. Known gaps: the flag word is changed read-modify-write from outside the game
+thread (a game write in between would be lost 🔶); the id is not checked against the unit's intros (PC placement
+0x5d40c0 then uses the player intro); stickies (intro played, objective counter) are those of the snapshot - unlike
+TruMenu `chapter.cp`, no intro mark is kept, so a unit intro may play.
 
 ## Compare a fight
 
@@ -337,5 +358,9 @@ xmove start now rebuilds the address from that lis / addi pair and uses the code
   19.11. (788 / 788 `[Perch]` lines). Not yet run live; villa switch 🔶.
 - 2026-11-30 (offline, xmove): section "Extended move log"; 76 optional proof words (both TU dumps 76 / 76, retail
   0 / 76); the three selftests pass. Not yet run live; raw pad `?`.
+- 2026-12-02 (offline, T3b): `cp` (section "Checkpoint"); 42 optional proof words (both TU dumps 42 / 42, retail
+  0 / 42); `truxenia.py --selftest` passes with the cp cases (record way served, not served = taken back, refusals),
+  `truxenia_moves.py --selftest` and `compare_pc_xenia_logs.py --selftest` still pass. Not yet run live. Raw stick
+  shorts: still `?` (the game's own stick floats are in `[Pad]`; the raw XInput copy is not found on the guest side).
 - Open: `Ko` meaning, camera look-at point, units / sections / shaders, Xenia function-trace reader (stage 2).
 - TU addresses: ENGINE.md section 13 rows "TU combat addresses", "TU brain shift", "TU TruXenia stage 1b".

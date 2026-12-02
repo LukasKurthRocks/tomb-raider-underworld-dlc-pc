@@ -32,7 +32,9 @@ Usage (from the repository root):
 Options: --port N, --log PATH (default ../logs/truxenia/truxenia_<time>.log), --hitlog PATH (default next to the log),
   --unproven, --allow-write (unlocks `set` after a confirmation), --lang de|en, --verbose, --debug, --trace.
 Link commands (tools/truxenia_cmd.py): status | enemies | lara | snapshot <file> | watch <seconds> <file> |
-  hits [n] | saves | set <inst> lp|stamina <value> | sonar | peek <guest addr> <len> | quit
+  hits [n] | saves | set <inst> lp|stamina <value> | sonar | peek <guest addr> <len> | cp [reload | <unit> <id>] | quit
+  cp (T3b 2026-12-02, tools/truxenia_cp.py): checkpoint record (tracker / live / snapshot), stream flags; `cp reload`
+  and `cp <unit> <id>` (DLC 2 units) WRITE - locked like `set`; the game itself serves the restart request.
   sonar (2026-11-14): PDA sonar mode / stage, ping radius + view distance, current map unit, loaded map units with
   face / vertex counts (real map or the "MAP" placeholder of 100 faces / 56 vertices), revealed vertices per unit,
   triangles drawn / refused per frame and the limit 93571 (address-file sections sonar, sonar_units, sonar_reveal,
@@ -56,6 +58,7 @@ import time
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import xenia_combat_sampler as S  # noqa: E402
+import truxenia_cp as CP  # noqa: E402
 
 ROOT = os.path.normpath(os.path.join(HERE, '..', '..'))          # the workspace (parent of the clone)
 ADDR_FILE = os.path.join(HERE, '..', 'docs', 'data', 'xenia_tu_combat_addresses.json')
@@ -303,6 +306,7 @@ class FakeMem:
             self.mem[e + 0xe], self.mem[e + 0xf] = 0, 2
         self.mac0, self.meter, self.gt = mac0, meter, g
         self._sonar(A)
+        CP.fake_setup(self, A)                           # T3b: checkpoint record / reload request (dlc2_goo_room 11433)
         self.script = [(0.3, 'rec', 1477), (0.5, 'rec', 1488), (0.6, 'hit', 0, 20.0, 'Hit'),
                        (0.9, 'state', 0, 'CombatStepIdle'), (1.0, 'state', 0, 'MeleeAttack'),
                        (1.2, 'rec', 1492), (1.3, 'hit', 0, 20.0, 'MeleeAttack'), (1.6, 'power', 1),
@@ -426,19 +430,26 @@ class Writer:
         return bool(self.hp)
 
     def write_f32(self, guest, value):
-        data = struct.pack('>f', value)
+        ok, msg = self.write_bytes(guest, struct.pack('>f', value))
+        if not ok:
+            return ok, msg
+        back = S.f32(self.mem, guest)
+        return (back is not None and abs(back - value) < 1e-3), 'read back %s' % back
+
+    def write_bytes(self, guest, data):
+        """data words only (T3b `cp`: records, the stream-flag word); the caller reads back what it needs"""
         if isinstance(self.mem, FakeMem):
             for i, b in enumerate(data):
                 self.mem.mem[guest + i] = b
-        else:
-            if not self.open():
-                return False, 'open refused'
-            got = ctypes.c_size_t(0)
-            ok = self.mem.k.WriteProcessMemory(self.hp, ctypes.c_void_p(self.mem.base + guest), data, 4, ctypes.byref(got))
-            if not ok or got.value != 4:
-                return False, 'WriteProcessMemory failed (error %d)' % ctypes.get_last_error()
-        back = S.f32(self.mem, guest)
-        return (back is not None and abs(back - value) < 1e-3), 'read back %s' % back
+            return True, 'fake memory'
+        if not self.open():
+            return False, 'open refused'
+        got = ctypes.c_size_t(0)
+        ok = self.mem.k.WriteProcessMemory(self.hp, ctypes.c_void_p(self.mem.base + guest), data, len(data),
+                                           ctypes.byref(got))
+        if not ok or got.value != len(data):
+            return False, 'WriteProcessMemory failed (error %d)' % ctypes.get_last_error()
+        return True, '%d bytes written' % len(data)
 
 
 # ---------------------------------------------------------------------------------------------------------- model
@@ -1352,6 +1363,8 @@ class Link:
             return self.model.peek(addr, n)
         if c == 'set':
             return [self.set_value(parts[1:])]
+        if c == 'cp':                                   # T3b 2026-12-02 (M44): checkpoint record / reload request
+            return self.checkpoint(parts[1:])
         if c == 'quit':
             self.stop.set()
             return ['bye']
@@ -1375,6 +1388,25 @@ class Link:
         ok, msg = self.writer.write_f32(brain + off, float(p[2]))
         self.log.w('I', 'set 0x%08x %s %s: %s (%s)' % (inst, p[1], p[2], 'ok' if ok else 'FAILED', msg))
         return '%s (%s)' % ('ok' if ok else 'FAILED', msg)
+
+    def checkpoint(self, p):
+        """`cp` read only; `cp reload` / `cp <unit> <id>` write (locked) - tools/truxenia_cp.py"""
+        if not self.model.optional_ok.get('checkpoint'):
+            return ['checkpoint: ? (address-file section checkpoint missing or its proof words differ)']
+        cp = CP.Cp(self.model.mem, self.model.A, self.log)
+        if not p:
+            return cp.lines()
+        if not (self.args.allow_write and self.write_unlocked):
+            return ['writing locked (start with --allow-write, then unlock in the GUI or with `unlock yes`)']
+        poll = (lambda: CP.fake_frame(self.model.mem, self.model.A)) if isinstance(self.model.mem, FakeMem) else None
+        if len(p) == 1 and p[0].lower() == 'reload':
+            return cp.reload(self.writer.write_bytes, poll)
+        if len(p) == 2 and p[1].isdigit():
+            unit = p[0].lower()
+            if not unit or len(unit) >= 0x80 or not set(unit) <= CP.UNIT_CHARS:
+                return ['usage: cp [reload | <unit> <checkpoint id>] (unit: a-z 0-9 _)']
+            return cp.jump(self.writer.write_bytes, unit, int(p[1]), poll)
+        return ['usage: cp [reload | <unit> <checkpoint id>]']
 
     def serve(self, port):
         srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -1706,6 +1738,55 @@ def check_all_proof(m, A, log, optional=None):
     return bad == 0
 
 
+def selftest_cp(model, link, args, log, need):
+    """T3b `cp`: read lines, locked refusal, the record way served by the fake in-game frame, a request that is not
+    served (taken back, records written back), refusals (no DLC 2 unit, id 0, paused game)"""
+    import truxenia_cmd as C
+    fm, c = model.mem, model.A['checkpoint']
+    gt = S.h(c['game_tracker'])
+    flags = gt + S.h(c['stream_flags_offset'])
+
+    def ask(cmd):
+        r = C.send(cmd, args.port)
+        log.w('I', 'selftest link %s -> %s' % (cmd, ' | '.join(r)))
+        return r
+
+    r = ask('cp')
+    need(any('records: tracker +0x648 dlc2_goo_room 11433 | live block +0x10/+0x90 dlc2_goo_room 11433 | snapshot '
+             'block dlc2_goo_room 11433' in x for x in r), 'cp: records line wrong: %r' % r)
+    need(any('reload request 0x80000 clear' in x and 'start unit GameTracker+0x38 dlc2_goo_room' in x for x in r),
+         'cp: flags / start unit wrong: %r' % r)
+    need(any('versions 0x0c2c / 0x0c2c' in x and 'check 0xdeadbeef' in x and 'play time 3723 s' in x for x in r),
+         'cp: block line wrong: %r' % r)
+    need(ask('cp reload')[0].startswith('writing locked'), 'cp reload not refused while locked')
+    keep = (args.allow_write, link.write_unlocked)
+    args.allow_write, link.write_unlocked = True, True
+    try:
+        r = ask('cp dlc2_treasure_room_cine 12164')
+        need(r[0] == 'record dlc2_treasure_room_cine 12164 written (snapshot / live / tracker)' and
+             r[1].startswith('served after'), 'cp record way: %r' % r)
+        need(S.cstr(fm, gt + S.h(c['start_unit_offset']), 0x40) == 'dlc2_treasure_room_cine' and
+             not S.u32(fm, flags) & 0x80000, 'cp record way: fake frame did not restore the target')
+        need(any('snapshot block dlc2_treasure_room_cine 12164' in x for x in ask('cp')), 'cp: snapshot record not the target')
+        fm.cp_serve = False                                   # a frame that never comes (menu / loading screen)
+        r = ask('cp dlc2_goo_room 11433')
+        need(any('not served' in x for x in r) and any('old records written back' in x for x in r) and
+             S.u32(fm, flags) & 0x80000 == 0, 'cp not served: %r' % r)
+        need(any('snapshot block dlc2_treasure_room_cine 12164' in x for x in ask('cp')),
+             'cp not served: the old record was not written back')
+        fm.cp_serve = True
+        need(ask('cp l3_chapel 4735')[0].startswith('refused: l3_chapel is no DLC 2 unit'), 'cp: non-DLC-2 unit not refused')
+        need(ask('cp dlc2_goo_room 0')[0].startswith('refused: checkpoint id 0'), 'cp: id 0 not refused')
+        need(ask('cp Dlc2-goo 5')[0].startswith('usage'), 'cp: bad unit name not refused')
+        fm.w32(flags, S.u32(fm, flags) | 0x1000)
+        need(ask('cp reload')[0].startswith('refused: the game is paused'), 'cp: paused game not refused')
+        fm.w32(flags, S.u32(fm, flags) & ~0x1000)
+        r = ask('cp reload')
+        need(r[0].startswith('served after') and 'dlc2_treasure_room_cine 12164' in r[0], 'cp reload: %r' % r)
+    finally:
+        args.allow_write, link.write_unlocked = keep
+
+
 def selftest(model, link, args, log):
     """offline: simulated memory, hit log, link commands over TCP, save library dry run; exit 0 if all pass"""
     th = threading.Thread(target=link.serve, args=(args.port,), daemon=True)
@@ -1801,6 +1882,7 @@ def selftest(model, link, args, log):
     need('drawn ? (max ? in 2 s), refused ? (max ?), limit ?' in ql[1] and 'not proven' in ql[2] and
          'mode 3' in ql[0], 'sonar: unproven sections not shown as ?: %r' % ql)
     need(all(keep.get(k) for k in SONAR_SECTIONS), 'sonar proof words not all matched in the fake memory: %r' % keep)
+    selftest_cp(model, link, args, log, need)
     need(any('fly' in h for h in model.hits) and any(v != '-' for v in model.lastfly.values()), 'no flight measured')
     okst, msg = store_saves('selftest_dry', log, dry=True)
     log.w('I', 'selftest store (dry): %s %s' % (okst, msg))

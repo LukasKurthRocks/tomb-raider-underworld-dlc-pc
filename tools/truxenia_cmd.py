@@ -7,6 +7,9 @@ Usage (from the repository root):
   ../bin/pyt -t 30 tools/truxenia_cmd.py watch 120 ../logs/truxenia/fight.tsv
   ../bin/pyt -t 30 tools/truxenia_cmd.py sonar                   PDA sonar values (2026-11-14)
   ../bin/pyt -t 30 tools/truxenia_cmd.py peek 829ca5a4 64        read-only memory view (guest address hex, length)
+  ../bin/pyt -t 30 tools/truxenia_cmd.py cp                      checkpoint record + stream flags (2026-12-02, read only)
+  ../bin/pyt -t 30 tools/truxenia_cmd.py unlock yes              (only with truxenia.py --allow-write) then:
+  ../bin/pyt -t 30 tools/truxenia_cmd.py cp dlc2_treasure_room_cine 12164   record + the game's restart (WRITES)
   ../bin/pyt -t 30 tools/truxenia_cmd.py --port 47011 quit
 Every answer is also written to TruXenia's own log. Exit 0 = answer received, 1 = no link.
 """
