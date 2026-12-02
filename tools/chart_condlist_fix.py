@@ -18,9 +18,22 @@ Fixed 2026-12-02 (F1): the list was read at the +8 target. For a transition with
 conditions; the last two stayed as the converter wrote them (DTP 20212: 11 records, e.g. {610,611,628} read
 {25090,611,0}; the DLC costume charts: 216 records each).
 
-Step 1 (proof): the same walk over the base pair; the multisets of converted Xbox records and PC records must agree.
-Step 2: the target pair (same DTP size, same relocations); every listed record compared; --out writes the repaired
-PC file (CDRM kept), read back.
+Transition headers (F2, 2026-12-02): the same walk also repairs every transition's header words, +0 / +4 = the four
+u16 (target, kind count, condition count, +6) swapped, +0x10 the u32 swapped when it is not a relocated word. The
+converted DLC costume charts (dlc_costume_a / h / k / l / m / p, a copy of Lara's chart built with transition names)
+carry a third pointer at +0x10 (the transition's name string, e.g. "default_to_swim_..."; the base / DLC 2 charts
+hold 0 there), so the proven "hhhhppw" shape of statechart_fix_all step 5 / statechart_fix_tree.proven (pointer set
+exactly +8 / +0xc) found none of their 2575 transitions, and statechart_typed's learned path keys had written 1844
+headers u32-wise ({94,0,4,0} read {0,94,0,4}: target 0, 94 kinds, 0 conditions). A block whose Xbox u16 +6 is not 0
+is no transition and is left alone (base pair: the one such block, {u32 188, u32 3} at lara 12647 +0x2e934 with
+pointers +8 / +0xc / +0x10, is u32 on PC; it is in every chart copy). Base proof: converted Xbox headers vs PC
+headers (multiset); an Xbox header whose u16 conversion has no PC twin but whose u32 conversion has one is a
+contradiction and stops the tool.
+
+Step 1 (proof): the same walk over the base pair; the multisets of converted Xbox records and PC records must agree,
+and the transition headers must show 0 contradictions.
+Step 2: the target pair (same DTP size, same relocations); every listed record and every transition header compared;
+--out writes the repaired PC file (CDRM kept), read back.
 
 Usage (from the repository root):
   ../bin/pyt -t 600 tools/chart_condlist_fix.py XBOX_REF.drm PC_REF.drm XREF_ID PCREF_ID XBOX.drm PC.drm SID
@@ -61,6 +74,64 @@ def lists(s, e, kinds_out=None):
     return out, ntr
 
 
+def blocks(s, e):
+    """offsets of the transition-shaped blocks: relocation-target blocks of exactly 0x14 bytes with relocated words at
+    +8 and +0xc (+0x10 may be relocated too: the transition name of the costume charts)"""
+    d = bytes(s.data); it = dict(R.parse(bytes(s.reloc), e).internal)
+    t = sorted(set(it.values()) | {0})
+    return [a for k, a in enumerate(t) if (t[k + 1] if k + 1 < len(t) else len(d)) - a == 0x14
+            and (a + 8) in it and (a + 0xc) in it]
+
+
+def skip_offsets(s, e):
+    """offsets of relocated (pointer) and id-ref words of a section"""
+    r = R.parse(bytes(s.reloc), e)
+    return set(r.pointer_offsets()) | set(r.id_offsets())
+
+
+def head_wants(xs, skip=frozenset()):
+    """[(offset, field +0 / +4 / +0x10, Xbox 4 bytes, wanted 4 PC bytes)] of the header words of every transition of
+    the Xbox chart section xs: +0 / +4 the two u16 swapped, +0x10 the u32 swapped; words in skip (pointer / id-ref
+    words of the PC side) and the Xbox pointer / id-ref words are left out, and blocks whose Xbox u16 +6 is not 0 (no
+    transition) too"""
+    xd = bytes(xs.data); out = []
+    skip = set(skip) | skip_offsets(xs, 'be')
+    for a in blocks(xs, 'be'):
+        if struct.unpack_from('>H', xd, a + 6)[0]: continue
+        for f in (0, 4, 0x10):
+            if a + f in skip: continue
+            b = xd[a + f:a + f + 4]
+            out.append((a + f, f, b, b[::-1] if f == 0x10 else bytes((b[1], b[0], b[3], b[2]))))
+    return out
+
+
+def head_proof(xs, ps):
+    """the transition-header layout on the base pair; returns (text, contradictions)"""
+    xd, pd = bytes(xs.data), bytes(ps.data)
+    xa = [a for a in blocks(xs, 'be') if not struct.unpack_from('>H', xd, a + 6)[0]]
+    other = [a for a in blocks(xs, 'be') if struct.unpack_from('>H', xd, a + 6)[0]]
+    pa = blocks(ps, 'le')
+    h16 = lambda b: bytes((b[1], b[0], b[3], b[2], b[5], b[4], b[7], b[6]))
+    u32 = lambda b: b[3::-1] + b[7:3:-1]
+    pc = collections.Counter(pd[a:a + 8] for a in pa)
+    xc = collections.Counter(h16(xd[a:a + 8]) for a in xa)
+    common = sum((xc & pc).values())
+    left = xc - pc
+    # h16 is its own inverse: h16(h) = the Xbox bytes; a contradiction = the u32 conversion of them is on the PC side
+    contra = [h for h in left.elements() if u32(h16(h)) != h and pc[u32(h16(h))]]
+    oth = sum(1 for a in other if pc[u32(xd[a:a + 8])])
+    xs10 = skip_offsets(xs, 'be'); ps10 = skip_offsets(ps, 'le')
+    x10 = collections.Counter(xd[a + 0x10:a + 0x14][::-1] for a in xa if a + 0x10 not in xs10)
+    p10 = collections.Counter(pd[a + 0x10:a + 0x14] for a in pa if a + 0x10 not in ps10)
+    txt = ('headers: Xbox %d transitions (+6 = 0), %d identical on PC after the u16 x4 conversion, Xbox-only %d (%d of '
+           'them u32 on PC = contradictions; the rest re-authored values: %s); blocks with +6 != 0: %d (u32 on PC: %d); '
+           '+0x10 words (not relocated): Xbox %d, identical on PC after the u32 conversion %d (Xbox-only %d)' % (
+               len(xa), common, sum(left.values()), len(contra),
+               ', '.join('{%d,%d,%d,%d}' % struct.unpack('<4H', h) for h in list(left.elements())[:4]) or '-',
+               len(other), oth, sum(x10.values()), sum((x10 & p10).values()), sum((x10 - p10).values())))
+    return txt, len(contra) + sum((x10 - p10).values())
+
+
 def kinds_note(kl):
     """one line on the transitions with kinds: how many, and how far the kind list lies before the conditions"""
     dist = collections.Counter(c0 - k0 for a, nk, k0, c0 in kl)
@@ -99,6 +170,9 @@ def main(argv):
     odd = collections.Counter(r[1:3] for r in xr if r[1] not in (r[2], 1000) and r[1] != r[2] - r[2] % 100)
     print('reference: records whose key is not the id / 1000 / the id rounded to 100: %d (e.g. %s)' % (
         sum(odd.values()), ', '.join('{%d,%d}x%d' % (a, b, n) for (a, b), n in odd.most_common(8))))
+    htxt, hbad = head_proof(xs, ps)
+    print('reference: transition %s' % htxt)
+    if hbad: raise SystemExit('proof failed: %d transition header words contradict the u16 x4 / u32 layout' % hbad)
     # 2. target
     XD, xs2 = load(argv[4], 'be', int(argv[6])); PD, ps2 = load(argv[5], 'le', int(argv[6]))
     xd, pdat = bytes(xs2.data), bytearray(ps2.data)
@@ -122,6 +196,20 @@ def main(argv):
     for o, k, i, v, f6, got in wrong[:nlist]:
         print('  +0x%05x  {%d, %d, %d%s}  PC had {%d, %d, %d%s}' % (o, k, i, v, ',NOT' if f6 & 1 else '', got[0], got[1],
                                                                    got[2], ',NOT' if got[3] & 1 else ''))
+    # transition headers (after the records: no record lies in a header block)
+    hw = head_wants(xs2, skip_offsets(ps2, 'le'))
+    hwrong = collections.Counter(); hlist = []
+    for o, f, b, y in hw:
+        got = bytes(pdat[o:o + 4])
+        if got == y: continue
+        kind = '+%x %s' % (f, 'u32 swapped' if got == b[::-1] else ('raw' if got == b else 'other'))
+        hwrong[kind] += 1
+        if len(hlist) < nlist: hlist.append('  +0x%05x  Xbox %s  want %s  PC had %s (%s)' % (o, b.hex(), y.hex(), got.hex(), kind))
+        pdat[o:o + 4] = y
+    ntr = sum(1 for a in blocks(xs2, 'be') if not struct.unpack_from('>H', xd, a + 6)[0])
+    print('target: %d transitions (+6 = 0), %d header words (+0 / +4 / +0x10 not relocated); %d header words wrong in the '
+          'PC file (%s)' % (ntr, len(hw), sum(hwrong.values()), ', '.join('%s %d' % kv for kv in sorted(hwrong.items())) or '-'))
+    for l in hlist: print(l)
     if out_path:
         ps2.data = bytes(pdat)
         raw = PD.write('le')

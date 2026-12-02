@@ -124,8 +124,12 @@ class Fixer:
         return raw
 
     def proven(self, s, p):
-        """condition records + transitions of a player chart again, by their proven layouts; returns a log note"""
-        import statechart_cond_fix as SC, shape_proof as SP, drm_reloc as R
+        """condition records + transitions of a player chart again, by their proven layouts; returns a log note.
+        Transitions: every 0x14 block with pointers at +8 / +0xc (tools/chart_condlist_fix.head_wants, "hhhhppw";
+        +0x10 may be a pointer too). Before F2 (2026-12-02) only blocks whose pointer set was exactly +8 / +0xc
+        (shape_proof.shaped): the converted costume charts (dlc_costume_a / h / k / l / m / p) name every transition
+        at +0x10, so none of their 2575 transitions was found and the u32-wise headers of the learned step 1 stayed"""
+        import statechart_cond_fix as SC, chart_condlist_fix as CL, drm_reloc as R
         xd = bytes(s.data); pd = bytearray(p.data)
         xr, pr = R.parse(bytes(s.reloc), 'be'), R.parse(bytes(p.reloc), 'le')
         skip = set(xr.pointer_offsets()) | set(xr.id_offsets()) | set(pr.pointer_offsets()) | set(pr.id_offsets())
@@ -133,11 +137,8 @@ class Fixer:
         for o, k, i, v, f6, f7 in SC.records(xd, '>', self.ids, skip):
             want = struct.pack('<3H', k, i, v) + bytes((f6, f7))
             if bytes(pd[o:o + 8]) != want: pd[o:o + 8] = want; nc += 1
-        for a in SP.shaped(xd, dict(xr.internal), 0x14, (8, 0xc)):
-            y = SP.convert(xd[a:a + 0x14], 'hhhhppw')
-            for o in range(0, 0x14, 4):
-                if a + o in skip: continue
-                if bytes(pd[a + o:a + o + 4]) != y[o:o + 4]: pd[a + o:a + o + 4] = y[o:o + 4]; nt += 1
+        for o, f, b, y in CL.head_wants(s, skip):
+            if bytes(pd[o:o + 4]) != y: pd[o:o + 4] = y; nt += 1
         p.data = bytes(pd)
         return '; proven layouts after the twins: %d condition records, %d transition words overridden' % (nc, nt)
 

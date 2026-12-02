@@ -139,7 +139,9 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              of DTP 20212, where the twins' raw block disagrees with state_translist_fix / state_actlist_fix)
   condlist   tools/chart_condlist_fix.py    every condition record a transition of the player chart lists, by the
              proven transition / record layouts (2026-11-02: 134 records such as {800,501}, {500,1} left u32-swapped
-             by the id-based statechart_cond_fix; = tree dlc_test50a_chart)
+             by the id-based statechart_cond_fix; = tree dlc_test50a_chart); since 2026-12-02 (F2) also every
+             transition header (+0 / +4 u16 x4, +0x10 u32 unless relocated - the costume charts name each transition
+             there): costume packs a / h / k / l / m / p 1844 headers each, DTP 20212 0
   REPAIR29_STEPS (2026-11-29, workspace docs Befund-Pipeline-Fixes-2911.md: the repaired copies of 28./29.11. as
   steps; in tools/dlc_fixes_build.py after the converter fault steps, before uirecord; in the default check gate):
   indirect   tools/soundplex_indirect_fix.py SoundPlex Indirect node data +0 = PC id of the paired DTP when that DTP is in
