@@ -35,6 +35,8 @@ Link commands (tools/truxenia_cmd.py): status | enemies | lara | snapshot <file>
   hits [n] | saves | set <inst> lp|stamina <value> | sonar | peek <guest addr> <len> | cp [reload | <unit> <id>] | quit
   cp (T3b 2026-12-02, tools/truxenia_cp.py): checkpoint record (tracker / live / snapshot), stream flags; `cp reload`
   and `cp <unit> <id>` (DLC 2 units) WRITE - locked like `set`; the game itself serves the restart request.
+  `cp reload` is proven live (02.12.); `cp <unit> <id>` is NOT a proven jump (X2: re-claimed 4 x live; now without
+  the tracker write, unproven) - see tools/truxenia_cp.py.
   sonar (2026-11-14): PDA sonar mode / stage, ping radius + view distance, current map unit, loaded map units with
   face / vertex counts (real map or the "MAP" placeholder of 100 faces / 56 vertices), revealed vertices per unit,
   triangles drawn / refused per frame and the limit 93571 (address-file sections sonar, sonar_units, sonar_reveal,
@@ -1763,11 +1765,18 @@ def selftest_cp(model, link, args, log, need):
     args.allow_write, link.write_unlocked = True, True
     try:
         r = ask('cp dlc2_treasure_room_cine 12164')
-        need(r[0] == 'record dlc2_treasure_room_cine 12164 written (snapshot / live / tracker)' and
-             r[1].startswith('served after'), 'cp record way: %r' % r)
+        need(r[0].startswith('record dlc2_treasure_room_cine 12164 written (snapshot / live; tracker left alone) - '
+                             'UNPROVEN live') and r[1].startswith('served after'), 'cp record way: %r' % r)
         need(S.cstr(fm, gt + S.h(c['start_unit_offset']), 0x40) == 'dlc2_treasure_room_cine' and
              not S.u32(fm, flags) & 0x80000, 'cp record way: fake frame did not restore the target')
-        need(any('snapshot block dlc2_treasure_room_cine 12164' in x for x in ask('cp')), 'cp: snapshot record not the target')
+        need(any('records: tracker +0x648 dlc2_goo_room 11433 | live block +0x10/+0x90 dlc2_treasure_room_cine 12164 | '
+                 'snapshot block dlc2_treasure_room_cine 12164' in x for x in ask('cp')),
+             'cp: snapshot / live record not the target or the tracker was written (X2)')
+        fm.cp_reclaim = ('dlc2_treasure_room_cine', 12164)  # X2: the nearby checkpoint re-claims before the restore
+        r = ask('cp dlc2_goo_room 11457')
+        need(r[0].startswith('NOT taken: right after the serve the records name dlc2_treasure_room_cine 12164'),
+             'cp re-claim not reported: %r' % r)
+        fm.cp_reclaim = None
         fm.cp_serve = False                                   # a frame that never comes (menu / loading screen)
         r = ask('cp dlc2_goo_room 11433')
         need(any('not served' in x for x in r) and any('old records written back' in x for x in r) and

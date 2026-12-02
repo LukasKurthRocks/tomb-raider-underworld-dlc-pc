@@ -153,7 +153,7 @@ end scene). Code `tools/truxenia_cp.py`, address-file section `checkpoint` (42 p
 |---|---|---|
 | `cp` | stream flags `[0x82efb458+0x30]` (bit 0x80000 reload request, 0x1000 pause, 0x200000 keep info), start unit GameTracker+0x38, player instance; the record {unit, id} three times: player tracker `[0x829892b0]+0x648`, live game block `[0x829be4a8]` +0x10 / +0x90, snapshot block (same offset in the snapshot arena `[0x8287aa7c]`); versions (0x0c2c), word +0x1f4 (`~`, no TU reader found), play time, chapter, the arena check words 0xdeadbeef | no |
 | `cp reload` | sets bit 0x80000 - what the TU death code 0x82457720 does; the in-game frame 0x822996ec serves it while the pause bit is clear and restores the snapshot checkpoint (in place 0x82298ef0 when its unit is loaded, else a full load). As TruMenu `cp.reload` (PC, live 4 x in place) | locked |
-| `cp <unit> <id>` | writes the record (unit, id) into the snapshot block, the live block and the tracker (TruMenu `chapter.cp` record way), reads each back, then `cp reload`. Only the 11 DLC 2 units and only when the current record is a DLC 2 unit | locked |
+| `cp <unit> <id>` | **not a proven jump.** Writes the record (unit, id) into the snapshot block and the live block (since X2 not the tracker), reads each back, then `cp reload`; right after the serve it reports "NOT taken" when the records no longer name the target. Only the 11 DLC 2 units and only when the current record is a DLC 2 unit | locked |
 
 Writes need `--allow-write` and `unlock yes`; the old values go to the run log first. Refused: no player instance,
 the bit already set, the game paused, a version other than 0x0c2c, word +0x1f4 != 0, an arena check word other than
@@ -162,6 +162,22 @@ and the old records are written back. Known gaps: the flag word is changed read-
 thread (a game write in between would be lost 🔶); the id is not checked against the unit's intros (PC placement
 0x5d40c0 then uses the player intro); stickies (intro played, objective counter) are those of the snapshot - unlike
 TruMenu `chapter.cp`, no intro mark is kept, so a unit intro may play.
+
+**Live 2026-12-02 (X2, correction).** `cp reload` works (served after 0.03 s, Lara back on the current checkpoint).
+The T3b form of `cp <unit> <id>` (record also into the tracker) did **not** jump: 4 x at the start of DLC 2 (Lara on
+checkpoint 9400; targets `dlc2_treasure_room_cine 12164`, `dlc_yggdrasil_end 10036`, `dlc_yggdrasil_hall02 11258`,
+`dlc_level2_start 11277`) all three records were the target just before the bit, the bit was served after 0.03 s, and
+right after it all three were `dlc_level2_start 9400` again; Lara reloaded on 9400. Cause (static): checkpoint 9400's
+proximity process 0x82387048 re-claims the record as soon as the tracker id differs from its own while Lara stands in
+its radius (0x196(1) -> handler 0x82387328 -> SAVE_SaveGame 0x821ff750, which rewrites the live block and the
+snapshot). There is one snapshot, not one per reached checkpoint. Since X2 the tracker is left alone (the player birth
+0x82409ef8 copies the block record into it); whether Lara then lands on the target is **not** tested. Details:
+ENGINE.md section 4 row "TU checkpoint jump by data - live result and cause (X2)".
+
+Read-only checks before a write (`truxenia_cmd.py peek ...`): `peek 82efb510 4` = GameTracker +0xb8 doneType, +0xb9
+level change pending (both 00 expected), +0xbb game mode; `peek 82efb5c8 4` - second byte = +0x171 (01 = in-place
+restore allowed); stream table `peek 82e3c508 3456` and `peek 82e3d288 3456` (32 entries x 0xd8: state byte +4, unit
+name +0xc) - the target unit with state 2 = in-place branch, else the full load (doneType 6).
 
 ## Compare a fight
 
@@ -362,5 +378,8 @@ xmove start now rebuilds the address from that lis / addi pair and uses the code
   0 / 42); `truxenia.py --selftest` passes with the cp cases (record way served, not served = taken back, refusals),
   `truxenia_moves.py --selftest` and `compare_pc_xenia_logs.py --selftest` still pass. Not yet run live. Raw stick
   shorts: still `?` (the game's own stick floats are in `[Pad]`; the raw XInput copy is not found on the guest side).
+- 2026-12-02 (live + static, X2): `cp reload` works live; `cp <unit> <id>` did not jump (4 x re-claimed by the
+  checkpoint Lara stood on) - now without the tracker write and with a "NOT taken" report, unproven live;
+  `truxenia.py --selftest` passes with a re-claim case (section "Checkpoint").
 - Open: `Ko` meaning, camera look-at point, units / sections / shaders, Xenia function-trace reader (stage 2).
 - TU addresses: ENGINE.md section 13 rows "TU combat addresses", "TU brain shift", "TU TruXenia stage 1b".

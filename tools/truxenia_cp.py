@@ -10,10 +10,22 @@ Link commands (tools/truxenia_cmd.py):
   cp reload                  WRITE (locked): GameTracker+0x30 |= 0x80000 - the bit the TU death code sets
                              (0x82457720); the in-game frame 0x822996ec serves it (pause bit clear) and restores the
                              snapshot checkpoint: in place 0x82298ef0 when its unit is loaded, else a full load (6)
-  cp <unit> <checkpoint id>  WRITE (locked): the record (unit, id) into the snapshot block, the live block and the player
-                             tracker (as TruMenu chapter.cp mode 2), read back, then `cp reload`. DLC 2 units only.
+  cp <unit> <checkpoint id>  WRITE (locked), NOT A PROVEN JUMP: the record (unit, id) into the snapshot block and the live
+                             block (X2: the player tracker is left alone), read back, then `cp reload`. DLC 2 units only.
 Writes need `--allow-write` and `unlock yes`; every write logs the old value first and is read back. A request the game
 does not serve within SERVE_WAIT seconds is taken back (bit cleared, old records written back).
+
+Live 2026-12-02 (X2, Xenia TU, start of DLC 2, Lara standing on checkpoint 9400): the T3b form of `cp <unit> <id>`
+(record also written into the player tracker) was served after 0.03 s four times, but every time all three records were
+9400 again at once and Lara reloaded on 9400 - it did NOT jump (`dlc2_treasure_room_cine 12164`, `dlc_yggdrasil_end
+10036`, `dlc_yggdrasil_hall02 11258`, even `dlc_level2_start 11277` in the loaded unit). Cause (static, TU): the
+checkpoint's own proximity process 0x82387048 sends itself 0x196(1) (handler 0x82387328) as soon as the tracker record
+id (+0x6c8) differs from its own id and Lara stands inside its radius; the handler writes its own unit / id into the
+tracker and calls SAVE_SaveGame(0) 0x821ff750, which copies the tracker record into the live block (0x821fef58) and the
+live arena over the snapshot - so the written record was re-claimed before the restore. This version therefore leaves
+the tracker alone (the player birth 0x82409ef8 copies the block record into it after the restore) and reports
+"NOT taken" when the records right after the serve no longer name the target. Whether Lara then lands on the target is
+NOT proven live. `cp reload` (the current checkpoint) is proven live. Befund: workspace Befund-X2-Xenia-Checkpoint-0212.
 Not belonged / risks: the stream-flag write is a read-modify-write from outside the game thread (a game write to the
 same word in between would be lost); the checkpoint id is not checked against the unit's intros (the PC placement
 0x5d40c0 then puts Lara on the player intro); story stickies are those of the snapshot (no "intro played" marks).
@@ -24,6 +36,8 @@ import time
 import xenia_combat_sampler as S
 
 SERVE_WAIT = 3.0                        # seconds; the in-game frame runs every ~33 ms
+JUMP_NOTE = ('UNPROVEN live: a jump to another checkpoint is not shown in the game yet (02.12.: 4 x re-claimed by '
+             'checkpoint 9400 while the tracker was written too); check Lara with `lara` / `cp` after the load')
 RECORD_LEN = 0x84                       # {char unit[0x80]; u32 id}
 UNIT_CHARS = set('abcdefghijklmnopqrstuvwxyz0123456789_')
 # DLC 2 units (ENGINE.md rows "DLC 2 portal graph" / "DLC sections"): `cp <unit> <id>` writes only these, and only when
@@ -205,9 +219,10 @@ class Cp:
             return ['refused: the current record (%s) is not in DLC 2 - another game part, start DLC 2 first' % (
                 cur['unit'] if cur else '?')]
         self.log.w('I', 'cp %s %d: before - %s' % (unit, rid, ' || '.join(self.lines(st))))
-        roff, toff = self.a('record_unit_offset'), self.a('tracker_record_offset')
-        targets = (('snapshot', st['snap_gb'] + roff, st['snap_record']), ('live', st['live_gb'] + roff, st['live_record']),
-                   ('tracker', st['tracker'] + toff, st['tracker_record']))
+        roff = self.a('record_unit_offset')
+        # X2 2026-12-02: not the player tracker - a tracker id other than the nearby checkpoint's own id makes that
+        # checkpoint re-claim the record (0x82387048 -> 0x196(1) -> SAVE_SaveGame) before the restore (live 4 x)
+        targets = (('snapshot', st['snap_gb'] + roff, st['snap_record']), ('live', st['live_gb'] + roff, st['live_record']))
         data = unit.encode('ascii').ljust(self.a('record_unit_len'), b'\0') + struct.pack('>I', rid)
         done = []
         for name, addr, old in targets:
@@ -223,8 +238,17 @@ class Cp:
         out = self.reload(write, poll, why='cp %s %d' % (unit, rid))
         if not out[0].startswith('served'):
             self.put_back(write, done)
-            return out + ['old records written back (snapshot / live / tracker)']
-        return ['record %s %d written (snapshot / live / tracker)' % (unit, rid)] + out
+            return out + ['old records written back (snapshot / live)']
+        now = self.state()
+        want = {'unit': unit, 'id': rid}
+        if now['live_record'] != want and now['snap_record'] != want:
+            rec = now['live_record'] or {'unit': '?', 'id': 0}
+            self.log.w('I', 'cp %s %d: NOT taken - right after the serve the records name %s %d' % (
+                unit, rid, rec['unit'], rec['id']))
+            return ['NOT taken: right after the serve the records name %s %d again - a checkpoint re-claimed the record '
+                    '(proximity process 0x82387048 -> 0x196(1) -> SAVE_SaveGame), the game reloads that checkpoint'
+                    % (rec['unit'], rec['id'])] + out
+        return ['record %s %d written (snapshot / live; tracker left alone) - %s' % (unit, rid, JUMP_NOTE)] + out
 
     def put_back(self, write, done):
         for name, addr, old in reversed(done):
@@ -278,9 +302,14 @@ def fake_frame(fm, A):
     f = S.u32(fm, fa)
     if f is None or not f & S.h(c['reload_bit']) or f & S.h(c['pause_bit']):
         return
-    fm.w32(fa, f & ~S.h(c['reload_bit']))
     la, sa = S.u32(fm, S.h(c['live_arena_ptr'])), S.u32(fm, S.h(c['snapshot_arena_ptr']))
     gb = S.u32(fm, S.h(c['live_block_ptr']))
+    reclaim = getattr(fm, 'cp_reclaim', None)              # X2: a nearby checkpoint sets itself again (0x196(1))
+    if reclaim:
+        trk = S.u32(fm, S.h(c['player_tracker_ptr'])) + S.h(c['tracker_record_offset'])
+        for base in (trk, gb + S.h(c['record_unit_offset']), gb - la + sa + S.h(c['record_unit_offset'])):
+            fake_record(fm, base, reclaim[0], reclaim[1])
+    fm.w32(fa, f & ~S.h(c['reload_bit']))
     rec = gb - la + sa + S.h(c['record_unit_offset'])
     unit = S.cstr(fm, rec, 0x80) or ''
     fake_record(fm, gb + S.h(c['record_unit_offset']), unit, S.u32(fm, rec + 0x80))
