@@ -66247,7 +66247,7 @@ void UcTick(DWORD now) {                      // game thread: the hook follows t
     if (want && g_b1Chk[1] <= 0) { InterlockedExchange(&g_ucWant, 0); return; }
     const bool done = UcHook(want);
     g_ucOn = want && done;
-    if (!want) InterlockedExchange(&g_ucWant, 0);
+    if (!want || !done) InterlockedExchange(&g_ucWant, 0);   // a hook that could not be written is not retried every frame
     Log(done ? 1 : 0, "[UberCmd] hook %s at 0x4d77a0: %s (calls %ld, filtered %ld, lines %ld, dropped %ld)", want ? "on" : "off",
         done ? "written" : "NOT written (bytes differ)", static_cast<LONG>(g_ucCalls), static_cast<LONG>(g_ucHits),
         static_cast<LONG>(g_ucLines), static_cast<LONG>(g_ucDropped));
