@@ -2928,6 +2928,49 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.78 - build B3: page Exe patches rearranged, hit target markers (2026-12-02)
+
+Built on 0.22.77 into the workspace folder `local_results/b3_0212` (TruLink unchanged). Workspace package list
+`docs/Pakete-2811.md` rows M36 (part 2) and M41. No new byte checks, no INI key.
+
+- **Page Exe patches (M36 part 2):** each row reads `<address of the first site>[ +<more sites>]  <what it is>` (e.g.
+  `0x85e4ac  Ledge floor limit` / `Kanten-Bodengrenze`), then the state (patched / original / replaced / mixed /
+  unknown) and in the right column the catalogue id with `A/B` for the four switches. The short names are new catalogue
+  fields `short` / `short_de` of `docs/data/exe_patches.json` (every entry; `tools/exe_patches_header.py` refuses an
+  entry without them and now writes non-ASCII text as UTF-8 octal escapes). The long text - title, origin, need, site
+  count, A/B or why it is display only - is the footer help line of the selected row, word-wrapped into at most four
+  lines of about 96 characters (the bar gives a help text with line breaks that many lines). The keys line names the id.
+  `exe.list` lists `<id> <address> <short>: <state> [A/B | reason]`.
+- **One place per patch:** the bar row Tests -> TU candidates -> "Ledge floor limit as TU (B274)" is gone (a grey note
+  points to page Exe patches); B274 is switched only there (row `0x85e4ac`) or with `exe.set B274 0 | 1`. The item
+  `ledge.tu` stays as an alias: in an exe that holds B274 it writes nothing and answers `alias of exe patch B274 ...
+  switch it with exe.set B274 0 | 1 or on page Exe patches`; in an exe without B274 it writes through `exe.set B274` as
+  before. Searched for further menu switches on catalogue sites (`work/b3_0212/site_literals.py`: every address literal
+  of the plugin sources inside a catalogue site): none in TruMenu - its other hits are read-only hooks / logs
+  (`log.soundplex` 0x5920d5, `log.ledge` 0x723330, the kill path reading 0x63761b, the K13a getter call 0x5d5930). Plugin
+  run-time ports of upstream sites (TruShadowCombat targeting / damage / finisher, TruRockVein markup / wall run,
+  TruShadowPower, TruDoppelganger, TruDlc2Player, TruDataGuard) stay on their plugin switches; their exe entries are
+  display only (`up.*`, to be sorted out later).
+- **Hit target markers (M41)** - `dbg.hittargets` (bool, session only, **default on**, row "Hit targets (hit here)"
+  under Plates / weights / holes): every instance whose uber state stands in the node `enableTarget` gets a marker
+  (orange post, a diamond above and one at the spot) and a label `hit here` / `hier schlagen` + object name, part, intro
+  id, distance. Placed at its part (bone 0 of the multibody link), else at +0x20. In the DLC 2 data only link 0 of
+  `dlc2_uo_punch_switch` (972) and `dlc2_uo_capsuleadren_switch` (978) has that node (scan of the 40 `dlc2_uo_*`
+  objects); the rule is the node name, not an object list. The nearest `[Debug] MarkMax` within `MarkRadius` (per area,
+  as the 0.20 markers). Candidates from one instance walk every 250 ms, asked again each frame; read only. Needs
+  `[Debug] Enabled=1` and the uber label checks. Log: `[HitTarget] <n> marked of <m> in node enableTarget ...: <name>
+  <part> <intro> ... at x y z` when the marked set changes (at most 60 lines per session).
+
+### TO TEST 0.22.78
+
+- [ ] Page Exe patches: rows start with the address and a short name, state in the middle, id (+ A/B) right; the
+  footer shows the long text in up to four lines for the selected row.
+- [ ] B274 only on page Exe patches: Tests -> TU candidates shows the grey note only; `menu ledge.tu 1` answers with
+  `exe.set B274` / page Exe patches.
+- [ ] DLC 2 machine room V2: the punch switch shows `hit here` while it waits for the punch (node enableTarget); the
+  marker goes when the node changes. Ceremony room: the capsule switch the same. `[HitTarget]` lines in TruMenu.log.
+- [ ] `menu dbg.hittargets 0` removes the markers.
+
 ## 0.22.77 - build B2: puzzle holders for all (uber.hold) (2026-12-02)
 
 Built on 0.22.76 into the workspace folder `local_results/b2_0212` (TruLink unchanged). Workspace findings

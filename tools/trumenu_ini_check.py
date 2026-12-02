@@ -8118,8 +8118,8 @@ def check_02277():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.77 (build B2' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.77 (build B2 ..."')
+    if '0.22.77 (build B2' not in ver:   # 0.22.78: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.77 part "0.22.77 (build B2 ..."')
     rows = ['{0x004d77c4, "8b4114 395c9004 57 8d3c90 895c2410 766b"}', '{0x004d77d6, "8b7708 8b041e 8b4d70"}',
             '{0x00847f74, "a0774d00"}', '{0x0085d560, "a0774d00"}']
     at = src.find('const ChCheck kB2Checks[] = {')
@@ -8180,6 +8180,71 @@ def check_02277():
     if '## 0.22.77' not in readme or 'TO TEST 0.22.77' not in readme:
         problems.append('README.md: section "## 0.22.77" with "TO TEST 0.22.77" missing')
     return problems, 'build B2 (uber.hold: puzzle holders by command table data, six presets)'
+
+
+def check_02278():
+    """0.22.78 (build B3, workspace docs/Pakete-2811.md M36 part 2 / M41): kVersion starts with 0.22.78; every catalogue
+    entry has short / short_de and TruExePatches.h (shortEn / shortDe) equals the catalogue; page Exe patches: the row
+    starts with the address, then the short name, the id + A/B in the right column, the long text word-wrapped in the
+    footer (ExpWrap, QbTextLines); one place per patch: no bar row runs ledge.tu any more, the item stays and answers
+    with exe.set B274; hit target markers: dbg.hittargets (bool, default on, any thread), node enableTarget, nearest
+    MarkMax within MarkRadius (M20Insert, P5Radius), drawn from DrawDebugView (gate dvHit), read only (no write in the
+    B3 section); README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.78 (build B3' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.78 (build B3 ..."')
+    import importlib.util            # ../bin/pyt runs isolated (no tools/ on sys.path)
+    import json
+    spec = importlib.util.spec_from_file_location('exe_patches_header', os.path.join(ROOT, 'tools', 'exe_patches_header.py'))
+    eph = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(eph)
+    cat = json.load(open(eph.CATALOG, encoding='utf-8'))
+    for entry in cat['patches']:
+        problems += ['catalogue: %s' % p for p in eph.short_problems(entry)]
+    hdr = open(eph.HEADER, encoding='ascii').read() if os.path.exists(eph.HEADER) else ''
+    if 'const char *shortEn, *shortDe;' not in hdr:
+        problems.append('TruExePatches.h: ExpEntry needs shortEn / shortDe (../bin/pyt tools/exe_patches_header.py write)')
+    rows = fn_body(src, 'int QbExeRows(')
+    if 'Out(w.name, sizeof(w.name), "0x%06lx%s  %s", kExpSites[x.firstSite].va, more, de ? x.shortDe : x.shortEn);' not in rows:
+        problems.append('TruMenu.cpp: an Exe patches row must start with the address, then the short name')
+    if 'Out(w.count, sizeof(w.count), "%s%s", x.id, x.toggle ? "  A/B" : "");' not in rows:
+        problems.append('TruMenu.cpp: the right column of an Exe patches row must hold the id (+ A/B)')
+    help_ = fn_body(src, 'bool ExpHelp(')
+    if 'x.title' not in help_ or 'x.why' not in help_ or 'ExpWrap(text, o, n);' not in help_:
+        problems.append('TruMenu.cpp: ExpHelp must put the long text (title + why) word-wrapped into the footer')
+    if 'const int helpLines = hasHelp ? QbTextLines(help) : 0;' not in src or \
+            'y += static_cast<float>(helpLines - 1) * (fsSmall + 3.0f);' not in src:
+        problems.append('TruMenu.cpp: the bar must give a wrapped help text its lines (QbTextLines)')
+    if re.search(r'\{"[^"\n]*", "[^"\n]*", "ledge\.tu",', src):
+        problems.append('TruMenu.cpp: no bar row may run ledge.tu any more (B274: page Exe patches only)')
+    if '{"ledge.tu", "bool",' not in src or 'exe.set B274 0 | 1 or on page Exe patches' not in fn_body(src, 'bool RunLedgeTu('):
+        problems.append('TruMenu.cpp: item ledge.tu must stay and answer with exe.set B274 / page Exe patches')
+    b3 = src[src.find('// ---- 0.22.78 build B3: hit target markers'):src.find('// ---- end of 0.22.78 build B3 ----')]
+    if not b3:
+        problems.append('TruMenu.cpp: section "0.22.78 build B3" missing')
+    for bad in ('WriteBytes(', 'VirtualProtect(', 'WriteDword('):
+        if bad in b3:
+            problems.append('TruMenu.cpp: the B3 section must be read only (%s found)' % bad)
+    if 'const char kHtNode[] = "enableTarget";' not in b3 or 'volatile LONG g_htOn = 1;' not in b3:
+        problems.append('TruMenu.cpp: hit targets need the node enableTarget and default on')
+    draw = fn_body(src, 'void HtDraw(')
+    if 'M20Insert(g_htMarks, g_htN, inst, p, d2, 0, 0, false)' not in draw or 'P5Radius(g_m20Radius)' not in draw:
+        problems.append('TruMenu.cpp: hit targets must use MarkMax / MarkRadius as the 0.20 markers (M20Insert, P5Radius)')
+    if not re.search(r'\{"dbg\.hittargets", "bool",[^}]*false, ValHtOn, RunHtOn\}', src):
+        problems.append('TruMenu.cpp: item dbg.hittargets (bool, any thread) missing')
+    if '"dbg.hittargets", "", kQbBool' not in src:
+        problems.append('TruMenu.cpp: bar row Hit targets (dbg.hittargets) missing')
+    dv = fn_body(src, 'void DrawDebugView(')
+    if 'HtDraw(dl, c, g_dvState, sizeof(g_dvState), &used);' not in dv or 'HtLabels(dl);' not in dv:
+        problems.append('TruMenu.cpp: DrawDebugView must draw the hit targets and their labels')
+    if '|| g_kiPlates || dvHit) DrawDebugView();' not in src:
+        problems.append('TruMenu.cpp: the debug view must run for the hit targets (dvHit)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.78' not in readme or 'TO TEST 0.22.78' not in readme:
+        problems.append('README.md: section "## 0.22.78" with "TO TEST 0.22.78" missing')
+    return problems, 'build B3 (page Exe patches: address, short name, footer text; B274 in one place; hit target markers)'
 
 
 def check_02272():
@@ -8554,7 +8619,8 @@ def check_02270():
                        ('bike.where', 'info'), ('bike.tolara', 'action'), ('bike.laratobike', 'action')):
         if '{"%s", "%s",' % (item, kind) not in src:
             problems.append('TruMenu.cpp: item %s (%s) missing' % (item, kind))
-    for table_name, item in (('kQbLara', '"costume.live"'), ('kQbLara', '"gear.give", "g_healthpack"'), ('kQbTests', '"ledge.tu"'),
+    # 0.22.78 (B3 M36): the bar row ledge.tu left Tests - B274 is on page Exe patches only (check_02278)
+    for table_name, item in (('kQbLara', '"costume.live"'), ('kQbLara', '"gear.give", "g_healthpack"'),
                              ('kQbTests', '"log.ledge"'), ('kQbLevel', '"log.parts"'), ('kQbRescue', '"bike.where"'),
                              ('kQbRescue', '"bike.tolara"'), ('kQbRescue', '"bike.laratobike"')):
         if item not in rows_in(table_name):
@@ -9771,6 +9837,10 @@ def main(argv):
     for p in cproblems77: print('Q02277 %s' % p)
     if not cproblems77: print('ok: 0.22.77 %s' % csummary77)
     problems += cproblems77
+    cproblems78, csummary78 = check_02278()   # 0.22.78 (build B3: page Exe patches rows / footer, hit target markers)
+    for p in cproblems78: print('Q02278 %s' % p)
+    if not cproblems78: print('ok: 0.22.78 %s' % csummary78)
+    problems += cproblems78
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
