@@ -2967,6 +2967,16 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   off; present -> the counter every second and at every loading screen, one `[IdGuard] count a -> b (+n, poll|loading
   screen): last id ... through getter ...` line per increase, and `[IdGuard] at exit: count ...` at DLL detach
   (written without the CRT and the log lock).
+- **Part 4 - draw guard at 0x71ec18, flight allowed** (AB1b; `flight.drawguard`, `[Cheat] FlightDrawGuard` default
+  1, row Character -> Movement / display -> "Flight: draw guard 0x71ec18"). The flight crash at 0x71ec1d (0.22.80 AB1a)
+  is the branch 0x71ec0f: `push [CM+8]; call 0x5b39d0; or [eax+0x14], 0x800` with no null test. No room for a test in
+  place (33 bytes, 0x71ec3e is also a jump target), so a hook instead of a catalogue exe patch: the call's rel32 ->
+  TruMenu's stub = the game's resolver with the same argument; 0 -> the draw is skipped and the branch's own epilogue
+  0x71ec3e runs (return address and handle dropped, registers as the game leaves them). Xbox TU: 0x823de7dc -> 0x823e3400
+  resolves inline and writes `+0x14 | 0x800` without a null test as well (same latent fault, only through the cheat's
+  state 3). With the guard in place `cheat.flight 1` is allowed (`[FlightGuard] cheat.flight 1 allowed (lock handle not
+  resolvable - draw guard 0x71ec18 skips the draw) - ...`) and a flight is no longer ended; while it skips draws one
+  line per second `[FlightGuard] draw guard 0x71ec18: lock target 0 - draw skipped n time(s) ...`.
 
 ### TO TEST 0.22.81
 
@@ -2978,6 +2988,8 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   file ...`, `read ok`, the main game's level starts. `ContinueLastPlayed 1`: the newest file's part.
 - [ ] Part 3: TruMenu.log has one `[IdGuard] B246 id guard present ...` or `[IdGuard] Id guard not present ...` line;
   page Exe patches ends with "Id guard: 0"; after quitting the game `[IdGuard] at exit: ...`.
+- [ ] Part 4: in a level `[FlightGuard] draw guard D on`; `cheat.flight 1` where 0.22.80 refused it: `allowed (lock
+  handle not resolvable - draw guard ...)`, Lara flies, no crash, `draw guard 0x71ec18: lock target 0 - draw skipped`.
 
 ## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
 

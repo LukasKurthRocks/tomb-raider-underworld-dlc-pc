@@ -442,6 +442,7 @@ Technical detail (addresses, structs, tools) is in [ENGINE.md](ENGINE.md); the S
 | Save abort | A failed save write deletes the slot file (no temporary copy) | ✅ static | ENGINE §6.2 "Save file I/O (Q69)" |
 | Frame-rate pushes | One-frame physics pushes given as forces get weaker at high frame rates | 🔶 | ENGINE §13.6 "Frame-rate sensitivity (Q69)" |
 | Flight crash (2026-12-03) | With the debug flight on, the game draws its combat lock marker and uses the lock target handle without checking it; when the handle points to nothing the game crashes (dump 10:52, 16 ms after flight on). TruMenu 0.22.80 checks the handle with its own reads on every flight request (one log line each), refuses the flight when it would crash and ends a running flight before that; how often the handle is empty in normal flight is open (the log lines show it) | ✅ dump + static / ⬜ live | ENGINE §13.7 "Flight crash at 0x71ec1d" |
+| Flight with an empty lock target (built 2026-12-03, AB1b) | TruMenu 0.22.81 puts a check in front of the game's marker drawing itself: when the lock target is empty, that one drawing is skipped instead of crashing, so the flight is allowed again (the log line for each flight request stays, one line per second while drawings are skipped). The Xbox title update has the same missing check in the same place; it is only reached through the debug flight. Own switch "Flight: draw guard 0x71ec18" (off = the 0.22.80 behaviour) | ✅ static / built / ⬜ live | ENGINE §13.7 "Flight draw guard D at 0x71ec18" |
 
 ## 15. Cut and leftover content
 
