@@ -281,8 +281,22 @@ inline DWORD HandleInst(DWORD handle) {
     if (!R32(handle, &inst) || !inst || !R32(handle + 4, &stamp) || !R32(inst + 0x44, &now) || now != stamp) return 0;
     return inst;
 }
-// u = [[inst+0x2d0]]+0x2ec (0x4d5d59 / 0x4d14a0)
+// SlotU calls with no instance (0 or below 64 KB) - answered 0 without a read (TruMenu dbg.lowreads shows the count)
+inline volatile LONG &SlotUNoInst() {
+    static volatile LONG count = 0;
+    return count;
+}
+inline volatile LONG &SlotUGuard() {           // 1 = the no-instance test below (TruMenu [Debug] SlotUNullGuard)
+    static volatile LONG on = 1;
+    return on;
+}
+// u = [[inst+0x2d0]]+0x2ec (0x4d5d59 / 0x4d14a0). No instance -> 0 (TruMenu 0.22.81, AB2 site 2: Uber(LinkInst(x, i))
+// with a link that does not resolve read [0x2d0] through TlRead)
 inline DWORD SlotU(DWORD inst) {
+    if (inst < 0x10000 && SlotUGuard()) {
+        InterlockedIncrement(&SlotUNoInst());
+        return 0;
+    }
     const DWORD p = D(inst + 0x2d0);
     const DWORD a = p ? D(p) : 0;
     return a ? D(a + 0x2ec) : 0;

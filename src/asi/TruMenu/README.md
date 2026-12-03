@@ -2977,6 +2977,14 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   state 3). With the guard in place `cheat.flight 1` is allowed (`[FlightGuard] cheat.flight 1 allowed (lock handle not
   resolvable - draw guard 0x71ec18 skips the draw) - ...`) and a flight is no longer ended; while it skips draws one
   line per second `[FlightGuard] draw guard 0x71ec18: lock target 0 - draw skipped n time(s) ...`.
+- **Part 5 - no read for a missing instance in `tlobj::SlotU`** (AB2 site 2; `dbg.slotuguard`, `[Debug]
+  SlotUNullGuard` default 1). The 0.22.80 exit trace line `[LowRead] TlRead(0x2d0) from TruMenu+0x121e80` is
+  `tlobj::SlotU(DWORD)+0x20` (map of build M-0312): about 30 TruMenu sites (puzzle pages, pull-out, holders) call
+  `tlobj::Uber(tlobj::LinkInst(x, i))` and a link that does not resolve gives instance 0, so SlotU read `[0 + 0x2d0]`.
+  Fixed at the cause in `src/asi/TruLink/TruLinkObj.h`: SlotU answers 0 for an instance below 64 KB without a read
+  and counts it (TruLink's own sites already test `li ? Uber(li) : 0`; TruLink.asi itself unchanged until its next
+  build). One line `[LowRead] tlobj::SlotU called with no instance ...` at the first count, the count in
+  `dbg.lowreads`; the 0.22.80 TlRead guard stays for every other reader.
 
 ### TO TEST 0.22.81
 
@@ -2990,6 +2998,8 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   page Exe patches ends with "Id guard: 0"; after quitting the game `[IdGuard] at exit: ...`.
 - [ ] Part 4: in a level `[FlightGuard] draw guard D on`; `cheat.flight 1` where 0.22.80 refused it: `allowed (lock
   handle not resolvable - draw guard ...)`, Lara flies, no crash, `draw guard 0x71ec18: lock target 0 - draw skipped`.
+- [ ] Part 5: open the puzzle pages (Kapitel) in a level with multibody objects: no `[LowRead] TlRead(0x2d0) from
+  TruMenu+0x...` line; maybe once `[LowRead] tlobj::SlotU called with no instance`; `dbg.lowreads` shows the count.
 
 ## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
 

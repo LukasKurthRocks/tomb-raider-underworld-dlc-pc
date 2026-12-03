@@ -1854,6 +1854,15 @@ TruMenu 0.22.80 reads +0x2f8 only when `[real]` = 0x868a9c (3 byte checks) and u
 TruMenu's readers refuse every address below 64 KB and log the caller once (`[LowRead]`, `dbg.lowreads`). The second
 exit-trace site (RVA 0x1a4d97 = CRT memmove reading 0x2d0, 4 lines) has no proven caller yet (the `[LowRead]` line names
 it). ✅ static / ⬜ live (which of the two fields held 5)
+**The 0x2d0 reader found** (M44e-2 part 5, TruMenu 0.22.81, 2026-12-03): the live `[LowRead] TlRead(0x2d0) from
+TruMenu+0x121e80` (test after 0.22.80) is `tlobj::SlotU(DWORD)+0x20` in the map of build M-0312 (`Relink-Map.ps1` +
+`rva_lookup.py`): SlotU reads `[[inst+0x2d0]]+0x2ec` (the game's 0x4d5d59 / 0x4d14a0) and about 30 TruMenu sites call
+`tlobj::Uber(tlobj::LinkInst(x, i))` - LinkInst gives 0 for a link handle that does not resolve (`[inst+0x44]` != stamp,
+0x5b39d0 rule), and TruLink's own sites test `li ? Uber(li) : 0` first. The memmove site of the 0.22.79 exit trace
+(RVA 0x1a4d97, reading 0x2d0) is 🔶 the same reader before 0.22.80 (no TlRead guard then; same field offset). Fix at the
+cause in `TruLinkObj.h`: SlotU answers 0 for an instance below 0x10000 without a read and counts it
+(`tlobj::SlotUNoInst`, shown in `dbg.lowreads`, one `[LowRead] tlobj::SlotU called with no instance` line);
+`[Debug] SlotUNullGuard` 0 = the 0.22.80 read. ✅ static / built / ⬜ live (no `TlRead(0x2d0)` line any more)
 **DSP graph (whole)** (2026-11-14 late; live 22:02 read only `work/menu52_1411/dspwalk_live.py` -> `live_dspwalk_1.txt`,
 offline `dspwalk_report.py`): DSPI +0x24 = input list sentinel (node = DSPConnectionI +0), +0x30 output list (node =
 +0xc), +0x3c / +0x40 input / output counts, +0x54 description (name; +0x90 parameter count, **+0xc0 FMOD DSP type**),
