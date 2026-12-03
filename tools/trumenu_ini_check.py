@@ -254,7 +254,8 @@ QB_ITEMS = {'quick.open': 'bool', 'quick.lang': 'action', 'quick.status': 'info'
 # 0.22.16: kQbEmergency merged into kQbRescue, kQbRenderMore into kQbRender; new kQbSettings, kQbEnemies
 QB_TABLES = ('kQbSettings', 'kQbRescue', 'kQbLara', 'kQbEnemies', 'kQbLevel', 'kQbRender', 'kQbDebug', 'kQbTimeTest',
              'kQbTests', 'kQbChapters', 'kQbAccess',
-             'kQbCoop')                                                          # 0.21 Koop (planned rows only)
+             'kQbCoop',                                                          # 0.21 Koop (planned rows only)
+             'kQbSaves')                                                         # 0.22.79 page Saves: group Autosaves
 QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'cheat.speed', 'dbg.flatpasses', 'quick.lang',
                   'time.scale', 'ai.mode',                                       # 0.19 ai.mode
                   'snd.pos', 'snd.lines', 'snd.sort',                            # 0.20.1 sound list
@@ -5488,13 +5489,14 @@ def check_02244(switches_path):
     # 0.22.51 the three keys of S5_KEYS_02251, 0.22.53 the six keys of W11_KEYS_02253, 0.22.54 [Sound] ResetAtStart,
     # 0.22.55 [Cheat] FlightKeepOnLoad, 0.22.58 [Chapter] UnitFresh + [Costume] DoppelLive, 0.22.59 [Puzzle] Help + HintFile,
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
-    # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo
+    # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
+    # AutosaveSkipEndScene
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
-            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2:
+            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2:
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
-                        '0.22.68 adds 3, 0.22.76 adds 2' % (
+                        '0.22.68 adds 3, 0.22.76 adds 2, 0.22.79 adds 2' % (
                             len(opt_rows), len(W6_KEYS_02245), len(W7_KEYS_02247), len(SO_KEYS_02248), len(W8_KEYS_02250),
                             len(S5_KEYS_02251), len(W11_KEYS_02253)))
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
@@ -8193,8 +8195,8 @@ def check_02278():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.78 (build B3' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.78 (build B3 ..."')
+    if '0.22.78 (build B3' not in ver:   # 0.22.79: a later part
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.78 part "0.22.78 (build B3 ..."')
     import importlib.util            # ../bin/pyt runs isolated (no tools/ on sys.path)
     import json
     spec = importlib.util.spec_from_file_location('exe_patches_header', os.path.join(ROOT, 'tools', 'exe_patches_header.py'))
@@ -8245,6 +8247,103 @@ def check_02278():
     if '## 0.22.78' not in readme or 'TO TEST 0.22.78' not in readme:
         problems.append('README.md: section "## 0.22.78" with "TO TEST 0.22.78" missing')
     return problems, 'build B3 (page Exe patches: address, short name, footer text; B274 in one place; hit target markers)'
+
+
+def check_02279():
+    """0.22.79 (M44e step 1, workspace docs/Befund-M44e-Fortsetzen-Autosaves-0212.md, docs/Pakete-2811.md M44e): kVersion
+    starts with 0.22.79; the 12 byte checks kAsChecks (= work/m44e1_0312/as_checks.txt); gates W 0x78a4ac / C 0x78adce /
+    S 0x5d490c / 0x788b44 through AiPatch (only over the game's rel32), set / put back only while the save system is
+    idle (SlBusyWhy in AsTick); the name changes only for exactly L"Autosave", the part from the snapshot unit +0x10
+    (UnitGroupOf, then the prefix rule dlc2_ / dlc_level2 / dlc_yggdrasil, other dlc_); C takes W's name; K shares
+    0x6a1e12 with the guard gate (B7SaveGate -> AsCheckpointSave, the guard skip only after an intervention); chapter.cp's
+    own 0x196 posts pass K; L1 / L2 log lines; [Saves] AutosavePerPart / AutosaveSkipEndScene default 1 and kept in the
+    INI; items save.autopart / save.autoskipend / save.parts; page Saves group Autosaves; README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.79 (build M44e step 1' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.79 (build M44e step 1 ..."')
+    sec = src[src.find('// ---- 0.22.79 (M44e step 1)'):src.find('// ---- end of 0.22.79 autosave per game part ----')]
+    if not sec:
+        problems.append('TruMenu.cpp: section "0.22.79 (M44e step 1)" missing')
+    want_checks = {}
+    for line in open(os.path.join(ROOT, 'work', 'm44e1_0312', 'as_checks.txt')) if os.path.exists(
+            os.path.join(ROOT, 'work', 'm44e1_0312', 'as_checks.txt')) else []:
+        line = line.split('#')[0].strip()
+        if line:
+            want_checks[int(line.split()[0], 16)] = ''.join(line.split()[1:]).lower()
+    have = {}
+    table = sec[sec.find('const DvCheck kAsChecks[] = {'):sec.find('\n};', sec.find('const DvCheck kAsChecks[] = {'))]
+    for m in re.finditer(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', table):
+        have[int(m.group(1), 16)] = m.group(2).replace(' ', '')
+    if len(have) != 12:
+        problems.append('TruMenu.cpp: kAsChecks must have 12 rows (has %d)' % len(have))
+    if want_checks and want_checks != have:
+        problems.append('TruMenu.cpp: kAsChecks differs from work/m44e1_0312/as_checks.txt')
+    for site in ('{0x0078a4ac, kAsPathFn, true,', '{0x0078adce, kAsPathFn, true,', '{0x005d490c, kAsReqFn, true,',
+                 '{0x00788b44, kAsReqFn, true,'):
+        if site not in sec:
+            problems.append('TruMenu.cpp: AiPatch row %s missing' % site)
+    for bad in ('WriteBytes(', 'VirtualProtect(', 'WriteDword('):
+        if bad in sec:
+            problems.append('TruMenu.cpp: the 0.22.79 section may patch only through AiPatchOn / AiPatchOff (%s found)' % bad)
+    tick = fn_body(src, 'void AsTick(')
+    if 'SlBusyWhy(busy, sizeof(busy))[0]) return;' not in tick or tick.find('SlBusyWhy(') > tick.find('AsApply('):
+        problems.append('TruMenu.cpp: AsTick must wait for an idle save system before AsApply')
+    if 'AsTick();' not in fn_body(src, 'DWORD WINAPI PadHook('):
+        problems.append('TruMenu.cpp: PadHook must call AsTick every poll')
+    if '!wcscmp(name, L"Autosave")' not in fn_body(src, 'bool AsIsAutosaveName('):
+        problems.append('TruMenu.cpp: only the name L"Autosave" may change')
+    part = fn_body(src, 'int AsPartOf(')
+    for need in ('UnitGroupOf(unit)', '"dlc2_", 5', '"dlc_level2", 10', '"dlc_yggdrasil", 13', '"dlc_", 4'):
+        if need not in part:
+            problems.append('TruMenu.cpp: AsPartOf lacks %s' % need)
+    if part.find('UnitGroupOf(') > part.find('"dlc2_", 5'):
+        problems.append('TruMenu.cpp: AsPartOf must ask kUnits before the prefix rule')
+    if 'AsRecord(kAsSnapPtr, 0x10, unit, sizeof(unit), &cp);' not in fn_body(src, 'const wchar_t *AsNameForWrite('):
+        problems.append('TruMenu.cpp: W must take the part from the snapshot unit')
+    if 'g_asLastName[0]' not in fn_body(src, 'const wchar_t *AsNameForCopy('):
+        problems.append('TruMenu.cpp: C must take the name W wrote')
+    if '"[Saves] autosave write %s unit=%s cp=%lu part=%s script=%u"' not in sec:
+        problems.append('TruMenu.cpp: log line L1 missing')
+    if sec.count('"[Saves] autosave skipped (scene unit) cp=%lu at=') != 2:
+        problems.append('TruMenu.cpp: log line L2 (at=checkpoint / at=autosave) missing')
+    sg = fn_body(src, 'int __cdecl B7SaveGate(')
+    if 'if (!g_b7NoSave) return AsCheckpointSave(arg);' not in sg:
+        problems.append('TruMenu.cpp: B7SaveGate must hand the call to AsCheckpointSave without a guard intervention')
+    if 'B7SaveHook((want && g_b7NoSave != 0) || AsCheckpointGateWanted());' not in fn_body(src, 'void B7GuardTick('):
+        problems.append('TruMenu.cpp: B7GuardTick must keep 0x6a1e12 patched for the end scene gate')
+    skip = fn_body(src, 'bool AsCheckpointSkip(')
+    if 'g_asOwnPost' not in skip or 'AsRecord(kAsTrackerPtr, 0x648,' not in skip:
+        problems.append('TruMenu.cpp: K must read the tracker record and pass chapter.cp\'s own posts')
+    if src.count('InterlockedExchange(&g_asOwnPost, 1);') != 2 or src.count('InterlockedExchange(&g_asOwnPost, 0);') != 2:
+        problems.append('TruMenu.cpp: both chapter.cp posts must set g_asOwnPost around INSTANCE_Post')
+    for key in ('AutosavePerPart', 'AutosaveSkipEndScene'):
+        if '{"Saves", "%s", "1",' % key not in src:
+            problems.append('TruMenu.cpp: [Saves] %s default 1 missing' % key)
+        if 'OptInt(ini, "Saves", "%s")' % key not in src:
+            problems.append('TruMenu.cpp: [Saves] %s is not read' % key)
+    if 'IniKeepInt("Saves", key, on ? 1 : 0);' not in fn_body(src, 'bool AsSwitch('):
+        problems.append('TruMenu.cpp: the switches must be kept in TruMenu.ini')
+    for item in (r'\{"save\.autopart", "bool",[^}]*false, ValAsPerPart, RunAsPerPart\}',
+                 r'\{"save\.autoskipend", "bool",[^}]*false,\s*ValAsSkipEnd, RunAsSkipEnd\}',
+                 r'\{"save\.parts", "info",[^}]*false, ValAsParts, nullptr\}'):
+        if not re.search(item, src):
+            problems.append('TruMenu.cpp: item %s missing' % item)
+    rows = src[src.find('const QbRow kQbSaves[] = {'):src.find('\n};', src.find('const QbRow kQbSaves[] = {'))]
+    for need in ('"Autosaves", "Autosaves", "-", "sv_autosaves", kQbGroup', '"Autosave per game part", "save.autopart", "", kQbBool',
+                 '"Autosave: skip end scene 12164", "save.autoskipend", "", kQbBool'):
+        if need not in rows:
+            problems.append('TruMenu.cpp: page Saves row %s missing' % need)
+    if 'QB_PAGE("Saves", "Saves", kQbSaves, kQsSaves)' not in src:
+        problems.append('TruMenu.cpp: page Saves must hold kQbSaves')
+    if 'AsShutdown();' not in src or 'B7SaveShutdown();' not in src:
+        problems.append('TruMenu.cpp: the gates must go back at unload')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.79' not in readme or 'TO TEST 0.22.79' not in readme:
+        problems.append('README.md: section "## 0.22.79" with "TO TEST 0.22.79" missing')
+    return problems, 'M44e step 1 (12 byte checks, gates W / C / S idle only, K shared with the guard gate, L1 / L2, ' \
+                     '2 INI keys, 3 items, page Saves group Autosaves)'
 
 
 def check_02272():
@@ -9841,6 +9940,10 @@ def main(argv):
     for p in cproblems78: print('Q02278 %s' % p)
     if not cproblems78: print('ok: 0.22.78 %s' % csummary78)
     problems += cproblems78
+    cproblems79, csummary79 = check_02279()   # 0.22.79 (M44e step 1: autosave per game part, end scene gate)
+    for p in cproblems79: print('Q02279 %s' % p)
+    if not cproblems79: print('ok: 0.22.79 %s' % csummary79)
+    problems += cproblems79
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
