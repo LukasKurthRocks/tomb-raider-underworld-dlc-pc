@@ -2928,6 +2928,65 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.79 - M44e step 1: one autosave per game part, the end scene kept out of the autosave (2026-12-03)
+
+Built on 0.22.78 into the workspace folder `local_results/m44e1_0312` (TruLink unchanged). Workspace package list
+`docs/Pakete-2811.md` row M44e, finding `docs/Befund-M44e-Fortsetzen-Autosaves-0212.md` (owner decisions 1 - 7), test
+sheet `docs/Testanleitung-M44e1-0312.md`. Continue in the main menu is unchanged in this step (step 2: gates R / F).
+
+- **Autosave per game part** (`save.autopart`, `[Saves] AutosavePerPart`, default 1, row Saves -> Autosaves ->
+  "Autosave per game part"): every autosave of the PC game writes the snapshot game block `[0xc59268]` to
+  `Autosave.TRUSave`. TruMenu points the rel32 of the path call 0x78a4ac (state 5 -> 6, `0x789b70(dir, name,
+  L".TRUSave", out)`, gate **W**) and of the script autosave copy source 0x78adce (state 8, gate **C**) to its own cdecl
+  gates: a name of exactly `L"Autosave"` becomes `Autosave` (main game), `Autosave_DLC1` or `Autosave_DLC2` - the part of
+  the snapshot unit +0x10 (kUnits group "DLC 1" / "DLC 2" / "Base game ...", else the prefix rule `dlc2_` /
+  `dlc_level2` / `dlc_yggdrasil` = DLC 2, other `dlc_` = DLC 1, else the main game). C copies from the name W wrote
+  (a DLC script autosave no longer copies the main game file). Manual saves keep their names; the game's name buffer
+  0xfaf338 keeps `Autosave` (save list, slot 0x38, header unchanged). `Autosave.TRUSave` stays the main game - no DLC
+  writes into it any more. Nothing is deleted, moved or converted (old DLC states in `Autosave.TRUSave` stay until the
+  next main game checkpoint; converting them is step S2). The DLC files are ordinary entries in the game's "Load game"
+  list.
+- **End scene** (`save.autoskipend`, `[Saves] AutosaveSkipEndScene`, default 1, row Saves -> Autosaves -> "Autosave:
+  skip end scene 12164"): part 0 of the package (static, `tools/pe_callers.py` / `pe_dis.py` on `data/pc/tru.exe`): the
+  snapshot is read back only by `SAVE_RestoreGame` 0x557130 - 7 callers: death restart 0x5dad63 / in place 0x5de537,
+  save load 0x5dadbf, `uisavemenu` f6 0x77d8bd, boot read 0x78b00a / 0x78b0f5, Continue 0x78b217; the front end branch
+  of doneType 2 (0x5dac93) calls none; `SAVE_SaveGame` 0x5570f0 has 3 callers (the checkpoint handler 0x6a1e12, the
+  placement 0x5d4330, the developer menu action 0x5dfba0). So nothing the game needs on its way from the end scene to the
+  main menu reads the snapshot, and the gate sits at the checkpoint: **K** = the call `SAVE_SaveGame(0)` at 0x6a1e12,
+  shared with the 0.22.72 guard save gate (`B7SaveGate` -> `AsCheckpointSave`; the guard skip still needs a guard
+  intervention): when the record the handler has just written (player tracker +0x648 / +0x6c8 = query 0x62) names
+  `dlc2_treasure_room_cine` (end scene, `045_finale` 12163 / `050_crush` 12164), no snapshot - RAM and file stay on
+  the checkpoint before. The handler still sets the countdown `[0xe7ee5c]` = 5 after the call (0x6a1e20; the countdown
+  is held while a cinematic plays, 0x453f00, and never cleared otherwise), so gate **S** on the two requests 0x5d490c
+  (countdown, argument 0) and 0x788b44 (script autosave, argument 1) skips: the first countdown request after a K skip,
+  and every request while the snapshot unit or the tracker record unit is `dlc2_treasure_room_cine` (a record that
+  `chapter.cp` wrote, an old state). No double, no empty write: the file of the checkpoint before stays as it was.
+  `chapter.cp` posts 0x196 itself with `g_asOwnPost` set - K lets that save through, so 12164 stays reachable (S keeps
+  the file). `cp.reload` in the end scene reloads the checkpoint before (the snapshot), as after a death there.
+- W / C / S are set and put back only while the save system is idle (`SlBusyWhy`: state 0x11, no step table, wait /
+  start / busy bytes 0, message box idle), otherwise at a later poll (AsTick, every PadHook poll); all or nothing per
+  group (W + C, S1 + S2), only over the game's rel32 (AiPatch), back at unload. K follows the B7 guard tick (game
+  frames). 12 byte checks `kAsChecks` (= `work/m44e1_0312/as_checks.txt`, `tools/pe_bytes_check.py`: 12 / 12 ok against
+  `data/pc/tru.exe` and against the installed exe); a failed check keeps every gate off. Both switches off = the PC game
+  as before.
+- **Log** (`TruMenu.log`, `[Saves]`): L1 `autosave write <name> unit=<+0x10> cp=<+0x90> part=<main|dlc1|dlc2>
+  script=<0|1>` (W), `autosave copy source <name> ...` (C), L2 `autosave skipped (scene unit) cp=<id> at=checkpoint`
+  (K, with the snapshot it keeps) / `at=autosave script=<0|1> - <why>` (S); `gate W / C (per part) on|off`, `gate S (end
+  scene) on|off`, once `autosave gates at start: ...`; the guard line `checkpoint save gate on|off at 0x6a1e12 (guard skip
+  <n>, 0.22.79 end scene gate K <n>)`.
+- **`save.parts`** (info, row Saves -> Autosaves -> "Autosave files"): time and size of the three files, the name of the
+  last W write, the gate states, writes / skips, checks.
+
+### TO TEST 0.22.79
+
+- [ ] `menu save.backup vor_m44e` first. `menu save.parts`: the gates on, `Autosave_DLC1` / `Autosave_DLC2` `-`.
+- [ ] Main game checkpoint: only `Autosave.TRUSave` gets a new time; L1 `part=main script=0`.
+- [ ] DLC 1 / DLC 2 checkpoint: `Autosave_DLC1.TRUSave` / `Autosave_DLC2.TRUSave` written, `Autosave.TRUSave` unchanged;
+  L1 `part=dlc1` / `part=dlc2`.
+- [ ] DLC 2 to the end: L2 `at=checkpoint` (12163 and / or 12164), then L2 `at=autosave`; `Autosave_DLC2.TRUSave` keeps
+  the time of the checkpoint before.
+- [ ] Both switches off: one `Autosave.TRUSave` as before (gate off lines); on again.
+
 ## 0.22.78 - build B3: page Exe patches rearranged, hit target markers (2026-12-02)
 
 Built on 0.22.77 into the workspace folder `local_results/b3_0212` (TruLink unchanged). Workspace package list
@@ -7821,6 +7880,8 @@ default or comment only in the table, then copy `--print` into `TruMenu.ini`.
 | `[Media] MusicInLevels` | 0 | 0.9: 1 = `media.music.play` / `stop` also in a level; 0 = main menu only (until a live test proves it safe) |
 | `[Media] MusicFade` | 60 | 0.9: fade in / out frames (30 per second) of `media.music.play` / `stop`, 0 .. 300 (the game's unit start uses 60) |
 | `[Saves] Folder` | (empty) | 0.9: save folder of the Saves page; empty = the game's own (Documents\Eidos\Tomb Raider - Underworld) |
+| `[Saves] AutosavePerPart` | 1 | 0.22.79: one autosave per game part (Autosave / Autosave_DLC1 / Autosave_DLC2); 0 = the single Autosave |
+| `[Saves] AutosaveSkipEndScene` | 1 | 0.22.79: no snapshot / autosave in the DLC 2 end scene `dlc2_treasure_room_cine`; 0 = as the game |
 | `[Radial] Enabled` | 1 | 0.10: radial menu on; 0 = TruMenu exactly as 0.9 (L3 + R3 toggles at the press, F9 reaches the game) |
 | `[Radial] HoldButtons` | `0x00C0` | 0.10: pad buttons held for the ring (hex or decimal; L3 + R3); 0 = no pad hold. Same mask as `[Menu] ToggleButtons` = short press menu (at the release), held = ring; another mask = watched on its own |
 | `[Radial] HoldMs` | 500 | 0.10: hold time in ms, 100 .. 3000 |
