@@ -2928,6 +2928,63 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
+
+Built on 0.22.79 into the workspace folder `local_results/m0312` (TruLink unchanged). Workspace plan
+`docs/Plan-ER0-Toast-0312.md`, test sheet `docs/Testanleitung-M0312.md`. 13 new byte checks
+(`work/m0312/checks_02280.txt`, `tools/pe_bytes_check.py`: 13 / 13 ok against the installed exe).
+
+- **Flight lock guard** (`flight.lockguard`, `[Cheat] FlightLockGuard`, default 1, row Character -> Movement / display
+  -> "Flight: crash guard (lock handle)"). Crash 2026-12-03 10:52: `cheat.flight 1` sets the player state
+  `[[[0xfadfb0]+4]]+4` to 3; the combat lock draw 0x71e710 (this = CM = `[[0xfadb58]+0x504]`) jumps for state 3
+  (0x71e727) or byte `[0x8ab4e6]` = 0 (0x71e732) to 0x71ec0f, which resolves the pair at `[CM+8]` with 0x5b39d0 and
+  writes `[eax+0x14]` without a null check - the dump had CM+8 = 0 (AV at 0x71ec1d, 16 ms after the request). Now every
+  `cheat.flight 1` (all ways go through the item) reads the same chain with TruMenu's own reads and logs one line:
+  `[FlightGuard] cheat.flight 1 allowed - CM ..., CM+8 ..., pair {obj ..., serial ...}, [obj+0x44] ..., resolves yes,
+  player state ...` or `[FlightGuard] cheat.flight 1 refused: would crash at 0x71ec1d (lock handle not resolvable) -
+  ...` (also the menu / TruLink message, DE / EN). Refused only when the resolver would return 0. Once per game frame
+  while cheatMode bit 0 is set (PadHook, before FlightTick) an unresolvable lock handle ends the flight as `cheat.flight
+  0` does (`[FlightGuard] flight ended ...`). For 3 game frames after a request: `[FlightGuard] order: game frame tick
+  (PadHook, lock check) <ms> ms after Present #<n>` - open question whether the frame tick runs before the draw.
+  `FlightLockGuard=0` = the 0.22.79 behaviour (no refusal, no end; the read-only request line stays). 5 byte checks
+  `kFlgChecks`; a failed check keeps the guard inactive (logged). No exe patch (AB1b not built).
+- **Reads below 64 KB** (exit trace 2026-12-03: RVA 0x104b9d = `ReadFloats` +0x4d reading 0xf1, RVA 0x1a4d97 =
+  `memmove` reading 0x2d0): `ReadFloats`, `SrReadSlot`, `GsCopy`, `LxBlock` and `TlRead` refuse an address below
+  0x10000 before the read (a null or a small number plus an offset) and note the caller: one `[LowRead] <reader>(<addr>)
+  from TruMenu+<rva> ...` line per caller (game thread), `dbg.lowreads` lists all (RVA, count; look the RVA up in the
+  build's `TruMenu.map`). Handlers, exit trace and log are unchanged. W9 (reverb send levels): `real+0x2f8` (dry
+  DSPConnection) is read only of a `FMOD::ChannelSoftware` (vtable 0x868a9c; ctor 0x801f1c, slots +0xc 0x801ead / +0x8c
+  0x801d54 checked) - other channel kinds have other fields there (the 0xf1 reads); `voice+8` is used only as a pointer
+  (>= 0x10000). One log line per session for each.
+- **Achievement toast** (ER0; no achievement data yet): a box with a picture, a header, a title and a text, a sound, out
+  again after `[Toast] Duration`. Every look variant is its own key - item `toast.<key>` (`menu toast.<key> <value>`,
+  `next` / `prev` walk the key's steps), the bar group Character -> Achievement toast, the big window page Achievements
+  / Erfolge (button "Test achievement toast", group "Toast" with one widget per key), INI `[Toast] <Key>`. Keys:
+  anchor, margin, pos, scale, width, iconsize, headersize, titlesize, textsize, bg, gradient, bg2, rounding, border,
+  bordercol, borderwidth, shadow, shadowcol, shadowoffset, shadowsoft, accent, accentcol, accentwidth, iconframe,
+  iconframecol, iconframewidth, iconshape, plaque, plaquecol, iconglow, glowcol, header, headercol, titlecol, textcol,
+  textshadow, anim, dir, inms, outms, shine, pulse, bounce, bar, barcol, duration, image, sound, volume, streammode.
+  Changes live in memory; `toast.save` writes `[Toast]`, `toast.reset` takes the defaults, `toast.status` one line with
+  all. `toast.test`, `toast.show <title>|<text>` (or `<header>|<title>|<text>`), `toast.hold 1` (stays until
+  `toast.hide`), `toast.hide [all]`. A queue of 8, one toast at a time. Without `[Toast] Image` a built-in trophy.
+- **Toast sound** (`[Toast] Sound`, `toast.sound.test`; one `[Toast] sound ...` line per request with the way and the
+  result): `stream:<path>` = the stream creator 0x58ac60(name, `[Toast] StreamMode`, -1) (default
+  `stream:animation\ui_reward_01`; open: whether the stream ends by itself - its only game caller, a SoundPlex node,
+  also sets +4 / +0x780 and owns it; no volume), `dtp:<id>` = 0x5953e0(0, Lara's position, id, `[Toast] Volume`, 0, -1,
+  0) only when the section `[0xc36f28 + id*4]` is loaded (+4 = 0), `file:<wav>` = winmm `PlaySoundA` (LoadLibrary, no
+  new import), `off`. `wave:` is not built (no verified single-wave call). Game calls only on the game thread, only in a
+  level and after their byte checks (`kToastSndChecks`, 5 rows).
+
+### TO TEST 0.22.80
+
+- [ ] Fly without an enemy near, right after a level start: the `[FlightGuard] cheat.flight 1 ...` line with all values
+  (allowed / refused); the order lines.
+- [ ] `menu flight.lockguard 0`, then `cheat.flight 1`: the line says "guard off"; on again.
+- [ ] After play: `menu dbg.lowreads` and the `[LowRead]` lines (RVA in `TruMenu.map`); the exit trace has no
+  0x104b9d / 0x1a4d97 lines.
+- [ ] `menu toast.test`: box top left, sound line, out after 5 s; every key once (`next`), `toast.save`, restart.
+- [ ] `menu toast.sound stream:...`, `dtp:...`, `file:...`, `off` with `toast.sound.test`; three `toast.show` in a row.
+
 ## 0.22.79 - M44e step 1: one autosave per game part, the end scene kept out of the autosave (2026-12-03)
 
 Built on 0.22.78 into the workspace folder `local_results/m44e1_0312` (TruLink unchanged). Workspace package list
