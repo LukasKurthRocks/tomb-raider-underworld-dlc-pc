@@ -2928,6 +2928,54 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.82 - LL1: Lara as a lamp (2026-12-03)
+
+Built on 0.22.81 into the workspace folder `local_results/ll1_0312`; test sheet `docs/Testanleitung-LL1-0312.md`.
+A light that hangs at Lara and walks with her, set live like a lamp - first as the counter-test for the black DLC 1
+end-scene start (light on and everything still black, Lara too = picture fade / camera, not lighting), then as a
+spare light in dark scenes.
+
+- **Way: the game's own personal light, no own render light, no code patch.** Lara's flashlight is the gear object
+  `g_personal_light` in weapon-manager slot 6 (the PDA native 0x794c50 reads it as `0x6e7b90(6, 0)`); on = its extra
+  `[[inst+0x2d0]]+0x2ec` +0x54 bit 0x4000; message **0x19b** to the flashlight toggles that bit (gear message handler
+  0x6cbdc0, `xor [E+0x54], 0x4000` at 0x6cbe15 while E+0x58 is 0.0) - the game sends it itself through
+  `INSTANCE_Post 0x5b3750(inst, 0x19b, 0)` at 0x6b18b8. `g_personal_light.drm` holds two light records: DTP **3407**
+  spot (range 5000, power 2.0) and DTP **3408** point light (range 1800, power 0.6, white). The point light is the lamp.
+- **Light fields** (PCRenderLight, vtable 0x849594): colour L+0xa0..+0xac (vf+0x24 0x50a1b0, 0 .. 1 = record bytes /
+  255), power L+0xb0 (vf+0x20 0x50a1f0; instance colour = colour x power x flicker, 0x50ba4f / 0x50a50a), range L+0xb4
+  (vf+0x30 0x50a250 = record +4; 0x50db96), position = row 3 of L+0x20 (L+0x50..+0x58, the height goes on L+0x58),
+  dirty byte L+0xc4 (the per-frame light instance is rebuilt, 0x50dbe0). The lights are found in the scene light list
+  (`light.list`) by the first 0x40 bytes of their record at res+0x42c (the one nearest to Lara).
+- **Every game frame** (PadHook, before the game draws) while `lamp.on` is 1: flashlight off -> message 0x19b (at most
+  every second, 3 tries, `[Lamp] flashlight ... message 0x19b sent`); then the point light gets colour / power / range /
+  height, L+0xc4 = 1; the spot keeps its light (`lamp.spot 1`) or gets power 0. `lamp.on 0`: the game's values back
+  (when the light is still listed) and the flashlight off again only when TruMenu switched it on.
+- **Items** `lamp.on`, `lamp.color <r g b | RRGGBB>`, `lamp.power <0 .. 50>`, `lamp.range <50 .. 50000>`,
+  `lamp.height <-1000 .. 3000>`, `lamp.spot`, `lamp.info`; **[Lamp]** `Enabled=0`, `Color=255 230 200`, `Power=2.0`,
+  `Range=3000`, `Height=0`, `Spot=1` (read at the start, not written back); bar page Character -> group "Lamp (Lara)"
+  (Lamp on, colour / power / range presets, "Colour ..." / "Power ..." / "Range ..." / "Height ..." typed, Flashlight
+  cone stays on, Lamp: state).
+- **Log:** one start line `[Lamp] 0.22.82: 16 byte checks + 4 table words ok ...` (or `disabled - bytes differ at ...`,
+  then the lamp stays off), `[Lamp] on: color r g b, power x, range y, at Lara + z (...)` at every change, one line per
+  wait state (no Lara, no personal light, light not listed), `[Lamp] off: ...`, once `[Lamp] the game changed the light
+  ...` when the game writes the light between two frames.
+- **TruFlashShadow:** none of its patch sites (0x509756, 0x5076c2, 0x504ee0, 0x50fc32 / 0x50fd10 / 0x50fe2f, 0x8499c8)
+  is written or checked. The lamp is a type-0 light - the PC builds shadow views only for types 1 / 2 (0x50db20) - so it
+  casts no shadow; with TruFlashShadow the forced-on flashlight cone (3407) casts its shadow as when the player switches
+  it on (limits: at most 2 shadow-mapped lights per object, atlas budget 0xc00000 px, no flashlight shadow with the
+  game's shadows option off).
+- Open (live): whether the game rewrites the light between TruMenu's write and the draw (`[Lamp] the game changed ...`),
+  whether a range above 1800 reaches objects (the scene cull may use the SceneLight's own range), the height axis (z up
+  assumed), whether every DLC unit gives Lara the flashlight.
+
+### TO TEST 0.22.82
+
+- [ ] TruMenu.log after the start: `[Lamp] 0.22.82: 16 byte checks + 4 table words ok ...`.
+- [ ] First level, `lamp.on 1`: flashlight comes on, `[Lamp] on: color 255 230 200, power 2.00, range 3000 ...`; a warm
+  light around Lara. `lamp.color 255 0 0`, `lamp.power 8`, `lamp.range 1500` / `10000`: visible each time.
+- [ ] `lamp.spot 0`: the cone goes dark, the lamp stays. `lamp.on 0`: the game's light back, flashlight off again.
+- [ ] End record `dlc_treasureroom` 9459 loaded, `lamp.on 1`: is Lara lit (then the black picture is the fade / camera)?
+
 ## 0.22.81 - M44e-2: DLC 1 end scene, Continue from the file (2026-12-03)
 
 Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (one commit per part). Workspace finding
