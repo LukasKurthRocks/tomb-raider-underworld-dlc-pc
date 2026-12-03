@@ -2945,12 +2945,29 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   post-intro checkpoint as well (a normal landing). So every checkpoint whose record instance is a `cinematic_object`
   writes one line `[Saves] checkpoint on a scene object: <unit> <id> is a cinematic_object - end scene, skipped` /
   `... kept (the game's snapshot)` - a further end scene shows up in a test.
+- **Part 2 - "Continue" reads the autosave file** (M44e step 2; `save.contfile` / `save.contlast` / `save.contram` /
+  `save.continue`, `[Saves] ContinuePicksFile` 1, `ContinueLastPlayed` 0, `ContinueUseRam` 1, rows Saves -> Autosaves ->
+  "Continue: ..."). On the PC the main menu's "Continue" (native 0x7a8580 -> 0x7804e0 -> 0x789e70 `mov byte
+  [0xfaf7bd], 1`) always starts the RAM snapshot: the `Autosave` read at start or whatever was played last. Gate F
+  (0x7804e0, E9 rel32) sends it to TruMenu: in the main menu the main game's `Autosave.TRUSave` (as the Xbox title
+  update) or, with `ContinueLastPlayed=1`, the newest of the three; a missing or unreadable file or one on an end scene
+  record -> the next of main / DLC 1 / DLC 2. The RAM snapshot stays only when it is the same game part and no end
+  record (`ContinueUseRam=1`). A file is read the game's own way: a one-step table {0x789fc0 = the boot read, end, end}
+  under the state machine, gate R (0x789fe8) swaps `Autosave` for the picked name only during that step; then
+  `[0xfaf7bd] = 1` - the game's read error path clears it again, a good read is restored and started by the idle state.
+  Busy save system: up to 5 s wait, then the game's way; outside the main menu, a switch off, checks failed: the
+  game's way. Only with `AutosavePerPart=1`. 11 byte checks `kAs2Checks`. Lines `[Saves] continue pressed ...`,
+  `continue: read the <part> file ...`, `continue read path (gate R 0x789fe8) ...`, `continue: <name> read ok ...` /
+  `the game refused ...`, `continue: the game's way ...`.
 
 ### TO TEST 0.22.81
 
 - [ ] Part 1: play the DLC 1 end scene (`dlc_treasureroom`) to the end: `[Saves] checkpoint on a scene object:
   dlc_treasureroom 9459 ... end scene, skipped`, `[Saves] autosave skipped (scene unit) cp=9459 at=checkpoint ...`, the
   countdown request skipped too; `Autosave_DLC1.TRUSave` keeps its time.
+- [ ] Part 2: start the game, main menu -> "Continue": `[Saves] continue pressed`, then the main game (RAM same part ->
+  `the game's way`, else `read the main file`). After DLC 1 / DLC 2 back to the main menu -> "Continue": `read the main
+  file ...`, `read ok`, the main game's level starts. `ContinueLastPlayed 1`: the newest file's part.
 
 ## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
 
