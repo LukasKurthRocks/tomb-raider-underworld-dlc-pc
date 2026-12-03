@@ -5499,7 +5499,8 @@ def check_02244(switches_path):
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS)
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
-            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS):
+            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
+            len(M44E2_KEYS) + len(LL1_KEYS):
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -8355,6 +8356,384 @@ def check_02279():
                      '2 INI keys, 3 items, page Saves group Autosaves)'
 
 
+M44E2_KEYS = ('Saves:AutosaveSkipEndSceneDlc1',                                      # 0.22.81 part 1
+              'Saves:ContinuePicksFile', 'Saves:ContinueLastPlayed', 'Saves:ContinueUseRam',  # part 2
+              'Debug:IdGuardWatch',                                                  # part 3
+              'Cheat:FlightDrawGuard',                                               # part 4
+              'Debug:SlotUNullGuard',                                                # part 5
+              'Rescue:EndSceneRescue')                                               # part 6
+
+
+def check_02281():
+    """0.22.81 (M44e-2): kVersion holds the 0.22.81 part; part 1 (AB3) the DLC 1 end record list, K / S
+    through AsEndWhy, the scene-object line, [Saves] AutosaveSkipEndSceneDlc1 (default 1, read, item, bar row);
+    later parts below; README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '0.22.81 (build M44e-2' not in ver:   # 0.22.82: a later part of kVersion
+        problems.append('TruMenu.cpp: kVersion must hold "0.22.81 (build M44e-2 ..."')
+    # ---- part 1 (AB3) ----
+    if '{"dlc_treasureroom", 9459, ' not in src:
+        problems.append('TruMenu.cpp: kAsEndRecords lacks dlc_treasureroom 9459')
+    skip = fn_body(src, 'bool AsCheckpointSkip(')
+    for need in ('AsEndWhy(unit, cp)', 'AsNoteSceneObject(unit, cp, why)', '!AsEndGatesWanted()'):
+        if need not in skip:
+            problems.append('TruMenu.cpp: AsCheckpointSkip lacks %s' % need)
+    req = fn_body(src, 'const char *AsRequestSkipWhy(')
+    if 'AsEndWhy(snapUnit, snapCp)' not in req or 'AsEndWhy(trackUnit, trackCp)' not in req:
+        problems.append('TruMenu.cpp: S must ask AsEndWhy for snapshot and tracker records')
+    if 'AsEndGatesWanted()' not in fn_body(src, 'bool AsCheckpointGateWanted(') or \
+            'AsEndGatesWanted()' not in fn_body(src, 'void AsTick('):
+        problems.append('TruMenu.cpp: K / S must follow both end-scene switches')
+    if 'g_asSkipEnd && AsIsSceneUnit(unit)' not in fn_body(src, 'const char *AsEndWhy('):
+        problems.append('TruMenu.cpp: the DLC 2 unit rule must stay behind AutosaveSkipEndScene')
+    if '"cinematic_object"' not in fn_body(src, 'void AsNoteSceneObject('):
+        problems.append('TruMenu.cpp: the scene-object line must test cinematic_object')
+    for key in ('AutosaveSkipEndSceneDlc1',):
+        if '{"Saves", "%s", "1",' % key not in src or 'OptInt(ini, "Saves", "%s")' % key not in src:
+            problems.append('TruMenu.cpp: [Saves] %s default 1 / read missing' % key)
+    if not re.search(r'\{"save\.autoskipend1", "bool",[^}]*false, ValAsSkipEnd1, RunAsSkipEnd1\}', src):
+        problems.append('TruMenu.cpp: item save.autoskipend1 missing')
+    if '"Autosave: skip DLC 1 end scene 9459", "save.autoskipend1", "", kQbBool' not in src:
+        problems.append('TruMenu.cpp: page Saves row save.autoskipend1 missing')
+    # ---- part 2 (M44e step 2): Continue picks the file ----
+    sec = section(src, '// ---- 0.22.81 (M44e-2 part 2', '// ---- end of 0.22.81 continue picks the file ----')
+    if not sec:
+        problems.append('TruMenu.cpp: section "0.22.81 continue" missing')
+    for row in ('{0x007a8580, "8b4c2404 e9577ffdff"}', '{0x007804e0, "e98b990000"}', '{0x00789e70, "c605bdf7fa0001 c3"}',
+                '{0x00789fd8, "68b0148600 680c148600 e869150000 50 e883fbffff 83c410"}',
+                '{0x0078a007, "c70558718b0009000000 b802000000"}',
+                '{0x00789a50, "33c0 c705a0f7fa0060718b00 a3a4f7fa00 a2a8f7fa00 c3"}',
+                '{0x007895a2, "38542404 7405 8b4008 eb03 8b400c 3dffff0000"}', '{0x0078b2e1, "8b4804 51 ffd2 83c404 83f802"}',
+                '{0x0078af00, "881daaf7fa00 881dbdf7fa00"}', '{0x0078afe5, "0f94c0 3ac3 a2aaf7fa00"}',
+                '{0x0078b1d6, "381dbdf7fa00 7470 881dbdf7fa00"}'):
+        if row not in sec:
+            problems.append('TruMenu.cpp: kAs2Checks row %s missing' % row)
+    if '{0x00789fe8, kAsPathFn, true, "R read path 0x789fe8"' not in sec or \
+            '{0x007804e0, kAs2GameCont, true, "F Continue 0x7804e0"' not in sec:
+        problems.append('TruMenu.cpp: gate patches R 0x789fe8 / F 0x7804e0 missing')
+    if 'As2Step g_as2Table[1] = {{0, 0, 0xffff, 0xffff}};' not in sec:
+        problems.append('TruMenu.cpp: the own step table must end on both outcomes (0xffff / 0xffff)')
+    step = fn_body(src, 'int __cdecl As2ReadStep(')
+    if step.find('InterlockedExchange(&g_as2Armed, 1)') < 0 or \
+            not (step.find('InterlockedExchange(&g_as2Armed, 1)') < step.find('(kAs2ReadFn)(arg)') <
+                 step.find('InterlockedExchange(&g_as2Armed, 0)') < step.find('WriteBytes(kSlStartLevel')):
+        problems.append('TruMenu.cpp: As2ReadStep must arm R, run 0x789fc0, disarm, then set [0xfaf7bd]')
+    if 'g_as2Armed && g_as2Name[0] && AsIsAutosaveName(name)' not in fn_body(src, 'void __cdecl AsPathGateR('):
+        problems.append('TruMenu.cpp: R must swap only while armed and only L"Autosave"')
+    begin = fn_body(src, 'void As2BeginTable(')
+    if not (0 <= begin.find('WriteDword(kSlStep, 0)') < begin.find('WriteBytes(kSlWait') < begin.find('WriteDword(kSlTable')):
+        problems.append('TruMenu.cpp: As2BeginTable must write step, wait, then the table (as 0x789a50)')
+    dec = fn_body(src, 'int As2Decide(')
+    for need in ('!g_as2On || !g_asPerPart', 'As2InMainMenu()', 'SlBusyWhy(busy', 'return kAs2Queued'):
+        if need not in dec:
+            problems.append('TruMenu.cpp: As2Decide lacks %s' % need)
+    start = fn_body(src, 'int As2StartRead(')
+    if 'g_as2LastPlayed ? As2NewestPart(folder) : 0' not in start:
+        problems.append('TruMenu.cpp: Continue must default to the main game (part 0)')
+    if 'g_as2UseRam && snapUnit[0] && AsPartOf(snapUnit) == part && !As2IsEndRecord(snapUnit, snapCp)' not in start:
+        problems.append('TruMenu.cpp: RAM only for the same part and no end record')
+    if 'const int order[4] = {want, 0, 1, 2};' not in fn_body(src, 'int As2Pick('):
+        problems.append('TruMenu.cpp: fallback order want, main, DLC 1, DLC 2 missing')
+    if 'As2IsEndRecord(s->unit, s->checkpoint)' not in fn_body(src, 'bool As2FileUsable('):
+        problems.append('TruMenu.cpp: a file on an end record must be skipped')
+    if 'GetTickCount() - g_as2QueueAt < 5000' not in fn_body(src, 'void As2QueueTick('):
+        problems.append('TruMenu.cpp: the busy wait must end after 5 s')
+    if 'As2GameWay(why)' not in fn_body(src, 'void As2ReadTick(') or 'kAs2ReadOk' not in fn_body(src, 'void As2ReadTick('):
+        problems.append('TruMenu.cpp: a refused read must fall back to the game way')
+    gate = fn_body(src, 'void As2GateTick(')
+    if 'g_as2ReadAt || g_as2QueueAt' not in gate or 'SlBusyWhy(busy' not in gate:
+        problems.append('TruMenu.cpp: R / F only while idle and no read / request runs')
+    if src.find('    AsTick();') < 0 or src.find('    As2Tick();', src.find('    AsTick();')) < 0:
+        problems.append('TruMenu.cpp: As2Tick not called from PadHook')
+    if src.find('        As2Shutdown();') < 0:
+        problems.append('TruMenu.cpp: As2Shutdown not called at unload')
+    if 'WriteBytes' in section(src, '// ---- 0.22.79 (M44e step 1)', '// ---- end of 0.22.79 autosave per game part ----'):
+        problems.append('TruMenu.cpp: WriteBytes in the 0.22.79 section')
+    for key, dflt in (('ContinuePicksFile', '1'), ('ContinueLastPlayed', '0'), ('ContinueUseRam', '1')):
+        if '{"Saves", "%s", "%s",' % (key, dflt) not in src or 'OptInt(ini, "Saves", "%s")' % key not in src:
+            problems.append('TruMenu.cpp: [Saves] %s default %s / read missing' % (key, dflt))
+    for item, val, run in (('save.contfile', 'ValAs2On', 'RunAs2On'), ('save.contlast', 'ValAs2Last', 'RunAs2Last'),
+                           ('save.contram', 'ValAs2Ram', 'RunAs2Ram')):
+        if not re.search(r'\{"%s", "bool",[^}]*false, %s, %s\}' % (re.escape(item), val, run), src):
+            problems.append('TruMenu.cpp: item %s missing' % item)
+        if '"%s", "", kQbBool' % item not in src:
+            problems.append('TruMenu.cpp: page Saves row %s missing' % item)
+    if '"save.continue", "", kQbInfo' not in src:
+        problems.append('TruMenu.cpp: page Saves row save.continue missing')
+    # ---- part 3 (DG1b): id guard counter, read only ----
+    ig = section(src, '// ---- 0.22.81 (M44e-2 part 3, DG1b)', '// ---- end of 0.22.81 id guard ----')
+    if not ig:
+        problems.append('TruMenu.cpp: section "0.22.81 id guard" missing')
+    for row in ('{0x0054df80, "e97b4ccf00"}', '{0x0054dfa0, "e98a4ccf00"}', '{0x01242c00, "8b442404 3d00800000 730c"}',
+                '{0x01242c17, "ff05f02b2401 a3f42b2401 c705f82b240101000000"}',
+                '{0x01242c46, "ff05f02b2401 a3f42b2401 c705f82b240102000000"}'):
+        if row not in ig:
+            problems.append('TruMenu.cpp: kIgChecks row %s missing' % row)
+    for bad in ('WriteBytes', 'WriteDword', 'AiPatchOn', 'VirtualProtect'):
+        if bad in ig:
+            problems.append('TruMenu.cpp: the id guard section must only read (%s found)' % bad)
+    if '"[IdGuard] Id guard not present (0x%08lx differs' not in ig:
+        problems.append('TruMenu.cpp: "Id guard not present" line missing')
+    poll = fn_body(src, 'void IgPoll(')
+    if not (0 <= poll.find('if (g_igState < 0) return;') < poll.find('ReadDword(kIgCount')):
+        problems.append('TruMenu.cpp: the counter must only be read when the guard is present')
+    if 'count == g_igSeen) return;' not in poll or '"[IdGuard] count %lu -> %lu' not in poll:
+        problems.append('TruMenu.cpp: one [IdGuard] line per increase missing')
+    if 'IgLevelLoad();' not in fn_body(src, 'void ChTick(') or src.find('    IgTick();') < 0:
+        problems.append('TruMenu.cpp: IgPoll at the loading screen edge and in PadHook missing')
+    if src.find('        IgExitLine();') < 0 or 'TryEnterCriticalSection' in fn_body(src, 'void IgExitLine(') or \
+            'CreateFileA(g_logPath, FILE_APPEND_DATA' not in fn_body(src, 'void IgExitLine('):
+        problems.append('TruMenu.cpp: the exit line (no CRT, no lock) at DLL detach missing')
+    if 'n += QbIdGuardRow(v[n], d[n], de)' not in fn_body(src, 'int QbExeRows(') or \
+            'q.intro = -1;' not in fn_body(src, 'int QbIdGuardRow('):
+        problems.append('TruMenu.cpp: page Exe patches row "Id guard" (display only) missing')
+    if 'return g_igSeen > 0;' not in fn_body(src, 'bool IgRowText('):
+        problems.append('TruMenu.cpp: the row must turn red when the count is > 0')
+    if '{"Debug", "IdGuardWatch", "1",' not in src or 'OptInt(ini, "Debug", "IdGuardWatch")' not in src:
+        problems.append('TruMenu.cpp: [Debug] IdGuardWatch default 1 / read missing')
+    if not re.search(r'\{"dbg\.idguard", "bool",[^}]*false, ValIgWatch, RunIgWatch\}', src) or \
+            not re.search(r'\{"exe\.idguard", "info",[^}]*false, ValIgInfo, nullptr\}', src):
+        problems.append('TruMenu.cpp: items dbg.idguard / exe.idguard missing')
+    # ---- part 4 (AB1b): draw guard D at 0x71ec18 ----
+    dg = section(src, '// ---- 0.22.81 (M44e-2 part 4, AB1b)', '// ---- end of 0.22.81 draw guard ----')
+    if not dg:
+        problems.append('TruMenu.cpp: section "0.22.81 draw guard" missing')
+    if 'DWORD g_flgResolveFn = 0x005b39d0, g_flgDrawEnd = 0x0071ec3e;' not in dg or \
+            '{0x0071ec18, 0x005b39d0, true, "D draw resolve 0x71ec18"' not in dg:
+        problems.append('TruMenu.cpp: D patch 0x71ec18 -> 0x5b39d0 / epilogue 0x71ec3e missing')
+    stub = dg[dg.find('__declspec(naked) void FlgDrawResolve()'):dg.find('void FlgDrawApply(')]
+    want = ['push dword ptr [esp + 4]', 'call dword ptr [g_flgResolveFn]', 'add esp, 4', 'test eax, eax', 'jz skip', 'ret',
+            'lock inc dword ptr [g_flgDrawHits]', 'add esp, 8', 'jmp dword ptr [g_flgDrawEnd]']
+    pos = -1
+    for w in want:
+        nxt = stub.find(w, pos + 1)
+        if nxt < 0:
+            problems.append('TruMenu.cpp: FlgDrawResolve stub lacks "%s" (in order)' % w)
+            break
+        pos = nxt
+    if 'FlgOk() && FlgDrawOk()' not in fn_body(src, 'void FlgDrawApply('):
+        problems.append('TruMenu.cpp: D only after the 5 flight byte checks and the epilogue check')
+    if '{0x0071ec24, "8b0d94f0e700 83c404 85c9 740d 83c120 51 50 e8c554e9ff 83c408 5f 5e 5b 8be5 5d c3"}' not in dg:
+        problems.append('TruMenu.cpp: kFlgDrawChecks (0x71ec24 .. epilogue 0x71ec3e) missing')
+    tick = fn_body(src, 'void FlgTick(')
+    if not (0 <= tick.find('FlgDrawApply();') < tick.find('ReadByte(kCheatMode')) or 'g_flgDrawOn) return;' not in tick:
+        problems.append('TruMenu.cpp: FlgTick must apply D first and not end a flight while D is on')
+    allow = fn_body(src, 'bool FlgAllowFlight(')
+    if 'g_flgDrawOn ? "allowed (lock handle not resolvable - draw guard 0x71ec18 skips the draw)"' not in allow:
+        problems.append('TruMenu.cpp: FlgAllowFlight must allow with D on (its line kept)')
+    if '"[FlightGuard] draw guard 0x71ec18: lock target 0 - draw skipped' not in dg:
+        problems.append('TruMenu.cpp: D hit line missing')
+    if src.find('        FlgDrawShutdown();') < 0:
+        problems.append('TruMenu.cpp: FlgDrawShutdown not called at unload')
+    if '{"Cheat", "FlightDrawGuard", "1",' not in src or 'OptInt(ini, "Cheat", "FlightDrawGuard")' not in src or \
+            not re.search(r'\{"flight\.drawguard", "bool",[^}]*false, ValFlgDraw, RunFlgDraw\}', src) or \
+            '"flight.drawguard", "", kQbBool' not in src:
+        problems.append('TruMenu.cpp: [Cheat] FlightDrawGuard / item / bar row missing')
+    # ---- part 5 (AB2 site 2): SlotU with no instance ----
+    obj = open(os.path.join(ROOT, 'src', 'asi', 'TruLink', 'TruLinkObj.h'), encoding='utf-8-sig').read()
+    slot = obj[obj.find('inline DWORD SlotU(DWORD inst) {'):obj.find('inline DWORD Uber(DWORD inst) {')]
+    if not (0 <= slot.find('if (inst < 0x10000 && SlotUGuard()) {') < slot.find('InterlockedIncrement(&SlotUNoInst())') <
+            slot.find('return 0;') < slot.find('D(inst + 0x2d0)')):
+        problems.append('TruLinkObj.h: SlotU must answer 0 for no instance (counted) before reading inst+0x2d0')
+    if 'SlotUNoInstLine();' not in fn_body(src, 'void LowReadTick(') or \
+            'tlobj::SlotUNoInst()' not in fn_body(src, 'void ValLowReads('):
+        problems.append('TruMenu.cpp: the SlotU line / count in dbg.lowreads missing')
+    if '{"Debug", "SlotUNullGuard", "1",' not in src or 'OptInt(ini, "Debug", "SlotUNullGuard")' not in src or \
+            not re.search(r'\{"dbg\.slotuguard", "bool",[^}]*false, ValSlotUGuard, RunSlotUGuard\}', src):
+        problems.append('TruMenu.cpp: [Debug] SlotUNullGuard / item dbg.slotuguard missing')
+    # ---- part 6 (AB4): level start on an end record ----
+    es = section(src, '// ---- 0.22.81 (M44e-2 part 6, AB4)', '// ---- end of 0.22.81 end-scene start ----')
+    if not es:
+        problems.append('TruMenu.cpp: section "0.22.81 end-scene start" missing')
+    for row in ('{0x0052e8b0, "8b54240c 83fa01 7f06 33d2 8954240c 8b442404 83f808 8d0c40 8d0c8d00b6ad00"}',
+                '{0x0052e8d2, "85d2 db442408 d95c2404 d9442404 d95104 740a d821 da74240c d95908 c3"}'):
+        if row not in es:
+            problems.append('TruMenu.cpp: kEfChecks row %s missing' % row)
+    back = fn_body(src, 'void EsFadeBack(')
+    if not (0 <= back.find('EsCheckOk()') < back.find('(kEsFadeFn)(kEsFadeChannel, 0, 30)')):
+        problems.append('TruMenu.cpp: the fade-in 0x52e8b0(10, 0, 30) only after its byte checks')
+    start = fn_body(src, 'void EsLevelStart(')
+    if 'As2IsEndRecord(unit, cp) || CinematicNow()' not in start or '"[EndScene] level start on the end record' not in start:
+        problems.append('TruMenu.cpp: EsLevelStart must test the end record, no cinematic, and log the diagnostic line')
+    if not (0 <= start.find('Log(0, "[EndScene] level start') < start.find('EsFadeBack(fade)')):
+        problems.append('TruMenu.cpp: the diagnostic line comes before any change')
+    watch = fn_body(src, 'void EsWatch(')
+    if 'p[2] > g_esStartZ - kEsFallDrop' not in watch or 'EsRescue(player, p, unit)' not in watch or \
+            'now - g_esStart > kEsWatchMs' not in watch:
+        problems.append('TruMenu.cpp: the 20 s fall watch (1500 units) missing')
+    if '"[EndScene] Lara fell %.0f units below the start (z %.0f) - no safe ground' not in fn_body(src, 'void EsRescue('):
+        problems.append('TruMenu.cpp: the "no safe ground" line missing')
+    tick = fn_body(src, 'void EsTick(')
+    if 'state == 1 && g_esLastMain != 1' not in tick:
+        problems.append('TruMenu.cpp: EsLevelStart only at the main state edge to 1')
+    if src.find('        EsTick();') < 0:
+        problems.append('TruMenu.cpp: EsTick not called in the PadHook frame block')
+    if '{"Rescue", "EndSceneRescue", "1",' not in src or 'OptInt(ini, "Rescue", "EndSceneRescue")' not in src or \
+            not re.search(r'\{"rescue\.endscene", "bool",[^}]*false, ValEsOn,\s*RunEsOn\}', src) or \
+            '"rescue.endscene", "", kQbBool' not in src:
+        problems.append('TruMenu.cpp: [Rescue] EndSceneRescue / item / bar row missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if 'EndSceneRescue' not in readme:
+        problems.append('README.md: part 6 (EndSceneRescue) missing')
+    if 'SlotUNullGuard' not in readme:
+        problems.append('README.md: part 5 (SlotUNullGuard) missing')
+    if 'FlightDrawGuard' not in readme:
+        problems.append('README.md: part 4 (FlightDrawGuard) missing')
+    if '## 0.22.81' not in readme or 'TO TEST 0.22.81' not in readme:
+        problems.append('README.md: section "## 0.22.81" with "TO TEST 0.22.81" missing')
+    if 'ContinuePicksFile' not in readme:
+        problems.append('README.md: part 2 (ContinuePicksFile) missing')
+    if 'IdGuardWatch' not in readme:
+        problems.append('README.md: part 3 (IdGuardWatch) missing')
+    return problems, 'M44e-2 (part 1 AB3: end record list, K / S, scene-object line; part 2: Continue gates R / F, 11 ' \
+                     'byte checks, own table, fallback order, RAM bonus, 5 s wait; part 3 DG1b: 5 guard byte checks, read ' \
+                     'only, [IdGuard] lines, exit line, Exe patches row; 5 INI keys, 7 items, 5 bar rows)'
+
+
+LL1_KEYS = ('Lamp:Enabled', 'Lamp:Color', 'Lamp:Power', 'Lamp:Range', 'Lamp:Height', 'Lamp:Spot')   # 0.22.82
+LL1_DEFAULTS = {'Enabled': '0', 'Color': '255 230 200', 'Power': '2.0', 'Range': '3000', 'Height': '0', 'Spot': '1'}
+LL1_ITEMS = ('lamp.on', 'lamp.color', 'lamp.power', 'lamp.range', 'lamp.height', 'lamp.spot', 'lamp.info')
+# TruFlashShadow patch sites (va, length): no lamp check row may touch them
+LL1_FS_SITES = [(0x509756, 5), (0x5076c2, 5), (0x504ee0, 6), (0x50fc32, 2), (0x50fd10, 2), (0x50fe2f, 2), (0x8499c8, 4)]
+# optional inputs, only read when present (workspace layout; skipped otherwise): the installed exe, the flashlight DRM
+LL1_EXE = os.path.join(os.path.dirname(ROOT), 'data', 'pc', 'tru.exe')
+LL1_DRM = os.path.join(ROOT, 'work', 'q84_tanks_1111', 'obj', 'g_personal_light.drm')
+
+
+def ll1_exe_bytes(pe, secs, va, n):
+    for _, sva, rptr, size, _ in secs:
+        if sva <= va < sva + size:
+            o = rptr + va - sva
+            return pe[o:o + n]
+    return b''
+
+
+def ll1_c_array(sec, name):
+    m = re.search(r'const BYTE %s\[0x40\] = \{([^}]*)\}' % name, sec)
+    return bytes(int(x, 16) for x in re.findall(r'0x([0-9a-f]{2})', m.group(1))) if m else b''
+
+
+def ll1_check_exe(sec, rows, consts, problems):
+    """the 16 kLpChecks rows and 4 table words against the installed exe; no row on a TruFlashShadow site"""
+    for at, hexs in rows:
+        va = consts.get(at, 0) if at.startswith('kLp') else int(at, 16)
+        for site, ln in LL1_FS_SITES:
+            if va < site + ln and site < va + len(hexs.replace(' ', '')) // 2:
+                problems.append('check row 0x%08x overlaps the TruFlashShadow site 0x%08x' % (va, site))
+    if not os.path.isfile(LL1_EXE):
+        print('skip: LL1 exe bytes (no %s)' % os.path.relpath(LL1_EXE, ROOT))
+        return
+    import struct
+    if os.path.join(ROOT, 'tools') not in sys.path:
+        sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import pe_callers as PE
+    pe = open(LL1_EXE, 'rb').read()
+    _, secs = PE.sections(pe)
+    words = [(0x849594 + 0x20, consts.get('kLpVfPower')), (0x849594 + 0x24, consts.get('kLpVfColour')),
+             (0x849594 + 0x30, consts.get('kLpVfRange')), (consts.get('kLpGearF3', 0), consts.get('kLpGearMsg'))]
+    bad = 0
+    for at, hexs in rows:
+        va = consts.get(at, 0) if at.startswith('kLp') else int(at, 16)
+        want = bytes.fromhex(hexs.replace(' ', ''))
+        if ll1_exe_bytes(pe, secs, va, len(want)) != want:
+            bad += 1
+            problems.append('tru.exe: lamp check bytes differ at 0x%08x' % va)
+    for va, want in words:
+        got = struct.unpack('<I', ll1_exe_bytes(pe, secs, va, 4))[0] if va else None
+        if got != want:
+            bad += 1
+            problems.append('tru.exe: table word 0x%08x = %s, want %s' % (va, got, want))
+    if not bad:
+        print('ok: LL1 %d byte checks + %d table words on the installed exe' % (len(rows), len(words)))
+
+
+def ll1_check_drm(sec, problems):
+    """the two record fingerprints = the first 0x40 bytes of DTP 3408 / 3407 in g_personal_light.drm"""
+    if not os.path.isfile(LL1_DRM):
+        print('skip: LL1 record fingerprints (no %s)' % os.path.relpath(LL1_DRM, ROOT))
+        return
+    if os.path.join(ROOT, 'tools') not in sys.path:
+        sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import drm_write as DW
+    drm = DW.read(open(LL1_DRM, 'rb').read(), 'le')
+    for name, idx, dtp in (('kLpPointRec', 8, 3408), ('kLpSpotRec', 7, 3407)):
+        s = drm.sections[idx]
+        if s.id != dtp or ll1_c_array(sec, name) != s.data[:0x40]:
+            problems.append('TruMenu.cpp: %s is not the first 0x40 bytes of DTP %d (section %d)' % (name, dtp, idx))
+
+
+def check_02282():
+    """0.22.82 (LL1, Lara as a lamp): kVersion starts with 0.22.82 and keeps the 0.22.81 part; the lamp section writes
+    light fields only (no code patch); 16 kLpChecks rows + 4 table words (against the installed exe when present), no
+    row on a TruFlashShadow site; record fingerprints = DTP 3408 / 3407 (when the DRM is present); LpTick / LpApplyPoint
+    / LpOff / LpSwitchOn rules; tick right after EsTick; [Lamp] 6 keys with defaults, read; 7 items; bar group
+    "Lamp (Lara)"; README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.82 (build LL1' not in ver or '0.22.81 (build M44e-2' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.82 (build LL1" and keep the 0.22.81 part')
+    sec = section(src, '// ---- 0.22.82 (LL1): Lara as a lamp ----', '// ---- end of 0.22.82 lamp ----')
+    if not sec:
+        return problems + ['TruMenu.cpp: section "0.22.82 (LL1): Lara as a lamp" missing'], ''
+    for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'M21PatchGroup('):
+        if bad in sec:
+            problems.append('TruMenu.cpp: the lamp section patches code (%s) - it may only write light fields' % bad)
+    consts = {k: int(v, 16) for k, v in re.findall(r'(kLp\w+) = 0x([0-9a-f]+)', sec)}
+    rows = re.findall(r'\{(0x[0-9a-f]{8}|kLp\w+), "([0-9a-f ]+)"\}', sec)
+    if len(rows) != 16:
+        problems.append('TruMenu.cpp: kLpChecks has %d rows, 16 expected' % len(rows))
+    ll1_check_exe(sec, rows, consts, problems)
+    ll1_check_drm(sec, problems)
+    body = fn_body(src, 'void LpTick(')
+    for need in ('LpStartLine()', '!(bits & kLpOnBit)', 'LpSwitchOn(fl, extra)', 'LpFind(kLpPointRec, lara, g_lpPoint.light)',
+                 'LpApplyPoint(&g_lpPoint)', 'LpForget()', 'LpOff()'):
+        if need not in body:
+            problems.append('TruMenu.cpp: LpTick lacks %s' % need)
+    apply_ = fn_body(src, 'void LpApplyPoint(')
+    for need in ('x->light + 0xa0', 'x->light + 0xb0', 'x->light + 0xb4',
+                 'LpPutByte(x->light + 0xc4, 1);           // dirty', 'LpHeight('):
+        if need not in apply_:
+            problems.append('TruMenu.cpp: LpApplyPoint lacks %s' % need)
+    if 'const bool off = g_lpWeSwitched && extra' not in fn_body(src, 'void LpOff('):
+        problems.append('TruMenu.cpp: LpOff may switch the flashlight off only when TruMenu switched it on')
+    on = fn_body(src, 'void LpSwitchOn(')
+    if 'g_lpTries >= 3)' not in on or 'now - g_lpTryAt < 1000)' not in on:
+        problems.append('TruMenu.cpp: LpSwitchOn must send at most every second, 3 tries')
+    if '"[Lamp] on: color %lu %lu %lu, power %.2f, range %.0f, at Lara + %.0f' not in sec:
+        problems.append('TruMenu.cpp: the [Lamp] on line changed')
+    i, j = src.find('        EsTick();'), src.find('        LpTick();')
+    if i < 0 or j < i or j - i > 300:
+        problems.append('TruMenu.cpp: LpTick must run in the PadHook frame block right after EsTick')
+    for key, val in LL1_DEFAULTS.items():
+        if '{"Lamp", "%s", "%s",' % (key, val) not in src:
+            problems.append('TruMenu.cpp: [Lamp] %s default %s missing' % (key, val))
+    rd = fn_body(src, 'void LpReadIni(')
+    for key in LL1_DEFAULTS:
+        if '"%s"' % key not in rd:
+            problems.append('TruMenu.cpp: LpReadIni does not read [Lamp] %s' % key)
+    if 'LpReadIni(ini);' not in src:
+        problems.append('TruMenu.cpp: LpReadIni not called from ReadOptions')
+    for item in LL1_ITEMS:
+        if '{"%s", "' % item not in src:
+            problems.append('TruMenu.cpp: item %s missing' % item)
+    if '"Lamp (Lara)", "-", "fig_lamp", kQbGroup' not in src or '"Lamp on", "lamp.on", "", kQbBool' not in src:
+        problems.append('TruMenu.cpp: page Character group "Lamp (Lara)" with "Lamp on" missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.82' not in readme or 'TO TEST 0.22.82' not in readme:
+        problems.append('README.md: section "## 0.22.82" with "TO TEST 0.22.82" missing')
+    return problems, 'LL1 lamp (16 byte checks + 4 words, fingerprints = DTP 3408 / 3407, no code patch, no ' \
+                     'TruFlashShadow site, tick after EsTick, 6 INI keys, 7 items, group Lamp (Lara))'
+
+
+def section(src, start, end):
+    a = src.find(start)
+    b = src.find(end, a + 1) if a >= 0 else -1
+    return src[a:b] if a >= 0 and b > a else ''
+
+
 TOAST_KEYS = ('anchor', 'margin', 'pos', 'scale', 'width', 'iconsize', 'headersize', 'titlesize', 'textsize', 'bg',
               'gradient', 'bg2', 'rounding', 'border', 'bordercol', 'borderwidth', 'shadow', 'shadowcol', 'shadowoffset',
               'shadowsoft', 'accent', 'accentcol', 'accentwidth', 'iconframe', 'iconframecol', 'iconframewidth',
@@ -8379,8 +8758,8 @@ def check_02280():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.80 (build M-0312' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.80 (build M-0312 ..."')
+    if '0.22.80 (build M-0312' not in ver:   # 0.22.81: a later part of kVersion
+        problems.append('TruMenu.cpp: kVersion must hold "0.22.80 (build M-0312 ..."')
     # ---- AB1a ----
     flg = src[src.find('// ---- 0.22.80 (M-0312 AB1a): flight lock guard ----'):
               src.find('// ---- end of 0.22.80 flight lock guard ----')]
@@ -8397,7 +8776,9 @@ def check_02280():
         problems.append('TruMenu.cpp: FlgAllowFlight must log "refused: would crash at 0x71ec1d (lock handle not resolvable)"')
     if '"[FlightGuard] cheat.flight 1 %s - %s"' not in allow or allow.find('!g_flgGuard ?') < 0:
         problems.append('TruMenu.cpp: FlgAllowFlight must log every allowed request and pass all with the guard off')
-    if allow.find('f.resolves ? "allowed" : nullptr') < 0:
+    # 0.22.81 (AB1b): with the draw guard D on the unresolvable case is allowed too; the refusal stays the last branch
+    if allow.find('f.resolves ? "allowed" : nullptr') < 0 and \
+            allow.find('f.resolves ? "allowed"\n                          : g_flgDrawOn ? ') < 0:
         problems.append('TruMenu.cpp: FlgAllowFlight may refuse only when the lock handle does not resolve')
     rd = fn_body(src, 'FlgLock FlgRead(')
     if 'ReadDword(f.obj + 0x44, &f.stamp) && f.stamp == f.serial' not in rd or 'ReadDword(tracker + 0x504, &f.cm)' not in rd:
@@ -8406,7 +8787,8 @@ def check_02280():
     if 'if (value && !FlgAllowFlight(o, n)) return false;' not in run:
         problems.append('TruMenu.cpp: RunCheat must ask FlgAllowFlight for cheat.flight 1')
     tick = fn_body(src, 'void FlgTick(')
-    if 'if (!g_flgGuard || !FlgOk()) return;' not in tick or 'FlightOffNow()' not in tick:
+    if ('if (!g_flgGuard || !FlgOk()) return;' not in tick and
+            'if (!g_flgGuard || !FlgOk() || g_flgDrawOn) return;' not in tick) or 'FlightOffNow()' not in tick:
         problems.append('TruMenu.cpp: FlgTick must end the flight only with the guard on and its checks ok')
     pad = fn_body(src, 'DWORD WINAPI PadHook(')
     if not (0 <= pad.find('FlgTick();') < pad.find('FlightTick(copy);')):
@@ -10112,6 +10494,14 @@ def main(argv):
     for p in cproblems80: print('Q02280 %s' % p)
     if not cproblems80: print('ok: 0.22.80 %s' % csummary80)
     problems += cproblems80
+    cproblems81, csummary81 = check_02281()   # 0.22.81 (M44e-2: end record, Continue file, id guard, flight draw guard)
+    for p in cproblems81: print('Q02281 %s' % p)
+    if not cproblems81: print('ok: 0.22.81 %s' % csummary81)
+    problems += cproblems81
+    cproblems82, csummary82 = check_02282()   # 0.22.82 (LL1: Lara as a lamp)
+    for p in cproblems82: print('Q02282 %s' % p)
+    if not cproblems82: print('ok: 0.22.82 %s' % csummary82)
+    problems += cproblems82
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
