@@ -273,7 +273,13 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
                   'sonar.fade', 'sonar.area',                                    # 0.22.51 S5
                   'sonar.tint',                                                  # 0.22.52 aus / ein / je Bereich
                   'snd.hear',                                                    # 0.22.53 W11 (kQvHear, arg = key)
-                  'quick.step')                                                  # 0.22.73 (M1a M2c) scroll step
+                  'quick.step') + tuple(                                         # 0.22.73 (M1a M2c) scroll step
+    # 0.22.80 (M-0312 ER0): the toast's non-bool keys (kQvToast, steps from kToastKeys)
+    'toast.' + k for k in ('sound', 'volume', 'streammode', 'duration', 'anchor', 'margin', 'pos', 'scale', 'width',
+                           'iconsize', 'headersize', 'titlesize', 'textsize', 'bg', 'bg2', 'rounding', 'bordercol',
+                           'borderwidth', 'shadowcol', 'shadowoffset', 'shadowsoft', 'accentcol', 'accentwidth',
+                           'iconframecol', 'iconframewidth', 'iconshape', 'plaquecol', 'glowcol', 'image', 'header',
+                           'headercol', 'titlecol', 'textcol', 'anim', 'dir', 'inms', 'outms', 'barcol'))
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
@@ -4920,7 +4926,8 @@ def check_02240(ini_path, switches_path):
     # 0.22.52: kQvSoTint after kQvSoArea; 0.22.53: kQvHear after kQvSoTint
     # 0.22.56: kQvChapKeep after kQvHear; 0.22.73: kQvScrollStep after kQvChapKeep
     if not re.search(r'kQvAtStyle,[^\n]*\n\s*kQvSoFade, kQvSoArea(,[^\n]*\n\s*kQvSoTint(,[^\n]*\n\s*kQvHear'
-                     r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep)?)?)?)? \};', src):
+                     r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep(,[^\n]*\n\s*kQvToast)?)?)?)?)? \};', src):
+        # 0.22.80: kQvToast after kQvScrollStep
         problems.append('TruMenu.cpp: kQvAtStyle must be in the QbVal enum (0.22.51: before kQvSoFade, kQvSoArea)')
     if ': val == kQvAtStyle ? kAtStyleN ' not in fn_body(src, 'int QbValueCount('):
         problems.append('TruMenu.cpp: QbValueCount must give kAtStyleN for kQvAtStyle')
@@ -5490,15 +5497,15 @@ def check_02244(switches_path):
     # 0.22.55 [Cheat] FlightKeepOnLoad, 0.22.58 [Chapter] UnitFresh + [Costume] DoppelLive, 0.22.59 [Puzzle] Help + HintFile,
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
-    # AutosaveSkipEndScene
+    # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS)
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
-            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2:
+            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS):
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
-                        '0.22.68 adds 3, 0.22.76 adds 2, 0.22.79 adds 2' % (
+                        '0.22.68 adds 3, 0.22.76 adds 2, 0.22.79 adds 2, 0.22.80 adds %d' % (
                             len(opt_rows), len(W6_KEYS_02245), len(W7_KEYS_02247), len(SO_KEYS_02248), len(W8_KEYS_02250),
-                            len(S5_KEYS_02251), len(W11_KEYS_02253)))
+                            len(S5_KEYS_02251), len(W11_KEYS_02253), 1 + len(TOAST_KEYS)))
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
     if '\n## 0.22.44 - ' not in readme or '\n### TO TEST 0.22.44' not in readme:
         problems.append('README.md: section "## 0.22.44 - ..." with "### TO TEST 0.22.44" missing')
@@ -7278,6 +7285,8 @@ def check_02255():
             fn_body(src, 'void ReadOptions('):
         problems.append('TruMenu.cpp: ReadOptions must read [Cheat] FlightKeepOnLoad')
     fo = fn_body(src, 'void FlightOffForLoad(')
+    if 'FlightOffNow();' in fo:                  # 0.22.80: the flight-off body moved to FlightOffNow (also FlgTick)
+        fo += fn_body(src, 'bool FlightOffNow(')
     for want in ('if (g_flightKeep) return;', '(kCheatMode) = 0;', '(reinterpret_cast<void *>(player), 12, 0)', 'g_flight = false;'):
         if want not in fo: problems.append('TruMenu.cpp: FlightOffForLoad lacks %s' % want)
     lu = re.sub(r'//[^\n]*', '', fn_body(src, 'bool LoadUnit('))
@@ -8261,8 +8270,8 @@ def check_02279():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.79 (build M44e step 1' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.79 (build M44e step 1 ..."')
+    if '0.22.79 (build M44e step 1' not in ver:   # 0.22.80: a later part of kVersion
+        problems.append('TruMenu.cpp: kVersion must hold "0.22.79 (build M44e step 1 ..."')
     sec = src[src.find('// ---- 0.22.79 (M44e step 1)'):src.find('// ---- end of 0.22.79 autosave per game part ----')]
     if not sec:
         problems.append('TruMenu.cpp: section "0.22.79 (M44e step 1)" missing')
@@ -8344,6 +8353,161 @@ def check_02279():
         problems.append('README.md: section "## 0.22.79" with "TO TEST 0.22.79" missing')
     return problems, 'M44e step 1 (12 byte checks, gates W / C / S idle only, K shared with the guard gate, L1 / L2, ' \
                      '2 INI keys, 3 items, page Saves group Autosaves)'
+
+
+TOAST_KEYS = ('anchor', 'margin', 'pos', 'scale', 'width', 'iconsize', 'headersize', 'titlesize', 'textsize', 'bg',
+              'gradient', 'bg2', 'rounding', 'border', 'bordercol', 'borderwidth', 'shadow', 'shadowcol', 'shadowoffset',
+              'shadowsoft', 'accent', 'accentcol', 'accentwidth', 'iconframe', 'iconframecol', 'iconframewidth',
+              'iconshape', 'plaque', 'plaquecol', 'iconglow', 'glowcol', 'header', 'headercol', 'titlecol', 'textcol',
+              'textshadow', 'anim', 'dir', 'inms', 'outms', 'shine', 'pulse', 'bounce', 'bar', 'barcol', 'duration',
+              'image', 'sound', 'volume', 'streammode')
+
+
+def check_02280():
+    """0.22.80 (M-0312, workspace docs/Plan-ER0-Toast-0312.md): kVersion starts with 0.22.80.
+    AB1a flight lock guard: the 5 byte checks kFlgChecks (0x71e727 / 0x71e732 -> 0x71ec0f, the branch without a null
+    check, the resolver 0x5b39d0, CM 0x5d4859); RunCheat asks FlgAllowFlight before cheatMode is set; every request logs
+    one [FlightGuard] line (allowed / refused with the coordinator's text); FlgTick in PadHook's frame block before
+    FlightTick; FlgPresentMark in Render; [Cheat] FlightLockGuard default 1, read and kept; 0 = no refusal and no end.
+    AB2: reads below 64 KB refused with LowReadNote in ReadFloats / SrReadSlot / GsCopy / LxBlock / TlRead (no handler,
+    no filter, no throttle of the exit trace); LowReadTick in PadHook, item dbg.lowreads; W9 reads real+0x2f8 only of
+    a ChannelSoftware (vtable 0x868a9c, 3 byte checks) and voice+8 only as a pointer (W9SendConn).
+    ER0 toast: 50 keys, each an item toast.<key> and a [Toast] kOpts row; the 5 sound byte checks; game calls only after
+    InLevel and their checks; the sound request on the game thread (ToastGameTick in PadHook); button "Test achievement
+    toast" on page Achievements; items toast.test / show / hold / hide / save / reset / status / sound.test; bar group
+    fig_toast with every key; the texture freed before a Reset; README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.80 (build M-0312' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.80 (build M-0312 ..."')
+    # ---- AB1a ----
+    flg = src[src.find('// ---- 0.22.80 (M-0312 AB1a): flight lock guard ----'):
+              src.find('// ---- end of 0.22.80 flight lock guard ----')]
+    if not flg:
+        problems.append('TruMenu.cpp: section "0.22.80 flight lock guard" missing')
+    for row in ('{0x0071e727, "837a0403 57 0f84dd040000"}', '{0x0071e732, "803de6b48a0000 0f84d0040000"}',
+                '{0x0071ec0f, "e8ec47fdff 8b7608 56 e8b34de9ff 81481400080000"}',
+                '{0x005b39d0, "8b4c2404 85c9 740e 8b01 85c0 7408 8b5044 3b5104 7402 33c0 c3"}',
+                '{0x005d4859, "a158dbfa00 8b8804050000"}'):
+        if row not in flg:
+            problems.append('TruMenu.cpp: kFlgChecks row %s missing' % row)
+    allow = fn_body(src, 'bool FlgAllowFlight(')
+    if '"[FlightGuard] cheat.flight 1 refused: would crash at 0x71ec1d (lock handle not resolvable) - %s"' not in allow:
+        problems.append('TruMenu.cpp: FlgAllowFlight must log "refused: would crash at 0x71ec1d (lock handle not resolvable)"')
+    if '"[FlightGuard] cheat.flight 1 %s - %s"' not in allow or allow.find('!g_flgGuard ?') < 0:
+        problems.append('TruMenu.cpp: FlgAllowFlight must log every allowed request and pass all with the guard off')
+    if allow.find('f.resolves ? "allowed" : nullptr') < 0:
+        problems.append('TruMenu.cpp: FlgAllowFlight may refuse only when the lock handle does not resolve')
+    rd = fn_body(src, 'FlgLock FlgRead(')
+    if 'ReadDword(f.obj + 0x44, &f.stamp) && f.stamp == f.serial' not in rd or 'ReadDword(tracker + 0x504, &f.cm)' not in rd:
+        problems.append('TruMenu.cpp: FlgRead must follow CM = [[0xfadb58]+0x504] and the resolver test [obj+0x44] == serial')
+    run = fn_body(src, 'bool RunCheat(')
+    if 'if (value && !FlgAllowFlight(o, n)) return false;' not in run:
+        problems.append('TruMenu.cpp: RunCheat must ask FlgAllowFlight for cheat.flight 1')
+    tick = fn_body(src, 'void FlgTick(')
+    if 'if (!g_flgGuard || !FlgOk()) return;' not in tick or 'FlightOffNow()' not in tick:
+        problems.append('TruMenu.cpp: FlgTick must end the flight only with the guard on and its checks ok')
+    pad = fn_body(src, 'DWORD WINAPI PadHook(')
+    if not (0 <= pad.find('FlgTick();') < pad.find('FlightTick(copy);')):
+        problems.append('TruMenu.cpp: PadHook must call FlgTick before FlightTick (once per game frame)')
+    render = fn_body(src, 'void Render(')
+    if 'FlgPresentMark();' not in render:
+        problems.append('TruMenu.cpp: Render must call FlgPresentMark')
+    if 'if (toastDraw) DrawToast(device);' not in render:
+        problems.append('TruMenu.cpp: Render must draw the toast')
+    if '{"Cheat", "FlightLockGuard", "1",' not in src or 'OptInt(ini, "Cheat", "FlightLockGuard")' not in src:
+        problems.append('TruMenu.cpp: [Cheat] FlightLockGuard default 1 / read missing')
+    if 'IniKeepInt("Cheat", "FlightLockGuard", g_flgGuard);' not in fn_body(src, 'bool RunFlgGuard('):
+        problems.append('TruMenu.cpp: flight.lockguard must be kept in TruMenu.ini')
+    if not re.search(r'\{"flight\.lockguard", "bool",[^}]*false, ValFlgGuard, RunFlgGuard\}', src):
+        problems.append('TruMenu.cpp: item flight.lockguard missing')
+    lara = src[src.find('const QbRow kQbLara[] = {'):src.find('\n};', src.find('const QbRow kQbLara[] = {'))]
+    if '"Flight: crash guard (lock handle)", "flight.lockguard", "", kQbBool' not in lara:
+        problems.append('TruMenu.cpp: page Character row "Flight: crash guard (lock handle)" missing')
+    # ---- AB2 ----
+    for fn, name in (('bool ReadFloats(', 'ReadFloats'), ('bool SrReadSlot(', 'SrReadSlot'), ('bool GsCopy(', 'GsCopy'),
+                     ('bool LxBlock(', 'LxBlock'), ('bool TlRead(', 'TlRead')):
+        body = fn_body(src, fn)
+        if 'LowReadNote("%s",' % name not in body:
+            problems.append('TruMenu.cpp: %s must refuse reads below 64 KB with LowReadNote' % name)
+    low = src[src.find('// ---- 0.22.80 (M-0312 AB2): reads below 64 KB ----'):src.find('bool ReadDword(')]
+    if 'bool LowAddress(DWORD address) { return address < 0x10000; }' not in low:
+        problems.append('TruMenu.cpp: LowAddress must be "below 0x10000"')
+    for bad in ('SetUnhandledExceptionFilter', 'RemoveVectoredExceptionHandler'):
+        if bad in low or bad in fn_body(src, 'void LowReadTick('):
+            problems.append('TruMenu.cpp: AB2 may not touch the exception handlers (%s)' % bad)
+    if 'LowReadTick();' not in pad:
+        problems.append('TruMenu.cpp: PadHook must call LowReadTick')
+    if not re.search(r'\{"dbg\.lowreads", "info",[^}]*false, ValLowReads, nullptr\}', src):
+        problems.append('TruMenu.cpp: item dbg.lowreads missing')
+    w9 = src[src.find('// ---- 0.22.80 (M-0312 AB2): the dry connection only of a software channel ----'):]
+    w9 = w9[:w9.find('\nvoid W9Levels(') if '\nvoid W9Levels(' in w9 else 4000]
+    if 'const DWORD kW9SoftVtbl = 0x00868a9c;' not in w9 or w9.count('{0x00') < 3:
+        problems.append('TruMenu.cpp: the ChannelSoftware vtable 0x868a9c and its 3 byte checks missing')
+    lv = fn_body(src, 'void W9Levels(')
+    if 'W9DryConn(ci)' not in lv or 'W9SendConn(voice)' not in lv or '+ 0x2f8' in lv:
+        problems.append('TruMenu.cpp: W9Levels must read real+0x2f8 only through W9DryConn and voice+8 through W9SendConn')
+    # ---- ER0 ----
+    toast = src[src.find('// ---- 0.22.80 (M-0312 ER0): achievement toast ----'):src.find('// ---- end of 0.22.80 toast ----')]
+    if not toast:
+        problems.append('TruMenu.cpp: section "0.22.80 toast" missing')
+    keys = re.findall(r'^\s*\{"([a-z0-9]+)", "([A-Za-z0-9]+)", kTt[A-Za-z0-9]+,', toast, re.M)
+    if tuple(k for k, _ in keys) != TOAST_KEYS:
+        problems.append('TruMenu.cpp: kToastKeys must hold the 50 keys %s (has %d)' % (', '.join(TOAST_KEYS), len(keys)))
+    for key, ini in keys:
+        if not re.search(r'\{"toast\.%s", "[a-z]+",[^}]*ValToastK<kTk[A-Za-z0-9]+>,\s*RunToastK<kTk[A-Za-z0-9]+>\}' % key, src):
+            problems.append('TruMenu.cpp: item toast.%s missing' % key)
+        if '{"Toast", "%s", "' % ini not in src:
+            problems.append('TruMenu.cpp: kOpts row [Toast] %s missing' % ini)
+        if '"toast.%s", ""' % key not in lara:
+            problems.append('TruMenu.cpp: page Character group Achievement toast lacks toast.%s' % key)
+    if '{"Toast", "Sound", "stream:animation\\\\ui_reward_01",' not in src:
+        problems.append('TruMenu.cpp: [Toast] Sound default must be stream:animation\\ui_reward_01')
+    for row in ('{0x0058ac60, "a1ac9ccd00 8b4848 8b11 8b4234 56 6a00 68a8070000 ffd0"}', '{0x0058ac96, "e8a5fdffff"}',
+                '{0x0058baef, "6aff 52 50 e868f1ffff 83c40c"}',
+                '{0x005953e0, "51 8b442410 56 8b3500818a00 50 e88e8bfbff 83c404 85c0 0f84a6000000"}',
+                '{0x0054df80, "8b442404 8b0485286fc300 85c0 740a 80780400 7504 83c010 c3"}'):
+        if row not in toast:
+            problems.append('TruMenu.cpp: kToastSndChecks row %s missing' % row)
+    for fn, way in (('void ToastPlayStream(', 0), ('void ToastPlayDtp(', 1)):
+        body = fn_body(src, fn)
+        a, b, c = body.find('ToastSndOk(%d)' % way), body.find('InLevel()'), body.find('reinterpret_cast<Toast')
+        if not (0 <= a < c and 0 <= b < c):
+            problems.append('TruMenu.cpp: %s must check its bytes and InLevel before the game call' % fn.strip('( '))
+    dtp = fn_body(src, 'void ToastPlayDtp(')
+    if not (0 <= dtp.find('ReadDword(0x00c36f28 + static_cast<DWORD>(id) * 4, &entry)') < dtp.find('reinterpret_cast<ToastDtpFn>')):
+        problems.append('TruMenu.cpp: ToastPlayDtp must test the section [0xc36f28 + id*4] before 0x5953e0')
+    if 'id <= 0 || id >= 0x8000' not in dtp:
+        problems.append('TruMenu.cpp: ToastPlayDtp must keep the id in 1 .. 32767')
+    play = fn_body(src, 'void ToastPlay(')
+    if 'wave:' not in play or 'Log(' not in play:
+        problems.append('TruMenu.cpp: ToastPlay must answer every way with a log line (wave: not built)')
+    if 'ToastGameTick();' not in pad:
+        problems.append('TruMenu.cpp: PadHook must call ToastGameTick (sound on the game thread)')
+    page = fn_body(src, 'void ToastPage(')
+    if '"Test achievement toast  [toast.test]###tsttest"' not in page:
+        problems.append('TruMenu.cpp: ToastPage needs the button "Test achievement toast"')
+    if 'ToastPage();' not in fn_body(src, 'void PageAchievements('):
+        problems.append('TruMenu.cpp: page Achievements must show ToastPage')
+    for item, kind in (('test', 'action'), ('show', 'action'), ('hold', 'bool'), ('hide', 'action'), ('save', 'action'),
+                       ('reset', 'action'), ('status', 'info'), ('sound.test', 'action')):
+        if not re.search(r'\{"toast\.%s", "%s",' % (re.escape(item), kind), src):
+            problems.append('TruMenu.cpp: item toast.%s (%s) missing' % (item, kind))
+    if '"Achievement toast", "-", "fig_toast", kQbGroup' not in lara:
+        problems.append('TruMenu.cpp: page Character group "Achievement toast" (fig_toast) missing')
+    if 'ToastOnReset();' not in fn_body(src, 'HRESULT STDMETHODCALLTYPE ResetHook('):
+        problems.append('TruMenu.cpp: the toast texture must go before a Reset (ToastOnReset)')
+    if 'ToastReadOptions(ini);' not in src:
+        problems.append('TruMenu.cpp: [Toast] is not read')
+    if '"[Toast] sound' not in toast:
+        problems.append('TruMenu.cpp: the toast sound needs its log lines')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.80' not in readme or 'TO TEST 0.22.80' not in readme:
+        problems.append('README.md: section "## 0.22.80" with "TO TEST 0.22.80" missing')
+    return problems, 'M-0312 (flight lock guard 5 byte checks + log per request, LowRead in 5 readers, W9 ChannelSoftware ' \
+                     'only, toast %d keys / items / [Toast] rows / bar rows, 5 sound byte checks, page Achievements ' \
+                     'button)' % len(keys)
 
 
 def check_02272():
@@ -9944,6 +10108,10 @@ def main(argv):
     for p in cproblems79: print('Q02279 %s' % p)
     if not cproblems79: print('ok: 0.22.79 %s' % csummary79)
     problems += cproblems79
+    cproblems80, csummary80 = check_02280()   # 0.22.80 (M-0312: flight lock guard, low reads, achievement toast)
+    for p in cproblems80: print('Q02280 %s' % p)
+    if not cproblems80: print('ok: 0.22.80 %s' % csummary80)
+    problems += cproblems80
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
