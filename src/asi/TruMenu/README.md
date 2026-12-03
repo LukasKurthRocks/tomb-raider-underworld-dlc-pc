@@ -2928,6 +2928,30 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.81 - M44e-2: DLC 1 end scene, Continue from the file (2026-12-03)
+
+Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (one commit per part). Workspace finding
+`docs/Befund-M44e-Fortsetzen-Autosaves-0212.md`, test sheet `docs/Testanleitung-M44e2-0312.md`.
+
+- **Part 1 - DLC 1 end scene kept out of snapshot and autosave** (AB3; `save.autoskipend1`, `[Saves]
+  AutosaveSkipEndSceneDlc1`, default 1, row Saves -> Autosaves -> "Autosave: skip DLC 1 end scene 9459"). Live
+  2026-12-03 13:14: after the last scene in `dlc_treasureroom` the `cinematic_object` script (generalbank 3523, a
+  `checkpointbase`: f3 = `INSTANCE_Post(own instance, 0x196, 1)` 0x776cb0) sets the checkpoint on itself - record
+  `dlc_treasureroom` / 9459 = the scene's cinematic_object, its origin -74515 49563 -23545 in the air. "Continue" then
+  put Lara there (no ground, black picture) and `Autosave_DLC1` was written from that state. Gates K (0x6a1e12) and S
+  (0x5d490c / 0x788b44) of 0.22.79 now take a list of end-scene records (`kAsEndRecords`: `dlc_treasureroom` 9459) next
+  to the DLC 2 scene unit: no snapshot, no autosave, both stay on the checkpoint before. The mark "checkpoint on a
+  cinematic_object" alone does not decide: the base game's `l2_cliffclimb` intro 2562 sets its own cine object as the
+  post-intro checkpoint as well (a normal landing). So every checkpoint whose record instance is a `cinematic_object`
+  writes one line `[Saves] checkpoint on a scene object: <unit> <id> is a cinematic_object - end scene, skipped` /
+  `... kept (the game's snapshot)` - a further end scene shows up in a test.
+
+### TO TEST 0.22.81
+
+- [ ] Part 1: play the DLC 1 end scene (`dlc_treasureroom`) to the end: `[Saves] checkpoint on a scene object:
+  dlc_treasureroom 9459 ... end scene, skipped`, `[Saves] autosave skipped (scene unit) cp=9459 at=checkpoint ...`, the
+  countdown request skipped too; `Autosave_DLC1.TRUSave` keeps its time.
+
 ## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
 
 Built on 0.22.79 into the workspace folder `local_results/m0312` (TruLink unchanged). Workspace plan
