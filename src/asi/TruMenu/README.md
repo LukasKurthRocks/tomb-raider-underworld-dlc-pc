@@ -2959,6 +2959,14 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   game's way. Only with `AutosavePerPart=1`. 11 byte checks `kAs2Checks`. Lines `[Saves] continue pressed ...`,
   `continue: read the <part> file ...`, `continue read path (gate R 0x789fe8) ...`, `continue: <name> read ok ...` /
   `the game refused ...`, `continue: the game's way ...`.
+- **Part 3 - B246 id guard counter** (DG1b; `dbg.idguard`, `exe.idguard`, `[Debug] IdGuardWatch` default 1, last row
+  of page Exe patches "Id guard: <n>", red when > 0, with the last id). The upstream exe chain patch `dtpg` jumps from
+  both DTP id getters (0x54df80 `e9 7b4ccf00` -> 0x1242c00, 0x54dfa0 `e9 8a4ccf00` -> 0x1242c2f) into a guard that
+  returns 0 for an id >= 0x8000 and counts it: `[0x1242bf0]` count, `+4` last id, `+8` getter (1 / 2). TruMenu only
+  reads: 5 byte checks first - missing (the exe of this repository) -> one line `[IdGuard] Id guard not present` and
+  off; present -> the counter every second and at every loading screen, one `[IdGuard] count a -> b (+n, poll|loading
+  screen): last id ... through getter ...` line per increase, and `[IdGuard] at exit: count ...` at DLL detach
+  (written without the CRT and the log lock).
 
 ### TO TEST 0.22.81
 
@@ -2968,6 +2976,8 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
 - [ ] Part 2: start the game, main menu -> "Continue": `[Saves] continue pressed`, then the main game (RAM same part ->
   `the game's way`, else `read the main file`). After DLC 1 / DLC 2 back to the main menu -> "Continue": `read the main
   file ...`, `read ok`, the main game's level starts. `ContinueLastPlayed 1`: the newest file's part.
+- [ ] Part 3: TruMenu.log has one `[IdGuard] B246 id guard present ...` or `[IdGuard] Id guard not present ...` line;
+  page Exe patches ends with "Id guard: 0"; after quitting the game `[IdGuard] at exit: ...`.
 
 ## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
 
