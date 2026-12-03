@@ -2985,6 +2985,17 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   and counts it (TruLink's own sites already test `li ? Uber(li) : 0`; TruLink.asi itself unchanged until its next
   build). One line `[LowRead] tlobj::SlotU called with no instance ...` at the first count, the count in
   `dbg.lowreads`; the 0.22.80 TlRead guard stays for every other reader.
+- **Part 6 - a level start on an end-scene record** (AB4; `rescue.endscene`, `[Rescue] EndSceneRescue` default 1, row
+  Saves -> Autosaves -> "End-scene start: picture + ground"). Live 13:14: "Continue" on 9459 gave a black picture and
+  Lara fell (record 1033, so the fall net of record 1068 never woke). The cine script fades channel 10 out before its
+  end (f5 -> 0x52e8b0(10, 100, n)) and in only after its own warp (f6(30)); a start at that record has no scene to fade
+  in (🔶, the line below shows the channel). Parts 1 / 2 keep new saves and Continue off these records; for a start
+  there anyway (older autosave, manual save, load menu, RAM with the switches off): at the main state edge to 1 with a
+  tracker record from the end list (`dlc_treasureroom` 9459, the DLC 2 end scene unit) and no cinematic, one line
+  `[EndScene] level start on the end record ...` (Lara, fade channel 10 cur / target / step from the table 0xadb600,
+  safe spots of the unit), then the game's own fade-in `0x52e8b0(10, 0, 30)` when the channel is not 0 (2 byte checks);
+  for 20 s a fall watch (a line every 2 s): Lara more than 1500 units below her start -> the newest safe-ground spot of
+  her unit (the `player.unstuck` ring), else `no safe ground in <unit>` (no sample yet this session).
 
 ### TO TEST 0.22.81
 
@@ -3000,6 +3011,9 @@ Built on 0.22.80 in parts into the workspace folder `local_results/m44e2_0312` (
   handle not resolvable - draw guard ...)`, Lara flies, no crash, `draw guard 0x71ec18: lock target 0 - draw skipped`.
 - [ ] Part 5: open the puzzle pages (Kapitel) in a level with multibody objects: no `[LowRead] TlRead(0x2d0) from
   TruMenu+0x...` line; maybe once `[LowRead] tlobj::SlotU called with no instance`; `dbg.lowreads` shows the count.
+- [ ] Part 6: load the old `Autosave_DLC1` on 9459 the game's way (load menu): `[EndScene] level start on the end
+  record dlc_treasureroom 9459 ...`, `fade channel 10 back ...`, the picture comes back; when Lara falls the safe spot
+  line (or "no safe ground").
 
 ## 0.22.80 - M-0312: flight lock guard, reads below 64 KB, achievement toast (2026-12-03)
 
