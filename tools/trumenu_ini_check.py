@@ -8888,8 +8888,10 @@ def check_02286():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.86 (build TS1-c' not in ver or '; 0.22.85 TS1-b: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.86 (build TS1-c" and keep "; 0.22.85 TS1-b: "')
+    has_02286 = '"TruMenu 0.22.86 (build TS1-c' in ver or '; 0.22.86 TS1-c: ' in ver   # 0.22.87 keeps it as a part
+    if not has_02286 or '; 0.22.85 TS1-b: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.86 (build TS1-c" (or keep it as a part) and '
+                        'keep "; 0.22.85 TS1-b: "')
     for need in ('const BYTE kW12Entry[16] = {0x53, 0x57, 0x8b, 0x7c, 0x24, 0x10, 0x85, 0xff, 0x8b, 0xd9, 0x75, 0x0f, '
                  '0x8b, 0x44, 0x24, 0x0c};', 'const int kW12EntryHooked = 6;', 'int W12EntryState(BYTE *first)',
                  'void W12Watch() {', 'if (g_w12Tried) { W12Watch(); return; }'):
@@ -8939,6 +8941,75 @@ def check_02286():
     return problems, 'TS1-c (W12 by the entry bytes of 0x5935d0, W12Watch steps back on a later hook; Toast -> ' \
                      'TruTrace (next start) = trace.enabled writes only TruTrace.ini [Trace] Enabled, trace.now; ' \
                      'toast.sound.solo for ui: (emitter), stream: (cat:ui), file: (no game voice))'
+
+
+def check_02287():
+    """0.22.87 (TS2): kVersion starts with 0.22.87 and keeps the 0.22.86 part.
+    Step 2 sound list: TsSectionData = a READY kind-13 entry of [0xc36f28 + id*4] (+4 loading 0, +5 kind 13, data =
+    entry + 0x10); ui:<id> and snd.play go through ToastPlayUiId (that check, then 0x5954b0 by id), never a kept pointer;
+    snd.loaded (game thread) builds the list sorted by group, writes TruMenu.soundlist.txt and counts [data+8];
+    snd.loaded.toast sets toast.sound ui:<id> and writes [Toast] Sound; the bar rows (read + kQbSndMon 'loaded') in the
+    toast group;
+    W7QbAct 3 = group open / close, 4 = right play / X toast; 3 items, 1 help row."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.87 (build TS2' not in ver or '; 0.22.86 TS1-c: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.87 (build TS2" and keep "; 0.22.86 TS1-c: "')
+    sec = fn_body(src, 'DWORD TsSectionData(')
+    for need in ('ReadDword(0x00c36f28 + id * 4, &entry)', '!ReadByte(entry + 4, &busy) || busy',
+                 'return kind == kTsKindPlex ? entry + 0x10 : 0;'):
+        if need not in sec:
+            problems.append('TS2: TsSectionData misses %r' % need)
+    if 'const BYTE kTsKindPlex = 13;' not in src:
+        problems.append('TS2: kTsKindPlex must be 13 (ENGINE 18.4)')
+    play = fn_body(src, 'void ToastPlayUiId(')
+    if 'if (!TsSectionData(static_cast<DWORD>(id), &entry, &kind)) {' not in play or \
+            'ToastPlayUiCall(what, static_cast<int>(id), 0, solo);' not in play:
+        problems.append('TS2: ToastPlayUiId must check the section first and play by id')
+    ui = fn_body(src, 'void ToastPlayUi(')
+    if 'ToastPlayUiId(id, "ui", true);' not in ui or 'ReadDword(0x00c36f28' in ui:
+        problems.append('TS2: ui:<id> must go through ToastPlayUiId')
+    call = fn_body(src, 'void ToastPlayUiCall(')
+    if 'void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {' not in src or \
+            'if (fault || !solo) return;' not in call:
+        problems.append('TS2: ToastPlayUiCall must take the solo switch')
+    lst = fn_body(src, 'bool RunTsList(')
+    for need in ('if (!InLevel())', 'TsSectionData(id, nullptr, nullptr)', 'TsWalk(data, s);', 'ReadDword(data + 8, &s.w8);',
+                 'AcquireSRWLockExclusive(&g_tsLock);', 'TsWriteFile(g_tsList, g_tsN);', 'lastData && data == lastData'):
+        if need not in lst:
+            problems.append('TS2: RunTsList misses %r' % need)
+    rp = fn_body(src, 'bool RunTsPlay(')
+    if 'if (!InLevel())' not in rp or 'ToastPlayUiId(id, "list", false);' not in rp:
+        problems.append('TS2: RunTsPlay must refuse outside a level and play by id without solo (step 2)')
+    rt = fn_body(src, 'bool RunTsToast(')
+    if 'ToastSetText(kTkSound, spec, why, sizeof(why))' not in rt or 'IniKeep("Toast", "Sound", spec);' not in rt:
+        problems.append('TS2: RunTsToast must set toast.sound and write [Toast] Sound')
+    # the id snd.list is the 0.20.1 sound box (bool) - the list is snd.loaded
+    for need in ('{"snd.loaded", "action", ', 'true, ValTsList, RunTsList}', '{"snd.play", "action", ',
+                 'ValTsList, RunTsPlay}', '{"snd.loaded.toast", "action", ', 'ValTsList, RunTsToast}',
+                 '{"snd.loaded", "", "Alle geladenen'):
+        if need not in src:
+            problems.append('TS2: missing %r' % need)
+    if src.count('{"snd.list", "') != 2:
+        problems.append('TS2: snd.list must stay the sound box only (one item row, one help row)')
+    toast = src[src.find('"Erfolgs-Box (Toast)", "Achievement toast", "-", "fig_toast"'):]
+    toast = toast[:toast.find('kQbGroup', 80)]
+    for need in ('"Read loaded sounds", "snd.loaded", "", kQbAction',
+                 '"Loaded sounds", "snd.monitor", "loaded", kQbSndMon'):
+        if need not in toast:
+            problems.append('TS2: toast group misses %r' % need)
+    rows = fn_body(src, 'int W7QbRows(')
+    if 'if (!_stricmp(what, "loaded")) {' not in rows or 'slotOf(3, -1, g, 0, 0, "")' not in rows or \
+            'slotOf(4, s.wave, g, 0, s.id, name)' not in rows:
+        problems.append('TS2: W7QbRows must build the loaded-sound rows (group 3, sound 4)')
+    act = fn_body(src, 'void W7QbAct(')
+    if 'if (r.what == 3) {' not in act or '"snd.loaded.toast", arg' not in act or '"snd.play", arg' not in act:
+        problems.append('TS2: W7QbAct must open / close groups and play / pick list sounds')
+    if 'const int kW7RowMax = 400;' not in src:
+        problems.append('TS2: kW7RowMax must be 400 (the list rows)')
+    return problems, 'TS2 (sound list: ready kind-13 sections only, play by id, snd.loaded / snd.play / snd.loaded.toast, ' \
+                     'bar rows by group, TruMenu.soundlist.txt)'
 
 
 def check_02283():
@@ -10875,6 +10946,10 @@ def main(argv):
     for p in cproblems86: print('Q02286 %s' % p)
     if not cproblems86: print('ok: 0.22.86 %s' % csummary86)
     problems += cproblems86
+    cproblems87, csummary87 = check_02287()   # 0.22.87 (TS2)
+    for p in cproblems87: print('Q02287 %s' % p)
+    if not cproblems87: print('ok: 0.22.87 %s' % csummary87)
+    problems += cproblems87
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
