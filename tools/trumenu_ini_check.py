@@ -8813,6 +8813,14 @@ def check_02284():
                  'strstr(answer, "no instance")'):
         if need not in src:
             problems.append('CJ1: missing %r' % need)
+    # ---- CAM1: +0xa0 = rotation, position = transform +0x40 ----
+    cam = src[src.find('FcCam FcCamera() {'):]
+    cam = cam[:cam.find('\n}')]
+    for need in ('slot == 0x005e1c60 && ReadFloats(obj + 0xa0, c.rot, 3)', 'slotT == 0x005e1c70 && ReadFloats(obj + 0x40, c.p, 3)'):
+        if need not in cam:
+            problems.append('CAM1: FcCamera misses %r' % need)
+    if 'ReadFloats(obj + 0xa0, c.p' in cam:
+        problems.append('CAM1: FcCamera still takes +0xa0 as the position')
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 

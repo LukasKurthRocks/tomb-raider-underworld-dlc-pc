@@ -34742,19 +34742,22 @@ const char *FcCompass(float bearing) {
     return kName[static_cast<int>(FcWrap360(bearing + 22.5f) / 45.0f) & 7];
 }
 float FcLaraBearing(float rotZ) { return FcBearing(sinf(rotZ), -cosf(rotZ)); }
-struct FcCam { bool posOk, dirOk; float p[3], f[3]; const char *how; };
+// 0.22.84 (M-0412 CAM1): camera +0xa0 is the camera's ROTATION (Euler, radians), not its position - the base getters
+// (ENGINE "TU camera manager (TruXenia)": vtable slot 0x34 = rotation +0xa0 (0x5e1c60), slot 0x38 = transform +0x10
+// (0x5e1c70)); live 2026-12-04 11:46 in the treasure room +0xa0 read "0 -0 -3" (radians, about -pi yaw). The world
+// position = the translation row of the transform: +0x10 + 0x30 = camera +0x40 (the water check takes "the current
+// camera matrix +0x30" from slot 0x38 the same way 🔶 row order; the line shows both for the live check).
+struct FcCam { bool posOk, dirOk, rotOk; float p[3], f[3], rot[3]; const char *how; };
 FcCam FcCamera() {
     FcCam c = {};
     c.how = "-";
-    BYTE snap = 0;
-    DWORD obj = 0, vt = 0, slot = 0;
-    if (ReadByte(0x00e8eec8, &snap) && snap && ReadFloats(0x00e8eeb0, c.p, 3)) {
+    DWORD obj = 0, vt = 0, slot = 0, slotT = 0;
+    const bool camOk = ReadDword(kCurrentCamera, &obj) && obj && ReadDword(obj, &vt) && vt;
+    if (camOk && ReadDword(vt + 0x34, &slot) && slot == 0x005e1c60 && ReadFloats(obj + 0xa0, c.rot, 3))
+        c.rotOk = DvFinite(c.rot, 3);
+    if (camOk && ReadDword(vt + 0x38, &slotT) && slotT == 0x005e1c70 && ReadFloats(obj + 0x40, c.p, 3) && DvFinite(c.p, 3)) {
         c.posOk = true;
-        c.how = "snapshot 0xe8eeb0";
-    } else if (ReadDword(kCurrentCamera, &obj) && obj && ReadDword(obj, &vt) && vt && ReadDword(vt + 0x34, &slot) &&
-               slot == 0x005e1c60 && ReadFloats(obj + 0xa0, c.p, 3)) {
-        c.posOk = true;
-        c.how = "camera +0xa0";
+        c.how = "camera transform +0x40";
     }
     DvCam m;
     memset(&m, 0, sizeof(m));
@@ -34777,8 +34780,10 @@ void FcCameraText(char *o, size_t n) {
     if (!c.posOk) { Out(o, n, "camera not read"); return; }
     if (!c.dirOk) { Out(o, n, "camera %.0f %.0f %.0f (%s), facing not read", c.p[0], c.p[1], c.p[2], c.how); return; }
     const float b = FcBearing(c.f[0], c.f[1]);
-    Out(o, n, "camera %.0f %.0f %.0f (%s), facing %.0f deg %s, pitch %+.0f deg", c.p[0], c.p[1], c.p[2], c.how, b,
-        FcCompass(b), asinf(c.f[2]) * kFcRad);
+    char rot[64] = "";
+    if (c.rotOk) Out(rot, sizeof(rot), ", rot +0xa0 %.2f %.2f %.2f rad", c.rot[0], c.rot[1], c.rot[2]);   // 0.22.84 (CAM1)
+    Out(o, n, "camera %.0f %.0f %.0f (%s), facing %.0f deg %s, pitch %+.0f deg%s", c.p[0], c.p[1], c.p[2], c.how, b,
+        FcCompass(b), asinf(c.f[2]) * kFcRad, rot);
 }
 void FcLaraText(const float *p, const float *r, char *o, size_t n) {
     const float b = FcLaraBearing(r[2]);
