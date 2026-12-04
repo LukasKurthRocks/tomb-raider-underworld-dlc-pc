@@ -8786,6 +8786,13 @@ def check_02284():
             problems.append('US1: missing %r' % need)
     if 'kFnBelow)' in src or 'const float kFnBelow' in src:
         problems.append('US1: the old constant kFnBelow is still used')
+    # ---- T2 the answer line wraps ----
+    for need in ('int QbWrapText(ImFont *font, float size, float maxW, const char *src, char *o, size_t n)',
+                 'QbWrapText(font, fsSmall, io.DisplaySize.x * 0.45f - 2.0f * pad, g_qbResult, resWrap',
+                 '(1.0f + resLines + helpLines) * (fsSmall + 3.0f)', 'if (result) Out(foot, sizeof(foot), "%s", resWrap);',
+                 'y += static_cast<float>(resLines - 1) * (fsSmall + 3.0f);'):
+        if need not in src:
+            problems.append('T2: missing %r' % need)
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 

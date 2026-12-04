@@ -53960,6 +53960,27 @@ int QbTextLines(const char *t) {             // 0.22.78 (B3 M36): lines of a foo
     for (; *t; ++t) lines += *t == '\n';
     return lines;
 }
+// 0.22.84 (M-0412 T2): a long answer (e.g. save.backup) wraps at spaces to maxW instead of being cut by the box; a word
+// longer than maxW stays whole on its own line. Returns the line count.
+int QbWrapText(ImFont *font, float size, float maxW, const char *src, char *o, size_t n) {
+    if (!n) return 0;
+    o[0] = 0;
+    size_t used = 0, lineStart = 0, lastSpace = static_cast<size_t>(-1);
+    int lines = 1;
+    for (const char *s = src; *s && used + 1 < n; ++s) {
+        o[used++] = *s;
+        o[used] = 0;
+        if (*s == '\n') { lineStart = used; lastSpace = static_cast<size_t>(-1); ++lines; continue; }
+        if (*s == ' ') lastSpace = used - 1;
+        if (font->CalcTextSizeA(size, FLT_MAX, 0.0f, o + lineStart).x <= maxW) continue;
+        if (lastSpace == static_cast<size_t>(-1) || lastSpace < lineStart) continue;
+        o[lastSpace] = '\n';
+        lineStart = lastSpace + 1;
+        lastSpace = static_cast<size_t>(-1);
+        ++lines;
+    }
+    return lines;
+}
 const QbRow *QbSelRow(int page, int sel);                          // 0.21.7, after QbFootHint
 bool QbSelIsValue(int page, int sel);                              // 0.22.51 (e), after QbSelRow
 
@@ -54000,7 +54021,12 @@ void DrawQuick() {
     char help[480] = "";                     // 0.21.7: the selected row's help line (one more footer line when it has one)
     const bool hasHelp = QbHelpLine(g_qbPage, sel, de, help, sizeof(help));
     const int helpLines = hasHelp ? QbTextLines(help) : 0;   // 0.22.78 (B3 M36): a help text with line breaks (Exe patches)
-    const float fixedH = pad + rowH + (g_qbHead[0] ? rowH : 0.0f) + (2.0f + helpLines) * (fsSmall + 3.0f) + pad;
+    // 0.22.84 (M-0412 T2): the answer wraps to the box's widest width (0.45 of the screen) instead of being cut
+    char resWrap[320] = "";
+    const bool result = g_qbResult[0] && GetTickCount() - g_qbResultTick < 5000;
+    const int resLines = result ? QbWrapText(font, fsSmall, io.DisplaySize.x * 0.45f - 2.0f * pad, g_qbResult, resWrap,
+                                             sizeof(resWrap)) : 1;
+    const float fixedH = pad + rowH + (g_qbHead[0] ? rowH : 0.0f) + (1.0f + resLines + helpLines) * (fsSmall + 3.0f) + pad;
     int visible = static_cast<int>((io.DisplaySize.y * 0.97f - y0 - fixedH) / rowH);
     if (visible < 6) visible = 6;
     int first = 0;
@@ -54030,9 +54056,8 @@ void DrawQuick() {
         if (b > stateW) stateW = b;
         if (c > countW) countW = c;
     }
-    char foot[240];
-    bool result = g_qbResult[0] && GetTickCount() - g_qbResultTick < 5000;
-    if (result) Out(foot, sizeof(foot), "%s", g_qbResult);
+    char foot[320];
+    if (result) Out(foot, sizeof(foot), "%s", resWrap);   // 0.22.84 (T2): wrapped
     else if (!QbFootHint(g_qbPage, sel, de, foot, sizeof(foot)))   // 0.21.6: else the selected row's keys (flight, costumes)
     {
         Out(foot, sizeof(foot), "%s", de ? "hoch / runter: Zeile   links / rechts: aus / an   LB / RB: Seite"
@@ -54124,6 +54149,7 @@ void DrawQuick() {
     dl->AddText(font, fsSmall, ImVec2(x0 + pad, y + 2.0f), result ? (g_qbResultErr ? IM_COL32(255, 130, 110, 255)
                                                                                : IM_COL32(130, 230, 140, 255))
                                                                : IM_COL32(190, 190, 190, 230), foot);
+    y += static_cast<float>(resLines - 1) * (fsSmall + 3.0f);   // 0.22.84 (T2): the lines of a wrapped answer
     if (hasHelp) {                           // 0.21.7: the help line between the answer / keys line and the X / Y line
         y += fsSmall + 3.0f;
         dl->AddText(font, fsSmall, ImVec2(x0 + pad, y + 2.0f), IM_COL32(150, 215, 255, 240), help);
