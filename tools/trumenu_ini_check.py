@@ -8905,7 +8905,25 @@ def check_02286():
     watch = watch[:watch.find('\n}')]
     if 'W12Shutdown();' not in watch or 'if (st == 1) return;' not in watch:
         problems.append('TS1-c W12: W12Watch must remove the redirects once the entry is no longer original')
-    return problems, 'TS1-c (W12 by the entry bytes of 0x5935d0, W12Watch steps back on a later hook)'
+    # ---- step 2: TruTrace (next start) ----
+    for need in ('{"trace.enabled", "bool", ', 'ValTraceEnabled,\n     RunTraceEnabled}', '{"trace.now", "info", ',
+                 'WritePrivateProfileStringA("Trace", "Enabled", on ? "1" : "0", path)',
+                 'GetPrivateProfileIntA("Trace", "Enabled", 1, path)', 'Out(path, n, "%sTruTrace.ini", dir);'):
+        if need not in src:
+            problems.append('TS1-c trace: missing %r' % need)
+    run = src[src.find('bool RunTraceEnabled('):]
+    run = run[:run.find('\n}')]
+    if 'if (!TraceIniPath(path, sizeof(path))) {' not in run or 'return false;' not in run:
+        problems.append('TS1-c trace: RunTraceEnabled must stop (no write) when TruTrace.ini is missing')
+    if 'CreateFile' in run or 'fopen' in run:
+        problems.append('TS1-c trace: RunTraceEnabled must not create TruTrace.ini')
+    toast = src[src.find('"Erfolgs-Box (Toast)", "Achievement toast", "-", "fig_toast"'):]
+    toast = toast[:toast.find('kQbGroup', 80)]
+    for need in ('"TruTrace (next start)", "trace.enabled", "", kQbBool', '"TruTrace now (status)", "trace.now", "", kQbInfo'):
+        if need not in toast:
+            problems.append('TS1-c trace: toast group misses %r' % need)
+    return problems, 'TS1-c (W12 by the entry bytes of 0x5935d0, W12Watch steps back on a later hook; Toast -> ' \
+                     'TruTrace (next start) = trace.enabled writes only TruTrace.ini [Trace] Enabled, trace.now)'
 
 
 def check_02283():
