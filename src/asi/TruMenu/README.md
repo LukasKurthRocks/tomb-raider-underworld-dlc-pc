@@ -2928,6 +2928,40 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.85 - TS1-b: toast sound through the game's own play call (2026-12-04)
+
+Built on 0.22.84 into the workspace folder `local_results/ts1_0412/build`; test sheet `docs/Testanleitung-TS1-0412.md`.
+
+- **Who started a sound ([Sound] CreateCallers=1, read at the start):** six calls of the emitter create 0x5935d0
+  (0x593ca7, 0x593cf9, 0x5943ab, 0x594c95, 0x594cd1, 0x59540d) go through a stub that calls the original unchanged and
+  keeps emitter, call site, three stack callers, `data` and `[data+8]`; every `snd.start` line ends with `from ...`.
+  0x5b99f7 (anim event) stays untouched; with TruTrace loaded nothing is redirected (it hooks the same entry and tells
+  branches by the return address). Lines only with `[Sound] HistoryLog=1`.
+- **Toast sound `ui:last` (new default of [Toast] Sound):** replays the `data` of the newest menu voice (g56) through
+  0x593c90 and frees the handle with 0x453ec0 - the call a menu click takes. No menu sound kept yet: falls back to the
+  stream and says so in the log. `ui:<id>` plays a sound number via 0x5954b0 (only if its section is loaded).
+  `stream:`, `dtp:` and `file:` unchanged. One log line per play with handle, emitter and "voice made: yes (n) / no".
+  An INI saved before keeps its own `[Toast] Sound`.
+
+## 0.22.84 - M-0412: DLC marker row, unstuck fall start, wrap, Continue reason, camera position (2026-12-04)
+
+Built on 0.22.83 into the workspace folder `local_results/m0412_0412`; test sheet `docs/Testanleitung-M0412-0412.md`.
+
+- **SM1 (Saves -> Autosaves -> DLC marker, `save.dlcmark`):** shows game block +0x1a4 live (`[0xc59264]`) and in the
+  checkpoint snapshot (`[0xc59268]`) as hex plus part (main game / DLC 1 / DLC 2 / unknown), "-" without a block. The
+  PC never sets it today, so it reads 0 until the exe stage part A exists.
+- **US1:** every teleport through `UnstuckPlace` resets the fall start (tracker +0x6dc = target z, +0x6e0 = 0), so no
+  fall damage after a move; `[Rescue] FallNetBelow` (3000, 500..50000, live) sets how far below safe ground the fall
+  net acts.
+- **T2:** long answers in the command bar wrap instead of being cut.
+- **Continue:** `[Saves] continue why:` line after the RAM path and after the file read.
+- **CJ1:** `cp.jump` without an instance stops cleanly and says "no instance"; `cheat.flight 0` still runs.
+- **CAM1:** camera +0xa0 is the rotation; the overlay takes the position from the transform (+0x40) 🔶 and shows the
+  rotation separately.
+- **FL1:** a watch for 4 s after `cheat.flight 0`; after three pulls toward the flight start it puts Lara back to the
+  switch-off point once (Experimental only). Who pulls is still open.
+- **TS1 (part):** the `dtp:` byte check accepts the `e9` jump at 0x54df80 into a loaded data-guard plugin.
+
 ## 0.22.83 - M44e-3: Continue gate, unit move lines, toast, end target, facing (2026-12-04)
 
 Built on 0.22.82 into the workspace folder `local_results/m44e3_0412`; test sheet `docs/Testanleitung-M44e3-0412.md`.
