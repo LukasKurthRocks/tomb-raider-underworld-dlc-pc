@@ -2015,6 +2015,25 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   `[node+0x24]+6`. No other reader of +0x780 by disp32 in 0x570000..0x5b0000. By section id: **0x5953e0**(0, pos, id,
   volume, 0, -1, 0.0f) cdecl; the lookup 0x54df80 = `[0xc36f28 + id*4]` has no range check, the entry counts as loaded
   when it is not 0 and its byte +4 is 0. ✅ static / ⬜ live (does a stream from 0x58ac60 end by itself; its volume group)
+* **Live 2026-12-04 11:57 / 12:00:** a stream from 0x58ac60 is created but gets no voice (nothing audible) - the
+  creator alone does not start it.
+* **Where an emitter comes from** (TS1-b, 2026-12-04, static on exe md5 `a077a515...`, `pe_callers.py` / `pe_dis.py`):
+  the emitter ctor 0x590860 has one caller, 0x59361a inside the create **0x5935d0** (thiscall on `[0x8a8100]`,
+  (&handle, data, float), ret 0xc). Callers of 0x5935d0: 0x593ca7 in **0x593c90**(&handle, data) cdecl (fire and
+  forget: a handle without emitter is freed, else emitter +0x24 bit 0 is cleared and the handle returned), 0x593cf9 in
+  0x593ce0(&handle, data, float) (keeps the handle), 0x5943ab in 0x594350, 0x594c95 in 0x594c60(&handle, id, float)
+  cdecl (lookup 0x54df80 first), 0x594cd1 in 0x594ca0(&handle, id) thiscall (lookup, float 0, then like 0x593c90),
+  0x59540d in 0x5953e0, 0x5b99f7 (anim event). Callers of 0x593c90: 0x494b74, 0x494d1d, 0x4f28d0, 0x4f2a21, 0x593de7
+  (slot object 0x593d50), 0x5948f5, 0x78064e / 0x78076e (3D player object {+0 data, +4 handle}, copies a position).
+* **2D game sound by section id** (same pass): `0x5954b0(&handle, id)` cdecl (`mov ecx,[0x8a8100]; call 0x594ca0`),
+  then `0x453ec0` thiscall (ecx = &handle: refcount -1, at 0 onto the free list `[0xcda0c4]`). Used this way at
+  0x5da8ee..0x5da90d (id `[[[0xccdea0]]+0x10]`), 0x7208c8..0x720918 (ids `[[[0xccdea0]]+0xc]` / `+8`), 0x71cf94 (id
+  `[[0xfad764]+0x2a8]`), 0x7018c4, 0x756cf6, 0x756e4c. `[[0xccdea0]]` (globalsoundinfo DTP 792 +0xe0, first dword) is
+  a table of global sound ids. No position, no volume argument. ✅ static / ⬜ live. 🔶 Which caller plays the menu
+  clicks (log 2026-11-30 19:33: g56 waves 2 / 3 / 4 / 6 / 7, section 0 = emitter +0xc = `[data+8]` = 0, 2D) is not
+  proven statically - TruMenu 0.22.85 logs the caller chain of every emitter create (`[Sound] CreateCallers`).
+* TruTrace hooks the entry of 0x5935d0 and tells branches by the return address: a plugin must not redirect the call
+  at 0x5b99f7, and with TruTrace loaded TruMenu 0.22.85 redirects none of the create calls.
 
 * .mul streams (cinstream, vo, event, music) use the game's own MMX IMA decoder 0x5957a0 (init 0x595670), whose step table
   0x8a9588 is **capped at 0x1fff** (max per-sample delta 15358); FMOD's own IMA decoder is used for DRM wave sections only.
