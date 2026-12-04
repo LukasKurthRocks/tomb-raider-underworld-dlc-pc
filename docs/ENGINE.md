@@ -2039,6 +2039,12 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   a table of global sound ids. No position, no volume argument. ✅ static / ⬜ live. 🔶 Which caller plays the menu
   clicks (log 2026-11-30 19:33: g56 waves 2 / 3 / 4 / 6 / 7, section 0 = emitter +0xc = `[data+8]` = 0, 2D) is not
   proven statically - TruMenu 0.22.85 logs the caller chain of every emitter create (`[Sound] CreateCallers`).
+* **Menu clicks, live 2026-12-04 19:47 (TruMenu 0.22.86, DLC 1, pause menu):** every g56 menu wave (1 / 2 / 3 / 4 /
+  6 / 7) and the PDA / sonar click (`ui_click_27`, g57) is created `from 0x593cfe <- 0x4ae2da`: the game calls
+  **0x593ce0**(&handle, data, float) (keeps the handle) from **0x4ae2da**; enemy voices come from 0x5943b0 <- 0x594f9f;
+  Lara's 3D anim sounds through the untouched 0x5b99f7. Replaying the recorded menu `data` through 0x593c90 + 0x453ec0
+  (toast `ui:last`) makes a voice (`voice made: yes (1)`) and is heard; solo muted 21 other channels and took them
+  back after 5.3 s. ✅ live. In that run TruTrace was loaded but had not hooked 0x5935d0 (entry bytes original) 🔶 why.
 * TruTrace hooks the entry of 0x5935d0 and tells branches by the return address: a plugin must not redirect the call
   at 0x5b99f7, and with TruTrace loaded TruMenu 0.22.85 redirects none of the create calls.
 * When TruTrace really hooks 0x5935d0 (TS1-c, 2026-12-04, static ✅ / live ⬜): TruTrace reads `[Trace] Enabled`

@@ -611,6 +611,7 @@ on one Windows PC. Details and numbers: [docs/WINDOWS_REBUILD.md](docs/WINDOWS_R
 | 2026-12-04 | TruMenu 0.22.86 step 2 (TS1-c, not installed): Toast group rows "TruTrace (next start)" (`trace.enabled [0|1]`: writes only `[Trace] Enabled` of the TruTrace.ini next to the loaded TruTrace.asi, read back; takes effect from the next game start, nothing unhooked live; a missing TruTrace.ini is reported, not created) and "TruTrace now (status)" (`trace.now`: loaded, 0x5935d0 entry state, INI Enabled / Sound, CreateCallers). Checker check_02286, exit 0 |
 | 2026-12-04 | TruMenu 0.22.86 step 3 (TS1-c, not installed): `toast.sound.solo` / `[Toast] SoundSolo` for every way, one path (ToastSoloRun over snd.solo, taken back after the toast): dtp: s<id>, ui:<id> / ui:last the emitter the call made (refused: s<id> / cat:ui), stream: cat:ui (🔶), file: no game voice kept (emitter-0 rule); one line names the rule and the time. Menu / INI texts updated. ENGINE §18.4 + TRU-Knowledge row. Checker check_02286, exit 0 |
 | 2026-12-04 | Docs: TruMenu README section 0.22.86 (TS1-c) |
+| 2026-12-04 | Played (TruMenu 0.22.86, DLC 1): the achievement toast sound `ui:last` is heard and "sound solo" mutes the rest; menu clicks proven to come from 0x4ae2da through 0x593ce0 (ENGINE §18.4, TRU-Knowledge) |
 
 State of DLC 1 against B138 (offline): 46 of 133 DRMs fully identical, sections script 99.2 %, DTP 98.7 %, shader
 97.7 %, mesh 99.1 %, material 90.4 %. Not done: shader translator (B72-B89), later layers up to B138.
