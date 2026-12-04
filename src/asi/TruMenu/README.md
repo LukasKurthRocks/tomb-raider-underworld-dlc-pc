@@ -2928,6 +2928,29 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.86 - TS1-c: create callers by the entry bytes, TruTrace switch, toast sound solo for every way (2026-12-04)
+
+Built on 0.22.85 into the workspace folder `local_results/ts1c_0412/build` (not installed); test sheet
+`docs/Testanleitung-TS1-0412.md`, section 0.22.86.
+
+- **[Sound] CreateCallers by the bytes:** 0.22.85 redirected nothing as soon as TruTrace.asi was loaded - also when
+  TruTrace hooks nothing (`[Trace] Enabled=0`, or `[Trace] Sound=0`: the entry hook belongs to category Sound). Now
+  the 16 entry bytes of 0x5935d0 decide (TruTrace's table `53 57 8b7c2410 85ff 8bd9 750f 8b44240c`, TruTrace writes
+  e9 rel32 + 90 over the first 6): original = the six calls are redirected; first 6 changed = not redirected; other
+  bytes = not redirected. Line: `0.22.86 W12 create callers: TruTrace.asi loaded yes / no, 0x5935d0 <state> - ...`.
+  TruTrace hooks in its DllMain, before WinMain (ENGINE "Start-up order / ASI load"), and the decision runs at the first
+  game thread poll, so the order is safe; W12Watch still checks the entry every 2 s and removes our redirects if it is
+  hooked later.
+- **Character -> Achievement toast -> "TruTrace (next start)"** (`trace.enabled [0|1]`): writes only `[Trace] Enabled`
+  of the TruTrace.ini next to the loaded TruTrace.asi (else next to TruMenu.asi), reads it back; takes effect from the
+  next game start, nothing of TruTrace is unhooked live; a missing TruTrace.ini is reported, never created.
+  **"TruTrace now (status)"** (`trace.now`): loaded, entry state, INI Enabled / Sound, CreateCallers on / off.
+- **"Sound solo (rest muted)" for every way** (`toast.sound.solo`, `[Toast] SoundSolo`): one path over snd.solo, taken
+  back after the toast's in time + duration (only when the solo is still ours). dtp: keeps section s<id> (as before);
+  ui:<id> / ui:last keep the emitter the call made (refused: s<id> / cat:ui); stream: keeps category ui (unproven
+  whether the stream's channel is in it); file: keeps no game voice (winmm plays outside FMOD). Line:
+  `[Toast] sound.solo <way>: snd.solo <rule> -> on (...), back after N s`.
+
 ## 0.22.85 - TS1-b: toast sound through the game's own play call (2026-12-04)
 
 Built on 0.22.84 into the workspace folder `local_results/ts1_0412/build`; test sheet `docs/Testanleitung-TS1-0412.md`.
