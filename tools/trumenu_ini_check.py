@@ -8754,6 +8754,26 @@ def m44e3_rows(src, table):
     return src[a:src.find('\n};', a)] if a >= 0 else ''
 
 
+def check_02284():
+    """0.22.84 (M-0412): SM1 DLC marker row (read only, both pointers null-checked, the four values)."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.84 (build M-0412' not in ver or '0.22.83 M44e-3: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.84 (build M-0412" and keep the 0.22.83 part')
+    # ---- SM1 DLC marker ----
+    for need in ('void DlcMarkText(DWORD ptrAddr', '!ReadDword(ptrAddr, &block) || !block', 'block + 0x1a4',
+                 'DlcMarkText(0x00c59264,', 'DlcMarkText(0x00c59268,', 'v == 0x200', 'v == 0x400 || v == 0x10000400',
+                 '{"save.dlcmark", "info"', '"DLC marker", "save.dlcmark", "", kQbInfo', '{"save.dlcmark", "*"'):
+        if need not in src:
+            problems.append('SM1: missing %r' % need)
+    saves = src[src.find('const QbRow kQbSaves[]'):]
+    saves = saves[:saves.find('\n};')]
+    if '"save.dlcmark"' not in saves:
+        problems.append('SM1: row save.dlcmark not on page Saves')
+    return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-")'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -8770,7 +8790,8 @@ def check_02283():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.83 (build M44e-3' not in ver or '0.22.82 (build LL1' not in ver:
+    has_02283 = '"TruMenu 0.22.83 (build M44e-3' in ver or '; 0.22.83 M44e-3: ' in ver   # 0.22.84 keeps it as a part
+    if not has_02283 or '0.22.82 (build LL1' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.83 (build M44e-3" and keep the 0.22.82 part')
     # ---- 1 Continue ----
     gate = fn_body(src, 'bool As2InMainMenu(')
@@ -10675,6 +10696,10 @@ def main(argv):
     for p in cproblems83: print('Q02283 %s' % p)
     if not cproblems83: print('ok: 0.22.83 %s' % csummary83)
     problems += cproblems83
+    cproblems84, csummary84 = check_02284()   # 0.22.84 (M-0412)
+    for p in cproblems84: print('Q02284 %s' % p)
+    if not cproblems84: print('ok: 0.22.84 %s' % csummary84)
+    problems += cproblems84
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
