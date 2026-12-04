@@ -2928,6 +2928,51 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.83 - M44e-3: Continue gate, unit move lines, toast, end target, facing (2026-12-04)
+
+Built on 0.22.82 into the workspace folder `local_results/m44e3_0412`; test sheet `docs/Testanleitung-M44e3-0412.md`.
+Every change has its own switch; with the defaults the game behaves as in 0.22.82 except for the Continue fix and the
+fixed target on the DLC 1 end record.
+
+- **Continue (save.contfe4, [Saves] ContinueFrontEnd4=1):** gate F took "main menu" only with the front-end byte
+  0xfae8da = 3 and main state 10; live (2026-12-03) the byte is already 4 when the Continue native runs, so every
+  Continue went the RAM way. Now 3 or 4 counts (switch 0 = 3 only). Every gate decision logs one line
+  `[Saves] continue gate F decision: ...` with the byte and the main state; a press seen in the menu is kept until the
+  request ends (the queued request does not ask the gate again). `save.continue` shows the last gate line.
+- **[UnitMove] lines (log.unitmove, [Log] UnitMoveLines=1):** game thread, read only. At every change of the stream unit
+  id [0xe7f148]: both units, Lara in the frame before and now (with degrees and facing), flight, main state, cinematic,
+  the snapshot record [0xc59268] (the point a death restart and Continue use - the candidate for the game's "last safe
+  position"), the tracker record +0x648 and TruMenu's newest safe spot of both units. For 10 s after it every jump of
+  Lara > 400 units in one frame (at most 12 lines; the writer is not hooked) and one line 3 s after the change.
+- **Toast:** `dtp:` accepts the B246 form of 0x54df80 (`e97b4ccf00` -> 0x1242c00 `8b442404 3d00800000 730c`, the
+  kIgChecks rows) and logs which form it found; `stream:` logs the stream object's state (+0x18, +4, +0x780, +0xe8)
+  right after the creator and 0.5 / 2 / 5 s later; `toast.sound.solo` ([Toast] SoundSolo=0) mutes every other voice
+  with `snd.solo s<id>` while a `dtp:` sound plays (taken back after the toast, only when still its own solo; stream: /
+  file: log why not); the accent stripe and the time-left bar are cut to the rounded box (convex clip); the gamerscore
+  is its own element right in the header line (`toast.score`, `toast.scorecol`; toast.show's 4th part or a trailing
+  `(10 G)`; toast.test shows 10 G); the saved blue look of 2026-12-03 is the default (Scale 0.85, Width 520, Bg
+  0A1A2E E6 -> 1E3A5C E6, border / frame 7FB8E6, accent and bar off).
+- **End target (rescue.endtarget, [Rescue] EndSceneTarget=1):** a level start on `dlc_treasureroom` 9459 left Lara at
+  the record origin -74515 49563 -23545 (no area, black). TruMenu puts her at -19197 9912 -5000 yaw 1.82: the unit's
+  collision has the flat face 113 (terrain group 605) at z -5016.7 under that point (two more floor faces 65 / 75 units
+  lower), checked in three builds of the DRM. Up to 3 tries 1 s apart while she is > 300 units away; `[EndScene]`
+  lines with the camera at the start and 2 s after a try.
+- **Facing (overlay.facing, [Menu] OverlayFacing=1; player.facing):** the overlay's Lara line shows rot in degrees,
+  her facing as a compass word (N = +y, E = +x) and an arrow, and the bearing of her movement over 0.5 s (which proves
+  the facing convention live); a second line shows the camera position (camera +0xa0 / snapshot 0xe8eeb0 / matrix),
+  facing and pitch (forward = the z' row of the 0xe804a0 matrix).
+- Not built: the description "Tomb Raider speichern" of DLC autosaves (finding only: the header strings are empty in
+  every save, the data byte +0x1f8 is 2 in base-game autosaves and 0 in DLC ones - a text id would be a patch).
+
+### TO TEST 0.22.83
+
+- [ ] Main menu, Continue with a DLC autosave: `[Saves] continue gate F decision: main menu (front end 4 ...)` and the
+  file way.
+- [ ] Fly from dlc_dungeonhallb into dlc_dungeon: `[UnitMove] unit dlc_dungeonhallb ... -> dlc_dungeon` plus jump lines.
+- [ ] Level start on 9459: `[EndScene] fixed target try 1`, Lara on the treasure room floor, picture there.
+- [ ] Toast: `toast.test` shows "10 G" right in the header; `dtp:` with the B246 exe logs the B246 form.
+- [ ] Overlay: Lara and camera lines with degrees, compass and arrows; running straight ahead "moving" = "facing".
+
 ## 0.22.82 - LL1: Lara as a lamp (2026-12-03)
 
 Built on 0.22.81 into the workspace folder `local_results/ll1_0312`; test sheet `docs/Testanleitung-LL1-0312.md`.
