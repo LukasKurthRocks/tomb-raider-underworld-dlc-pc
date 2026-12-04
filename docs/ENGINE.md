@@ -2068,7 +2068,7 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   the lookup. ✅ static. 🔶 `[data+8]` (the emitter's section id, 0x593659): 0 in the files (522 of 523 generalbank
   roots, 3 of 3 globalsoundinfo, no relocation at +8), yet level sounds show s<id> != 0 live - the writer is not
   found; the menu clicks (s0) take `data = [[obj]+0x10]` of a UI sound object (0x4ae290 <- 0x4af294, object vtable
-  0x846f64), where that pointer comes from is open. TruMenu 0.22.87 `snd.list` counts +8 = id / 0 / other per loaded
+  0x846f64), where that pointer comes from is open. TruMenu 0.22.87 `snd.loaded` counts +8 = id / 0 / other per loaded
   section and says whether the recorded `ui:last` data is the data of a loaded kind-13 section.
 
 * .mul streams (cinstream, vo, event, music) use the game's own MMX IMA decoder 0x5957a0 (init 0x595670), whose step table

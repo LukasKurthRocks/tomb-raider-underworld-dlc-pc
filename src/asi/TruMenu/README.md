@@ -2928,6 +2928,34 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.87 - TS2: every loaded sound as a list, play it, pick it as the toast sound (2026-12-04)
+
+Built on 0.22.86 into the workspace folder `local_results/ts2_0412/build_s3` (not installed); test sheet
+`docs/Testanleitung-TS2-0412.md`.
+
+- **Where the list comes from** (ENGINE 18.4 "Every loaded sound tree, by section id"): the game's DTP table
+  `[0xc36f28 + id*4]`, one entry per loaded DTP (head +4 = loading, +5 = kind, data at entry + 0x10). Kind 13 =
+  SoundPlex. A sound of the list is played by its section id through 0x5954b0 (the game's own 2D call, as toast
+  `ui:<id>`); no pointer is kept, so a picked sound is found again after a restart wherever the level loads it.
+- **Character -> Achievement toast -> "Read loaded sounds"** (`snd.loaded`, game thread, only in a level): reads every
+  ready kind-13 section; per section the first wave (name from `TruMenu.wavenames.txt` / built-in) and the first Assign
+  group found from its root (Indirect / Assign / Envelope / Modulation / DSP are followed; any other node kind by a
+  guess, then the wave is shown with "?"). The answer and the line `[SndList] snd.loaded: ...` give the counts, the
+  `[data+8]` check value (= id / 0 / other; open question in ENGINE) and whether the newest menu click (`ui:last`) is
+  one of the listed sections. `TruMenu.soundlist.txt` next to tru.exe gets one line per section (section, group, wave,
+  root type, nodes, data, `[data+8]`) - the bar shows at most 60 sounds per group.
+- **Character -> Achievement toast -> "Loaded sounds"**: a heading per sound group (`[+] g56 menu (UI): 12`, right =
+  open, left = close, X = toggle; "no group" = no Assign group found), below it one row per sound `s<id>  <name> w<n>`:
+  right = play once (`snd.play <id>`), X = as toast sound (`snd.loaded.toast <id>`: `toast.sound = ui:<id>` and
+  `[Toast] Sound=ui:<id>` written to TruMenu.ini at once; the row of the current toast sound says "Toast"). In the big
+  window the same rows with the buttons "Play" / "As toast sound".
+- **Sound solo:** with `toast.sound.solo` on, a sound played from the list plays alone for the toast's time (the same
+  rule as the toast: the emitter the call made, refused -> s<id>).
+- `ui:<id>` (toast and list) now plays only a ready kind-13 section; another DTP kind is refused with a line
+  (`not a ready SoundPlex section ... kind <k>`) instead of being walked as a sound tree.
+- TruLink: `snd.loaded`, `snd.play <id> | s<id> | ui:<id> | last`, `snd.loaded.toast <id>`. The id `snd.list` stays the
+  0.20.1 sound box.
+
 ## 0.22.86 - TS1-c: create callers by the entry bytes, TruTrace switch, toast sound solo for every way (2026-12-04)
 
 Built on 0.22.85 into the workspace folder `local_results/ts1c_0412/build` (not installed); test sheet
