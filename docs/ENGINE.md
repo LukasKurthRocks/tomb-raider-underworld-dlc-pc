@@ -2034,6 +2034,14 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   proven statically - TruMenu 0.22.85 logs the caller chain of every emitter create (`[Sound] CreateCallers`).
 * TruTrace hooks the entry of 0x5935d0 and tells branches by the return address: a plugin must not redirect the call
   at 0x5b99f7, and with TruTrace loaded TruMenu 0.22.85 redirects none of the create calls.
+* When TruTrace really hooks 0x5935d0 (TS1-c, 2026-12-04, static ✅ / live ⬜): TruTrace reads `[Trace] Enabled`
+  (default 1) once in its DllMain (ReadOptions); 0 = "nothing hooked, no poll thread". The entry hook belongs to
+  category Sound (`[Trace] Sound`, default 1, also off when a Sound fact check fails) and is written in the same DllMain
+  (`Patch`: e9 rel32 + 90 over the first 6 of the 16 checked bytes `53 57 8b7c2410 85ff 8bd9 750f 8b44240c`). The ASI
+  loader loads all plugins before WinMain (row "Start-up order / ASI load"), so the hook is in place before any game
+  thread poll. TruMenu 0.22.86 therefore decides by the bytes: entry original -> the six calls are redirected (whether
+  TruTrace.asi is loaded or not); first 6 bytes changed -> not redirected; anything else -> not redirected. Live
+  2026-12-04 19:09 (0.22.85, main menu): "TruTrace.asi is loaded ... - not redirected", so `ui:last` had no sound.
 
 * .mul streams (cinstream, vo, event, music) use the game's own MMX IMA decoder 0x5957a0 (init 0x595670), whose step table
   0x8a9588 is **capped at 0x1fff** (max per-sample delta 15358); FMOD's own IMA decoder is used for DRM wave sections only.

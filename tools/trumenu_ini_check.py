@@ -8851,8 +8851,10 @@ def check_02285():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.85 (build TS1-b' not in ver or '; 0.22.84 M-0412: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.85 (build TS1-b" and keep "; 0.22.84 M-0412: "')
+    has_02285 = '"TruMenu 0.22.85 (build TS1-b' in ver or '; 0.22.85 TS1-b: ' in ver   # 0.22.86 keeps it as a part
+    if not has_02285 or '; 0.22.84 M-0412: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.85 (build TS1-b" (or keep it as a part) and '
+                        'keep "; 0.22.84 M-0412: "')
     pat = src[src.find('AiPatch g_w12Patches[6] = {'):]
     pat = pat[:pat.find('\n};')]
     for site in ('0x00593ca7', '0x00593cf9', '0x005943ab', '0x00594c95', '0x00594cd1', '0x0059540d'):
@@ -8877,6 +8879,33 @@ def check_02285():
         problems.append('W12: the stub must take the site from its return address and the callers above the 3 arguments')
     return problems, 'TS1-b (W12 create callers at 6 sites, not 0x5b99f7, off with TruTrace; toast ui:last / ui:<id> ' \
                      'with byte checks, handle release and voice count; [Toast] Sound default ui:last)'
+
+
+def check_02286():
+    """0.22.86 (TS1-c): kVersion starts with 0.22.86 and keeps the 0.22.85 part.
+    W12: the redirect is decided by the 16 entry bytes of 0x5935d0 (TruTrace's table), not by TruTrace.asi being loaded;
+    after the redirect a later hook of the entry removes ours (W12Watch)."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.86 (build TS1-c' not in ver or '; 0.22.85 TS1-b: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.86 (build TS1-c" and keep "; 0.22.85 TS1-b: "')
+    for need in ('const BYTE kW12Entry[16] = {0x53, 0x57, 0x8b, 0x7c, 0x24, 0x10, 0x85, 0xff, 0x8b, 0xd9, 0x75, 0x0f, '
+                 '0x8b, 0x44, 0x24, 0x0c};', 'const int kW12EntryHooked = 6;', 'int W12EntryState(BYTE *first)',
+                 'void W12Watch() {', 'if (g_w12Tried) { W12Watch(); return; }'):
+        if need not in src:
+            problems.append('TS1-c W12: missing %r' % need)
+    tick = src[src.find('void W12Tick() {'):]
+    tick = tick[:tick.find('\n}')]
+    if 'const int entry = W12EntryState(&first);' not in tick or 'if (entry != 1) {' not in tick:
+        problems.append('TS1-c W12: W12Tick must decide by W12EntryState')
+    if 'if (GetModuleHandleA("TruTrace.asi")) {' in tick:
+        problems.append('TS1-c W12: W12Tick still refuses only because TruTrace.asi is loaded')
+    watch = src[src.find('void W12Watch() {'):]
+    watch = watch[:watch.find('\n}')]
+    if 'W12Shutdown();' not in watch or 'if (st == 1) return;' not in watch:
+        problems.append('TS1-c W12: W12Watch must remove the redirects once the entry is no longer original')
+    return problems, 'TS1-c (W12 by the entry bytes of 0x5935d0, W12Watch steps back on a later hook)'
 
 
 def check_02283():
@@ -10809,6 +10838,10 @@ def main(argv):
     for p in cproblems85: print('Q02285 %s' % p)
     if not cproblems85: print('ok: 0.22.85 %s' % csummary85)
     problems += cproblems85
+    cproblems86, csummary86 = check_02286()   # 0.22.86 (TS1-c)
+    for p in cproblems86: print('Q02286 %s' % p)
+    if not cproblems86: print('ok: 0.22.86 %s' % csummary86)
+    problems += cproblems86
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
