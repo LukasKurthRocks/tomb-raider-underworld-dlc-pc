@@ -5500,10 +5500,10 @@ def check_02244(switches_path):
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
-    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS
+    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
             len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS):
+            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1:
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -8761,8 +8761,10 @@ def check_02284():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.84 (build M-0412' not in ver or '0.22.83 M44e-3: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.84 (build M-0412" and keep the 0.22.83 part')
+    has_02284 = '"TruMenu 0.22.84 (build M-0412' in ver or '; 0.22.84 M-0412: ' in ver   # 0.22.85 keeps it as a part
+    if not has_02284 or '0.22.83 M44e-3: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.84 (build M-0412" (or keep it as a part) '
+                        'and keep the 0.22.83 part')
     # ---- SM1 DLC marker ----
     for need in ('void DlcMarkText(DWORD ptrAddr', '!ReadDword(ptrAddr, &block) || !block', 'block + 0x1a4',
                  'DlcMarkText(0x00c59264,', 'DlcMarkText(0x00c59268,', 'v == 0x200', 'v == 0x400 || v == 0x10000400',
@@ -8838,6 +8840,43 @@ def check_02284():
             problems.append('TS1: missing %r' % need)
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
+
+
+def check_02285():
+    """0.22.85 (TS1-b): kVersion starts with 0.22.85 and keeps the 0.22.84 part.
+    W12: six create calls of 0x5935d0 through W12CreateStub (not 0x5b99f7), off with TruTrace loaded, [Sound]
+    CreateCallers read at the start, snd.start carries the 'from' text, g56 voices note the last UI sound.
+    Toast: ui:last / ui:<id> with their byte checks (0x5954b0, 0x593c90 without its call bytes, 0x453ec0), the handle
+    released, the voice count, [Toast] Sound default ui:last."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.85 (build TS1-b' not in ver or '; 0.22.84 M-0412: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.85 (build TS1-b" and keep "; 0.22.84 M-0412: "')
+    pat = src[src.find('AiPatch g_w12Patches[6] = {'):]
+    pat = pat[:pat.find('\n};')]
+    for site in ('0x00593ca7', '0x00593cf9', '0x005943ab', '0x00594c95', '0x00594cd1', '0x0059540d'):
+        if '{%s, 0x005935d0, true,' % site not in pat:
+            problems.append('W12: site %s missing in g_w12Patches' % site)
+    if '0x005b99f7' in pat:
+        problems.append('W12: 0x5b99f7 must stay the game\'s (TruTrace tells the anim branch by its return address)')
+    for need in ('DWORD __fastcall W12CreateStub(DWORD mgr, DWORD, DWORD *out, DWORD data, DWORD f)',
+                 'reinterpret_cast<W12CreateFn>(0x005935d0)(mgr, out, data, f)', 'GetModuleHandleA("TruTrace.asi")',
+                 'g_w12Wanted = OptInt(ini, "Sound", "CreateCallers")', 'W12Tick();', 'W12Shutdown();',
+                 'W12FromText(v.emitter, from, sizeof(from));', 'if (h.group == 56) W12NoteUi(v.emitter, v.wave);',
+                 '{"Sound", "CreateCallers", "1",', '{0x005954b0, "8b442408 8b0d00818a00 56 8b742408 50 56 e8daf7ffff"}',
+                 '{0x00593c90, "d9ee 8b442408 56 8b742408 51 8b0d00818a00 d91c24 50 56"}',
+                 '{0x00453ec0, "8b01 85c0 7413 834004ff 750d"}', 'reinterpret_cast<ToastUiReleaseFn>(0x00453ec0)(&handle);',
+                 'if (!_strnicmp(spec, "ui:", 3)) { ToastPlayUi(spec + 3); return; }', '{"Toast", "Sound", "ui:last",',
+                 'const LONG voices = g_w8Plays - before;'):
+        if need not in src:
+            problems.append('TS1-b: missing %r' % need)
+    stub = src[src.find('DWORD __fastcall W12CreateStub('):]
+    stub = stub[:stub.find('\n}')]
+    if '_ReturnAddress()) - 5' not in stub or '_AddressOfReturnAddress()) + 16' not in stub:
+        problems.append('W12: the stub must take the site from its return address and the callers above the 3 arguments')
+    return problems, 'TS1-b (W12 create callers at 6 sites, not 0x5b99f7, off with TruTrace; toast ui:last / ui:<id> ' \
+                     'with byte checks, handle release and voice count; [Toast] Sound default ui:last)'
 
 
 def check_02283():
@@ -9100,8 +9139,8 @@ def check_02280():
             problems.append('TruMenu.cpp: kOpts row [Toast] %s missing' % ini)
         if '"toast.%s", ""' % key not in lara:
             problems.append('TruMenu.cpp: page Character group Achievement toast lacks toast.%s' % key)
-    if '{"Toast", "Sound", "stream:animation\\\\ui_reward_01",' not in src:
-        problems.append('TruMenu.cpp: [Toast] Sound default must be stream:animation\\ui_reward_01')
+    if '{"Toast", "Sound", "stream:animation\\\\ui_reward_01",' not in src and '{"Toast", "Sound", "ui:last",' not in src:
+        problems.append('TruMenu.cpp: [Toast] Sound default must be stream:animation\\ui_reward_01 (0.22.85: ui:last)')
     for row in ('{0x0058ac60, "a1ac9ccd00 8b4848 8b11 8b4234 56 6a00 68a8070000 ffd0"}', '{0x0058ac96, "e8a5fdffff"}',
                 '{0x0058baef, "6aff 52 50 e868f1ffff 83c40c"}',
                 '{0x005953e0, "51 8b442410 56 8b3500818a00 50 e88e8bfbff 83c404 85c0 0f84a6000000"}',
@@ -10766,6 +10805,10 @@ def main(argv):
     for p in cproblems84: print('Q02284 %s' % p)
     if not cproblems84: print('ok: 0.22.84 %s' % csummary84)
     problems += cproblems84
+    cproblems85, csummary85 = check_02285()   # 0.22.85 (TS1-b)
+    for p in cproblems85: print('Q02285 %s' % p)
+    if not cproblems85: print('ok: 0.22.85 %s' % csummary85)
+    problems += cproblems85
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
