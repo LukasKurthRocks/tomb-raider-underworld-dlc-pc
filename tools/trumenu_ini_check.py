@@ -8804,6 +8804,15 @@ def check_02284():
                  'DlcMarkText(0x00c59268, snap, sizeof(snap));'):
         if need not in src:
             problems.append('continue why: missing %r' % need)
+    # ---- CJ1: a stopped shortcut still runs its cheat.flight 0 ----
+    tick = src[src.find('void ShortcutTick() {'):]
+    tick = tick[:tick.find('\n}')]
+    if tick.count('ShortcutCleanupLocked(') != 2:
+        problems.append('CJ1: both err stops of ShortcutTick must call ShortcutCleanupLocked')
+    for need in ('void ShortcutCleanupLocked(const char *answer)', 'if (_stricmp(g_scSteps[j], "cheat.flight 0")) continue;',
+                 'strstr(answer, "no instance")'):
+        if need not in src:
+            problems.append('CJ1: missing %r' % need)
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 

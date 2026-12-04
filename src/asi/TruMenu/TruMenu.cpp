@@ -15747,6 +15747,21 @@ void ShortcutStopLocked(const char *why) {
     Log(1, "shortcut '%s' %s", g_scTitle, why);
 }
 // render thread, every frame (also with the menu closed)
+// 0.22.84 (M-0412 CJ1; 04.12. 13:14: cp.jump dlc_dungeon 10659 -> player.goto "err no instance '10659' in the list", the
+// run stopped and its last step cheat.flight 0 never ran): when a run stops on an err, its clean-up step "cheat.flight 0"
+// further down still runs, and a missing checkpoint instance is named (the level script places some checkpoints only at
+// their trigger; a position from the unit's intro table is not built 🔶). Caller holds g_scLock.
+void ShortcutCleanupLocked(const char *answer) {
+    if (answer && strstr(answer, "no instance"))
+        Log(1, "shortcut '%s': the target has no instance in the list yet - a checkpoint the level script places at its "
+               "trigger is not reachable by player.goto before that (CJ1)", g_scTitle);
+    for (int j = g_scIndex; j < g_scCount; ++j) {
+        if (_stricmp(g_scSteps[j], "cheat.flight 0")) continue;
+        const char *r = CmdRunLine(g_scSteps[j], false, "shortcut");
+        Log(1, "shortcut '%s': stopped on an err - the clean-up step %d/%d '%s' runs anyway -> %.120s", g_scTitle, j + 1,
+            g_scCount, g_scSteps[j], r);
+    }
+}
 void ShortcutTick() {
     if (!g_scActive) return;
     EnterCriticalSection(&g_scLock);
@@ -15761,6 +15776,7 @@ void ShortcutTick() {
             g_scQueued[0] = 0;
             if (!strncmp(result, "err", 3)) {
                 Log(1, "shortcut '%s': %.180s", g_scTitle, result);
+                ShortcutCleanupLocked(result);            // 0.22.84 (CJ1)
                 ShortcutStopLocked("stopped: a command answered err on the game thread");
                 break;
             }
@@ -15850,7 +15866,14 @@ void ShortcutTick() {
         Log(1, "shortcut '%s' %d/%d: %s -> %.200s", g_scTitle, g_scIndex, g_scCount, step, answer);
         _snprintf_s(g_scState, sizeof(g_scState), _TRUNCATE, "%s: %d of %d ran (%s)", g_scTitle, g_scIndex, g_scCount,
                     step);
-        if (!ok) { ShortcutStopLocked("stopped: a command answered err (see the command bar / TruMenu.log)"); break; }
+        if (!ok) {
+            const bool noInst = strstr(answer, "no instance") != nullptr;
+            ShortcutCleanupLocked(answer);                // 0.22.84 (CJ1): flight off still runs
+            ShortcutStopLocked(noInst ? "stopped: the checkpoint has no instance yet (set by the level script at its "
+                                        "trigger) - flight back as before"
+                                      : "stopped: a command answered err (see the command bar / TruMenu.log)");
+            break;
+        }
         if (!strncmp(answer, "ok queued ", 10)) {      // remember the id: its result is checked when it ran
             size_t w = 0;
             while (step[w] && step[w] != ' ' && w + 1 < sizeof(g_scQueued)) { g_scQueued[w] = step[w]; ++w; }
