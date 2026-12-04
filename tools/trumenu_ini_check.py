@@ -3587,14 +3587,15 @@ def check_02224(ini_path, switches_path):
     if 'FallWatchTick();' not in tick: problems.append('TruMenu.cpp: FallWatchTick must run right after SafeGroundTick')
     net = fn_body(src, 'void FallNetTick(')
     order = ['if (g_fwInMs <= kFnAfterMs) return;', 'if (g_fnRescues >= kFnMaxRescues) {',
-             'if (!FwNewestSafe(unit, g_fwInTick, g_fnUsedTick, &s)) {', 'if (!(below > kFnBelow)) return;',
+             'if (!FwNewestSafe(unit, g_fwInTick, g_fnUsedTick, &s)) {',
+             'if (!(below > static_cast<float>(g_fnBelow))) return;',   # 0.22.84: [Rescue] FallNetBelow
              'const char *why = FnPauseReason();', 'if (!g_fnOn) {', 'UnstuckPlace(player, s.p, s.yaw, &yawOk);']
     at = [net.find(x) for x in order]
     if any(a < 0 for a in at) or at != sorted(at):
         problems.append('TruMenu.cpp: FallNetTick must test time, count, sample, height, pause, switch - then place')
     if 'SetPosition(' in net or 'SetYaw(' in net:
         problems.append('TruMenu.cpp: FallNetTick must teleport only through UnstuckPlace')
-    for name, want in (('kFnAfterMs', '3000'), ('kFnAgainMs', '1000'), ('kFnBelow', '3000.0f'), ('kFnMaxRescues', '3'),
+    for name, want in (('kFnAfterMs', '3000'), ('kFnAgainMs', '1000'), ('g_fnBelow', '3000'), ('kFnMaxRescues', '3'),
                        ('kFwMaxLines', '40'), ('kFwWindowMs', '10000'), ('kFwSafeLogMs', '2000'), ('kFwFrameCapMs', '100')):
         if not re.search(r'\b%s = %s[,;]' % (name, re.escape(want)), src):
             problems.append('TruMenu.cpp: %s must be %s' % (name, want))
@@ -5499,10 +5500,10 @@ def check_02244(switches_path):
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
-    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS
+    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
             len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS):
+            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS):
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -8733,6 +8734,7 @@ def check_02282():
 # 0.22.83 (M44e-3): the new INI keys with their defaults
 M44E3_KEYS = ('Menu:OverlayFacing', 'Log:UnitMoveLines', 'Saves:ContinueFrontEnd4', 'Rescue:EndSceneTarget',
               'Toast:Score', 'Toast:ScoreColour', 'Toast:SoundSolo')
+M0412_KEYS = ('Rescue:FallNetBelow',)   # 0.22.84 (M-0412 US1)
 M44E3_DEFAULTS = {'Menu:OverlayFacing': '1', 'Log:UnitMoveLines': '1', 'Saves:ContinueFrontEnd4': '1',
                   'Rescue:EndSceneTarget': '1', 'Toast:Score': '1', 'Toast:ScoreColour': '9FD0FF FF',
                   'Toast:SoundSolo': '0'}
@@ -8771,7 +8773,21 @@ def check_02284():
     saves = saves[:saves.find('\n};')]
     if '"save.dlcmark"' not in saves:
         problems.append('SM1: row save.dlcmark not on page Saves')
-    return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-")'
+    # ---- US1 fall start reset + fall net threshold ----
+    place = src[src.find('bool UnstuckPlace(DWORD player'):]
+    place = place[:place.find('\n}')]
+    if 'UnstuckFallReset(to);' not in place:
+        problems.append('US1: UnstuckPlace does not call UnstuckFallReset')
+    for need in ('ReadDword(0x00fadb58, &tracker)', 'ReadFloats(tracker + 0x6dc, was, 2)',
+                 'const float now[2] = {to[2], 0.0f};', 'WriteBytes(tracker + 0x6dc, now, sizeof(now))', '[Unstuck] fall start',
+                 '{"Rescue", "FallNetBelow", "3000"', 'GetPrivateProfileIntA("Rescue", "FallNetBelow"',
+                 'below > static_cast<float>(g_fnBelow)', 'kFnBelowMin = 500, kFnBelowMax = 50000'):
+        if need not in src:
+            problems.append('US1: missing %r' % need)
+    if 'kFnBelow)' in src or 'const float kFnBelow' in src:
+        problems.append('US1: the old constant kFnBelow is still used')
+    return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
+                     'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 
 
 def check_02283():

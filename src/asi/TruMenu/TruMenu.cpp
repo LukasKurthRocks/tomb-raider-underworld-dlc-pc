@@ -1134,6 +1134,8 @@ const OptDef kOpts[] = {
                                "back on that sample, at most\n3 times per fall, never with the menu open or in a "
                                "cinematic; 0 = off (one 'would' line per fall).\nLive (read about once a second). The "
                                "'fall watch' log lines come at LogLevel 1 either way"},
+    {"Rescue", "FallNetBelow", "3000", "0.22.84 (US1): how far (units, 500..50000) Lara must be below the newest safe-ground "
+                                       "sample before the fall net\nputs her back; live like FallNet, a line on change"},
     {"Rescue", "EndSceneRescue", "1", "0.22.81 (rescue.endscene): 1 = a level start on an end-scene record (DLC 1 9459, "
                                       "DLC 2 end scene unit) without a\ncinematic: fade channel 10 back (0x52e8b0(10, 0, "
                                       "30)) and, if Lara falls 1500 units within 20 s, the newest\nsafe-ground spot of her "
@@ -5053,12 +5055,31 @@ void ValUnstuck(char *o, size_t n) {
              "waiting: %s", c, last.p[0], last.p[1], last.p[2], (GetTickCount() - last.tick) / 1000, last.unit,
              g_markSet ? "set" : "-", g_safeAccepted, g_safeRejected, g_safePause);
 }
-// 0.22.24: the one teleport of player.unstuck and the fall net - position, then the spot's yaw (0.10.2); Lara's movement
-// state and velocity stay as the game has them (no proven field, see player.mark above)
+// 0.22.84 (M-0412 US1): the fall start of the landing damage. ENGINE "Player fall damage (R2)": state 515 enter
+// 0x72fbf0 stores tracker [0xfadb58] +0x6dc = Lara z at take-off and +0x6e0 = 0 (markup offset); the check 0x75d080
+// takes h = +0x6dc + +0x6e0 - z at landing. A teleport during a fall kept the old take-off height (live 2026-12-04
+// 12:31:53: 48 m fall damage after player.unstuck) - so the teleport makes the target the new take-off point.
+// Lara's velocity and chart state are not written: no proven field (🔶, the line names the fall start before / after).
+void UnstuckFallReset(const float *to) {
+    DWORD tracker = 0;
+    float was[2] = {};
+    if (!ReadDword(0x00fadb58, &tracker) || !tracker || !ReadFloats(tracker + 0x6dc, was, 2)) {
+        Log(1, "[Unstuck] fall start not reset: no tracker [0xfadb58]");
+        return;
+    }
+    const float now[2] = {to[2], 0.0f};
+    const bool ok = WriteBytes(tracker + 0x6dc, now, sizeof(now));
+    Log(1, "[Unstuck] fall start tracker+0x6dc / +0x6e0 %.1f / %.1f -> %.1f / 0 (%s); velocity / chart state not reset (no "
+           "proven field)", static_cast<double>(was[0]), static_cast<double>(was[1]), static_cast<double>(to[2]),
+        ok ? "written" : "WRITE FAILED");
+}
+// 0.22.24: the one teleport of player.unstuck and the fall net - position, then the spot's yaw (0.10.2); 0.22.84 also
+// the fall start (UnstuckFallReset)
 bool UnstuckPlace(DWORD player, const float *to, float yaw, bool *yawOk) {
     *yawOk = false;
     if (!SetPosition(player, to)) return false;
     *yawOk = SetYaw(player, yaw);
+    UnstuckFallReset(to);
     return true;
 }
 bool RunUnstuck(const char *arg, char *o, size_t n) {
@@ -21804,7 +21825,8 @@ const WORD kFwStateA = 1008, kFwStateB = 1015;
 const int kFwMaxLines = 40;
 const DWORD kFwWindowMs = 10000, kFwSafeLogMs = 2000, kFwFrameCapMs = 100;
 const DWORD kFnAfterMs = 3000, kFnAgainMs = 1000;
-const float kFnBelow = 3000.0f;
+volatile LONG g_fnBelow = 3000;               // 0.22.84 (US1): [Rescue] FallNetBelow (units, live with FallNet)
+const LONG kFnBelowMin = 500, kFnBelowMax = 50000;
 const int kFnMaxRescues = 3;
 volatile LONG g_fnOn = 0;                     // [Rescue] FallNet (ReadOptions, then FnReadSwitch about once a second)
 bool g_fnRead = false;
@@ -21842,6 +21864,13 @@ void FnReadSwitch() {
     const LONG v = GetPrivateProfileIntA("Rescue", "FallNet", atoi(OptDefault("Rescue", "FallNet")), g_iniPath) != 0 ? 1 : 0;
     const LONG was = InterlockedExchange(&g_fnOn, v);
     if (g_fnRead && was != v) Log(1, "fall net: [Rescue] FallNet %ld -> %ld (TruMenu.ini, live)", was, v);
+    LONG below = GetPrivateProfileIntA("Rescue", "FallNetBelow", atoi(OptDefault("Rescue", "FallNetBelow")), g_iniPath);
+    if (below < kFnBelowMin) below = kFnBelowMin;
+    if (below > kFnBelowMax) below = kFnBelowMax;
+    const LONG wasBelow = InterlockedExchange(&g_fnBelow, below);
+    if (!g_fnRead || wasBelow != below)
+        Log(1, "fall net: [Rescue] FallNetBelow %ld -> %ld units (TruMenu.ini, %ld..%ld)", wasBelow, below, kFnBelowMin,
+            kFnBelowMax);
     g_fnRead = true;
 }
 // one watch line may go out now (40 per 10 s); *suffix = the count dropped since the last line that went out
@@ -21945,7 +21974,7 @@ void FallNetTick(DWORD player, const float *p, const char *unit) {
         return;
     }
     const float below = s.p[2] - p[2];
-    if (!(below > kFnBelow)) return;          // not far enough below the sample yet
+    if (!(below > static_cast<float>(g_fnBelow))) return;   // not far enough below the sample yet (0.22.84: INI)
     const char *why = FnPauseReason();
     if (why[0]) {
         if (!g_fnNotedWait) Log(1, "fall net: Lara %.0f below safe ground after %.1f s in record %d - waiting (%s)",
