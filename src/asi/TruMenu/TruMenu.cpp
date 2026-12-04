@@ -1711,6 +1711,7 @@ void EsTick();         // 0.22.81 (M44e-2 part 6, AB4): end-record level start (
 void LpTick();         // 0.22.82 (LL1): Lara as a lamp (section "0.22.82 (LL1): Lara as a lamp")
 void UmTick();         // 0.22.83 (M44e-3): [UnitMove] lines (section "0.22.83 (M44e-3 points 2, 5, 6)")
 void EtTick();         // 0.22.83 (M44e-3): the fixed target on an end record (same section)
+void FlOffTick();      // 0.22.84 (M-0412 FL1): the pull after flight off (section "0.22.84 FL1")
 void FlgPresentMark(); // 0.22.80: the Present time for the order lines (same section)
 void LowReadTick();    // 0.22.80 (M-0312 AB2): [LowRead] lines (section "0.22.80 low reads", after the toast)
 void ToastGameTick();  // 0.22.80 (M-0312 ER0): the toast sound on the game thread (section "0.22.80 toast")
@@ -2086,6 +2087,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         LpTick();                             // 0.22.82 (LL1): the lamp's light values, before the game draws
         UmTick();                             // 0.22.83 (M44e-3 2 / 6): [UnitMove] lines, Lara's movement bearing
         EtTick();                             // 0.22.83 (M44e-3 5): the fixed target on an end record
+        FlOffTick();                          // 0.22.84 (M-0412 FL1): the pull after flight off
         if (!g_menuOpen && connected) FlightTick(copy);
         WeaponsTick();
         CosValidTick();                       // 0.21.7: only while page Kostueme is shown and the list changed
@@ -3712,6 +3714,7 @@ bool RunCameraRestore(const char *, char *o, size_t n) {
 }
 bool FlgAllowFlight(char *o, size_t n);     // 0.22.80 (M-0312 AB1a), section "0.22.80 flight lock guard" below
 extern int g_flgOrderLeft;
+void FlOffArm();                             // 0.22.84 (M-0412 FL1), section "0.22.84 FL1" below
 bool RunCheat(const char *arg, char *o, size_t n) {
     if (!g_postOk || !g_playerOk || !g_experimental) { Out(o, n, "INSTANCE_Post / player not verified / experimental off"); return false; }
     DWORD player = 0;
@@ -3724,6 +3727,7 @@ bool RunCheat(const char *arg, char *o, size_t n) {
     // TRLAU Skew.cpp (TR8): message 12 to the player with the new cheatMode value
     reinterpret_cast<InstancePostFn>(kInstancePost)(reinterpret_cast<void *>(player), 12, value);
     g_flight = value != 0;
+    if (!value) FlOffArm();                  // 0.22.84 (M-0412 FL1): watch the frames after flight off
     Out(o, n, "cheat.flight %u (cheatMode 0x%08lx, message 12 to 0x%08lx)", value, kCheatMode, player);
     return true;
 }
@@ -35067,6 +35071,73 @@ void EtTick() {
     FcLaraText(p, r, lara, sizeof(lara));
     FcCameraText(cam, sizeof(cam));
     Log(0, "[EndScene] 2 s after try %d: %s (%.0f units from the target); %s", g_etTries, lara, d, cam);
+}
+// ---- 0.22.84 FL1 (M-0412 point 7): the pull after cheat.flight 0 ----
+// Live 2026-12-04 12:27:48 (local_results m44e3_0412 TruMenu_122822.log): cheat.flight 0, then [Jump] launch via
+// 0x752ea6 (InAirAnimTarget, rec 1033 [517]) with T+0xa20 = 0 and inst+0x2a0 near 0, yet Lara moved about 210 units per
+// frame (x +211, y +235) and down through the floor - the motion is not the velocity inst+0x2a0. Who moves her is not
+// proven 🔶 (an old jump target / the flight's own motion). For 4 s after flight off every frame with > 150 units of
+// horizontal move while |inst+0x2a0| < 60 counts as a pull: [FL1] lines (position, step, velocity, T+0xa20, T+0x77c,
+// whether the step points back to the flight start); after 3 pulls Lara goes back to the position of the flight-off
+// press once (UnstuckPlace, fall start reset), only with [Cheat] Experimental.
+DWORD g_flOffAt = 0;
+float g_flOffPos[3] = {}, g_flLast[3] = {};
+int g_flPulls = 0, g_flFrames = 0;
+bool g_flPutBack = false;
+void FlOffArm() {
+    float p[3], r[3];
+    DWORD inst = 0;
+    if (!ReadLara(p, r, &inst)) { Log(1, "[FL1] flight off: Lara not read, no watch"); return; }
+    memcpy(g_flOffPos, p, sizeof(g_flOffPos));
+    memcpy(g_flLast, p, sizeof(g_flLast));
+    g_flOffAt = GetTickCount() | 1;
+    g_flPulls = g_flFrames = 0;
+    g_flPutBack = false;
+    Log(1, "[FL1] flight off at %.1f %.1f %.1f - 4 s watch for steps > 150 units with |inst+0x2a0| < 60", p[0], p[1], p[2]);
+}
+void FlOffPull(DWORD inst, const float *p, float step, const float *v, float speed) {
+    ++g_flPulls;
+    DWORD tracker = 0;
+    float a20[3] = {}, t77c = 0.0f;
+    if (ReadDword(0x00fadb58, &tracker) && tracker) {
+        ReadFloats(tracker + 0xa20, a20, 3);
+        ReadFloats(tracker + 0x77c, &t77c, 1);
+    }
+    const float sx = p[0] - g_flLast[0], sy = p[1] - g_flLast[1];
+    const float bx = g_flOffPos[0] - g_flLast[0], by = g_flOffPos[1] - g_flLast[1];
+    const float dot = sx * bx + sy * by;
+    if (g_flPulls <= 5 || g_flPulls % 10 == 0)
+        Log(1, "[FL1] pull %d frame %d: Lara %.1f %.1f %.1f step %.0f (dz %.0f), inst+0x2a0 %.2f %.2f %.2f (|v| %.1f), "
+               "T+0xa20 %.2f %.2f %.2f, T+0x77c %.3f, step %s the flight-off point (%.0f away)", g_flPulls, g_flFrames,
+            p[0], p[1], p[2], step, p[2] - g_flLast[2], v[0], v[1], v[2], speed, a20[0], a20[1], a20[2], t77c,
+            dot > 0.0f ? "towards" : "away from", sqrtf(bx * bx + by * by));
+    if (g_flPulls < 3 || g_flPutBack || !g_experimental) return;
+    g_flPutBack = true;
+    bool yawOk = false;
+    float r[3] = {}, q[3];
+    DWORD li = 0;
+    ReadLara(q, r, &li);
+    const bool placed = UnstuckPlace(inst, g_flOffPos, r[2], &yawOk);
+    Log(1, "[FL1] 3 pulls - Lara back to the flight-off point %.1f %.1f %.1f: %s", g_flOffPos[0], g_flOffPos[1],
+        g_flOffPos[2], placed ? "placed (fall start reset)" : "WRITE FAILED");
+}
+void FlOffTick() {
+    if (!g_flOffAt) return;
+    if (GetTickCount() - g_flOffAt > 4000) {
+        Log(1, "[FL1] watch end: %d frame(s), %d pull(s)%s", g_flFrames, g_flPulls, g_flPutBack ? ", put back once" : "");
+        g_flOffAt = 0;
+        return;
+    }
+    float p[3], r[3], v[3] = {};
+    DWORD inst = 0, player = 0;
+    if (!ReadLara(p, r, &inst) || !ReadDword(kPlayerPtr, &player) || !player) return;
+    ++g_flFrames;
+    ReadFloats(player + 0x2a0, v, 3);
+    const float dx = p[0] - g_flLast[0], dy = p[1] - g_flLast[1];
+    const float step = sqrtf(dx * dx + dy * dy), speed = sqrtf(v[0] * v[0] + v[1] * v[1] + v[2] * v[2]);
+    if (step > 150.0f && speed < 60.0f) FlOffPull(player, p, step, v, speed);
+    memcpy(g_flLast, p, sizeof(g_flLast));
+    if (g_flPutBack) ReadLara(g_flLast, r, &inst);   // after the put-back the next step counts from there
 }
 void ValEtOn(char *o, size_t n) {
     Out(o, n, "%ld (placed %ld; last: %s)", static_cast<LONG>(g_etOn), g_etPlaced, g_etLast);

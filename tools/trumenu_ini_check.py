@@ -8821,6 +8821,13 @@ def check_02284():
             problems.append('CAM1: FcCamera misses %r' % need)
     if 'ReadFloats(obj + 0xa0, c.p' in cam:
         problems.append('CAM1: FcCamera still takes +0xa0 as the position')
+    # ---- FL1: watch after cheat.flight 0 ----
+    for need in ('if (!value) FlOffArm();', 'FlOffTick();                          // 0.22.84',
+                 'if (step > 150.0f && speed < 60.0f) FlOffPull(player, p, step, v, speed);',
+                 'if (g_flPulls < 3 || g_flPutBack || !g_experimental) return;', 'UnstuckPlace(inst, g_flOffPos, r[2], &yawOk)',
+                 'GetTickCount() - g_flOffAt > 4000'):
+        if need not in src:
+            problems.append('FL1: missing %r' % need)
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 
