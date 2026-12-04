@@ -279,7 +279,8 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
                            'iconsize', 'headersize', 'titlesize', 'textsize', 'bg', 'bg2', 'rounding', 'bordercol',
                            'borderwidth', 'shadowcol', 'shadowoffset', 'shadowsoft', 'accentcol', 'accentwidth',
                            'iconframecol', 'iconframewidth', 'iconshape', 'plaquecol', 'glowcol', 'image', 'header',
-                           'headercol', 'titlecol', 'textcol', 'anim', 'dir', 'inms', 'outms', 'barcol'))
+                           'headercol', 'titlecol', 'textcol', 'anim', 'dir', 'inms', 'outms', 'barcol',
+                           'scorecol'))                                          # 0.22.83 (M44e-3) gamerscore colour
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
@@ -5497,10 +5498,11 @@ def check_02244(switches_path):
     # 0.22.55 [Cheat] FlightKeepOnLoad, 0.22.58 [Chapter] UnitFresh + [Costume] DoppelLive, 0.22.59 [Puzzle] Help + HintFile,
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
-    # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS)
+    # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
+    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
             len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS):
+            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS):
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -8673,8 +8675,8 @@ def check_02282():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.82 (build LL1' not in ver or '0.22.81 (build M44e-2' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.82 (build LL1" and keep the 0.22.81 part')
+    if '0.22.82 (build LL1' not in ver or '0.22.81 (build M44e-2' not in ver:   # 0.22.83: a later part of kVersion
+        problems.append('TruMenu.cpp: kVersion must hold "0.22.82 (build LL1" and keep the 0.22.81 part')
     sec = section(src, '// ---- 0.22.82 (LL1): Lara as a lamp ----', '// ---- end of 0.22.82 lamp ----')
     if not sec:
         return problems + ['TruMenu.cpp: section "0.22.82 (LL1): Lara as a lamp" missing'], ''
@@ -8726,6 +8728,173 @@ def check_02282():
         problems.append('README.md: section "## 0.22.82" with "TO TEST 0.22.82" missing')
     return problems, 'LL1 lamp (16 byte checks + 4 words, fingerprints = DTP 3408 / 3407, no code patch, no ' \
                      'TruFlashShadow site, tick after EsTick, 6 INI keys, 7 items, group Lamp (Lara))'
+
+
+# 0.22.83 (M44e-3): the new INI keys with their defaults
+M44E3_KEYS = ('Menu:OverlayFacing', 'Log:UnitMoveLines', 'Saves:ContinueFrontEnd4', 'Rescue:EndSceneTarget',
+              'Toast:Score', 'Toast:ScoreColour', 'Toast:SoundSolo')
+M44E3_DEFAULTS = {'Menu:OverlayFacing': '1', 'Log:UnitMoveLines': '1', 'Saves:ContinueFrontEnd4': '1',
+                  'Rescue:EndSceneTarget': '1', 'Toast:Score': '1', 'Toast:ScoreColour': '9FD0FF FF',
+                  'Toast:SoundSolo': '0'}
+# keys read by ReadOptions itself (Score / ScoreColour come through kToastKeys)
+M44E3_READ = ('Menu:OverlayFacing', 'Log:UnitMoveLines', 'Saves:ContinueFrontEnd4', 'Rescue:EndSceneTarget',
+              'Toast:SoundSolo')
+# the owner's saved toast look of 2026-12-03 13:37 = the [Toast] defaults now
+M44E3_TOAST = {'Scale': '0.85', 'Width': '520', 'Bg': '0A1A2E E6', 'Bg2': '1E3A5C E6', 'BorderColour': '7FB8E6 FF',
+               'BorderWidth': '1', 'Accent': '0', 'AccentColour': '7FB8E6 FF', 'AccentWidth': '3',
+               'IconFrameColour': '7FB8E6 FF', 'IconFrameWidth': '1', 'GlowColour': '9FD0FF A0',
+               'HeaderColour': '9FD0FF FF', 'Bar': '0', 'BarColour': '7FB8E6 FF'}
+M44E3_ITEMS = (('overlay.facing', 'bool'), ('player.facing', 'info'), ('log.unitmove', 'bool'),
+               ('rescue.endtarget', 'bool'), ('save.contfe4', 'bool'), ('toast.sound.solo', 'bool'),
+               ('toast.score', 'bool'), ('toast.scorecol', 'value'))
+
+
+def m44e3_rows(src, table):
+    a = src.find('const QbRow %s[] = {' % table)
+    return src[a:src.find('\n};', a)] if a >= 0 else ''
+
+
+def check_02283():
+    """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
+    1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
+      decision with both values; As2Decide keeps a press seen in the menu.
+    2 [UnitMove]: UmTick in PadHook's frame block after LpTick; the change line names both units, Lara before / now,
+      the snapshot and tracker records and the safe spots; jump lines (> 400 units, 10 s, at most 12); read only.
+    3 toast: dtp: takes the B246 jump at 0x54df80 (2 rows as kIgChecks); stream state lines; toast.sound.solo with
+      snd.solo s<id> for dtp only, taken back only when still ours; accent / bar through ToastFillClipped; the
+      gamerscore keys score / scorecol after the 50; the saved blue look = the [Toast] defaults.
+    5 end target: kEtTargets dlc_treasureroom 9459 -19197 9912 -5000; EsLevelStart -> EtLevelStart; EtTick after
+      LpTick, at most 3 tries 1 s apart, camera line.
+    6 facing: DrawOverlay uses DrawOverlayFacing when overlay.facing; FcCamera forward = the z' row (m[2], m[6], m[10]).
+    7 INI keys with defaults and reads, 8 items, bar rows, help rows, README section"""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.83 (build M44e-3' not in ver or '0.22.82 (build LL1' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.83 (build M44e-3" and keep the 0.22.82 part')
+    # ---- 1 Continue ----
+    gate = fn_body(src, 'bool As2InMainMenu(')
+    if 'fe == 3 || (fe == 4 && g_as2Fe4)' not in gate or 'state == 10' not in gate:
+        problems.append('TruMenu.cpp: As2InMainMenu must take front end 3 or (4 and ContinueFrontEnd4) with main state 10')
+    if '"[Saves] continue gate F decision: %s (ContinueFrontEnd4 %ld: front end 3%s with main state 10)"' not in gate:
+        problems.append('TruMenu.cpp: As2InMainMenu must log every gate decision with both values')
+    if 'if (!g_as2PressInMenu && !As2InMainMenu())' not in fn_body(src, 'int As2Decide('):
+        problems.append('TruMenu.cpp: As2Decide must keep a press seen in the main menu (g_as2PressInMenu)')
+    # ---- 2 / 5 / 6 section ----
+    sec = section(src, '// ---- 0.22.83 (M44e-3 points 2, 5, 6): facing, camera, [UnitMove] lines, the fixed target',
+                  '// ---- end of 0.22.83 facing / unit move / fixed target ----')
+    if not sec:
+        return problems + ['TruMenu.cpp: section "0.22.83 (M44e-3 points 2, 5, 6)" missing'], ''
+    for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'M21PatchGroup(', 'MH_CreateHook('):
+        if bad in sec:
+            problems.append('TruMenu.cpp: the 0.22.83 section patches or hooks code (%s) - read only plus UnstuckPlace' % bad)
+    i, j = src.find('        LpTick();'), src.find('        UmTick();')
+    k = src.find('        EtTick();')
+    if i < 0 or not (i < j < k) or k - i > 400:
+        problems.append('TruMenu.cpp: UmTick and EtTick must run in the PadHook frame block right after LpTick')
+    um = fn_body(src, 'void UmChangeLine(')
+    for need in ('"[UnitMove] unit %s (id %lu) -> %s (id %lu): Lara before %.0f %.0f %.0f, now %s', 'UmRecords(',
+                 'UmSafeText(g_umName', 'UmSafeText(name', 'g_flight', 'CinematicNow()'):
+        if need not in um:
+            problems.append('TruMenu.cpp: UmChangeLine lacks %s' % need)
+    jl = fn_body(src, 'void UmJumpLine(')
+    if 'd <= kUmJump || g_umJumpLines >= kUmJumpLinesMax' not in jl or 'kUmWindowMs' not in jl:
+        problems.append('TruMenu.cpp: UmJumpLine must log jumps > kUmJump within kUmWindowMs, at most kUmJumpLinesMax')
+    if 'const float kUmJump = 400.0f;' not in sec or 'kUmWindowMs = 10000,' not in sec or \
+            'kUmJumpLinesMax = 12;' not in sec:
+        problems.append('TruMenu.cpp: [UnitMove] limits must be 400 units / 10 s / 12 lines')
+    if '{"dlc_treasureroom", 9459, {-19197.0f, 9912.0f, -5000.0f}, 1.82f,' not in sec:
+        problems.append('TruMenu.cpp: kEtTargets must hold dlc_treasureroom 9459 -19197 9912 -5000 yaw 1.82')
+    if 'EtLevelStart(unit, cp);' not in fn_body(src, 'void EsLevelStart('):
+        problems.append('TruMenu.cpp: EsLevelStart must call EtLevelStart(unit, cp)')
+    et = fn_body(src, 'void EtTick(')
+    if 'g_etTries < 3 && now >= g_etNextTry' not in et or 'state != 1' not in et or 'FcCameraText(' not in et:
+        problems.append('TruMenu.cpp: EtTick must place at most 3 times 1 s apart, only in main state 1, and log the camera')
+    if 'UnstuckPlace(player, g_etWant->p, g_etWant->yaw, &yawOk)' not in fn_body(src, 'void EtPlace('):
+        problems.append('TruMenu.cpp: EtPlace must place through UnstuckPlace')
+    if 'FcCameraText(' not in fn_body(src, 'void EtLevelStart('):
+        problems.append('TruMenu.cpp: EtLevelStart must log the camera')
+    cam = fn_body(src, 'FcCam FcCamera(')
+    if 'm.v.m[2], fy = m.v.m[6], fz = m.v.m[10]' not in cam or 'slot == 0x005e1c60' not in cam:
+        problems.append('TruMenu.cpp: FcCamera must take the forward from the z\' row and the position as fight.trace')
+    if 'atan2f(x, y)' not in sec or 'FcBearing(sinf(rotZ), -cosf(rotZ))' not in sec:
+        problems.append('TruMenu.cpp: compass N = +y (atan2(x, y)) and Lara forward (sin, -cos) changed')
+    if 'DrawOverlayFacing(p, r);' not in fn_body(src, 'void DrawOverlay(') or \
+            'if (have && g_ovFacing)' not in fn_body(src, 'void DrawOverlay('):
+        problems.append('TruMenu.cpp: DrawOverlay must draw DrawOverlayFacing when overlay.facing is on')
+    # ---- 3 toast ----
+    toast = section(src, '// ---- 0.22.80 (M-0312 ER0): achievement toast ----', '// ---- end of 0.22.80 toast ----')
+    for row in ('{0x0054df80, "e97b4ccf00"}', '{0x01242c00, "8b442404 3d00800000 730c"}'):
+        if row not in section(toast, 'const ChCheck kToastSndB246[] = {', '};'):
+            problems.append('TruMenu.cpp: kToastSndB246 row %s missing' % row)
+        if row not in src[:src.find('const ChCheck kToastSndB246[]')]:
+            problems.append('TruMenu.cpp: kToastSndB246 row %s is not a kIgChecks row' % row)
+    if 'if (!ToastSndRowOk(i))' not in fn_body(src, 'bool ToastSndOk('):
+        problems.append('TruMenu.cpp: ToastSndOk must take the B246 form through ToastSndRowOk')
+    if 'ToastStreamWatch(reinterpret_cast<DWORD>(stream));' not in fn_body(src, 'void ToastPlayStream('):
+        problems.append('TruMenu.cpp: ToastPlayStream must start the stream state lines')
+    gt = fn_body(src, 'void ToastGameTick(')
+    if not (0 <= gt.find('ToastStreamTick();') < gt.find('g_toastSoundReq') and 0 <= gt.find('ToastSoloTick();') <
+            gt.find('g_toastSoundReq')):
+        problems.append('TruMenu.cpp: ToastGameTick must run ToastStreamTick / ToastSoloTick before the request test')
+    if 'if (!fault) ToastSoloStart(id);' not in fn_body(src, 'void ToastPlayDtp('):
+        problems.append('TruMenu.cpp: toast.sound.solo must start only after a dtp: call')
+    solo = fn_body(src, 'void ToastSoloTick(')
+    if 'W6Same(g_w6Solo, g_toastSoloRule)' not in solo or 'RunW6Solo("off"' not in solo:
+        problems.append('TruMenu.cpp: ToastSoloTick may take back only its own solo')
+    if 'if (g_w6SoloOn)' not in fn_body(src, 'void ToastSoloStart('):
+        problems.append('TruMenu.cpp: ToastSoloStart must leave an owner solo alone')
+    box = fn_body(src, 'void ToastDrawBox(')
+    if 'ToastFillClipped(dl, b, b.p0, ImVec2(b.p0.x + b.accent, b.p1.y), TC(kTkAccentCol))' not in box or \
+            'RoundCornersLeft' in box:
+        problems.append('TruMenu.cpp: the accent stripe must be cut to the rounded box (ToastFillClipped)')
+    dt = fn_body(src, 'void DrawToast(')
+    if 'ToastFillClipped(dl, b, ImVec2(b.p0.x, b.p1.y - b.barH)' not in dt:
+        problems.append('TruMenu.cpp: the time-left bar must be cut to the rounded box (ToastFillClipped)')
+    if 'TC(kTkScoreCol), score' not in dt or 'TB(kTkScore) && g_tcur.score[0]' not in dt:
+        problems.append('TruMenu.cpp: DrawToast must draw the gamerscore as its own element')
+    keys = re.findall(r'^\s*\{"([a-z0-9]+)", "([A-Za-z0-9]+)", kTt[A-Za-z0-9]+,', toast, re.M)
+    if tuple(k for k, _ in keys) != TOAST_KEYS + ('score', 'scorecol'):
+        problems.append('TruMenu.cpp: kToastKeys must be the 50 keys + score, scorecol (has %d)' % len(keys))
+    if 'kTkStreamMode, kTkScore, kTkScoreCol, kTkCount };' not in toast:
+        problems.append('TruMenu.cpp: ToastKeyId must end kTkScore, kTkScoreCol, kTkCount')
+    for key, val in M44E3_TOAST.items():
+        if '{"Toast", "%s", "%s",' % (key, val) not in src:
+            problems.append('TruMenu.cpp: [Toast] %s default must be %s (the saved look)' % (key, val))
+    if '"10", o, n);' not in fn_body(src, 'bool RunToastTest('):
+        problems.append('TruMenu.cpp: toast.test must show a gamerscore')
+    # ---- keys, items, rows ----
+    for key, val in M44E3_DEFAULTS.items():
+        s, k2 = key.split(':')
+        if '{"%s", "%s", "%s",' % (s, k2, val) not in src:
+            problems.append('TruMenu.cpp: [%s] %s default %s missing' % (s, k2, val))
+    rd = fn_body(src, 'void ReadOptions(')
+    for key in M44E3_READ:
+        s, k2 = key.split(':')
+        if 'OptInt(ini, "%s", "%s")' % (s, k2) not in rd:
+            problems.append('TruMenu.cpp: ReadOptions does not read [%s] %s' % (s, k2))
+    for item, kind in M44E3_ITEMS:
+        if '{"%s", "%s", "0.22.83' % (item, kind) not in src:
+            problems.append('TruMenu.cpp: item %s (%s, 0.22.83) missing' % (item, kind))
+    saves, lara = m44e3_rows(src, 'kQbSaves'), m44e3_rows(src, 'kQbLara')
+    for item, rows, page in (('save.contfe4', saves, 'Saves'), ('rescue.endtarget', saves, 'Saves'),
+                             ('toast.sound.solo', lara, 'Character'), ('toast.score', lara, 'Character'),
+                             ('toast.scorecol', lara, 'Character')):
+        if '"%s", ""' % item not in rows:
+            problems.append('TruMenu.cpp: page %s lacks the bar row %s' % (page, item))
+    for item in ('overlay.facing', 'log.unitmove'):
+        if '"%s", "", kQbBool' % item not in src:
+            problems.append('TruMenu.cpp: bar row %s missing' % item)
+    for item in ('save.contfe4', 'rescue.endtarget', 'overlay.facing', 'log.unitmove'):
+        if not re.search(r'\{"%s", "\*?", "[^"]+\|' % re.escape(item), src):
+            problems.append('TruMenu.cpp: help row for %s missing' % item)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8-sig').read()
+    if '## 0.22.83' not in readme or 'TO TEST 0.22.83' not in readme:
+        problems.append('README.md: section "## 0.22.83" with "TO TEST 0.22.83" missing')
+    return problems, 'M44e-3 (Continue gate 3 / 4 with a line per decision; [UnitMove] change / jump / settle lines ' \
+                     'after LpTick; toast: B246 form, stream state, sound solo, clipped accent / bar, gamerscore, the ' \
+                     'saved look as defaults; end target 9459 -19197 9912 -5000, 3 tries; facing + camera; 7 INI ' \
+                     'keys, 8 items, bar and help rows)'
 
 
 def section(src, start, end):
@@ -8835,8 +9004,8 @@ def check_02280():
     if not toast:
         problems.append('TruMenu.cpp: section "0.22.80 toast" missing')
     keys = re.findall(r'^\s*\{"([a-z0-9]+)", "([A-Za-z0-9]+)", kTt[A-Za-z0-9]+,', toast, re.M)
-    if tuple(k for k, _ in keys) != TOAST_KEYS:
-        problems.append('TruMenu.cpp: kToastKeys must hold the 50 keys %s (has %d)' % (', '.join(TOAST_KEYS), len(keys)))
+    if tuple(k for k, _ in keys[:len(TOAST_KEYS)]) != TOAST_KEYS:   # 0.22.83: more keys after the 50 (check_02283)
+        problems.append('TruMenu.cpp: kToastKeys must start with the 50 keys %s (has %d)' % (', '.join(TOAST_KEYS), len(keys)))
     for key, ini in keys:
         if not re.search(r'\{"toast\.%s", "[a-z]+",[^}]*ValToastK<kTk[A-Za-z0-9]+>,\s*RunToastK<kTk[A-Za-z0-9]+>\}' % key, src):
             problems.append('TruMenu.cpp: item toast.%s missing' % key)
@@ -10502,6 +10671,10 @@ def main(argv):
     for p in cproblems82: print('Q02282 %s' % p)
     if not cproblems82: print('ok: 0.22.82 %s' % csummary82)
     problems += cproblems82
+    cproblems83, csummary83 = check_02283()   # 0.22.83 (M44e-3: Continue gate, [UnitMove], toast, end target, facing)
+    for p in cproblems83: print('Q02283 %s' % p)
+    if not cproblems83: print('ok: 0.22.83 %s' % csummary83)
+    problems += cproblems83
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
