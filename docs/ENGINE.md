@@ -2055,6 +2055,21 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   thread poll. TruMenu 0.22.86 therefore decides by the bytes: entry original -> the six calls are redirected (whether
   TruTrace.asi is loaded or not); first 6 bytes changed -> not redirected; anything else -> not redirected. Live
   2026-12-04 19:09 (0.22.85, main menu): "TruTrace.asi is loaded ... - not redirected", so `ui:last` had no sound.
+* **Every loaded sound tree, by section id** (TS2, 2026-12-04, static on exe md5 `a077a515...`, `pe_dis.py`,
+  `work/ts2_0412/plex_head.py`): the DTP table `[0xc36f28 + id*4]` (id 1 .. 0x7fff) holds one entry per loaded DTP of
+  any kind: a 0x10-byte head {+0 u16 references, +2 u16, +4 u8 loading (1 when made at 0x54dd77 / 0x54de27, 0 when
+  ready at 0x54debb), +5 u8 kind = (section flags >> 1) & 0x7f (0x54de40)}, the DTP data at entry + 0x10 (lookup
+  0x54df80 returns entry + 0x10 only when +4 is 0). **Kind 13 = SoundPlex**: its handler `[0xc57034]` (set at
+  0x5525a9, vtable 0x84ca70: +0 / +4 empty 0x79d8e0, +8 = 0x58bd30 on unload -> `[0x8a8100]` 0x58b3b0 stops that
+  section's sounds). Files: base generalbank 521 kind-13 DTPs (517 with a root node {u32 1..13, ptr} at +0, 515 of
+  them an Assign), globalsoundinfo 3 (793 / 794 / 795). So the `data` that 0x5935d0 takes for a section sound is
+  exactly entry + 0x10 (0x594ca0 / 0x594c60 / 0x5954b0 pass the lookup result unchanged): every loaded kind-13 entry
+  can be played by its id through 0x5954b0(&h, id) - no remembered pointer, an id that is not loaded now is refused by
+  the lookup. ✅ static. 🔶 `[data+8]` (the emitter's section id, 0x593659): 0 in the files (522 of 523 generalbank
+  roots, 3 of 3 globalsoundinfo, no relocation at +8), yet level sounds show s<id> != 0 live - the writer is not
+  found; the menu clicks (s0) take `data = [[obj]+0x10]` of a UI sound object (0x4ae290 <- 0x4af294, object vtable
+  0x846f64), where that pointer comes from is open. TruMenu 0.22.87 `snd.list` counts +8 = id / 0 / other per loaded
+  section and says whether the recorded `ui:last` data is the data of a loaded kind-13 section.
 
 * .mul streams (cinstream, vo, event, music) use the game's own MMX IMA decoder 0x5957a0 (init 0x595670), whose step table
   0x8a9588 is **capped at 0x1fff** (max per-sample delta 15358); FMOD's own IMA decoder is used for DRM wave sections only.
