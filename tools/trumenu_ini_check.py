@@ -8828,6 +8828,14 @@ def check_02284():
                  'GetTickCount() - g_flOffAt > 4000'):
         if need not in src:
             problems.append('FL1: missing %r' % need)
+    # ---- TS1: dtp: accepts the TruDataGuard jump at 0x54df80 ----
+    row = src[src.find('bool ToastSndRowOk(int i) {'):]
+    row = row[:row.find('\n}')]
+    if 'if (ToastSndDataGuardJump(0x0054df80)) return true;' not in row:
+        problems.append('TS1: ToastSndRowOk does not try the TruDataGuard jump')
+    for need in ('op != 0xe9', 'GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS', '_strnicmp(name, "TruDataGuard", 12)'):
+        if need not in src:
+            problems.append('TS1: missing %r' % need)
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 

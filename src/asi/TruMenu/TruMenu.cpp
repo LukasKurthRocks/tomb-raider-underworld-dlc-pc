@@ -43750,11 +43750,39 @@ const ChCheck kToastSndB246[] = {
     {0x0054df80, "e97b4ccf00"},                                             // jmp 0x1242c00 (B246)
     {0x01242c00, "8b442404 3d00800000 730c"},                               // its lookup: id < 0x8000 first
 };
+// 0.22.84 (M-0412 TS1): the plugin TruDataGuard puts its own jump on the section lookup (0x54df80, live 04.12.: dtp:
+// stayed off). A rel32 jump there whose target lies in a loaded module named TruDataGuard*.asi counts as well - the
+// plugin keeps the lookup's contract (the line names target and module); any other jump stays refused.
+bool ToastSndDataGuardJump(DWORD at) {
+    BYTE op = 0;
+    DWORD rel = 0;
+    if (!ReadByte(at, &op) || op != 0xe9 || !ReadDword(at + 1, &rel)) return false;
+    const DWORD target = at + 5 + rel;
+    HMODULE mod = nullptr;
+    char path[MAX_PATH] = "";
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(target), &mod) || !mod ||
+        !GetModuleFileNameA(mod, path, sizeof(path))) {
+        Log(0, "[Toast] sound: 0x%08lx jumps to 0x%08lx in no loaded module - refused", at, target);
+        return false;
+    }
+    const char *name = strrchr(path, '\\');
+    name = name ? name + 1 : path;
+    if (_strnicmp(name, "TruDataGuard", 12)) {
+        Log(0, "[Toast] sound: 0x%08lx jumps to 0x%08lx in %s (not TruDataGuard) - refused", at, target, name);
+        return false;
+    }
+    Log(1, "[Toast] sound: 0x%08lx is the TruDataGuard jump to 0x%08lx (%s +0x%lx) - accepted", at, target, name,
+        target - reinterpret_cast<DWORD>(mod));
+    return true;
+}
 bool ToastSndRowOk(int i) {
     if (HexBytesAt(kToastSndChecks[i].at, kToastSndChecks[i].hex)) return true;
     if (kToastSndChecks[i].at != 0x0054df80) return false;
+    if (ToastSndDataGuardJump(0x0054df80)) return true;   // 0.22.84 (TS1)
     if (!HexBytesAt(kToastSndB246[0].at, kToastSndB246[0].hex) || !HexBytesAt(kToastSndB246[1].at, kToastSndB246[1].hex)) {
-        Log(0, "[Toast] sound: 0x0054df80 is neither the original lookup nor the B246 jump e97b4ccf00 -> 0x1242c00");
+        Log(0, "[Toast] sound: 0x0054df80 is neither the original lookup nor the B246 jump e97b4ccf00 -> 0x1242c00 nor a "
+               "TruDataGuard jump");
         return false;
     }
     Log(1, "[Toast] sound: 0x0054df80 is the B246 jump to 0x1242c00 (lookup with the bound id < 0x8000) - accepted");
