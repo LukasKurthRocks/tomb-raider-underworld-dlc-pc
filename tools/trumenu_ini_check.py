@@ -8793,6 +8793,17 @@ def check_02284():
                  'y += static_cast<float>(resLines - 1) * (fsSmall + 3.0f);'):
         if need not in src:
             problems.append('T2: missing %r' % need)
+    # ---- point 4: Continue "why this part" line ----
+    for name, call in (('void As2GameWay(', 'As2WhyLine(false, -1);'),
+                       ('void As2BeginTable(', 'As2WhyLine(true, part);')):
+        body = src[src.find(name):]
+        body = body[:body.find('\n}')]
+        if call not in body:
+            problems.append('continue why: %s does not call %s' % (name, call))
+    for need in ('[Saves] continue why: part %s from %s', 'ReadByte(kFeStateByte, &fe)', 'ReadDword(kMainState, &state)',
+                 'DlcMarkText(0x00c59268, snap, sizeof(snap));'):
+        if need not in src:
+            problems.append('continue why: missing %r' % need)
     return problems, 'M-0412 (SM1 DLC marker row: live [0xc59264]+0x1a4 and save state [0xc59268]+0x1a4, null = "-"; ' \
                      'US1 teleport resets the fall start tracker+0x6dc / +0x6e0, [Rescue] FallNetBelow 500..50000 live)'
 

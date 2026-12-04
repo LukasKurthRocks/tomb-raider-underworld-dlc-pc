@@ -34028,12 +34028,31 @@ bool As2InMainMenu() {
         static_cast<LONG>(g_as2Fe4), g_as2Fe4 ? " or 4" : " only");
     return ok;
 }
+void DlcMarkText(DWORD ptrAddr, char *o, size_t n);   // 0.22.84 (M-0412 SM1), after ValAs2Fe4
+// 0.22.84 (M-0412 point 4): one line per Continue decision "why this part" - the front-end byte and the main state now,
+// the gate's view at the press, the part and its source (RAM snapshot / file), the DLC marker live / snapshot
+void As2WhyLine(bool fromFile, int filePart) {
+    DWORD state = 0, snapCp = 0;
+    BYTE fe = 0xff;
+    char snapUnit[128], live[48], snap[48];
+    const bool haveState = ReadDword(kMainState, &state), haveFe = ReadByte(kFeStateByte, &fe);
+    AsRecord(kAsSnapPtr, 0x10, snapUnit, sizeof(snapUnit), &snapCp);
+    DlcMarkText(0x00c59264, live, sizeof(live));
+    DlcMarkText(0x00c59268, snap, sizeof(snap));
+    const int part = fromFile ? filePart : (snapUnit[0] ? AsPartOf(snapUnit) : -1);
+    Log(1, "[Saves] continue why: part %s from %s (snapshot %s %lu); front end [0xfae8da] = %u%s, main state [0xe7ed60] = "
+           "%lu%s now; gate at the press: %s; DLC marker live %s, snapshot %s; decision: %s",
+        part >= 0 && part < 3 ? kAsPartTag[part] : "?", fromFile ? "the autosave file" : "the RAM snapshot",
+        snapUnit[0] ? snapUnit : "-", snapCp, static_cast<unsigned>(fe), haveFe ? "" : " (not read)", state,
+        haveState ? "" : " (not read)", g_as2MenuWhy, live, snap, g_as2Last);
+}
 // the game's own Continue: [0xfaf7bd] = 1, as 0x789e70
 void As2GameWay(const char *why) {
     const BYTE one = 1;
     WriteBytes(kSlStartLevel, &one, 1);
     Out(g_as2Last, sizeof(g_as2Last), "RAM snapshot (game way): %s", why);
     Log(1, "[Saves] continue: the game's way - [0xfaf7bd] = 1, the RAM snapshot starts (%s)", why);
+    As2WhyLine(false, -1);
 }
 // an end record whatever the switches say (Continue must never start one)
 bool As2IsEndRecord(const char *unit, DWORD id) {
@@ -34125,6 +34144,7 @@ void As2BeginTable(int part, const SaveInfo &s, int want, const char *skipped, c
     Log(1, "[Saves] continue: read the %s file (%s %lu; wanted %s, skipped: %s) - TruMenu step table 0x%08lx {0x789fc0, "
         "then [0xfaf7bd] = 1}; RAM snapshot was %s %lu", kAsPartTag[part], s.unit, s.checkpoint, kAsPartTag[want],
         skipped[0] ? skipped : "-", reinterpret_cast<DWORD>(g_as2Table), snapUnit[0] ? snapUnit : "-", snapCp);
+    As2WhyLine(true, part);                   // 0.22.84 (M-0412 point 4)
 }
 // a file or the RAM snapshot (the save system is idle)
 int As2StartRead(char *why, size_t n) {
