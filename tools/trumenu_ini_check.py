@@ -8980,8 +8980,10 @@ def check_02287():
         if need not in lst:
             problems.append('TS2: RunTsList misses %r' % need)
     rp = fn_body(src, 'bool RunTsPlay(')
-    if 'if (!InLevel())' not in rp or 'ToastPlayUiId(id, "list", false);' not in rp:
-        problems.append('TS2: RunTsPlay must refuse outside a level and play by id without solo (step 2)')
+    if 'if (!InLevel())' not in rp or 'ToastPlayUiId(id, "list", true);' not in rp:
+        problems.append('TS2: RunTsPlay must refuse outside a level and play by id with the toast solo (step 3)')
+    if 'if (!g_toastSolo) return;' not in fn_body(src, 'void ToastSoloRun('):
+        problems.append('TS2 step 3: the list solo must follow [Toast] SoundSolo (ToastSoloRun gate)')
     rt = fn_body(src, 'bool RunTsToast(')
     if 'ToastSetText(kTkSound, spec, why, sizeof(why))' not in rt or 'IniKeep("Toast", "Sound", spec);' not in rt:
         problems.append('TS2: RunTsToast must set toast.sound and write [Toast] Sound')
