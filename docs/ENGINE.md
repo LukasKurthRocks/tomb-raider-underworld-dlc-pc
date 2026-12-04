@@ -2017,6 +2017,13 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   when it is not 0 and its byte +4 is 0. ✅ static / ⬜ live (does a stream from 0x58ac60 end by itself; its volume group)
 * **Live 2026-12-04 11:57 / 12:00:** a stream from 0x58ac60 is created but gets no voice (nothing audible) - the
   creator alone does not start it.
+* Muting "everything but the toast" (TruMenu 0.22.86 `toast.sound.solo`, static ✅ / live ⬜): snd.solo mutes per
+  channel; a solo also mutes every used FMOD channel outside the game's voice pool unless it is in the solo's category /
+  sub-group / group (W8ExtraMutes). So: dtp: keeps section s<id>; ui: keeps the emitter the 2D call made (0x5954b0 /
+  0x593c90 return it in the handle before 0x453ec0 releases it); file: (winmm, outside FMOD) keeps no game voice (an
+  emitter rule with emitter 0 matches no voice); stream: keeps category ui. 🔶 Whether a 0x58ac60 stream's channel (if
+  it ever gets one) is classified as ui - a "channel outside the voice pool muted" line right after the stream line
+  says it was muted.
 * **Where an emitter comes from** (TS1-b, 2026-12-04, static on exe md5 `a077a515...`, `pe_callers.py` / `pe_dis.py`):
   the emitter ctor 0x590860 has one caller, 0x59361a inside the create **0x5935d0** (thiscall on `[0x8a8100]`,
   (&handle, data, float), ret 0xc). Callers of 0x5935d0: 0x593ca7 in **0x593c90**(&handle, data) cdecl (fire and

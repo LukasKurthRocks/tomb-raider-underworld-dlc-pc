@@ -8922,8 +8922,23 @@ def check_02286():
     for need in ('"TruTrace (next start)", "trace.enabled", "", kQbBool', '"TruTrace now (status)", "trace.now", "", kQbInfo'):
         if need not in toast:
             problems.append('TS1-c trace: toast group misses %r' % need)
+    # ---- step 3: sound solo for every way ----
+    if 'ToastSoloRun(what, arg, nullptr);' not in fn_body(src, 'void ToastSoloStart('):
+        problems.append('TS1-c solo: ToastSoloStart (dtp:) must go through ToastSoloRun')
+    if 'ToastSoloRun(tag, rule, emitter ? fallback : nullptr);' not in fn_body(src, 'void ToastPlayUiCall('):
+        problems.append('TS1-c solo: ui: must solo the emitter it made (fallback s<id> / cat:ui)')
+    if 'ToastSoloRun(what, "cat:ui", nullptr);' not in fn_body(src, 'void ToastPlayStream('):
+        problems.append('TS1-c solo: stream: must solo cat:ui')
+    if 'ToastSoloRun(what, "-", nullptr);' not in fn_body(src, 'void ToastPlayFile('):
+        problems.append('TS1-c solo: file: must solo with no game voice kept')
+    nothing = fn_body(src, 'bool ToastSoloNothing(')
+    if 'W6Gate(o, n)' not in nothing or 'r.kind = kW6Emitter;' not in nothing or 'r.value = 0;' not in nothing:
+        problems.append('TS1-c solo: ToastSoloNothing must be gated and use the emitter-0 rule')
+    if 'a stream: / file: sound has no SoundPlex section' in src:
+        problems.append('TS1-c solo: the old "not for stream: / file:" line is still there')
     return problems, 'TS1-c (W12 by the entry bytes of 0x5935d0, W12Watch steps back on a later hook; Toast -> ' \
-                     'TruTrace (next start) = trace.enabled writes only TruTrace.ini [Trace] Enabled, trace.now)'
+                     'TruTrace (next start) = trace.enabled writes only TruTrace.ini [Trace] Enabled, trace.now; ' \
+                     'toast.sound.solo for ui: (emitter), stream: (cat:ui), file: (no game voice))'
 
 
 def check_02283():
@@ -9015,7 +9030,7 @@ def check_02283():
     solo = fn_body(src, 'void ToastSoloTick(')
     if 'W6Same(g_w6Solo, g_toastSoloRule)' not in solo or 'RunW6Solo("off"' not in solo:
         problems.append('TruMenu.cpp: ToastSoloTick may take back only its own solo')
-    if 'if (g_w6SoloOn)' not in fn_body(src, 'void ToastSoloStart('):
+    if 'if (g_w6SoloOn)' not in fn_body(src, 'void ToastSoloRun('):   # 0.22.86: ToastSoloStart calls ToastSoloRun
         problems.append('TruMenu.cpp: ToastSoloStart must leave an owner solo alone')
     box = fn_body(src, 'void ToastDrawBox(')
     if 'ToastFillClipped(dl, b, b.p0, ImVec2(b.p0.x + b.accent, b.p1.y), TC(kTkAccentCol))' not in box or \
