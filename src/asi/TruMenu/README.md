@@ -2974,6 +2974,21 @@ Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (no
   the count in `dbg.lowreads`. Which link holds the non-pointer is not proven 🔶 (expected link 2: the second
   constructor 0x5907a0 of the voice object stores its first argument at +0x74, and a stream passes its own block
   there) - the `[SndUp]` line names it. The exception handlers and the exit trace are not touched.
+- **"Unstuck" also stops Lara (point 2, US1):** the field is proven. Lara's ballistic velocity is instance +0x2a0
+  (vec4, units per frame; acceleration +0x2b0): the launch 0x70e050 stores it, the game's own "drop" 0x70e100 stores
+  0 0 0 0 there (14 callers, among them the survived landing), and the player's move step 0x713ef0 reads x / y / z
+  (0x713f54), hands them to the collision step 0x4954c0 and stores the result back (0x714026); live the z part grew
+  with gravity during the fall of 2026-12-04 (-11 .. -247). Every teleport through `UnstuckPlace` -
+  Rescue / cheats -> Stuck -> "Unstuck" (`player.unstuck`), the fall net, the end-scene target and the FL1 put-back -
+  now stores 0 in those four floats after the position, the yaw and the fall start (0.22.84), under 5 byte checks
+  (`0.22.92 unstuck velocity: ok (5 checks)`, once). Nothing is called; the acceleration and the chart state stay. Log:
+  `[Unstuck] velocity inst+0x2a0 <x y z> (w ..) -> 0 0 0 0 (written; ...)` and, 0.5 s later,
+  `[Unstuck] 0.5 s later: Lara x y z = <n> units from the target (dz ..), velocity inst+0x2a0 ...` - that second line
+  shows whether the reset alone gives a soft landing 🔶 (the falling state itself is not ended). The fall net's line
+  now ends "velocity 0 since 0.22.92, chart state not reset".
+- **No dtpg counter (point 5):** the planned read of the upstream guard's counter is dropped - the installed exe does
+  not carry the guard `up.dtpg` (0x54df80 holds the game's own bytes; workspace `docs/Befund-DG1b-0512.md`), so there is
+  no counter to read. Ids at or above 0x8000 are covered by the plugin TruDataGuard and its own log.
 - No new INI key, no new item. Checker: `tools/trumenu_ini_check.py` `check_02292`.
 
 ### TO TEST 0.22.92
@@ -2997,6 +3012,12 @@ Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (no
   exit trace (TruQoL.exit.log) of that session has no run of `first-chance exception 0xc0000005` lines inside
   TruMenu.asi with "read of" addresses 0x88 apart any more. No `[SndUp]` line at all with music playing = the walk did
   not meet the non-pointer in this build's state - then the exit trace decides (still no such run = fine).
+- Unstuck: walk a few seconds on firm ground, jump off a high edge, and in mid-fall Rescue / cheats -> Stuck ->
+  "Unstuck". Log: `0.22.92 unstuck velocity: ok (5 checks)` (first use), `[Unstuck] fall start ...`, `[Unstuck]
+  velocity inst+0x2a0 <x y z> (w ..) -> 0 0 0 0 (written; ...)` with a clearly negative z before (about -5.7 per frame
+  of fall), then `[Unstuck] 0.5 s later: ... (dz ..), velocity inst+0x2a0 ...`. Soft landing = Lara stands at the
+  target, dz within a few units, z velocity near 0, no damage. A z velocity around -85 in the second line = she fell
+  on from the target for 0.5 s (the falling state went on) - report the two lines.
 
 ## 0.22.91 - TU-CF-3: the stage tucf moved behind the upstream stage padshadow (2026-12-05)
 

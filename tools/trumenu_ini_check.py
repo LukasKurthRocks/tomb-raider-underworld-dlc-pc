@@ -9800,11 +9800,50 @@ def check_02292():
                  '[SndUp] total', 'menu dbg.lowreads', 'nothing suppressed'):
         if need not in sec92:
             problems.append('README.md: section 0.22.92 lacks %r' % need)
+    # ---- point 2: US1, the velocity at a teleport ----
+    uv_sec = section(src, '// ---- 0.22.92 (M-0412b 2): Lara\'s velocity at a teleport ----',
+                     '// ---- end of 0.22.92 teleport velocity ----')
+    if not uv_sec:
+        problems.append('TruMenu.cpp: section "0.22.92 (M-0412b 2): Lara\'s velocity at a teleport" missing')
+    uv_rows = dict(re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', section(src, 'const DvCheck kUvChecks[] = {', '\n};')))
+    want_uv = {'0070e0c2': '8988a0020000', '0070e172': '8981a0020000', '00713f54': '8b8ea0020000 8b96a4020000 8b86a8020000',
+               '00714007': 'e8b414d8ff', '00714026': '0f1186a0020000'}
+    if uv_rows != want_uv:
+        problems.append('TruMenu.cpp: kUvChecks must hold the 5 rows launch / drop / move step read / collision call / '
+                        'store back (has %d)' % len(uv_rows))
+    call = bytes.fromhex(want_uv['00714007'])
+    if (0x00714007 + 5 + int.from_bytes(call[1:5], 'little')) & 0xffffffff != 0x004954c0:
+        problems.append('kUvChecks row 0x00714007: its call must lead to the collision step 0x4954c0')
+    if any('a0020000' not in want_uv[k] for k in ('0070e0c2', '0070e172', '00713f54', '00714026')):
+        problems.append('kUvChecks: every field row must carry the displacement 0x2a0')
+    reset = fn_body(src, 'void UnstuckVelReset(')
+    order = [reset.find(s) for s in ('if (!UvCheck())', 'ReadFloats(inst + kInstVelocity, was, 4)',
+                                     'WriteBytes(inst + kInstVelocity, zero, sizeof(zero))', '"[Unstuck] velocity inst+0x2a0 ')]
+    if -1 in order or order != sorted(order) or 'const DWORD kInstVelocity = 0x2a0;' not in uv_sec:
+        problems.append('TruMenu.cpp: UnstuckVelReset = byte checks, read, write 4 floats of 0 at inst+0x2a0, the line')
+    for bad in ('0x0070e100)', '0x0070e050)', 'inst + 0x2b0', 'kInstVelocity + 0x10'):
+        if bad in fn_body(src, 'void UnstuckVelReset('):
+            problems.append('TruMenu.cpp: UnstuckVelReset may not call the game or touch the acceleration (%s)' % bad)
+    place = fn_body(src, 'bool UnstuckPlace(')
+    if not 0 < place.find('UnstuckFallReset(to);') < place.find('UnstuckVelReset(player, to);'):
+        problems.append('TruMenu.cpp: UnstuckPlace must call UnstuckVelReset after UnstuckFallReset')
+    tick = fn_body(src, 'void UnstuckVelTick(')
+    if 'GetTickCount() - g_uvAt < 500' not in tick or '"[Unstuck] 0.5 s later: Lara ' not in tick:
+        problems.append('TruMenu.cpp: UnstuckVelTick must write the line "[Unstuck] 0.5 s later: ..." once')
+    if 'UnstuckVelTick();                     // 0.22.92' not in fn_body(src, 'void PadHook(') and \
+            'UnstuckVelTick();                     // 0.22.92' not in src[src.find('FlOffTick();                          // 0.22.84'):][:400]:
+        problems.append('TruMenu.cpp: the frame block must call UnstuckVelTick after FlOffTick')
+    for need in ('instance +0x2a0', '0x70e100', '0x713ef0', '0.22.92 unstuck velocity: ok (5 checks)',
+                 '[Unstuck] velocity inst+0x2a0', '[Unstuck] 0.5 s later:', 'Rescue / cheats -> Stuck -> "Unstuck"',
+                 '**No dtpg counter (point 5):**', 'up.dtpg'):
+        if need not in sec92:
+            problems.append('README.md: section 0.22.92 lacks %r' % need)
     return problems, 'M-0412b (TruTrace reason: start note + trace.now + start line, hook row = kW12Entry / copy %s, ' \
                      '%d of %d W12 sites inside the %d Sound facts, W12Tick from W8Tick only; camera position: ' \
                      'CamWorldPos = row 3 of the transform for fight.trace x 2 and FcCamera, %d kFtChecks rows; AB2 ' \
-                     'second site: W7Emitter tests every link before the read, one line + sum line + dbg.lowreads)' % (
-                         entry.group(2) if entry else '?', len(covered), len(sites), len(facts), len(ft_rows))
+                     'second site: W7Emitter tests every link before the read, one line + sum line + dbg.lowreads; ' \
+                     'US1: UnstuckPlace zeroes inst+0x2a0 under %d byte checks, line 0.5 s later; no dtpg counter)' % (
+                         entry.group(2) if entry else '?', len(covered), len(sites), len(facts), len(ft_rows), len(uv_rows))
 
 
 def check_02283():
