@@ -1,0 +1,49 @@
+# AL1 2026-12-05 (whole level loaded and visible - analysis only): byte checks of the sites the finding names.
+# Run: ../bin/pyt -t 120 tools/pe_bytes_check.py EXE --file work/al1_0512/precheck_al1.txt
+# STREAM_DumpAllUnitsNotNeeded 0x5d1a10: start at entry 31, state byte +4
+0x5d1a10 b8 1f 00 00 00
+0x5d1a21 69 c0 d8 00 00 00 8a 88 44 ab db 00
+# needed stamp [entry+0xa8] against GameTracker+0x20 (0xe7f0a8); je = keep
+0x5d1a36 8b 88 e8 ab db 00 3b 0d a8 f0 e7 00 74 1a
+# resident flag bit 0 of [entry+6]; jne = keep; else dump 0x5d1750(entry, 1)
+0x5d1a44 f6 80 46 ab db 00 01 75 11
+0x5d1a53 6a 01 52 e8 f5 fc ff ff
+# STREAM_LevelLoadAndInit: mark portal targets, mark self, dump the rest
+0x5d3200 0f bf 17 52 e8 17 eb fe ff
+0x5d3223 e8 e8 e7 ff ff
+# stamp += 1
+0x5d31d4 83 05 a8 f0 e7 00 01
+# STREAM_LoadLevel 0x5d23f0: name search end, slot count, free-slot search end
+0x5d2477 81 fe 44 c6 db 00
+0x5d24cf 83 fb 20
+0x5d24f2 81 fe 40 c6 db 00 7c e6 e9 ee 00 00 00
+# free slot taken: state 1
+0x5d2511 c6 46 04 01
+# STREAM_LevelLoadAdjacentUnits 0x5d2940: auto-load bit of the unit-DTP portal record, request
+0x5d2a0f f6 41 0b 01 74 30
+0x5d2a39 6a 01 55 55 e8 ae f9 ff ff
+# STREAM_ConnectStreamToStream 0x5d13e0: resident skip, main test, connect-to-any bit (phase 1 and 2)
+0x5d13ec f6 41 06 01
+0x5d147b 3b 74 24 34 74 10 8b 51 08 f7 42 2c 00 00 10 00 0f 84 e3 00 00 00
+0x5d1633 3b 44 24 34 74 10 8b 41 08 f7 40 2c 00 00 10 00 0f 84 94 00 00 00
+# fog getter 0x5c1f50: override byte [entry+0xa3]; normal path env+0x18 + 0x28 / 0x20 / 0x24
+0x5c1f5b 8b 70 70 83 c6 18 80 b9 a3 00 00 00 00
+0x5c20a0 d9 46 28 d9 1a d9 46 20 d9 18
+# per-frame fog 0x5c7ca0: out6 -> far plane global 0x8aa764
+0x5c862b d9 44 24 2c d9 9c 24 10 01 00 00
+0x5c873a d9 84 24 10 01 00 00 8b 70 70 d9 1d 64 a7 8a 00
+# same function: blended fog colour -> clear colour 0xe498b0 (r; g / b follow at 0xe498b4 / 0xe498b8)
+0x5c8699 d9 1d b0 98 e4 00
+# clear colour setter 0x5bfe10 (r, g, b as floats 0..255)
+0x5bfe1e d9 1d b0 98 e4 00
+# FinishLoad: env +0x40 / +0x3c / +0x38 -> entry +0x94 / +0x98 / +0x9c, override byte off
+0x5d210c d9 41 40
+0x5d2127 d9 40 38 d9 9f 9c 00 00 00
+0x5d215d c6 87 a3 00 00 00 00
+# cell streaming set 0x5b8fc0: freeze byte, keep flags cleared, unload of entries with keep 0
+0x5b8fd0 80 3d 84 8f d9 00 00
+0x5b9090 c6 40 08 00
+0x5b90c0 80 7c 06 08 00 75 5e
+# object tracker: 204 entries of 0x24 at 0xdb7400
+0x5c15bf be 00 74 db 00
+0x5c1626 81 ff cc 00 00 00
