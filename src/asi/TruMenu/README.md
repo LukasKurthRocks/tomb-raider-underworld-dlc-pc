@@ -2928,6 +2928,64 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.94 - LL1b: the lamp's power and reach at the game's own sources (2026-12-05)
+
+Built on 0.22.93 into the workspace folder `local_results/ll1b_0512/build` (not installed); test sheet
+`docs/Testanleitung-LL1b-0512.md` (workspace). Offline work: nothing of this build has been played. No hook, no code
+patch, no game function called - the build writes data fields the game reads itself.
+
+- **Why the lamp's power did not show (live 2026-12-03, proven from the exe now):** the flashlight's two lights are
+  instance lights. The game keeps them in a fixed table **0xdb90b0** (16 entries x 0x40) and the walk **0x5c9820**
+  computes every frame `fade x record power x factor` and hands it to the render light (vf+0x20 at 0x5c996b) - after
+  TruMenu's write of L+0xb0. The factor is entry +0x34 (**B+0x34**, 1.0 at creation). The lamp now sets B+0x34 = wanted
+  power / record power (point light 0.6), so the game multiplies it in itself and its fades stay. The cone's dark state
+  (`lamp.spot 0`) uses the same factor (0). When the light is in no table entry, the old write stays (one line says so).
+- **Why the light ended at a hard edge:** each scene light has its own range (SceneLight **interface +0x1c**) beside the
+  render light's L+0xb4. The game's update **0x572db0** builds the light's bound sphere from it (centre = position,
+  radius = that range) and floods the cells the light belongs to; pieces outside get no light at all. 0.22.82 wrote only
+  L+0xb4, so the sphere stayed at the record's 1800. The lamp now also writes interface +0x1c; the game's own next
+  transform update (the light follows Lara's hand) rebuilds sphere and cells. The upstream finding about the flashlight
+  cone (`StaticAllCast=0` of the flashlight shadow plugin removes a straight cut) is another thing: that cut comes from
+  unmarked batches casting into the spot's shadow map, and the lamp is a point light without a shadow map.
+- **Height (`lamp.height`):** unchanged, but measured now - the game sets the light's transform every frame from Lara's
+  hand, so the offset written to L+0x58 most likely never reaches the picture; the build counts it and says so.
+- **New item `lamp.probe`** (Character -> Lamp (Lara) -> Lamp: measured values): per light the power it has now (the
+  value the game wrote), the factor, the record power, the game's own factor, range, z, the table entry with age / life
+  / fades, the scene light's type, own range, bound sphere, number of cells and lit objects; the height counters; the
+  `lamp.solo` state.
+- **New item `lamp.solo`** (Character -> Lamp (Lara) -> Only the lamp (test); needs `lamp.on 1` and
+  `[Cheat] Experimental=1`): every other light dark, in memory only, to see what the lamp alone lights. Placed lights:
+  the unit walk 0x5cf1d7 calls **0x5cc190** per loaded unit, which takes a light's own power **LO+0x4c** when the byte
+  LO+0x50 is set - the build sets 0 / 1 there. Instance lights: factor 0. Every other render light: power 0 each frame
+  (and a count of those the game lit again). Undone at `lamp.solo 0`, at `lamp.on 0` and at any change of the loaded
+  units - then only lights whose unit slot and list place are unchanged are written back, nothing is written into an
+  unloaded unit. Baked lighting (lightmaps, vertex colours) is not a light and stays.
+- **New lines (LogLevel 1):** `[Lamp] 0.22.94: 10 byte checks + 2 table words ok - ... lamp.solo: 7 byte checks ok`
+  once after the 0.22.82 line; `[Lamp] 0.22.94 point light: instance light entry #<n>, factor 1.000 -> <f> (record
+  power 0.60; ...), scene range 1800 -> <range> (bound sphere now <r>)` after every `[Lamp] on:` line;
+  `[Lamp] 0.22.94: light <address> is in no instance light entry ...` when the table has no entry for it;
+  `[Lamp] reach: the scene light's bound sphere follows - radius <old> -> <new> after <n> frame(s); the light is in <n>
+  cells with <n> lit objects` or `[Lamp] reach: the bound sphere stays <r> although the scene range is <range> for 300
+  frames ...`; `[Lamp] height: in <n> of the first <n> frames the game had moved the light away from the written z ...`;
+  `[Lamp] solo on: <n> placed lights of <n> units own power 0 ..., <n> instance light factors 0, <n> light powers 0`;
+  `[Lamp] solo: the game wrote the power of light <address> again ...` (once); `[Lamp] solo off (<why>): <n> placed
+  lights, <n> instance light factors, <n> light powers back; <n> not restored ...`.
+- 10 byte checks (`kLbChecks`) + 2 table words for power and reach - when one fails the lamp works as in 0.22.82 and
+  `lamp.solo` is refused; 7 more (`kLbSoloChecks`) for `lamp.solo`.
+
+### TO TEST 0.22.94
+
+- Log start (after the first `lamp.on 1`): `[Lamp] 0.22.94: 10 byte checks + 2 table words ok ...`.
+- Character -> Lamp (Lara) -> Lamp on, then Power 1 and Power 8: the light around Lara gets clearly weaker / stronger;
+  the log has `[Lamp] 0.22.94 point light: instance light entry #<n>, factor ...`; Character -> Lamp (Lara) -> Lamp:
+  measured values shows `power now 8.000 (factor 13.333 x record 0.60 ...)`.
+- Character -> Lamp (Lara) -> Range 10000: `[Lamp] reach: the scene light's bound sphere follows - radius ... -> 10000`
+  and the edge of the light moves outwards (shot beside the shots of 2026-12-03).
+- `lamp.height 300`, wait two seconds: the `[Lamp] height:` line.
+- Character -> Lamp (Lara) -> Only the lamp (test) on: `[Lamp] solo on: ...`, the level is lit by the lamp only (plus
+  baked light); off: `[Lamp] solo off (lamp.solo 0): ...` and the level looks as before. Walk into the next unit with it
+  on: `[Lamp] solo off (unit change: ...)`.
+
 ## 0.22.93 - FL1: the pull after flight off is Lara's collision body (2026-12-05)
 
 Built on 0.22.92 into the workspace folder `local_results/fl1_0512/build` (not installed); test sheet

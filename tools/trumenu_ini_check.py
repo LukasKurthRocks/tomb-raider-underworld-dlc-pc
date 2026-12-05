@@ -9860,8 +9860,10 @@ def check_02293():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.93 (build FL1' not in ver or '; 0.22.92 M-0412b: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.93 (build FL1" and keep "; 0.22.92 M-0412b: "')
+    has_02293 = '"TruMenu 0.22.93 (build FL1' in ver or '; 0.22.93 FL1: ' in ver   # 0.22.94 keeps it as a part
+    if not has_02293 or '; 0.22.92 M-0412b: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.93 (build FL1" (or keep it as a part) and '
+                        'keep "; 0.22.92 M-0412b: "')
     head = '// ---- 0.22.93 (FL1): the pull after flight off is Lara\'s collision body ----'
     tail = '// ---- end of 0.22.93 FL1 collision body ----'
     sec = section(src, head, tail)
@@ -9929,6 +9931,190 @@ def check_02293():
             problems.append('README.md: section 0.22.93 lacks %r' % need)
     return problems, 'FL1 (the pull after flight off = the collision body: %d kFbChecks rows + the limit 316.05, read ' \
                      'only, flight on / off lines, frame lines with tracker+0x940, sum line, dbg.flbody; guard kept)' % len(rows)
+
+
+# 0.22.94 (LL1b): the check rows of the section, as they must stand in TruMenu.cpp (address -> bytes)
+LL1B_ROWS = {
+    '005c9834': 'bfce90db00 8b4ff2',
+    '005c991c': '8b4f1e 3bcb 7412 8b11 8b421c ffd0 d94008 d84c2418',
+    '005c9935': 'd94716 8b4f1a 3bcb d84c2418',
+    '005c9952': '8b4f1a 8b11 8b4260 ffd0 d9442418 8b10 51 8bc8 d91c24 8b4220 ffd0',
+    '005c9a19': '83c740 81ffce94db00',
+    '00564b40': '8b410c c3',
+    '00572dbd': '807e6400 57 0f84ea030000 8b867c010000',
+    '00572e69': 'd9865c010000 0f284650 d95c2418 0f298690010000 d9442418 89bee0010000 d99e9c010000',
+    '005742f7': '8b4e0c d9561c 806624fb',
+    '005740a9': '6a00 8bce e8feecffff',
+}
+LL1B_SOLO_ROWS = {
+    '005cf1d7': 'be40abdb00 bf20000000 807e0402 7524',
+    '005cf200': '50 8bce e888cfffff 83c404 81c6d8000000',
+    '005cc1c2': '8b4608 8b7874',
+    '005cc23d': '8b4904 8b3c81 8bb7bc000000',
+    '005cc39d': '807f5000 7405 d9474c',
+    '005cc3c9': 'd9442418 d84c2428 d95c241c',
+    '005cc511': 'd944241c 8bf0 8b16 8b4220 51 8bce d91c24 ffd0',
+}
+LL1B_WORDS = ((0x84ddec + 0x50, 0x005742b0), (0x84ddec + 0x60, 0x00564b40))
+LL1B_EXES = (LL1_EXE, os.path.join(os.path.dirname(ROOT), 'local_results', 't2d_0112', 'tru_ours_b138.exe'),
+             os.path.join(os.path.dirname(ROOT), 'backup', 'gog_20261203_b', 'tru.exe'))
+
+
+def ll1b_check_exes(problems):
+    """the 10 + 7 rows and the 2 table words against every exe copy that is present; the two calls among them lead to
+    the update 0x572db0 and the unit light function 0x5cc190; the table bounds are 16 x 0x40 and 32 x 0xd8"""
+    import struct
+    rows = dict(LL1B_ROWS)
+    rows.update(LL1B_SOLO_ROWS)
+    for at, target in (('005740a9', 0x00572db0), ('005cf200', 0x005cc190)):
+        code = bytes.fromhex(rows[at].replace(' ', ''))
+        i = code.index(b'\xe8')
+        if (int(at, 16) + i + 5 + struct.unpack_from('<i', code, i + 1)[0]) & 0xffffffff != target:
+            problems.append('LL1b row 0x%s: its call must lead to 0x%x' % (at, target))
+    walk, end = bytes.fromhex(rows['005c9834'].replace(' ', '')), bytes.fromhex(rows['005c9a19'].replace(' ', ''))
+    first, last = struct.unpack_from('<I', walk, 1)[0] - 0x1e, struct.unpack_from('<I', end, 5)[0] - 0x1e
+    if first != 0x00db90b0 or (last - first) // end[2] != 16 or end[2] != 0x40:
+        problems.append('LL1b: the instance light table must be 16 entries x 0x40 from 0xdb90b0')
+    units = bytes.fromhex(rows['005cf1d7'].replace(' ', ''))
+    if struct.unpack_from('<I', units, 1)[0] != 0x00dbab40 or struct.unpack_from('<I', units, 6)[0] != 32:
+        problems.append('LL1b: the unit table must be 32 slots from 0xdbab40')
+    if os.path.join(ROOT, 'tools') not in sys.path:
+        sys.path.insert(0, os.path.join(ROOT, 'tools'))
+    import pe_callers as PE
+    seen = 0
+    for path in LL1B_EXES:
+        if not os.path.isfile(path):
+            continue
+        seen += 1
+        pe = open(path, 'rb').read()
+        _, secs = PE.sections(pe)
+        bad = 0
+        for at, hexs in rows.items():
+            want = bytes.fromhex(hexs.replace(' ', ''))
+            if ll1_exe_bytes(pe, secs, int(at, 16), len(want)) != want:
+                bad += 1
+                problems.append('%s: LL1b check bytes differ at 0x%s' % (os.path.basename(path), at))
+        for va, want in LL1B_WORDS:
+            if struct.unpack('<I', ll1_exe_bytes(pe, secs, va, 4))[0] != want:
+                bad += 1
+                problems.append('%s: table word 0x%08x is not 0x%08x' % (os.path.basename(path), va, want))
+        if not bad:
+            print('ok: LL1b %d byte checks + %d table words on %s' % (len(rows), len(LL1B_WORDS),
+                                                                    os.path.relpath(path, os.path.dirname(ROOT))))
+    if not seen:
+        print('skip: LL1b exe bytes (no exe copy present)')
+
+
+def check_02294():
+    """0.22.94 (LL1b, the lamp at the game's own sources): kVersion starts with 0.22.94 and keeps the 0.22.93 part.
+    The section "0.22.94 (LL1b)" stands right after the 0.22.82 lamp section and patches no code and calls no game
+    function: kLbChecks holds the 10 rows of the instance light walk 0x5c9820 (factor B+0x34), of the SceneLight update
+    0x572db0 (bound sphere from S+0x15c) and SetRange / SetTransform; kLbSoloChecks the 7 rows of the unit walk 0x5cf1d7
+    and the placed light function 0x5cc190 (own power LO+0x4c / +0x50); both against the exe copies that are present.
+    LpApplyPoint sets the power through LbPower (the old L+0xb0 write only as the fallback) and the reach through
+    LbRange; LpRestore / LpForget hand back / drop; the cone's dark state uses the factor too. LbPower writes
+    wanted / record power to B+0x34 and keeps the game's factor; LbRange writes interface +0x1c and logs whether the
+    bound sphere follows. lamp.solo needs [Cheat] Experimental and the lamp, is ticked right after LpTick, stops at
+    lamp.solo 0, at lamp.on 0 and at a unit change, and restores a placed light only when its unit slot and list place
+    are unchanged. Items lamp.probe / lamp.solo, their bar rows and help texts; README section."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.94 (build LL1b' not in ver or '; 0.22.93 FL1: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.94 (build LL1b" and keep "; 0.22.93 FL1: "')
+    head = '// ---- 0.22.94 (LL1b): the lamp\'s power and reach at the game\'s own sources, probe, "only the lamp" ----'
+    tail = '// ---- end of 0.22.94 LL1b ----'
+    sec = section(src, head, tail)
+    lamp_end = src.find('// ---- end of 0.22.82 lamp ----')
+    if not sec or not 0 < lamp_end < src.find(head) < lamp_end + 200:
+        return problems + ['TruMenu.cpp: section "0.22.94 (LL1b) ..." missing right after the 0.22.82 lamp section'], ''
+    for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'M21PatchGroup(', 'reinterpret_cast<'):
+        if bad in sec:
+            problems.append('TruMenu.cpp: section 0.22.94 writes data fields only - it may not contain %r' % bad)
+    row = r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}'
+    if dict(re.findall(row, section(sec, 'const ChCheck kLbChecks[] = {', '\n};'))) != LL1B_ROWS:
+        problems.append('TruMenu.cpp: kLbChecks must hold the %d rows of LL1B_ROWS' % len(LL1B_ROWS))
+    if dict(re.findall(row, section(sec, 'const ChCheck kLbSoloChecks[] = {', '\n};'))) != LL1B_SOLO_ROWS:
+        problems.append('TruMenu.cpp: kLbSoloChecks must hold the %d rows of LL1B_SOLO_ROWS' % len(LL1B_SOLO_ROWS))
+    ll1b_check_exes(problems)
+    for need in ('const DWORD kLbTable = 0x00db90b0, kLbStride = 0x40;',
+                 'const DWORD kLbIfaceVt = 0x0084ddec, kLbSceneVt = 0x0084de74, kLbGetLight = 0x00564b40, '
+                 'kLbSetRange = 0x005742b0;', 'const DWORD kLbUnits = 0x00dbab40, kLbUnitStride = 0xd8;',
+                 'const int kLbEntries = 16, kLbUnitCount = 32,'):
+        if need not in sec:
+            problems.append('TruMenu.cpp: section 0.22.94 lacks %r' % need)
+    for fn, needs in (
+            ('bool LbCheck(', ('for (const ChCheck &c : kLbChecks)', 'kLbIfaceVt + 0x60', 'kLbIfaceVt + 0x50')),
+            ('bool LbSoloCheck(', ('if (!LbCheck())', 'for (const ChCheck &c : kLbSoloChecks)')),
+            ('bool LbEntryLight(', ('entry + 0x10', 'entry + 0x38', 'vt == kLbIfaceVt', '*iface + 0xc')),
+            ('bool LbBind(', ('if (!LbCheck() || !x->light) return false;', 'memset(h, 0, sizeof(*h));',
+                              'is in no instance light entry')),
+            ('bool LbPower(', ('if (!LbBind(x, h)) return false;', 'if (!(rec > 0.0001f)',
+                               'if (!h->factor) { h->factor0 = now; h->factor = true; }', 'h->lastFactor = power / rec;',
+                               'return LpPutFloat(h->entry + 0x34, h->lastFactor);')),
+            ('void LbRange(', ('vt != kLbSceneVt', 'if (!h->range) { h->range0 = own; h->range = true; }',
+                               'if (own != range) LpPutFloat(h->iface + 0x1c, range);', 's + 0x19c',
+                               '"[Lamp] reach: the bound sphere stays', '"[Lamp] reach: the scene light\'s bound sphere '
+                               'follows')),
+            ('void LbRestore(', ('LbEntryOf(h->light, &iface) == h->entry && iface == h->iface',
+                                 'LpPutFloat(h->entry + 0x34, h->factor0);', 'LpPutFloat(h->iface + 0x1c, h->range0);')),
+            ('void LbHeightNote(', ('"[Lamp] height: in %ld of the first %ld frames',)),
+            ('void LbLogOn(', ('"[Lamp] 0.22.94 point light: instance light entry #%lu',)),
+            ('void LbSoloUnitNow(', ('(state & 0xff) != 2', 'at + 8', 'u->level + 0x74')),
+            ('void LbSoloDarkUnit(', ('lo + 0xbc', 'vt != kLbIfaceVt', 'LbIsLamp(light)', 'LpPutFloat(lo + 0x4c, 0.0f);',
+                                      'LpPutByte(lo + 0x50, 1);')),
+            ('int LbSoloDarkEntries(', ('LbIsLamp(light)', 'if (s.iface != iface) { s.iface = iface; s.factor = factor; }',
+                                        'LpPutFloat(entry + 0x34, 0.0f);')),
+            ('int LbSoloDarkLights(', ('LbIsLamp(light)', 'g_lbSoloLightCount >= kLbSoloLightMax) continue;',
+                                       'LpPutFloat(light + 0xb0, 0.0f);', 'LpPutByte(light + 0xc4, 1);')),
+            ('void LbSoloStart(', ('"[Lamp] solo on: %d placed lights of %d units',)),
+            ('void LbSoloStop(', ('!LbSoloUnitSame(s.unit)', 'lo != s.lo', 'LpPutFloat(s.lo + 0x4c, s.power);',
+                                  'LpPutByte(s.lo + 0x50, s.own);', 'iface != g_lbSoloEntry[i].iface',
+                                  '!LbSoloListed(s.light)', 'res != s.res', 'InterlockedExchange(&g_lbSoloWant, 0);',
+                                  '"[Lamp] solo off (%s):')),
+            ('void LbSoloTick(', ('if (!g_experimental || !LbSoloCheck())', 'if (!g_lpActive || !g_lpPoint.light)',
+                                  'LbSoloStop("lamp.solo 0")', 'if (!g_lpOn) { LbSoloStop(',
+                                  'if (!LbSoloUnitsSame()) { LbSoloStop("unit change')),
+            ('bool RunLbSolo(', ('if (on && !g_experimental)', 'if (on && !g_lpOn)'))):
+        body = fn_body(src, fn)
+        for need in needs:
+            if need not in body:
+                problems.append('TruMenu.cpp: %s...) must hold %r' % (fn, need))
+    tick = fn_body(src, 'void LbSoloTick(')
+    if not 0 < tick.find('if (!LbSoloUnitsSame())') < tick.find('LbSoloDarkEntries();') < tick.find('LbSoloDarkLights();'):
+        problems.append('TruMenu.cpp: LbSoloTick must test the units before it darkens anything')
+    point = fn_body(src, 'void LpApplyPoint(')
+    if 'if (!LbPower(x, power)) LpPutFloat(x->light + 0xb0, power);' not in point or 'LbRange(x, range);' not in point:
+        problems.append('TruMenu.cpp: LpApplyPoint must set the power through LbPower (old write as fallback) and call LbRange')
+    if 'if (!dark || !LbPower(x, 0.0f)) LpPutFloat(x->light + 0xb0, dark ? 0.0f : x->power);' not in fn_body(
+            src, 'void LpApplyCone('):
+        problems.append('TruMenu.cpp: LpApplyCone must darken the cone through LbPower (old write as fallback)')
+    if 'LbRestore(x);' not in fn_body(src, 'void LpRestore(') or 'LbDrop();' not in fn_body(src, 'void LpForget('):
+        problems.append('TruMenu.cpp: LpRestore must call LbRestore, LpForget LbDrop')
+    if 'LbStartLine();' not in fn_body(src, 'void LpStartLine(') or 'LbLogOn();' not in fn_body(src, 'void LpTick('):
+        problems.append('TruMenu.cpp: LpStartLine must call LbStartLine, LpTick LbLogOn')
+    i, j = src.find('        LpTick();'), src.find('        LbSoloTick();')
+    if i < 0 or j < i or j - i > 200:
+        problems.append('TruMenu.cpp: LbSoloTick must run in the PadHook frame block right after LpTick')
+    for need in ('{"lamp.probe", "info", ', 'false, ValLbProbe, nullptr},', '{"lamp.solo", "bool", ',
+                 'false, ValLbSolo, RunLbSolo},', '"Lamp: measured values", "lamp.probe", "", kQbInfo',
+                 '"Only the lamp (test)", "lamp.solo", "", kQbBool', '{"lamp.solo", "*", ', '{"lamp.probe", "*", '):
+        if need not in src:
+            problems.append('TruMenu.cpp: %r missing (items, bar rows, help of 0.22.94)' % need)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    sec94 = section(readme, '\n## 0.22.94 - LL1b: ', '\n## 0.22.93 - FL1: ')
+    if not sec94 or '\n### TO TEST 0.22.94' not in sec94:
+        problems.append('README.md: section "## 0.22.94 - LL1b: ..." with "### TO TEST 0.22.94" missing (before 0.22.93)')
+    for need in ('0x5c9820', '0xdb90b0', 'B+0x34', '0x572db0', 'interface +0x1c', '0x5cc190', 'LO+0x4c', 'lamp.probe',
+                 'lamp.solo', '[Lamp] 0.22.94: 10 byte checks + 2 table words ok', '[Lamp] 0.22.94 point light:',
+                 '[Lamp] reach:', '[Lamp] height:', '[Lamp] solo on:', '[Lamp] solo off (',
+                 'Character -> Lamp (Lara) -> Only the lamp (test)', 'Character -> Lamp (Lara) -> Lamp: measured values',
+                 'StaticAllCast', 'No hook, no code'):
+        if need not in sec94:
+            problems.append('README.md: section 0.22.94 lacks %r' % need)
+    return problems, 'LL1b (lamp power = instance light factor B+0x34, reach = scene light range interface +0x1c: %d ' \
+                     '+ %d byte checks + %d table words, no code patch, no game call; lamp.probe; lamp.solo with ' \
+                     'undo and unit-change stop)' % (len(LL1B_ROWS), len(LL1B_SOLO_ROWS), len(LL1B_WORDS))
 
 
 def check_02283():
@@ -11893,6 +12079,10 @@ def main(argv):
     for p in cproblems93: print('Q02293 %s' % p)
     if not cproblems93: print('ok: 0.22.93 %s' % csummary93)
     problems += cproblems93
+    cproblems94, csummary94 = check_02294()   # 0.22.94 (LL1b)
+    for p in cproblems94: print('Q02294 %s' % p)
+    if not cproblems94: print('ok: 0.22.94 %s' % csummary94)
+    problems += cproblems94
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
