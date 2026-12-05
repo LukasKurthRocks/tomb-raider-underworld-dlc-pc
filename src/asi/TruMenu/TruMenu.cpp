@@ -24042,7 +24042,9 @@ __declspec(naked) void W8EmitStub() {
 // its return address and E1 already names its instance; with the create's entry hooked (TruTrace) no site is redirected
 // (0.22.86: the entry bytes decide, not TruTrace.asi being loaded). The newest g56
 // (menu) voice keeps its emitter's record as the last UI sound - toast.sound ui:last plays the same data again.
-struct W12Rec { DWORD emitter, site, caller[3], data, sid, f, tick; };
+// 0.22.89 (F8 3): own = made inside one of TruMenu's own 0x593c90 / 0x5954b0 calls (toast ui:, snd.play) - never
+// noted as ui:last, else ui:last would keep a list sound or re-note its own pointer under another unit.
+struct W12Rec { DWORD emitter, site, caller[3], data, sid, f, tick; bool own; };
 const int kW12Cap = 256;                     // ring (power of 2), the newest record of an emitter wins
 W12Rec g_w12[kW12Cap];
 volatile LONG g_w12Head = 0, g_w12Count = 0;
@@ -24050,6 +24052,12 @@ int g_w12Wanted = 1;                         // [Sound] CreateCallers (read at t
 bool g_w12On = false, g_w12Tried = false;
 W12Rec g_w12UiLast = {};                     // the record of the newest g56 voice's emitter (game thread)
 int g_w12UiWave = -1;
+volatile LONG g_toastOwnPlay = 0;            // 0.22.89: 1 while ToastPlayUiCall runs the game's 2D call (game thread)
+// 0.22.89 (F8 3): the unit at the record ("" = main menu counts as its own value); persistent = the same data pointer
+// was noted again under another unit, so it outlived a unit change (ToastPlayUiLast's rule for a pointer outside
+// every loaded section)
+char g_w12UiUnit[64] = "";
+bool g_w12UiPersist = false;
 typedef DWORD(__thiscall *W12CreateFn)(DWORD mgr, DWORD *out, DWORD data, DWORD f);
 AiPatch g_w12Patches[6] = {
     {0x00593ca7, 0x005935d0, true, "W12 create 0x593ca7 (in 0x593c90)", 0, 0, false},
@@ -24072,6 +24080,7 @@ void W12Record(DWORD site, DWORD above, DWORD out, DWORD data, DWORD f) {
     r.data = data;
     r.f = f;
     r.tick = GetTickCount();
+    r.own = g_toastOwnPlay != 0;             // 0.22.89 (F8 3): made by TruMenu's own 2D call
     if (data) ReadDword(data + 8, &r.sid);
     int n = 0;
     for (DWORD i = 0; i < 16 && n < 3; ++i) {
@@ -24110,7 +24119,17 @@ void W12FromText(DWORD emitter, char *o, size_t n) {
 }
 void W12NoteUi(DWORD emitter, int wave) {
     const W12Rec *r = W12Find(emitter);
-    if (!r || !r->data) return;
+    if (!r || !r->data || r->own) return;    // 0.22.89 (F8 3): TruMenu's own sounds are never ui:last
+    char unit[64];
+    CurrentUnit(unit, sizeof(unit));
+    if (r->data != g_w12UiLast.data) {
+        g_w12UiPersist = false;              // a new pointer: valid only in this unit until it is seen in another one
+    } else if (_stricmp(unit, g_w12UiUnit) && !g_w12UiPersist) {
+        g_w12UiPersist = true;
+        Log(1, "[Toast] ui:last data 0x%08lx noted again in unit '%s' (first in '%s') - kept as persistent (outlives a "
+            "unit change)", r->data, unit, g_w12UiUnit);
+    }
+    strncpy_s(g_w12UiUnit, sizeof(g_w12UiUnit), unit, _TRUNCATE);
     g_w12UiLast = *r;
     g_w12UiWave = wave;
 }
@@ -44682,6 +44701,7 @@ void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {
     DWORD handle = 0, emitter = 0;
     bool fault = false;
     const LONG before = g_w8Plays;
+    InterlockedExchange(&g_toastOwnPlay, 1);   // 0.22.89 (F8 3): W12Record marks these creates as ours (not ui:last)
     __try {
         if (data) reinterpret_cast<ToastUiDataFn>(0x00593c90)(&handle, data);
         else reinterpret_cast<ToastUiIdFn>(0x005954b0)(&handle, id);
@@ -44691,6 +44711,7 @@ void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {
         fault = true;
         InterlockedIncrement(&g_ownExceptions);
     }
+    InterlockedExchange(&g_toastOwnPlay, 0);
     const LONG voices = g_w8Plays - before;
     char made[64];
     if (!g_w8HooksOn) Out(made, sizeof(made), "? (needs [Sound] SourceHooks)");
@@ -44713,25 +44734,6 @@ void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {
     else Out(fallback, sizeof(fallback), "s%d", id);
     Out(rule, sizeof(rule), "e0x%08lx", emitter);
     ToastSoloRun(tag, rule, fallback);
-}
-void ToastPlayUiLast() {
-    const W12Rec r = g_w12UiLast;
-    if (!r.data) {                           // 0.22.89 (F8 2): no stream fallback any more - it made no voice
-        Log(1, "[Toast] sound ui:last: no menu sound recorded yet (%s) - nothing played (the old fallback "
-            "stream:animation\\ui_reward_01 gets no voice, ENGINE 18.4)",
-            g_w12On ? "open the game menu once; needs snd.start lines ([Sound] HistoryLog)" :
-                      "[Sound] CreateCallers off / refused / TruTrace loaded");
-        return;
-    }
-    DWORD sid = 0;
-    if (!ReadDword(r.data + 8, &sid) || sid != r.sid) {
-        Log(0, "[Toast] sound ui:last: data 0x%08lx changed (+8 = %lu, was %lu) - not played", r.data, sid, r.sid);
-        return;
-    }
-    char what[160];
-    Out(what, sizeof(what), "ui:last (wave %d, data 0x%08lx, made at 0x%08lx) via 0x593c90(&h, data) + 0x453ec0",
-        g_w12UiWave, r.data, r.site + 5);
-    ToastPlayUiCall(what, 0, r.data, true);
 }
 // 0.22.87 (TS2, ENGINE 18.4 "Every loaded sound tree, by section id"): the data of a READY SoundPlex section = the DTP
 // table entry [0xc36f28 + id*4] + 0x10 when its head byte +4 (loading) is 0 and +5 (kind) is 13; 0 = not such a section.
@@ -44761,6 +44763,48 @@ void ToastPlayUiId(long id, const char *how, bool solo) {
     Out(what, sizeof(what), "%s:%ld via 0x5954b0(&h, id) + 0x453ec0 (section 0x%08lx, data 0x%08lx)", how, id, entry,
         entry + 0x10);
     ToastPlayUiCall(what, static_cast<int>(id), 0, solo);
+}
+bool TsNode(DWORD p, DWORD *type, DWORD *data);   // 0.22.89, in the sound list section below
+// 0.22.89 (F8 3): ui:last plays the recorded menu data only where it is proven to live (ENGINE 18.4 "ui:last and a
+// kept pointer"): 1 the data is a loaded kind-13 section's data -> played by that id (the table refuses an unloaded
+// one); 2 else only a valid node (TsNode) whose pointer is persistent (noted again under another unit) or whose unit
+// is still the unit of the record; 3 else nothing, with the line what to do. One line per toast names the way.
+void ToastPlayUiLast() {
+    const W12Rec r = g_w12UiLast;
+    if (!r.data) {                           // 0.22.89 (F8 2): no stream fallback any more - it made no voice
+        Log(1, "[Toast] sound ui:last: no menu sound recorded yet (%s) - nothing played (the old fallback "
+            "stream:animation\\ui_reward_01 gets no voice, ENGINE 18.4)",
+            g_w12On ? "open the game menu once; needs snd.start lines ([Sound] HistoryLog)" :
+                      "[Sound] CreateCallers off / refused / TruTrace loaded");
+        return;
+    }
+    DWORD section = 0;
+    for (DWORD id = 1; id < 0x8000 && !section; ++id)
+        if (TsSectionData(id, nullptr, nullptr) == r.data) section = id;
+    if (section) {
+        Log(1, "[Toast] sound ui:last: data 0x%08lx (wave %d) = section s%lu - way: section s%lu (played by id)", r.data,
+            g_w12UiWave, section, section);
+        ToastPlayUiId(static_cast<long>(section), "ui:last", true);
+        return;
+    }
+    char unit[64];
+    CurrentUnit(unit, sizeof(unit));
+    const bool sameUnit = !_stricmp(unit, g_w12UiUnit);
+    DWORD type = 0, node = 0, sid = 0;
+    const bool valid = TsNode(r.data, &type, &node) && ReadDword(r.data + 8, &sid) && sid == r.sid;
+    if (!valid || (!g_w12UiPersist && !sameUnit)) {
+        Log(1, "[Toast] sound ui:last: data 0x%08lx is in no loaded section, %s, recorded in unit '%s', now '%s' - way: "
+            "refused, nothing played (open a game menu once here, e.g. the pause menu, so a menu sound is noted in this "
+            "unit)", r.data, valid ? "pointer not proven to outlive a unit change" : "no valid sound node there", g_w12UiUnit,
+            unit);
+        return;
+    }
+    Log(1, "[Toast] sound ui:last: data 0x%08lx is in no loaded section - way: %s (node type %lu, unit '%s')", r.data,
+        g_w12UiPersist ? "persistent pointer" : "same unit", type, unit);
+    char what[160];
+    Out(what, sizeof(what), "ui:last (wave %d, data 0x%08lx, made at 0x%08lx) via 0x593c90(&h, data) + 0x453ec0",
+        g_w12UiWave, r.data, r.site + 5);
+    ToastPlayUiCall(what, 0, r.data, true);
 }
 void ToastPlayUi(const char *arg) {
     if (!ToastUiOk()) { Log(0, "[Toast] sound ui:%s: byte checks failed - not played", arg); return; }

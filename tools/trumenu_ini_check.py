@@ -9142,8 +9142,29 @@ def check_02289():
     last = fn_body(src, 'void ToastPlayUiLast(')
     if 'ToastPlayStream(' in last or 'nothing played (the old fallback' not in last:
         problems.append('F8 2: ui:last without a record must play nothing (no stream object) and say why')
+    # ---- 3: ui:last never plays an unproven kept pointer ----
+    if 'r.own = g_toastOwnPlay != 0;' not in fn_body(src, 'void W12Record('):
+        problems.append('F8 3: W12Record must mark creates made inside our own 2D call')
+    if call.find('InterlockedExchange(&g_toastOwnPlay, 1);') < 0 or \
+            not call.find('InterlockedExchange(&g_toastOwnPlay, 1);') < call.find('__try {') < \
+            call.find('InterlockedExchange(&g_toastOwnPlay, 0);'):
+        problems.append('F8 3: ToastPlayUiCall must set g_toastOwnPlay around the game call')
+    note = fn_body(src, 'void W12NoteUi(')
+    for need in ('if (!r || !r->data || r->own) return;', 'CurrentUnit(unit, sizeof(unit));', 'g_w12UiPersist = true;',
+                 'g_w12UiPersist = false;', 'kept as persistent'):
+        if need not in note:
+            problems.append('F8 3: W12NoteUi misses %r' % need)
+    for need in ('if (TsSectionData(id, nullptr, nullptr) == r.data) section = id;',
+                 'ToastPlayUiId(static_cast<long>(section), "ui:last", true);', 'way: section s%lu',
+                 'TsNode(r.data, &type, &node)', 'if (!valid || (!g_w12UiPersist && !sameUnit)) {', '"refused, nothing played',
+                 'g_w12UiPersist ? "persistent pointer" : "same unit"'):
+        if need not in last:
+            problems.append('F8 3: ToastPlayUiLast misses %r' % need)
+    if last.find('section = id;') > last.find('ToastPlayUiCall(') or last.find('if (!valid') > last.find('ToastPlayUiCall('):
+        problems.append('F8 3: ToastPlayUiLast must try the section and the pointer rule before the pointer call')
     return problems, 'F8-fix (1 solo: a new sound replaces our own solo; 2 no solo for stream: / without an emitter, ' \
-                     'ui:last without a record plays nothing)'
+                     'ui:last without a record plays nothing; 3 ui:last by section id, else persistent / same-unit ' \
+                     'pointer, our own sounds never noted)'
 
 
 def check_02283():

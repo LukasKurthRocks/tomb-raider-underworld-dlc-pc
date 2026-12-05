@@ -2070,6 +2070,18 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   found; the menu clicks (s0) take `data = [[obj]+0x10]` of a UI sound object (0x4ae290 <- 0x4af294, object vtable
   0x846f64), where that pointer comes from is open. TruMenu 0.22.87 `snd.loaded` counts +8 = id / 0 / other per loaded
   section and says whether the recorded `ui:last` data is the data of a loaded kind-13 section.
+* **ui:last and a kept pointer** (review F8 point 3, 2026-12-05, code ✅ / live ⬜): the only check of 0.22.85 - 0.22.88,
+  `[data+8] == recorded sid`, proves nothing for the menu clicks (sid 0 in all 57 g56 lines of the 0.22.86 live log,
+  `[data+8] = 0` in 522 of 523 generalbank roots), and the record was never dropped; whether a recorded g56 data block
+  is ever unloaded is open 🔶 (the menu-click pointers 0x1f9c1a14 / a94 / ad4 were the same in the main menu and in the
+  level, live 2026-12-04 19:47 / 19:49). Rule since TruMenu 0.22.89: (1) records made inside TruMenu's own 0x593c90 /
+  0x5954b0 call are marked (flag around the call, read in the W12 stub) and never become `ui:last`; (2) the data is
+  looked up in the DTP table (`[0xc36f28 + id*4] + 0x10`, id 1 .. 0x7fff, ready kind 13) - a hit plays by that id
+  through 0x5954b0; (3) no hit: played through 0x593c90 only when the data is a node (`{u32 type <= 13, ptr}`, both
+  readable) with the recorded `[data+8]` and either persistent (the same pointer noted again under another unit name
+  `[kUnitName]`; "" = main menu counts as a unit) or still in the unit of the record; else nothing. Log lines
+  `[Toast] sound ui:last: ... way: section s<id> | persistent pointer | same unit | refused` and `ui:last data ... noted
+  again in unit ... kept as persistent` settle the 🔶 live.
 
 * .mul streams (cinstream, vo, event, music) use the game's own MMX IMA decoder 0x5957a0 (init 0x595670), whose step table
   0x8a9588 is **capped at 0x1fff** (max per-sample delta 15358); FMOD's own IMA decoder is used for DRM wave sections only.
