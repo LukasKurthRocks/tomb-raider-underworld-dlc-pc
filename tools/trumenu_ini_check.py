@@ -9059,17 +9059,24 @@ def check_02288():
         problems.append('SK1: SkPanelNow must refuse loops, paused, idle / finished and durations other than 4.0')
     if 'if (SkIdle(t) || t.start > now) return false;' not in fn_body(src, 'bool SkRunning('):
         problems.append('SK1: SkRunning must refuse FLT_MAX and a start after now')
-    jump = fn_body(src, 'void SkJumpPass(')
+    jump = fn_body(src, 'int SkJumpPass(')
     for need in ('const float to = now - t.dur - 0.01f;', 'check != t.start', 'SkWriteFloat(at + 0x0c, to)',
                  'const char *panel = SkPanelNow(t, now);'):
         if need not in jump:
             problems.append('SK1: SkJumpPass misses %r' % need)
-    if src.count('SkWriteFloat(') != 2 or src.count('SkJumpPass(') != 2:
-        problems.append('SK1: SkWriteFloat only in SkJumpPass, SkJumpPass only from SkTick')
-    if 'SkJumpPass(now, g_skPressBy);' not in fn_body(src, 'void SkTick('):
-        problems.append('SK1: SkTick (game thread) must run the jump')
+    if src.count('SkWriteFloat(') != 2 or src.count('SkJumpPass(') != 2 or src.count('SkArmTick(') != 2:
+        problems.append('SK1: SkWriteFloat only in SkJumpPass, SkJumpPass only from SkArmTick, SkArmTick only from SkTick')
+    if 'SkJumpPass(now, g_skArmBy, age, &running);' not in fn_body(src, 'void SkArmTick(') or \
+            'if (age <= kSkArmMs) return;' not in fn_body(src, 'void SkArmTick('):
+        problems.append('SK1: SkArmTick must jump while the press is armed (kSkArmMs)')
+    tick = fn_body(src, 'void SkTick(')
+    if 'if (InterlockedExchange(&g_skPress, 0) && g_skWant) SkArm(now);' not in tick or \
+            'if (g_skArmed) SkArmTick(now);' not in tick:
+        problems.append('SK1: SkTick (game thread) must arm and run the jump')
+    if 'const DWORD kSkArmMs = 500;' not in src:
+        problems.append('SK1: kSkArmMs must be 500')
     pres = fn_body(src, 'void SkPresentTick(')
-    if not pres or 'SkJumpPass' in pres or 'SkWriteFloat' in pres:
+    if not pres or 'SkJumpPass' in pres or 'SkWriteFloat' in pres or 'SkArm' in pres:
         problems.append('SK1: SkPresentTick must read and log only')
     if 'SkTick();                                 // 0.22.88' not in fn_body(src, 'DWORD WINAPI PadHook('):
         problems.append('SK1: PadHook must call SkTick every poll')
