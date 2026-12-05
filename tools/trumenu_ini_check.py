@@ -9511,6 +9511,16 @@ def check_02290():
     if 'Continue: choose autosave (save.contchoose, [Saves] ContinueChoose 1)' not in ver or \
             'colour not built - probe L5 save.contesc' not in ver:
         problems.append('TruMenu.cpp: kVersion must name the LB / RB choice and the colour probe L5')
+    # ---- part 4: README ----
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    sec90 = section(readme, '\n## 0.22.90 - M44e-4: ', '\n## 0.22.89 - F8-fix: ')
+    if not sec90 or '\n### TO TEST 0.22.90' not in sec90:
+        problems.append('README.md: section "## 0.22.90 - M44e-4: ..." with "### TO TEST 0.22.90" missing (before 0.22.89)')
+    for need in ('[Saves] stage tucf: a=', 'save.stage', '"Continue: choose autosave"', 'save.contchoose',
+                 '[Saves] ContinueChoose=1', 'ContinueLabel=3', 'ContinueLabelEsc=0', 'Colour: not built',
+                 'fixed by the exe (stage tucf.c)', "F' 0x7a8584"):
+        if need not in sec90:
+            problems.append('README.md: section 0.22.90 lacks %r' % need)
     return problems, 'M44e-4 (1 stage mode: %d stage sites = the tucf draft, K / S own checks off the stage hooks, W / C ' \
                      'aside with tucf.c, Continue R / F\' 0x7a8584 only for a picked DLC, save.stage / save.continue ' \
                      '<target>; 2 LB / RB choice: %d byte checks, text pointers 122 / 123 swapped and put back, no code ' \

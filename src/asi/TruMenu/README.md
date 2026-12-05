@@ -2928,6 +2928,68 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.90 - M44e-4: the exe stage tucf next to TruMenu, LB / RB choose the autosave at "Continue" (2026-12-05)
+
+Built on 0.22.89 into the workspace folder `local_results/m44e4_0512/build` (not installed); test sheet
+`docs/Testanleitung-M44e4-0512.md`. Offline work: neither the stage exe nor this build has been played.
+
+**1 Stage mode** (ENGINE 6.2 "Stage `tucf` and TruMenu"). The draft exe stage `tucf` does in the exe what TruMenu's
+autosave / Continue gates do. TruMenu reads the stage's 12 sites once at start and decides per part:
+
+| Part | In the exe | TruMenu with that part = stage |
+|---|---|---|
+| a | 0x5d4ac2 (DLC marker into the game block +0x1a4) | nothing to step aside for (TruMenu has no gate there); shown only, `save.dlcmark` reads the marker |
+| b | 0x7804e0 (Continue thunk) | the standard "Continue" is the exe's. Gates R 0x789fe8 + F' 0x7a8584 (the native's jump, one jump before the stage's thunk) are set only while a DLC autosave is picked; every other outcome calls the exe's thunk |
+| c | 0x78b164, 0x78adc3 (autosave name) | gates W / C are not set, Saves -> Autosaves -> "Autosave per game part" is grey with "fixed by the exe (stage tucf.c)"; `save.parts` shows the fourth file `Autosave_Other` and the stage's counter |
+
+- Start line `[Saves] stage tucf: a=.. b=.. c=..` (original / stage / unknown), item `save.stage`, row Saves ->
+  Autosaves -> "Exe stage tucf: state". TruMenu never writes to a stage site.
+- **unknown** (bytes that are neither the game's nor the draft's): that part of TruMenu stays off; one line with the
+  address and the bytes found.
+- **End-scene protection K / S** (Saves -> Autosaves -> "Autosave: skip end scene 12164" / "Autosave: skip DLC 1 end
+  scene 9459") has its own byte checks now (6 rows, none on a stage site) and runs with the stage as well.
+- `save.continue main|dlc1|dlc2|default` picks the Continue target in the main menu (TruLink; no argument = the state).
+- With the original exe nothing of this changes anything: all parts read "original", the gates are as in 0.22.89.
+
+**2 LB / RB at "Continue"** (ENGINE 6.2 "Continue choice: LB / RB and the centre label"; M44e step 3).
+
+- Saves -> Autosaves -> **"Continue: choose autosave"** (`save.contchoose`, `[Saves] ContinueChoose`, default 1): in the
+  top main menu LB / RB step through the autosaves that are there - main game -> DLC 1 -> DLC 2 - and "Continue" starts
+  the picked one. The centre label names a picked DLC ("RESUME DLC 1", German "DLC 1 FORTSETZEN"; own texts in the six
+  languages of the game); on the main game it is the game's own text.
+- LB / RB act only when: top main menu, TruMenu's menu and bar closed, at least two usable autosaves (good CRCs, no end
+  record), the game offers "Continue", the Continue gates usable. Then both buttons are hidden from the game; otherwise
+  they stay the game's. A press with another button held, or both at once, does nothing.
+- The label is a data write: the pointers of the game texts 122 ("RESUME GAME") and 123 ("PLAY GAME") are swapped
+  while the pick lasts (`[Saves] ContinueLabel`: 1 = 122, 2 = 123, 3 = both (default), 0 = none) and put back when the
+  pick ends, the menu level changes or TruMenu unloads. No code patch, no new hook; 3 byte checks.
+- The pick is dropped when the main menu is left; the next main menu starts on the default again.
+- Switch off = as 0.22.89 (no LB / RB, the game's label). Works with the original exe and in stage mode.
+- Log: `[Saves] continue menu (L3): target=.. files=..; text 122 "..", text 123 ".."; ..` at every entry of the top
+  main menu, `[Saves] continue texts (L4)` once, `[Saves] continue target=<main|dlc1|dlc2> (src=pad 0 RB, was ..)` per
+  step, `[Saves] continue label: text 122 ".." -> "DLC 1 FORTSETZEN"` / `[Saves] continue label back (..)`.
+
+**3 Colour: not built.** Neither way of the finding is proven statically. Only a probe: `save.contesc 1`
+(`[Saves] ContinueLabelEsc`, default 0, TruLink only) wraps "DLC n" in two ESC characters; the line `[Saves] continue
+label (L5)` says what the picture must show (that part light blue = colouring is possible).
+
+New INI keys: `[Saves] ContinueChoose=1`, `ContinueLabel=3`, `ContinueLabelEsc=0`. TruLink: `save.stage`,
+`save.continue <main|dlc1|dlc2|default>`, `save.contchoose [0|1]`, `save.contesc [0|1]`.
+
+### TO TEST 0.22.90
+
+- Original exe, start: `[Saves] stage tucf: a=original b=original c=original`; everything else as 0.22.89.
+- Original exe, main menu with a main game and a DLC autosave: the L3 line; RB -> the centre reads "DLC 1 FORTSETZEN"
+  (German) and `continue target=dlc1`; "Continue" starts DLC 1. Which of the texts 122 / 123 does the centre show?
+- LB / RB with only one autosave: no effect, the ring behaves as before. Does the ring use LB / RB itself?
+- "Continue: choose autosave" off: LB / RB do nothing of TruMenu's, "Continue" as 0.22.89.
+- Stage exe, start: `a=stage b=stage c=stage`, "Autosave per game part" grey, "Exe stage tucf: state" shows the parts.
+- Stage exe: DLC 2 end scene -> no autosave on it (the K / S lines as before); `save.parts` after a checkpoint in each
+  part: the file of that part is new, `Autosave_Other` count 0.
+- Stage exe: "Continue" without a pick = the exe's main game (no TruMenu gate line); RB to DLC 1, "Continue" -> gates
+  R / F' set, the DLC 1 file is read.
+- `save.contesc 1`, pick a DLC: is "DLC n" light blue, unchanged, or are there odd glyphs?
+
 ## 0.22.89 - F8-fix: the six findings of code review F8 (2026-12-05)
 
 Built on 0.22.88 into the workspace folder `local_results/f8fix_0512/build` (not installed); test sheet
