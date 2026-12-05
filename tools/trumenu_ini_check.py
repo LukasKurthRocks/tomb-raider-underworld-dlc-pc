@@ -9213,10 +9213,22 @@ def check_02289():
         problems.append('F8 5: both ticks must name their way (g_skVia)')
     if 'written via %s' not in fn_body(src, 'int SkJumpPass('):
         problems.append('F8 5: the jump line must name the way it was written (pad hook / present)')
+    # ---- 6: FL1 watch ends on a unit change and on flight on ----
+    if 'CurrentUnit(g_flOffUnit, sizeof(g_flOffUnit));' not in fn_body(src, 'void FlOffArm('):
+        problems.append('F8 6: FlOffArm must keep the unit at flight off')
+    fl_tick = fn_body(src, 'void FlOffTick(')
+    if 'if (_stricmp(unit, g_flOffUnit)) {' not in fl_tick or 'FlOffDisarm(why);' not in fl_tick or \
+            fl_tick.find('FlOffDisarm(why);') > fl_tick.find('FlOffPull('):
+        problems.append('F8 6: FlOffTick must end the watch on a unit change before any pull')
+    if 'else FlOffDisarm("cheat.flight 1");' not in fn_body(src, 'bool RunCheat('):
+        problems.append('F8 6: cheat.flight 1 must end the FL1 watch')
+    if 'g_flOffAt = 0;' not in fn_body(src, 'void FlOffDisarm(') or '[FL1] watch ended early' not in src:
+        problems.append('F8 6: FlOffDisarm must end the watch with one line')
     return problems, 'F8-fix (1 solo: a new sound replaces our own solo; 2 no solo for stream: / without an emitter, ' \
                      'ui:last without a record plays nothing; 3 ui:last by section id, else persistent / same-unit ' \
                      'pointer, our own sounds never noted; 4 snd.play keeps 8 handles, snd.stop = section stop ' \
-                     '0x58b3b0 with 3 byte checks + release; 5 panel slide jump also from Present on the pad thread)'
+                     '0x58b3b0 with 3 byte checks + release; 5 panel slide jump also from Present on the pad thread; ' \
+                     '6 FL1 watch ends on a unit change / flight on)'
 
 
 def check_02283():

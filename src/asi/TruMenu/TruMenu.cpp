@@ -3730,6 +3730,7 @@ bool RunCameraRestore(const char *, char *o, size_t n) {
 bool FlgAllowFlight(char *o, size_t n);     // 0.22.80 (M-0312 AB1a), section "0.22.80 flight lock guard" below
 extern int g_flgOrderLeft;
 void FlOffArm();                             // 0.22.84 (M-0412 FL1), section "0.22.84 FL1" below
+void FlOffDisarm(const char *why);           // 0.22.89 (F8 6), the same section
 bool RunCheat(const char *arg, char *o, size_t n) {
     if (!g_postOk || !g_playerOk || !g_experimental) { Out(o, n, "INSTANCE_Post / player not verified / experimental off"); return false; }
     DWORD player = 0;
@@ -3743,6 +3744,7 @@ bool RunCheat(const char *arg, char *o, size_t n) {
     reinterpret_cast<InstancePostFn>(kInstancePost)(reinterpret_cast<void *>(player), 12, value);
     g_flight = value != 0;
     if (!value) FlOffArm();                  // 0.22.84 (M-0412 FL1): watch the frames after flight off
+    else FlOffDisarm("cheat.flight 1");      // 0.22.89 (F8 6): flight on again ends the watch
     Out(o, n, "cheat.flight %u (cheatMode 0x%08lx, message 12 to 0x%08lx)", value, kCheatMode, player);
     return true;
 }
@@ -35279,20 +35281,31 @@ void EtTick() {
 // horizontal move while |inst+0x2a0| < 60 counts as a pull: [FL1] lines (position, step, velocity, T+0xa20, T+0x77c,
 // whether the step points back to the flight start); after 3 pulls Lara goes back to the position of the flight-off
 // press once (UnstuckPlace, fall start reset), only with [Cheat] Experimental.
+// 0.22.89 (F8 6): the unit at flight off is kept - a unit change ends the watch (the game's own position jump at a
+// unit change is no pull, and the flight-off point belongs to the old unit); cheat.flight 1 ends it too (FlOffDisarm).
 DWORD g_flOffAt = 0;
 float g_flOffPos[3] = {}, g_flLast[3] = {};
 int g_flPulls = 0, g_flFrames = 0;
 bool g_flPutBack = false;
+char g_flOffUnit[64] = "";
+void FlOffDisarm(const char *why) {
+    if (!g_flOffAt) return;
+    g_flOffAt = 0;
+    Log(1, "[FL1] watch ended early (%s): %d frame(s), %d pull(s)%s", why, g_flFrames, g_flPulls,
+        g_flPutBack ? ", put back once" : "");
+}
 void FlOffArm() {
     float p[3], r[3];
     DWORD inst = 0;
     if (!ReadLara(p, r, &inst)) { Log(1, "[FL1] flight off: Lara not read, no watch"); return; }
+    CurrentUnit(g_flOffUnit, sizeof(g_flOffUnit));
     memcpy(g_flOffPos, p, sizeof(g_flOffPos));
     memcpy(g_flLast, p, sizeof(g_flLast));
     g_flOffAt = GetTickCount() | 1;
     g_flPulls = g_flFrames = 0;
     g_flPutBack = false;
-    Log(1, "[FL1] flight off at %.1f %.1f %.1f - 4 s watch for steps > 150 units with |inst+0x2a0| < 60", p[0], p[1], p[2]);
+    Log(1, "[FL1] flight off at %.1f %.1f %.1f in unit '%s' - 4 s watch for steps > 150 units with |inst+0x2a0| < 60",
+        p[0], p[1], p[2], g_flOffUnit);
 }
 void FlOffPull(DWORD inst, const float *p, float step, const float *v, float speed) {
     ++g_flPulls;
@@ -35325,6 +35338,14 @@ void FlOffTick() {
     if (GetTickCount() - g_flOffAt > 4000) {
         Log(1, "[FL1] watch end: %d frame(s), %d pull(s)%s", g_flFrames, g_flPulls, g_flPutBack ? ", put back once" : "");
         g_flOffAt = 0;
+        return;
+    }
+    char unit[64];
+    CurrentUnit(unit, sizeof(unit));
+    if (_stricmp(unit, g_flOffUnit)) {       // 0.22.89 (F8 6): never put back across a unit change
+        char why[160];
+        Out(why, sizeof(why), "unit '%s' -> '%s'", g_flOffUnit, unit);
+        FlOffDisarm(why);
         return;
     }
     float p[3], r[3], v[3] = {};
