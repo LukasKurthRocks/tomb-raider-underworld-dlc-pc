@@ -2928,6 +2928,26 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.95 - F8b: fixes of the second code review (2026-12-05)
+
+Built on 0.22.94 into the workspace folder `local_results/f8b_0512/build` (not installed). Offline work: nothing of
+this build has been played. No new function, no new menu row, no new INI key; the review read the changes of
+0.22.89 - 0.22.94 and found nothing that crashes the game or harms a save.
+
+- **Sound link test (0.22.92) - a range that wraps.** `W7Readable(p - 0x14, p + 0x78)` tests a link of a voice's
+  object chain before it is read. For a link of 0xffffff88 and above (a field holding -1) the upper end wrapped past
+  0xffffffff below the lower end; the test loop did not run and the answer was "readable". The read then raised the
+  exception 0.22.92 wanted to end (caught, no crash - but one more caught exception per voice and pass). Now a range
+  that wraps is "not readable"; such a link is counted and logged like every other refused link (once
+  `[SndUp] W7Emitter: link <n> of the voice object ... is 0x... - no readable memory`, then `[SndUp] total <n> links
+  refused without a read` at most once a minute, and the count in `dbg.lowreads`).
+
+### TO TEST 0.22.95
+
+- Nothing new to do in the game. The check is the one of 0.22.92: play with music running, then the TruLink command
+  `menu dbg.lowreads` (it has no menu row) and the log - no caught-exception lines from the sound walk; refused
+  links, if any, are named in the `[SndUp]` lines.
+
 ## 0.22.94 - LL1b: the lamp's power and reach at the game's own sources (2026-12-05)
 
 Built on 0.22.93 into the workspace folder `local_results/ll1b_0512/build` (not installed); test sheet

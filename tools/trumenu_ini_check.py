@@ -10020,8 +10020,10 @@ def check_02294():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.94 (build LL1b' not in ver or '; 0.22.93 FL1: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.94 (build LL1b" and keep "; 0.22.93 FL1: "')
+    has_02294 = '"TruMenu 0.22.94 (build LL1b' in ver or '; 0.22.94 LL1b: ' in ver   # 0.22.95 keeps it as a part
+    if not has_02294 or '; 0.22.93 FL1: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.94 (build LL1b" (or keep it as a part) and '
+                        'keep "; 0.22.93 FL1: "')
     head = '// ---- 0.22.94 (LL1b): the lamp\'s power and reach at the game\'s own sources, probe, "only the lamp" ----'
     tail = '// ---- end of 0.22.94 LL1b ----'
     sec = section(src, head, tail)
@@ -10115,6 +10117,32 @@ def check_02294():
     return problems, 'LL1b (lamp power = instance light factor B+0x34, reach = scene light range interface +0x1c: %d ' \
                      '+ %d byte checks + %d table words, no code patch, no game call; lamp.probe; lamp.solo with ' \
                      'undo and unit-change stop)' % (len(LL1B_ROWS), len(LL1B_SOLO_ROWS), len(LL1B_WORDS))
+
+
+def check_02295():
+    """0.22.95 (F8b, fixes of the second code review): kVersion starts with 0.22.95 and keeps the 0.22.94 part.
+    1 W7Readable refuses a range that wraps (hi <= lo) before anything else - before the 1 s region cache and before
+      the VirtualQuery loop, which does not run for such a range.
+    README section before 0.22.94."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.95 (build F8b' not in ver or '; 0.22.94 LL1b: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.95 (build F8b" and keep "; 0.22.94 LL1b: "')
+    readable = fn_body(src, 'bool W7Readable(')
+    wrap, cache, loop = readable.find('if (hi <= lo) return false;'), readable.find('t_w7RdAt && now - t_w7RdAt'), \
+        readable.find('for (DWORD at = lo; at < hi;)')
+    if not 0 < wrap < cache < loop:
+        problems.append('TruMenu.cpp: W7Readable must refuse a wrapping range (if (hi <= lo) return false;) before the '
+                        'region cache and the VirtualQuery loop')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    sec95 = section(readme, '\n## 0.22.95 - F8b: ', '\n## 0.22.94 - LL1b: ')
+    if not sec95 or '\n### TO TEST 0.22.95' not in sec95:
+        problems.append('README.md: section "## 0.22.95 - F8b: ..." with "### TO TEST 0.22.95" missing (before 0.22.94)')
+    for need in ('W7Readable', '0xffffff88', '[SndUp]', 'dbg.lowreads'):
+        if need not in sec95:
+            problems.append('README.md: section 0.22.95 lacks %r' % need)
+    return problems, 'F8b (W7Readable refuses a wrapping range before cache and loop)'
 
 
 def check_02283():
@@ -12083,6 +12111,10 @@ def main(argv):
     for p in cproblems94: print('Q02294 %s' % p)
     if not cproblems94: print('ok: 0.22.94 %s' % csummary94)
     problems += cproblems94
+    cproblems95, csummary95 = check_02295()   # 0.22.95 (F8b)
+    for p in cproblems95: print('Q02295 %s' % p)
+    if not cproblems95: print('ok: 0.22.95 %s' % csummary95)
+    problems += cproblems95
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
