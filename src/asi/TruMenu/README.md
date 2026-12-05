@@ -2943,6 +2943,24 @@ Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (no
   0x5935d0 original (not hooked) - why: [Trace] Sound=0 at this game start - the entry hook is one of TruTrace's 5
   Sound hooks, none placed; ...`, and one log line per start: `0.22.92 TruTrace entry hook: 0x5935d0 <state> - <why>
   (TruTrace.ini at this start: Enabled <n>, Sound <n>; -2 = no file)`. TruTrace itself is unchanged.
+- **Camera position: the matrix row order is proven, `fight.trace` / `aim.trace` fixed (point 4, CAM1):** the game's
+  transform getter 0x5e7850 returns the snapshot 0xe8ee30 while byte `[0xe8eec8]` is set, else the current camera's
+  slot 0x38 (base 0x5e1c70 = camera + 0x10). Two readers in the exe take the camera position from **row 3 = +0x30**
+  of that matrix: 0x453ee0 copies `[0x5e7850() + 0x30]` as a position vector, and the below-water check 0x5ea200 reads
+  the same row (0x5ea282) and subtracts the water level from its z (+0x38). So camera + 0x40 is the position on the PC
+  as on the Xbox, and +0xa0 is the rotation. One function, `CamWorldPos`, now feeds all three users:
+  - Enemies (AI) -> Enemy diagnosis -> "Fight trace (TruFight.log)" (`fight.trace`): the columns `pc_cam_dx` / `dy` /
+    `dz` / `pc_cam_dist` are camera minus Lara again, and a camera move of more than 25 units writes a Lara line.
+    **Until 0.22.91 they were rotation minus Lara's position** (about minus Lara's position; the 25-unit trigger never
+    fired) - every `pc_cam_*` value in older TruFight.log files is void.
+  - Enemies (AI) -> Enemy diagnosis -> "Aim trace (TruAim.log)" (`aim.trace`, `aim.why`): the angle per candidate is
+    measured against the view direction camera -> Lara; older TruAim.log angles are void for the same reason.
+  - Character -> Movement / display -> "Facing + camera" (`overlay.facing`): the position follows the game's getter to
+    the snapshot (`camera x y z (transform snapshot 0xe8ee30 +0x30)`) while the byte is set, else `(camera transform
+    +0x40)` as in 0.22.84; the 🔶 on the row order is gone.
+  `kFtChecks` has 4 more rows (the transform getter, its base, the two readers; 13 checks). When the game sets the
+  snapshot byte is not proven 🔶 - one log line per change of it (20 at most): `[Cam] snapshot byte 0xe8eec8 now <0|1>:
+  snapshot 0xe8ee30 row 3 ... x y z, camera 0x.. +0x40 ... x y z`.
 - No new INI key, no new item. Checker: `tools/trumenu_ini_check.py` `check_02292`.
 
 ### TO TEST 0.22.92
@@ -2953,6 +2971,13 @@ Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (no
   both 1: `hooked (jmp, e9) - the entry hook is in place` and `W12 create callers: ... - not redirected`. Character ->
   Achievement toast -> "TruTrace now (status)" shows the same reason. Should the line say `why: not the INI`, the
   TruTrace log of that start names the failed check.
+- Camera position: Character -> Movement / display -> "Facing + camera" on, stand still and turn the camera around
+  Lara: `camera x y z (camera transform +0x40)` stays within a few hundred units of Lara's position and moves on a
+  circle around her; `rot +0xa0` changes with the view. Then Enemies (AI) -> Enemy diagnosis -> "Fight trace
+  (TruFight.log)" on (start line `fight.trace / enemy.panel ok (13 checks)`), turn the camera: new Lara lines (inst
+  `-`) appear while the camera moves, `pc_cam_dist` is a few hundred units, not Lara's distance from the world origin.
+  A `[Cam] snapshot byte 0xe8eec8 now 1` line tells when the game switches to the snapshot (cutscene, photo, pause -
+  not known); both positions in that line should then lie near each other.
 
 ## 0.22.91 - TU-CF-3: the stage tucf moved behind the upstream stage padshadow (2026-12-05)
 
@@ -7915,7 +7940,9 @@ workspace) can be put side by side. Read-only: no game value is written; every p
   - Camera: position = vtable +0x34 of the current camera (base 0x5e1c60 `lea eax,[ecx+0xa0]`, snapshot 0xe8eeb0 while
     byte `[0xe8eec8]`), FOV = vtable +0x40 (base 0x5e1c90 `fld [ecx+0xb0]`, radians, logged in degrees), read only when
     the camera's vtable slot holds that base function; `pc_cam_d*` / `pc_cam_dist` = camera minus Lara. The look-at
-    point is **not** logged (no proven field yet).
+    point is **not** logged (no proven field yet). **Wrong until 0.22.91, fixed in 0.22.92:** +0xa0 / 0xe8eeb0 is the
+    camera's rotation; the position is row 3 of the transform (camera +0x40, snapshot 0xe8ee30 + 0x30) - `pc_cam_d*` /
+    `pc_cam_dist` and the `aim.trace` angles of logs written by 0.22.11 .. 0.22.91 are void (section 0.22.92).
 - **`enemy.panel 1|0`** (default 0, bar page Tests "Gegneranzeige"): a fixed panel at the right edge for the nearest
   enemy within 3000 units (the trace takes 6000; DE / EN with the language switch):
   ```

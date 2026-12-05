@@ -8820,9 +8820,11 @@ def check_02284():
     # ---- CAM1: +0xa0 = rotation, position = transform +0x40 ----
     cam = src[src.find('FcCam FcCamera() {'):]
     cam = cam[:cam.find('\n}')]
-    for need in ('slot == 0x005e1c60 && ReadFloats(obj + 0xa0, c.rot, 3)', 'slotT == 0x005e1c70 && ReadFloats(obj + 0x40, c.p, 3)'):
-        if need not in cam:
-            problems.append('CAM1: FcCamera misses %r' % need)
+    # 0.22.92: the position read moved into CamWorldPos (same slot test and offset, check_02292)
+    for need in ('slot == 0x005e1c60 && ReadFloats(obj + 0xa0, c.rot, 3)',
+                 ('slotT == 0x005e1c70 && ReadFloats(obj + 0x40, c.p, 3)', 'c.posOk = CamWorldPos(camOk ? obj : 0, c.p, &c.how);')):
+        if not any(n in cam for n in ((need,) if isinstance(need, str) else need)):
+            problems.append('CAM1: FcCamera misses %r' % (need,))
     if 'ReadFloats(obj + 0xa0, c.p' in cam:
         problems.append('CAM1: FcCamera still takes +0xa0 as the position')
     # ---- FL1: watch after cheat.flight 0 ----
@@ -9728,9 +9730,50 @@ def check_02292():
                  'work/m0412b_0512/trace_facts.py'):
         if need not in sec92:
             problems.append('README.md: section 0.22.92 lacks %r' % need)
+    # ---- point 4: the camera position from row 3 of the transform ----
+    cam_sec = section(src, '// ---- 0.22.92 (M-0412b 4): the camera\'s world position as the game reads it ----',
+                      '// ---- end of 0.22.92 camera position ----')
+    if not cam_sec or 'const DWORD kCamXfSnap = 0x00e8ee30, kCamSnapOn = 0x00e8eec8, kCamXfBase = 0x005e1c70;' not in cam_sec:
+        problems.append('TruMenu.cpp: section "0.22.92 (M-0412b 4): the camera\'s world position" with its three addresses missing')
+    pos = fn_body(src, 'bool CamWorldPos(')
+    for need in ('ReadDword(vt + 0x38, &slot) && slot == kCamXfBase', 'snap ? kCamXfSnap + 0x30 : camObj + 0x40',
+                 'if (!snap && !base) return false;', 'CamSnapNote(snap, camObj);'):
+        if need not in pos:
+            problems.append('TruMenu.cpp: CamWorldPos lacks %r' % need)
+    if '"[Cam] snapshot byte 0xe8eec8 now %u: ' not in fn_body(src, 'void CamSnapNote(') or \
+            'InterlockedIncrement(&lines) > 20' not in fn_body(src, 'void CamSnapNote('):
+        problems.append('TruMenu.cpp: CamSnapNote must write the line "[Cam] snapshot byte 0xe8eec8 now ..." (20 at most)')
+    ft = section(src, 'const DvCheck kFtChecks[] = {', '\n};')
+    ft_rows = dict(re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', ft))
+    want_rows = {'005e7850': '803dc8eee80000 7406 b830eee800 c3 8b0d3405e800 8b01 8b5038 ffe2', '005e1c70': '8d4110 c3',
+                 '00453eed': 'e85e391900 0f284030 0f2906', '005ea282': '0f284030 0f29442410 d9442418 d864240c d91f'}
+    for at, hexes in want_rows.items():
+        if ft_rows.get(at) != hexes:
+            problems.append('TruMenu.cpp: kFtChecks row 0x%s must be "%s"' % (at, hexes))
+    if len(ft_rows) != 13:
+        problems.append('TruMenu.cpp: kFtChecks must hold 13 rows (has %d) - the README names the number' % len(ft_rows))
+    call = bytes.fromhex(want_rows['00453eed'].replace(' ', ''))
+    if (0x00453eed + 5 + int.from_bytes(call[1:5], 'little')) & 0xffffffff != 0x005e7850:
+        problems.append('kFtChecks row 0x00453eed: its call must lead to the transform getter 0x5e7850')
+    for old in ('ReadFloats(0x00e8eeb0, w.cam, 3)', 'ReadFloats(w.camObj + 0xa0, w.cam, 3)'):
+        if old in src:
+            problems.append('TruMenu.cpp: fight.trace still reads the rotation as the camera position (%s)' % old)
+    if src.count('CamWorldPos(w.camObj, w.cam, nullptr)') != 2:
+        problems.append('TruMenu.cpp: fight.trace must take the camera position from CamWorldPos in both branches')
+    if 'c.posOk = CamWorldPos(camOk ? obj : 0, c.p, &c.how);' not in fn_body(src, 'FcCam FcCamera('):
+        problems.append('TruMenu.cpp: FcCamera must take the position from CamWorldPos')
+    if not 0 < src.find('// ---- end of 0.22.92 camera position ----') < src.find('CamWorldPos(w.camObj, w.cam, nullptr)'):
+        problems.append('TruMenu.cpp: the camera position section must stand before the fight.trace reader')
+    for need in ('row 3 = +0x30', '0x453ee0', '0x5ea282', 'Fight trace (TruFight.log)', 'Aim trace (TruAim.log)',
+                 'Facing + camera', '[Cam] snapshot byte 0xe8eec8 now', '13 checks', 'Until 0.22.91 they were rotation'):
+        if need not in sec92:
+            problems.append('README.md: section 0.22.92 lacks %r' % need)
+    if 'Wrong until 0.22.91, fixed in 0.22.92:' not in readme:
+        problems.append('README.md: the fight.trace paragraph must say that pc_cam_* were wrong until 0.22.91')
     return problems, 'M-0412b (TruTrace reason: start note + trace.now + start line, hook row = kW12Entry / copy %s, ' \
-                     '%d of %d W12 sites inside the %d Sound facts, W12Tick from W8Tick only)' % (
-                         entry.group(2) if entry else '?', len(covered), len(sites), len(facts))
+                     '%d of %d W12 sites inside the %d Sound facts, W12Tick from W8Tick only; camera position: ' \
+                     'CamWorldPos = row 3 of the transform for fight.trace x 2 and FcCamera, %d kFtChecks rows)' % (
+                         entry.group(2) if entry else '?', len(covered), len(sites), len(facts), len(ft_rows))
 
 
 def check_02283():
