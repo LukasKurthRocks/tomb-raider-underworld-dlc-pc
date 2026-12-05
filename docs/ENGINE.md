@@ -2078,7 +2078,25 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   **0x593ce0**(&handle, data, float) (keeps the handle) from **0x4ae2da**; enemy voices come from 0x5943b0 <- 0x594f9f;
   Lara's 3D anim sounds through the untouched 0x5b99f7. Replaying the recorded menu `data` through 0x593c90 + 0x453ec0
   (toast `ui:last`) makes a voice (`voice made: yes (1)`) and is heard; solo muted 21 other channels and took them
-  back after 5.3 s. ✅ live. In that run TruTrace was loaded but had not hooked 0x5935d0 (entry bytes original) 🔶 why.
+  back after 5.3 s. ✅ live. In that run TruTrace was loaded but had not hooked 0x5935d0 (entry bytes original) -
+  answered 2026-12-05 (next but one point): its INI had `[Trace] Sound=0`.
+* **Why TruTrace had not hooked 0x5935d0 (M-0412b, 2026-12-05, static ✅ + the saved log of 2026-12-04):** TruTrace's
+  start (`Start` in `src/asi/TruTrace/TruTrace.cpp`, run from its DllMain) hooks a row only when its category is on:
+  `want[i] = g_catOn[g_hooks[i].cat] != 0 ...`; the row "emitter create tru+0x1935d0" is category Sound, as are the
+  emitter destructor slot 0x851240, 0x58d740, 0x589820 and 0x593d50 (5 Sound hooks). The category goes off by
+  `[Trace] Sound=0` or by one failed Sound fact; before that `[Trace] Enabled=0`, a wrong image base or exe name hook
+  nothing. On the installed exe none of the byte reasons applies: all 128 fact rows (24 of them Sound) and the 5 Sound
+  hook rows match the exe copy md5 `a077a515...` (`work/m0412b_0512/trace_facts.py`, exit 0), the 16 entry bytes
+  included. Nothing of TruMenu sits on the entry: `[Sound] CreateCallers` (W12) rewrites the rel32 of six **callers**,
+  and five of those rel32 lie inside TruTrace Sound facts (rows 0x5953e0, 0x593c90, 0x593ce0, 0x594c84, 0x594cc2 cover
+  the calls at 0x59540d, 0x593ca7, 0x593cf9, 0x594c95, 0x594cd1; 0x5943ab is in no fact) - a W12 written **before**
+  TruTrace's start would switch its whole Sound category off. That order cannot happen: TruTrace checks in its DllMain,
+  W12 is written at the first game-thread poll (`W12Tick` from `W8Tick`) and only in memory. The live run: process
+  start 19:46:34, `trace.now` at 19:47:04 read the INI as `Enabled 1, Sound 0` (TruMenu writes only `Enabled`) - so the
+  Sound category was off and no Sound hook was placed ✅; the second start 19:47:17 followed `trace.enabled 0`
+  (19:47:08) and hooked nothing. TruMenu 0.22.92 notes `[Trace] Enabled` / `Sound` at the first poll and names the
+  reason in `trace.now` and in the start line `0.22.92 TruTrace entry hook: 0x5935d0 <state> - <why>`; "why: not the
+  INI" would point at a fact check, the exe name or the image base (TruTrace's own log names it). ⬜ live.
 * TruTrace hooks the entry of 0x5935d0 and tells branches by the return address: a plugin must not redirect the call
   at 0x5b99f7, and with TruTrace loaded TruMenu 0.22.85 redirects none of the create calls.
 * When TruTrace really hooks 0x5935d0 (TS1-c, 2026-12-04, static ✅ / live ⬜): TruTrace reads `[Trace] Enabled`

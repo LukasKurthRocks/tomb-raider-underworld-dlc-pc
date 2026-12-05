@@ -9555,8 +9555,10 @@ def check_02291():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.91 (build TU-CF-3' not in ver or '; 0.22.90 M44e-4: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.91 (build TU-CF-3" and keep "; 0.22.90 M44e-4: "')
+    has_02291 = '"TruMenu 0.22.91 (build TU-CF-3' in ver or '; 0.22.91 TU-CF-3: ' in ver   # 0.22.92 keeps it as a part
+    if not has_02291 or '; 0.22.90 M44e-4: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.91 (build TU-CF-3" (or keep it as a part) and '
+                        'keep "; 0.22.90 M44e-4: "')
     sec = section(src, '// ---- 0.22.91 (TU-CF-3): the stage\'s block moved', '// ---- end of 0.22.90 stage tucf ----')
     if not sec:
         problems.append('TruMenu.cpp: section "0.22.91 (TU-CF-3): the stage\'s block moved" missing (inside the stage section)')
@@ -9657,6 +9659,78 @@ def check_02291():
                      'cells = block + 0 / + 4; padshadow: %d detect rows = the draft, run 0x%08x .. 0x%08x below the ' \
                      'block; unknown layout -> no part "stage")' % (lo, hi, sum(len(v) for v in caves.values()), hooks,
                                                                      len(rows), run[0], run[1])
+
+
+def check_02292():
+    """0.22.92 (M-0412b, the leftovers of build M-0412): kVersion starts with 0.22.92 and keeps the 0.22.91 part.
+    Point 3 (why TruTrace did not hook 0x5935d0): the section "0.22.92 (M-0412b 3)" before W12Watch; TraceStartNote reads
+    [Trace] Enabled / Sound with TruTrace's defaults (1); TraceWhyText names the reasons in TruTrace's own order (hooked,
+    foreign bytes, not loaded, Enabled 0, Sound 0, not the INI); W12Tick writes the start line before it looks at the
+    CreateCallers switch; trace.now carries the reason. Against TruTrace.cpp: its hook row for 0x5935d0 is category
+    Sound with the 16 bytes of kW12Entry and the copy length kW12EntryHooked; five of the six W12 sites lie inside
+    TruTrace Sound facts, so W12 must stay a first-poll patch (W12Tick is called from W8Tick only)."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.92 (build M-0412b' not in ver or '; 0.22.91 TU-CF-3: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.92 (build M-0412b" and keep "; 0.22.91 TU-CF-3: "')
+    # ---- point 3: the TruTrace reason ----
+    sec = section(src, '// ---- 0.22.92 (M-0412b 3): why TruTrace did not hook the create ----',
+                  '// ---- end of 0.22.92 TruTrace reason ----')
+    if not sec or src.find('// ---- end of 0.22.92 TruTrace reason ----') > src.find('\nvoid W12Watch('):
+        problems.append('TruMenu.cpp: section "0.22.92 (M-0412b 3): why TruTrace did not hook the create" missing before W12Watch')
+    note = fn_body(src, 'void TraceStartNote(')
+    for key in ('GetPrivateProfileIntA("Trace", "Enabled", 1, path)', 'GetPrivateProfileIntA("Trace", "Sound", 1, path)',
+                'g_trStartEnabled = g_trStartSound = kTrStartNoIni;'):
+        if key not in note:
+            problems.append('TruMenu.cpp: TraceStartNote lacks %s (TruTrace\'s defaults are 1 / 1)' % key)
+    why = fn_body(src, 'void TraceWhyText(')
+    order = [why.find(s) for s in ('if (state == 2)', 'if (state != 1)', 'if (!loaded)', 'g_trStartEnabled == kTrStartUnread',
+                                   'if (g_trStartEnabled == 0)', 'if (g_trStartSound == 0)', '"why: not the INI (%s')]
+    if -1 in order or order != sorted(order):
+        problems.append('TruMenu.cpp: TraceWhyText must name the reasons in TruTrace\'s order (hooked, foreign bytes, not '
+                        'loaded, unread, Enabled 0, Sound 0, not the INI)')
+    tick = fn_body(src, 'void W12Tick(')
+    if not 0 < tick.find('TraceStartLog();') < tick.find('if (!g_w12Wanted)'):
+        problems.append('TruMenu.cpp: W12Tick must call TraceStartLog() before it looks at g_w12Wanted')
+    if '"0.22.92 TruTrace entry hook: 0x5935d0 %s - %s (' not in fn_body(src, 'void TraceStartLog('):
+        problems.append('TruMenu.cpp: TraceStartLog must write the line "0.22.92 TruTrace entry hook: 0x5935d0 ..."')
+    now = fn_body(src, 'void ValTraceNow(')
+    if 'TraceWhyNow(why, sizeof(why));' not in now or now.count('"%s - %s; TruTrace.ini ') != 2:
+        problems.append('TruMenu.cpp: ValTraceNow (trace.now) must carry the reason in both of its texts')
+    if len(re.findall(r'\bW12Tick\(\);', src)) != 1 or 'W12Tick();' not in fn_body(src, 'void W8Tick('):
+        problems.append('TruMenu.cpp: W12Tick() must be called from W8Tick only (a W12 written before TruTrace\'s start '
+                        'would fail its Sound facts)')
+    trace = open(os.path.join(ROOT, 'src', 'asi', 'TruTrace', 'TruTrace.cpp'), encoding='utf-8', errors='replace').read()
+    row = re.search(r'\{"emitter create tru\+0x1935d0", (kCat\w+), 0x005935d0, "([0-9a-f ]+)", (\d+), 0xc,', trace)
+    entry = re.search(r'const BYTE kW12Entry\[16\] = \{([^}]*)\};\s*const int kW12EntryHooked = (\d+);', src)
+    entry_hex = ''.join('%02x' % int(v, 16) for v in entry.group(1).split(',')) if entry else ''
+    if not row or not entry or row.group(1) != 'kCatSound' or row.group(2).replace(' ', '') != entry_hex or \
+            row.group(3) != entry.group(2):
+        problems.append('TruTrace.cpp / TruMenu.cpp: the hook row "emitter create" must be category Sound with the bytes of '
+                        'kW12Entry and the copy length kW12EntryHooked')
+    a = trace.find('const Fact kFacts[] = {')
+    facts = re.findall(r'\{\s*kCatSound\s*,\s*0x([0-9a-fA-F]{8})\s*,\s*((?:"[^"]*"\s*)+)\}', trace[a:trace.find('\n};', a)])
+    sites = [int(s, 16) for s in re.findall(r'\{0x([0-9a-f]{8}), 0x005935d0, true, "W12 create ', src)]
+    covered = set()
+    for at, quoted in facts:
+        va, size = int(at, 16), len(''.join(re.findall(r'"([^"]*)"', quoted)).replace(' ', '')) // 2
+        covered.update(s for s in sites if va < s + 5 and s + 1 < va + size)
+    if len(sites) != 6 or len(facts) != 24 or len(covered) != 5:
+        problems.append('TruTrace.cpp / TruMenu.cpp: expected 6 W12 sites, 24 Sound facts, 5 sites inside a fact '
+                        '(have %d / %d / %d) - ENGINE 18.4 and the README name these numbers' % (len(sites), len(facts), len(covered)))
+    # ---- README ----
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    sec92 = section(readme, '\n## 0.22.92 - M-0412b: ', '\n## 0.22.91 - TU-CF-3: ')
+    if not sec92 or '\n### TO TEST 0.22.92' not in sec92:
+        problems.append('README.md: section "## 0.22.92 - M-0412b: ..." with "### TO TEST 0.22.92" missing (before 0.22.91)')
+    for need in ('0.22.92 TruTrace entry hook:', 'why: [Trace] Sound=0 at this game', 'TruTrace now (status)',
+                 'work/m0412b_0512/trace_facts.py'):
+        if need not in sec92:
+            problems.append('README.md: section 0.22.92 lacks %r' % need)
+    return problems, 'M-0412b (TruTrace reason: start note + trace.now + start line, hook row = kW12Entry / copy %s, ' \
+                     '%d of %d W12 sites inside the %d Sound facts, W12Tick from W8Tick only)' % (
+                         entry.group(2) if entry else '?', len(covered), len(sites), len(facts))
 
 
 def check_02283():
@@ -11613,6 +11687,10 @@ def main(argv):
     for p in cproblems91: print('Q02291 %s' % p)
     if not cproblems91: print('ok: 0.22.91 %s' % csummary91)
     problems += cproblems91
+    cproblems92, csummary92 = check_02292()   # 0.22.92 (M-0412b)
+    for p in cproblems92: print('Q02292 %s' % p)
+    if not cproblems92: print('ok: 0.22.92 %s' % csummary92)
+    problems += cproblems92
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

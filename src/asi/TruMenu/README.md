@@ -2928,6 +2928,32 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.92 - M-0412b: the leftovers of build M-0412 (2026-12-05)
+
+Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (not installed); test sheet
+`docs/Testanleitung-M0412b-0512.md` (workspace). Offline work: nothing of this build has been played.
+
+- **Why TruTrace did not hook the emitter create 0x5935d0 (point 3):** answered. TruTrace decides once, while the game
+  starts: `[Trace] Enabled=0` hooks nothing, `[Trace] Sound=0` leaves out its 5 Sound hooks - the entry hook of
+  0x5935d0 is one of them. Its 16 entry bytes, its 24 Sound facts and its 5 Sound hook rows all match the exe
+  (`work/m0412b_0512/trace_facts.py`, exit 0), and TruMenu's `[Sound] CreateCallers` redirects are written later (first
+  game-thread poll), so they cannot make a TruTrace fact fail. In the live run of 2026-12-04 19:47 the INI said
+  `Sound 0` - that was the reason. New: TruMenu notes `[Trace] Enabled` / `Sound` at the first poll and names the
+  reason - Character -> Achievement toast -> "TruTrace now (status)" (`trace.now`) reads e.g. `now: TruTrace loaded,
+  0x5935d0 original (not hooked) - why: [Trace] Sound=0 at this game start - the entry hook is one of TruTrace's 5
+  Sound hooks, none placed; ...`, and one log line per start: `0.22.92 TruTrace entry hook: 0x5935d0 <state> - <why>
+  (TruTrace.ini at this start: Enabled <n>, Sound <n>; -2 = no file)`. TruTrace itself is unchanged.
+- No new INI key, no new item. Checker: `tools/trumenu_ini_check.py` `check_02292`.
+
+### TO TEST 0.22.92
+
+- TruTrace reason: with TruTrace.asi installed, start the game; the log has one line `0.22.92 TruTrace entry hook:
+  0x5935d0 ...`. With `[Trace] Sound=0` in TruTrace.ini: `original (not hooked) - why: [Trace] Sound=0 at this game
+  start ...`; with `[Trace] Enabled=0`: `why: [Trace] Enabled=0 at this game start - TruTrace hooked nothing`; with
+  both 1: `hooked (jmp, e9) - the entry hook is in place` and `W12 create callers: ... - not redirected`. Character ->
+  Achievement toast -> "TruTrace now (status)" shows the same reason. Should the line say `why: not the INI`, the
+  TruTrace log of that start names the failed check.
+
 ## 0.22.91 - TU-CF-3: the stage tucf moved behind the upstream stage padshadow (2026-12-05)
 
 Built on 0.22.90 into the workspace folder `local_results/tucf3_0512/build` (not installed); test sheets
