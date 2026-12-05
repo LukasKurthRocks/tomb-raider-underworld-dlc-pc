@@ -580,13 +580,22 @@ DWORD WINAPI NetThread(LPVOID) {
     const double interval = 1000.0 / g_sendRate, start = NowMs();
     double nextSend = start, nextStat = start + 10000.0;
     LONG statOk = 0, statDropped = 0;
-    bool first = true;
+    bool first = true, selectFailed = false;
     while (!g_stop) {
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(sock, &readable);
         timeval wait = {0, 5000};
-        if (select(0, &readable, nullptr, nullptr, &wait) > 0) {
+        const int ready = select(0, &readable, nullptr, nullptr, &wait);
+        if (ready < 0) {                     // 0.2: a failed select returns at once - the loop's only wait is gone
+            if (!selectFailed) {
+                selectFailed = true;
+                Log(0, "net: select failed (%d) - the thread now waits 5 ms a round itself (sending goes on)",
+                    WSAGetLastError());
+            }
+            Sleep(5);
+        }
+        if (ready > 0) {
             for (int i = 0; i < 32; ++i) {   // at most 32 datagrams per round, then the send gets its turn
                 BYTE buffer[kRecvBuffer];
                 sockaddr_in from;
