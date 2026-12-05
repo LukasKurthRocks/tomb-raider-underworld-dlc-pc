@@ -2941,12 +2941,25 @@ this build has been played. No new function, no new menu row, no new INI key; th
   that wraps is "not readable"; such a link is counted and logged like every other refused link (once
   `[SndUp] W7Emitter: link <n> of the voice object ... is 0x... - no readable memory`, then `[SndUp] total <n> links
   refused without a read` at most once a minute, and the count in `dbg.lowreads`).
+- **"Only the lamp" (0.22.94, `[Cheat] Experimental`) - it stayed on without the lamp.** `lamp.solo` tested "the lamp
+  has its point light" only before it started. Afterwards the lamp can lose its light while the loaded units stay the
+  same - the three "waiting" cases of the lamp: no Lara instance, weapon slot 6 empty, the point light not in the scene
+  list. The solo kept every other light dark then, so there was no light at all until `lamp.solo 0`. Now `LbSoloTick`
+  notes the last frame in which the lamp had its light and ends the solo by itself after 2 s without it:
+  `[Lamp] solo off (the lamp has had no light for 2 s): ...`, the row goes back to off, the other lights come back by
+  the same way as at `lamp.solo 0`. It does not start again by itself. That the picture really was black in such a
+  place has not been seen in the game (read from the code).
 
 ### TO TEST 0.22.95
 
-- Nothing new to do in the game. The check is the one of 0.22.92: play with music running, then the TruLink command
-  `menu dbg.lowreads` (it has no menu row) and the log - no caught-exception lines from the sound walk; refused
-  links, if any, are named in the `[SndUp]` lines.
+- Sound: nothing new to do in the game. The check is the one of 0.22.92: play with music running, then the TruLink
+  command `menu dbg.lowreads` (it has no menu row) and the log - no caught-exception lines from the sound walk;
+  refused links, if any, are named in the `[SndUp]` lines.
+- Lamp (with `[Cheat] Experimental=1`): Character -> Lamp (Lara) -> Lamp on, then Character -> Lamp (Lara) -> Only the
+  lamp (test) on. Go to a place where Lara has no flashlight (a cutscene, or a level part without it). Expected: after
+  about 2 s the other lights are back, Character -> Lamp (Lara) -> Only the lamp (test) shows off, the log has
+  `[Lamp] solo off (the lamp has had no light for 2 s): ...`. With the flashlight present nothing changes against
+  0.22.94.
 
 ## 0.22.94 - LL1b: the lamp's power and reach at the game's own sources (2026-12-05)
 

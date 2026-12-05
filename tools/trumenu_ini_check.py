@@ -10123,6 +10123,8 @@ def check_02295():
     """0.22.95 (F8b, fixes of the second code review): kVersion starts with 0.22.95 and keeps the 0.22.94 part.
     1 W7Readable refuses a range that wraps (hi <= lo) before anything else - before the 1 s region cache and before
       the VirtualQuery loop, which does not run for such a range.
+    2 LbSoloTick notes the tick of the last frame in which the lamp had its point light (also right before the start)
+      and stops the solo after kLbSoloLampGoneMs = 2000 without it - after the unit test, before it darkens anything.
     README section before 0.22.94."""
     problems = []
     src = read_cpp()
@@ -10139,10 +10141,24 @@ def check_02295():
     sec95 = section(readme, '\n## 0.22.95 - F8b: ', '\n## 0.22.94 - LL1b: ')
     if not sec95 or '\n### TO TEST 0.22.95' not in sec95:
         problems.append('README.md: section "## 0.22.95 - F8b: ..." with "### TO TEST 0.22.95" missing (before 0.22.94)')
-    for need in ('W7Readable', '0xffffff88', '[SndUp]', 'dbg.lowreads'):
+    if 'const DWORD kLbSoloLampGoneMs = 2000;' not in src:
+        problems.append('TruMenu.cpp: const DWORD kLbSoloLampGoneMs = 2000; missing')
+    tick = fn_body(src, 'void LbSoloTick(')
+    order = [tick.find(x) for x in ('g_lbSoloLampAt = GetTickCount();\n        LbSoloStart();',
+                                    'if (!LbSoloUnitsSame())',
+                                    'if (g_lpActive && g_lpPoint.light) g_lbSoloLampAt = GetTickCount();',
+                                    'else if (GetTickCount() - g_lbSoloLampAt >= kLbSoloLampGoneMs) {',
+                                    'LbSoloStop("the lamp has had no light for 2 s");', 'LbSoloDarkEntries();')]
+    if min(order) < 0 or order != sorted(order):
+        problems.append('TruMenu.cpp: LbSoloTick must note the lamp\'s last lit frame (at the start and every frame) and '
+                        'stop after kLbSoloLampGoneMs without it, after the unit test and before it darkens anything')
+    for need in ('W7Readable', '0xffffff88', '[SndUp]', 'dbg.lowreads', 'lamp.solo',
+                 '[Lamp] solo off (the lamp has had no light for 2 s)',
+                 'Character -> Lamp (Lara) -> Only the lamp (test)', 'Character -> Lamp (Lara) -> Lamp on'):
         if need not in sec95:
             problems.append('README.md: section 0.22.95 lacks %r' % need)
-    return problems, 'F8b (W7Readable refuses a wrapping range before cache and loop)'
+    return problems, 'F8b (W7Readable refuses a wrapping range before cache and loop; lamp.solo ends after %d ms ' \
+                     'without the lamp\'s light)' % 2000
 
 
 def check_02283():
