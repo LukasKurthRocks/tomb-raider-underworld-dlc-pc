@@ -98,8 +98,11 @@ def pack_raw(room, seq, time_ms, main_unit, player_unit, pos, yaw, anim, flags, 
 
 def pack(state):
     """Pack a state; raises ValueError if the result would not pass validate()."""
-    data = pack_raw(state.room, state.seq, state.time_ms, state.main_unit, state.player_unit, state.pos, state.yaw,
-                    state.anim, state.flags)
+    try:
+        data = pack_raw(state.room, state.seq, state.time_ms, state.main_unit, state.player_unit, state.pos, state.yaw,
+                        state.anim, state.flags)
+    except (struct.error, OverflowError) as e:    # a field does not fit its width (unit / anim > 16 bit, float too big)
+        raise ValueError('state does not fit the protocol: %s' % e)
     verdict, _ = validate(data, state.room)
     if verdict != OK: raise ValueError('state does not fit the protocol: ' + VERDICTS[verdict])
     return data
@@ -460,7 +463,9 @@ def cmd_selftest(argv):
     # 3. pack refuses states outside the protocol
     for name, bad in (('nan', State(1, 0, 1, 1, (float('nan'), 0, 0), 0, 0, 1, room)),
                       ('huge', State(1, 0, 1, 1, (1e9, 0, 0), 0, 0, 1, room)),
-                      ('flags', State(1, 0, 1, 1, (0, 0, 0), 0, 0, 2, room))):
+                      ('flags', State(1, 0, 1, 1, (0, 0, 0), 0, 0, 2, room)),
+                      ('unit wider than 16 bit', State(1, 0, 70000, 1, (0, 0, 0), 0, 0, 1, room)),
+                      ('float wider than 32 bit', State(1, 0, 1, 1, (1e39, 0, 0), 0, 0, 1, room))):
         try:
             pack(bad)
             check('pack refuses ' + name, False)
