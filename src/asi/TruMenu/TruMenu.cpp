@@ -1240,7 +1240,7 @@ const OptDef kOpts[] = {
     {"Toast", "ScoreColour", "9FD0FF FF", ""},
     {"Toast", "SoundSolo", "0", "0.22.83 (toast.sound.solo): 1 = while the toast sound plays every other game voice is "
                                 "muted (snd.solo s<id> for dtp:, taken back after\nthe toast's duration; ui: keeps its "
-                                "emitter, stream: cat:ui, file: no game voice); 0 = the toast sound mixes with the game"},
+                                "emitter, stream: no solo, file: no game voice); 0 = the toast sound mixes with the game"},
 };
 const char *const kIniHeader = "TruMenu.asi options - put next to tru.exe together with TruMenu.asi (optional; defaults below)";
 
@@ -44417,7 +44417,8 @@ void ToastStreamTick() {
 }
 // 0.22.83 (M44e-3 3): toast.sound.solo - while a dtp: toast sound plays every other voice is muted through snd.solo
 // s<id> (the SoundPlex section of the emitter, W6Parse); taken back after the toast's in time + duration, only when the
-// solo is still ours. 0.22.86 (TS1-c 3): also ui: (the emitter the call made), stream: (cat:ui) and file: (no game voice). 🔶 Whether the one-shot of 0x5953e0 counts as a voice of section <id> is shown by the snd.solo line
+// solo is still ours. 0.22.86 (TS1-c 3): also ui: (the emitter the call made; 0.22.89 none without an emitter), stream:
+// (0.22.89: no solo - a stream has no voice) and file: (no game voice). 🔶 Whether the one-shot of 0x5953e0 counts as a voice of section <id> is shown by the snd.solo line
 // (its channel count) and by ear.
 volatile LONG g_toastSolo = 0;               // [Toast] SoundSolo (toast.sound.solo)
 W6Rule g_toastSoloRule = {};
@@ -44499,7 +44500,7 @@ bool RunToastSolo(const char *arg, char *o, size_t n) {
     IniKeepInt("Toast", "SoundSolo", on ? 1 : 0);
     Log(1, "toast.sound.solo %d: [Toast] SoundSolo=%d written", on ? 1 : 0, on ? 1 : 0);
     Out(o, n, "toast.sound.solo %d (%s)", on ? 1 : 0, on ? "the toast sound plays alone: dtp: s<id>, ui: its emitter, "
-        "stream: cat:ui, file: no game voice" : "the toast sound mixes with the game");
+        "stream: no solo (no voice), file: no game voice" : "the toast sound mixes with the game");
     return true;
 }
 // 0.22.86 (TS1-c 2): trace.enabled - TruTrace's [Trace] Enabled for the NEXT game start. TruTrace reads it once, in its
@@ -44586,11 +44587,9 @@ void ToastPlayStream(const char *name) {
         fault ? "EXCEPTION (caught)" : stream ? "stream" : "not opened", reinterpret_cast<DWORD>(stream), TI(kTkVolume));
     if (fault || !stream) return;
     ToastStreamWatch(reinterpret_cast<DWORD>(stream));
-    // 0.22.86: a stream has no emitter / section TruMenu knows - keep the ui category (🔶 whether the stream's channel
-    // is in it: a "channel outside the voice pool muted" line right after this one says it was muted)
-    char what[140];
-    Out(what, sizeof(what), "stream:%s", name);
-    ToastSoloRun(what, "cat:ui", nullptr);
+    // 0.22.89 (F8 2): no solo for stream: - a 0x58ac60 stream gets no voice (ENGINE 18.4, live 2026-12-04 11:57), so a
+    // solo would only mute the game for the toast's time
+    if (g_toastSolo) Log(1, "[Toast] sound.solo stream:%s: no solo: a stream has no voice", name);
 }
 typedef void(__cdecl *ToastDtpFn)(int a0, const float *pos, int id, float volume, int pitch, int a5, float a6);
 void ToastPlayDtp(const char *arg) {
@@ -44655,7 +44654,7 @@ void ToastPlayFile(const char *file) {
 // 0.22.85 (TS1-b): ui:<id> = the game's 2D sound by section id as its own code plays one (ENGINE 18.4, 0x5da8ee):
 // 0x5954b0(&handle, id) cdecl, then 0x453ec0 (thiscall on &handle) lets the handle go. ui:last = the data of the newest
 // menu (g56) voice's emitter (W12 record) again through 0x593c90(&handle, data) + 0x453ec0 - the same create a menu
-// click took; nothing recorded yet = the old stream default. The line names the emitter and whether the create made a
+// click took; nothing recorded yet = nothing played (0.22.89). The line names the emitter and whether the create made a
 // voice (V1 play count before / after: the walker plays its waves inside the create).
 const ChCheck kToastUiChecks[] = {
     {0x005954b0, "8b442408 8b0d00818a00 56 8b742408 50 56 e8daf7ffff"},   // 2D sound by id -> 0x594ca0
@@ -44700,23 +44699,28 @@ void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {
     Log(fault || !emitter ? 0 : 1, "[Toast] sound %s -> %s, handle 0x%08lx, emitter 0x%08lx, voice made: %s", what,
         fault ? "EXCEPTION (caught)" : "called", handle, emitter, made);
     if (fault || !solo) return;
-    // 0.22.86 (TS1-c 3): solo on the emitter the call made; refused (gone / none) -> s<id> for ui:<id>, cat:ui for ui:last
     char tag[24], rule[24], fallback[16];
     if (data) Out(tag, sizeof(tag), "ui:last");
     else Out(tag, sizeof(tag), "ui:%d", id);
+    // 0.22.89 (F8 2): no emitter = no sound was made (ENGINE 18.4: a handle without emitter is freed) - no solo, else
+    // it would only mute the game for the toast's time
+    if (!emitter) {
+        if (g_toastSolo) Log(1, "[Toast] sound.solo %s: no emitter - no solo (the call made no sound)", tag);
+        return;
+    }
+    // 0.22.86 (TS1-c 3): solo on the emitter the call made; refused (gone) -> s<id> for ui:<id>, cat:ui for ui:last
     if (data) Out(fallback, sizeof(fallback), "cat:ui");
     else Out(fallback, sizeof(fallback), "s%d", id);
-    if (emitter) Out(rule, sizeof(rule), "e0x%08lx", emitter);
-    else Out(rule, sizeof(rule), "%s", fallback);
-    ToastSoloRun(tag, rule, emitter ? fallback : nullptr);
+    Out(rule, sizeof(rule), "e0x%08lx", emitter);
+    ToastSoloRun(tag, rule, fallback);
 }
 void ToastPlayUiLast() {
     const W12Rec r = g_w12UiLast;
-    if (!r.data) {
-        Log(1, "[Toast] sound ui:last: no menu sound recorded yet (%s) - stream:animation\\ui_reward_01 instead",
+    if (!r.data) {                           // 0.22.89 (F8 2): no stream fallback any more - it made no voice
+        Log(1, "[Toast] sound ui:last: no menu sound recorded yet (%s) - nothing played (the old fallback "
+            "stream:animation\\ui_reward_01 gets no voice, ENGINE 18.4)",
             g_w12On ? "open the game menu once; needs snd.start lines ([Sound] HistoryLog)" :
                       "[Sound] CreateCallers off / refused / TruTrace loaded");
-        ToastPlayStream("animation\\ui_reward_01");
         return;
     }
     DWORD sid = 0;
@@ -45959,7 +45963,7 @@ const Item kItems[] = {
     {"toast.scorecol", "value", "0.22.83 RRGGBB [AA]: gamerscore colour", false, ValToastK<kTkScoreCol>,
      RunToastK<kTkScoreCol>},
     {"toast.sound.solo", "bool", "0.22.83 [0|1]: while the toast sound plays every other voice is muted (snd.solo: dtp: "
-                                 "s<id>; 0.22.86 ui: its emitter, stream: cat:ui, file: no game voice; back after the "
+                                 "s<id>; 0.22.86 ui: its emitter, 0.22.89 stream: no solo, file: no game voice; back after the "
                                  "toast; [Toast] SoundSolo)", false, ValToastSolo, RunToastSolo},
     // 0.22.87 (TS2): the sound list (section "0.22.87 sound list")
     {"snd.loaded", "action", "0.22.87: every loaded SoundPlex section (DTP kind 13) with its first wave and group - the "

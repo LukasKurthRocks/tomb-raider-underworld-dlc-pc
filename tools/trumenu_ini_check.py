@@ -8927,10 +8927,9 @@ def check_02286():
     # ---- step 3: sound solo for every way ----
     if 'ToastSoloRun(what, arg, nullptr);' not in fn_body(src, 'void ToastSoloStart('):
         problems.append('TS1-c solo: ToastSoloStart (dtp:) must go through ToastSoloRun')
-    if 'ToastSoloRun(tag, rule, emitter ? fallback : nullptr);' not in fn_body(src, 'void ToastPlayUiCall('):
+    # 0.22.89 (F8 2): ui: solos only a made emitter, stream: has no solo (check_02289)
+    if 'ToastSoloRun(tag, rule, fallback);' not in fn_body(src, 'void ToastPlayUiCall('):
         problems.append('TS1-c solo: ui: must solo the emitter it made (fallback s<id> / cat:ui)')
-    if 'ToastSoloRun(what, "cat:ui", nullptr);' not in fn_body(src, 'void ToastPlayStream('):
-        problems.append('TS1-c solo: stream: must solo cat:ui')
     if 'ToastSoloRun(what, "-", nullptr);' not in fn_body(src, 'void ToastPlayFile('):
         problems.append('TS1-c solo: file: must solo with no game voice kept')
     nothing = fn_body(src, 'bool ToastSoloNothing(')
@@ -9132,7 +9131,19 @@ def check_02289():
             problems.append('F8 1: ToastSoloRun misses %r' % need)
     if run.find('g_w6SoloOn = 0;') < 0 or run.find('g_w6SoloOn = 0;') > run.find('RunW6Solo(rule'):
         problems.append('F8 1: ToastSoloRun must switch our own solo off before RunW6Solo (no toggle)')
-    return problems, 'F8-fix (1 solo: a new sound replaces our own solo)'
+    # ---- 2: no solo without a voice ----
+    stream = fn_body(src, 'void ToastPlayStream(')
+    if 'ToastSoloRun(' in stream or 'no solo: a stream has no voice' not in stream:
+        problems.append('F8 2: stream: must not solo (line "no solo: a stream has no voice")')
+    call = fn_body(src, 'void ToastPlayUiCall(')
+    if 'if (!emitter) {' not in call or 'no emitter - no solo' not in call or \
+            call.find('if (!emitter) {') > call.find('ToastSoloRun('):
+        problems.append('F8 2: ToastPlayUiCall must not solo without an emitter (line "no emitter - no solo")')
+    last = fn_body(src, 'void ToastPlayUiLast(')
+    if 'ToastPlayStream(' in last or 'nothing played (the old fallback' not in last:
+        problems.append('F8 2: ui:last without a record must play nothing (no stream object) and say why')
+    return problems, 'F8-fix (1 solo: a new sound replaces our own solo; 2 no solo for stream: / without an emitter, ' \
+                     'ui:last without a record plays nothing)'
 
 
 def check_02283():
