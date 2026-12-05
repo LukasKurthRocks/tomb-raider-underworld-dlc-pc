@@ -5500,10 +5500,10 @@ def check_02244(switches_path):
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
-    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers
+    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers, 0.22.88 SK1_KEYS
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
             len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1:
+            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS):
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -8954,8 +8954,10 @@ def check_02287():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.87 (build TS2' not in ver or '; 0.22.86 TS1-c: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.87 (build TS2" and keep "; 0.22.86 TS1-c: "')
+    has_02287 = '"TruMenu 0.22.87 (build TS2' in ver or '; 0.22.87 TS2: ' in ver   # 0.22.88 keeps it as a part
+    if not has_02287 or '; 0.22.86 TS1-c: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.87 (build TS2" (or keep it as a part) and '
+                        'keep "; 0.22.86 TS1-c: "')
     sec = fn_body(src, 'DWORD TsSectionData(')
     for need in ('ReadDword(0x00c36f28 + id * 4, &entry)', '!ReadByte(entry + 4, &busy) || busy',
                  'return kind == kTsKindPlex ? entry + 0x10 : 0;'):
@@ -9012,6 +9014,94 @@ def check_02287():
         problems.append('TS2: kW7RowMax must be 400 (the list rows)')
     return problems, 'TS2 (sound list: ready kind-13 sections only, play by id, snd.loaded / snd.play / snd.loaded.toast, ' \
                      'bar rows by group, TruMenu.soundlist.txt)'
+
+
+SK1_KEYS = ('Menu:SkipPanelAnim', 'Menu:PanelAnimLog')   # 0.22.88 (SK1)
+# the byte checks of the panel slide jump, read in tru_ours_b138.exe (md5 a077a515...) with tools/pe_dis.py
+SK1_CHECKS = {0x005a85b0: '558bec83e4f083ec2856578bf9837f2800', 0x005a85d7: 'd90534cacd00',
+              0x005abeb4: 'a1f0c9cd003b05703fa100bef0c9cd00', 0x005abec6: '8b4804e8e2c6ffff', 0x004cdbbc: '807a1900',
+              0x004cdbca: 'd9450cd9420c', 0x004cdbe8: '8b42048b3083c610', 0x004cdc25: 'd9c0d8620cd94208',
+              0x004cdc36: '807a1800', 0x004cdc3c: '8b4204ddd88b7004'}
+
+
+def check_02288():
+    """0.22.88 (SK1): kVersion starts with 0.22.88 and keeps the 0.22.87 part.
+    The loading screen's outfit / weapon panel slide (ENGINE section 23 "UI vec3 timelines"): the list [0xcdc9f0]
+    {next, timeline} up to [0xa13f70] is walked with a node guard, now = the UI clock [0xcdca34]; a slide timeline =
+    duration 4.0, no loop, not paused, running, one of the six key pairs; the jump writes only +0x0c = now - duration -
+    0.01 and only from SkJumpPass, which only SkTick (PadHook, game thread) calls - SkPresentTick reads and logs; the
+    10 byte checks; [Menu] SkipPanelAnim / PanelAnimLog read and kept; items, help rows, the bar group set_load."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.88 (build SK1' not in ver or '; 0.22.87 TS2: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.88 (build SK1" and keep "; 0.22.87 TS2: "')
+    block = src[src.find('const ChCheck kSkChecks[] = {'):]
+    block = block[:block.find('\n};')]
+    rows = {int(a, 16): h for a, h in re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f]+)"\}', block)}
+    if rows != SK1_CHECKS:
+        problems.append('SK1: kSkChecks must be the 10 rows read in the exe (%d rows found)' % len(rows))
+    for need in ('const DWORD kSkListHead = 0x00cdc9f0;', 'const DWORD kSkListEnd = 0x00a13f70;',
+                 'const DWORD kSkUiClock = 0x00cdca34;', 'const int kSkNodeMax = 512;', 'const float kSkPanelDur = 4.0f;',
+                 '{-1.0f, -8.0f, "top open (m18)"}', '{-8.0f, -1.0f, "top close (m19)"}', '{1.4f, 7.5f, "bottom open (m20)"}',
+                 '{7.5f, 1.4f, "bottom close (m21)"}', '{0.505f, 0.15f, "scale open (m13)"}',
+                 '{0.15f, 0.505f, "scale close (m14)"}'):
+        if need not in src:
+            problems.append('SK1: missing %r' % need)
+    walk = src[src.find('template <typename Fn> int SkWalk('):]
+    walk = walk[:walk.find('\n}')]
+    for need in ('ReadDword(kSkListEnd, &end) || LowAddress(end) || !ReadDword(kSkListHead, &n)', 'while (n != end) {',
+                 'if (count >= kSkNodeMax) {', 'SkRaw(n + 4, &tl, 4) || !SkRaw(n, &next, 4)'):
+        if need not in walk:
+            problems.append('SK1: SkWalk misses %r' % need)
+    now = fn_body(src, 'const char *SkPanelNow(')
+    if 't.loop || t.paused || !SkRunning(t, now) || !SkNear(t.dur, kSkPanelDur)' not in now:
+        problems.append('SK1: SkPanelNow must refuse loops, paused, idle / finished and durations other than 4.0')
+    if 'if (SkIdle(t) || t.start > now) return false;' not in fn_body(src, 'bool SkRunning('):
+        problems.append('SK1: SkRunning must refuse FLT_MAX and a start after now')
+    jump = fn_body(src, 'void SkJumpPass(')
+    for need in ('const float to = now - t.dur - 0.01f;', 'check != t.start', 'SkWriteFloat(at + 0x0c, to)',
+                 'const char *panel = SkPanelNow(t, now);'):
+        if need not in jump:
+            problems.append('SK1: SkJumpPass misses %r' % need)
+    if src.count('SkWriteFloat(') != 2 or src.count('SkJumpPass(') != 2:
+        problems.append('SK1: SkWriteFloat only in SkJumpPass, SkJumpPass only from SkTick')
+    if 'SkJumpPass(now, g_skPressBy);' not in fn_body(src, 'void SkTick('):
+        problems.append('SK1: SkTick (game thread) must run the jump')
+    pres = fn_body(src, 'void SkPresentTick(')
+    if not pres or 'SkJumpPass' in pres or 'SkWriteFloat' in pres:
+        problems.append('SK1: SkPresentTick must read and log only')
+    if 'SkTick();                                 // 0.22.88' not in fn_body(src, 'DWORD WINAPI PadHook('):
+        problems.append('SK1: PadHook must call SkTick every poll')
+    if 'if (padIdle) SkPresentTick();' not in fn_body(src, 'void Render('):
+        problems.append('SK1: Render must call SkPresentTick only while the pad is idle')
+    if 'SkPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);' not in src:
+        problems.append('SK1: OnPad must pass the A press with the CnPadTick gate')
+    chk = fn_body(src, 'bool SkCheck(')
+    if 'for (const ChCheck &c : kSkChecks) {' not in chk or 'HexBytesAt(c.at, c.hex)' not in chk:
+        problems.append('SK1: SkCheck must test every kSkChecks row')
+    for need in ('InterlockedExchange(&g_skWant, OptInt(ini, "Menu", "SkipPanelAnim") != 0 ? 1 : 0);',
+                 'InterlockedExchange(&g_skLog, OptInt(ini, "Menu", "PanelAnimLog") != 0 ? 1 : 0);',
+                 'IniKeep("Menu", "SkipPanelAnim", on ? "1" : "0");', 'IniKeep("Menu", "PanelAnimLog", on ? "1" : "0");',
+                 '{"menu.skippanel", "bool", ', 'false, ValSkSkip, RunSkSkip}', '{"menu.panelanimlog", "bool", ',
+                 'false, ValSkLog, RunSkLog}', '{"menu.skippanel", "", "', '{"menu.panelanimlog", "", "',
+                 'return SkWhyRow();'):
+        if need not in src:
+            problems.append('SK1: missing %r' % need)
+    _, opt_rows = table(src)
+    keys = {'%s:%s' % (r[0], r[1]): r[2] for r in opt_rows}
+    for k in SK1_KEYS:
+        if keys.get(k) != '0':
+            problems.append('SK1: kOpts must hold %s with default 0' % k)
+    grp = src[src.find('"Loading screen", "-", "set_load", kQbGroup'):]
+    grp = grp[:grp.find('kQbGroup', 60)]
+    for need in ('"Skip outfit / weapon panel slide with A", "menu.skippanel", "",',
+                 '"Panel slide log (diagnosis)", "menu.panelanimlog", "", kQbBool'):
+        if need not in grp:
+            problems.append('SK1: bar group set_load misses %r' % need)
+    return problems, 'SK1 (panel slide: list [0xcdc9f0] walked with a %d-node guard, %d byte checks, slide = 4.0 s / no ' \
+                     'loop / six key pairs, jump +0x0c = now - duration - 0.01 only on the game thread; [Menu] ' \
+                     'SkipPanelAnim / PanelAnimLog, Game settings -> Loading screen)' % (512, len(SK1_CHECKS))
 
 
 def check_02283():
@@ -10952,6 +11042,10 @@ def main(argv):
     for p in cproblems87: print('Q02287 %s' % p)
     if not cproblems87: print('ok: 0.22.87 %s' % csummary87)
     problems += cproblems87
+    cproblems88, csummary88 = check_02288()   # 0.22.88 (SK1)
+    for p in cproblems88: print('Q02288 %s' % p)
+    if not cproblems88: print('ok: 0.22.88 %s' % csummary88)
+    problems += cproblems88
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
