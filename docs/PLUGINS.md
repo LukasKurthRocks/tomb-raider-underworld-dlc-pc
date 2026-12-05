@@ -28,6 +28,7 @@ READMEs and [CHANGELOG.md](../CHANGELOG.md); the plugin README and the CHANGELOG
 | [TruLink](#trulink) | developer tool | 0.3 | 0.2 played; 0.3 not yet tried in game |
 | [TruTrace](#trutrace) | developer tool | 0.3 | 0.2 played; 0.3 offline |
 | [TruDataGuard](#trudataguard) | developer tool | 0.2 | 0.1 played (live runs 50j / 50k); 0.2 not loaded yet |
+| [TruGhost](#trughost) | experiment, opt-in | 0.1 | built 2026-12-05, offline tests only, never loaded in the game; off by default |
 | [TruGuard](#truguard) | developer tool | - | crash guard by a contributor; see its own folder |
 
 ## The shadow power is program code
@@ -280,6 +281,22 @@ crash, at known lookup points only, using the engine's own not-found path. The r
   `LogFirst`, `LogUnit`.
 - Install: `scripts\windows\Set-TruDataGuard.ps1`.
 - README: [src/asi/TruDataGuard/README.md](../src/asi/TruDataGuard/README.md).
+
+### TruGhost
+
+An experiment, separate from every other plugin and off by default: a second player shown as a "ghost" in the same
+level - where he stands and which way he faces. Display only: no interaction, no level object is changed. Echo mode
+(the ghost is the own player a few seconds ago) needs no network; net mode exchanges one fixed 48-byte UDP datagram
+per tick with exactly one peer. With `Figure=1` a plain character object is born at the ghost's place and moved with
+it; without it the ghost is only logged.
+
+- Version: 0.1.
+- State: built 2026-12-05; protocol, validator and socket code tested offline (`tools/ghost_net.py selftest`,
+  `SelfTest.exe`, `tools/ghost_check.py`); never loaded in the game.
+- INI `TruGhost.ini` `[Ghost]`: `Enabled` (0), `Mode` (`echo` / `net`), `EchoDelayMs`, `Figure` (0), `FigureObject`,
+  `BindAddress` / `BindPort`, `PeerAddress` / `PeerPort` (127.0.0.1 both), `Room`, `SendRate`, `Record`, `LogLevel`.
+- Install: no script yet - `TruGhost.asi` and `TruGhost.ini` next to `tru.exe`.
+- README: [src/asi/TruGhost/README.md](../src/asi/TruGhost/README.md) (protocol table, section "Security").
 
 ### TruGuard
 
