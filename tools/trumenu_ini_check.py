@@ -8429,7 +8429,8 @@ def check_02281():
     if not (0 <= begin.find('WriteDword(kSlStep, 0)') < begin.find('WriteBytes(kSlWait') < begin.find('WriteDword(kSlTable')):
         problems.append('TruMenu.cpp: As2BeginTable must write step, wait, then the table (as 0x789a50)')
     dec = fn_body(src, 'int As2Decide(')
-    for need in ('!g_as2On || !g_asPerPart', 'As2InMainMenu()', 'SlBusyWhy(busy', 'return kAs2Queued'):
+    # 0.22.90: AsPerPartNow() = the switch, or the exe stage tucf.c (check_02290)
+    for need in ('!g_as2On || !AsPerPartNow()', 'As2InMainMenu()', 'SlBusyWhy(busy', 'return kAs2Queued'):
         if need not in dec:
             problems.append('TruMenu.cpp: As2Decide lacks %s' % need)
     start = fn_body(src, 'int As2StartRead(')
@@ -9123,8 +9124,10 @@ def check_02289():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.89 (build F8-fix' not in ver or '; 0.22.88 SK1: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.89 (build F8-fix" and keep "; 0.22.88 SK1: "')
+    has_02289 = '"TruMenu 0.22.89 (build F8-fix' in ver or '; 0.22.89 F8-fix: ' in ver   # 0.22.90 keeps it as a part
+    if not has_02289 or '; 0.22.88 SK1: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.89 (build F8-fix" (or keep it as a part) and '
+                        'keep "; 0.22.88 SK1: "')
     # ---- 1: a second sound during our own solo ----
     run = fn_body(src, 'void ToastSoloRun(')
     for need in ('if (!g_toastSoloMine || !W6Same(g_w6Solo, g_toastSoloRule)) {', 'left as it is (not ours)',
@@ -9232,6 +9235,183 @@ def check_02289():
                      'pointer, our own sounds never noted; 4 snd.play keeps 8 handles, snd.stop = section stop ' \
                      '0x58b3b0 with 3 byte checks + release; 5 panel slide jump also from Present on the pad thread; ' \
                      '6 FL1 watch ends on a unit change / flight on)'
+
+
+def tucf_rows_cpp(src):
+    """kTucfSites of TruMenu.cpp as {(part, va): (orig, stage)}; adjacent string literals are joined"""
+    start = src.find('const TucfSite kTucfSites[] = {')
+    table = src[start:src.find('\n};', start)] if start >= 0 else ''
+    lit = r'((?:"[0-9a-f]*"\s*)+)'
+    rows = {}
+    for m in re.finditer(r'\{(\d), 0x([0-9a-f]{8}), ' + lit + r',\s*' + lit + r',\s*"[^"\n]*"\}', table):
+        orig = ''.join(re.findall(r'"([0-9a-f]*)"', m.group(3)))
+        stage = ''.join(re.findall(r'"([0-9a-f]*)"', m.group(4)))
+        rows[(int(m.group(1)), int(m.group(2), 16))] = (orig, stage)
+    return rows
+
+
+def tucf_rows_draft():
+    """the same from work/ws/tucf/exe_patches_tucf_draft.json: hook sites with their original bytes, the .tufin sites
+    (caves, tables, names) with '' as the original; also the list of hook ranges [va, va + len)"""
+    import json
+    draft = json.load(open(os.path.join(ROOT, 'work', 'ws', 'tucf', 'exe_patches_tucf_draft.json'), encoding='utf-8'))
+    rows, hooks = {}, []
+    for p in draft['patches']:
+        part = {'tucf.a': 0, 'tucf.b': 1, 'tucf.c': 2}.get(p['id'], 9)
+        for s in p.get('sites', []):
+            rows[(part, int(s['va'], 16))] = (s['orig'].lower(), s['patched'].lower())
+            hooks.append((int(s['va'], 16), int(s['va'], 16) + int(s['len'])))
+        for s in p.get('section_sites', []):
+            rows[(part, int(s['va'], 16))] = ('', s['patched'].lower())
+    return rows, hooks
+
+
+def dv_rows(src, name):
+    """a DvCheck table as a list of (va, hex without blanks), in source order"""
+    start = src.find('const DvCheck %s[] = {' % name)
+    table = src[start:src.find('\n};', start)] if start >= 0 else ''
+    return [(int(m.group(1), 16), m.group(2).replace(' ', '')) for m in
+            re.finditer(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', table)]
+
+
+# 0.22.90: the byte check rows of the end-scene gates K / S (S1, S2, the request function, K, record id, query 0x62)
+M44E4_END_ROWS = (0x005d4905, 0x00788b3e, 0x00789e40, 0x006a1e10, 0x006a1da0, 0x0070a593)
+
+
+def check_02290():
+    """0.22.90 (M44e-4): kVersion starts with 0.22.90 and keeps the 0.22.89 part.
+    Part 1, stage mode: kTucfSites equals work/ws/tucf/exe_patches_tucf_draft.json byte for byte (hooks with their
+    original bytes, caves / tables / names); the stage section only reads; K / S = the first kAsEndRows rows of
+    kAsChecks (M44E4_END_ROWS; their bytes are pinned by check_02279), none on a stage hook, asked on their own; W / C
+    not asked and not set
+    with tucf.c = stage; kAs2Checks: kAs2CommonRows rows off the stage hooks, the F row last and only without the
+    stage; stage mode patches R 0x789fe8 / F' 0x7a8584 (no stage hook), set only for a picked DLC autosave; every
+    other outcome calls the exe's thunk; save.stage, save.continue <target>, the greyed bar row."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.90 (build M44e-4' not in ver or '; 0.22.89 F8-fix: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.90 (build M44e-4" and keep "; 0.22.89 F8-fix: "')
+    # ---- part 1: the stage table equals the draft ----
+    sec = section(src, '// ---- 0.22.90 (M44e-4 part 1): the exe stage tucf', '// ---- end of 0.22.90 stage tucf ----')
+    if not sec:
+        problems.append('TruMenu.cpp: section "0.22.90 (M44e-4 part 1): the exe stage tucf" missing')
+    for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'AiPatchOn(', 'WriteProcessMemory('):
+        if bad in sec:
+            problems.append('TruMenu.cpp: the stage tucf section must only read (%s found)' % bad)
+    have = tucf_rows_cpp(src)
+    want, hooks = tucf_rows_draft()
+    for key in sorted(set(have) | set(want)):
+        if key not in have:
+            problems.append('TruMenu.cpp: kTucfSites lacks the draft site tucf.%s 0x%08x' % ('abc?'[min(key[0], 3)], key[1]))
+        elif key not in want:
+            problems.append('TruMenu.cpp: kTucfSites row %d 0x%08x is not in the draft' % key)
+        elif have[key] != want[key]:
+            problems.append('TruMenu.cpp: kTucfSites row %d 0x%08x differs from the draft (original or stage bytes)' % key)
+    if len(have) != 12:
+        problems.append('TruMenu.cpp: kTucfSites must have the 12 draft sites (has %d)' % len(have))
+
+    def on_hook(va, size):
+        return any(va < b and a < va + size for a, b in hooks)
+    # ---- part 1: K / S on their own ----
+    as_rows = dv_rows(src, 'kAsChecks')
+    if 'const size_t kAsEndRows = 6;' not in src or [va for va, _ in as_rows[:6]] != list(M44E4_END_ROWS):
+        problems.append('TruMenu.cpp: the first kAsEndRows = 6 rows of kAsChecks must be the K / S rows %s' %
+                        ', '.join('0x%x' % va for va in M44E4_END_ROWS))
+    for va, hx in as_rows[:6]:
+        if on_hook(va, len(hx) // 2):
+            problems.append('TruMenu.cpp: K / S check row 0x%08x lies on a stage tucf hook' % va)
+    if not any(on_hook(va, len(hx) // 2) for va, hx in as_rows[6:]):
+        problems.append('TruMenu.cpp: the W / C rows must hold the row on the stage site 0x78adc3 (0x78adbe)')
+    groups = fn_body(src, 'void AsCheckGroups(')
+    i_end = groups.find('DvChecks(kAsChecks, kAsEndRows, &at)')
+    i_fix = groups.find('if (AsFixedByExe()) {')
+    i_wc = groups.find('DvChecks(kAsChecks + kAsEndRows, total - kAsEndRows, &at)')
+    if not 0 <= i_end < i_fix < i_wc:
+        problems.append('TruMenu.cpp: AsCheckGroups must ask K / S first, leave on tucf.c = stage, then ask W / C')
+    if 'TucfIs(kTucfC, kTucfUnknown)' not in groups:
+        problems.append('TruMenu.cpp: tucf.c unknown must keep W / C off')
+    chk = fn_body(src, 'void AsCheck(')
+    if not 0 <= chk.find('TucfDetect();') < chk.find('AsCheckGroups();'):
+        problems.append('TruMenu.cpp: AsCheck must detect the stage before the byte checks')
+    if 'g_asEndChk <= 0' not in fn_body(src, 'bool AsCheckpointSkip(') or \
+            'AsEndGatesWanted() && g_asEndChk > 0' not in src:
+        problems.append('TruMenu.cpp: K must follow g_asEndChk, not the W / C checks')
+    tick = fn_body(src, 'void AsTick(')
+    for need in ('g_asChk > 0 && g_asPerPart && !g_asPathRefused', 'g_asEndChk > 0 && AsEndGatesWanted() && !g_asReqRefused',
+                 'TucfPoll();'):
+        if need not in tick:
+            problems.append('TruMenu.cpp: AsTick lacks %s' % need)
+    if 'bool AsFixedByExe() { return TucfIs(kTucfC, kTucfStage); }' not in src or \
+            'bool AsPerPartNow() { return g_asPerPart || AsFixedByExe(); }' not in src:
+        problems.append('TruMenu.cpp: AsFixedByExe / AsPerPartNow missing')
+    for va, size, name in ((0x0078a4ac, 5, 'W'), (0x0078adce, 5, 'C'), (0x005d490c, 5, 'S1'), (0x00788b44, 5, 'S2'),
+                           (0x006a1e12, 5, 'K'), (0x00789fe8, 5, 'R'), (0x007a8584, 5, "F'")):
+        if on_hook(va, size):
+            problems.append('TruMenu.cpp: gate %s 0x%08x lies on a stage tucf hook' % (name, va))
+    # ---- part 1: Continue in stage mode ----
+    as2 = section(src, '// ---- 0.22.81 (M44e-2 part 2', '// ---- end of 0.22.81 continue picks the file ----')
+    as2_rows = dv_rows(src, 'kAs2Checks')
+    if 'const size_t kAs2CommonRows = 10;' not in as2 or len(as2_rows) != 11 or as2_rows[-1] != (0x007804e0, 'e98b990000'):
+        problems.append('TruMenu.cpp: kAs2Checks must be 10 common rows and the F row 0x7804e0 last')
+    for va, hx in as2_rows[:10]:
+        if on_hook(va, len(hx) // 2):
+            problems.append('TruMenu.cpp: common Continue check row 0x%08x lies on a stage tucf hook' % va)
+    c2 = fn_body(src, 'void As2Check(')
+    i_det, i_common = c2.find('TucfDetect();'), c2.find('DvChecks(kAs2Checks, kAs2CommonRows, &at)')
+    i_f = c2.find('if (ok && !stage && !unknown) ok = DvChecks(kAs2Checks + kAs2CommonRows, total - kAs2CommonRows, &at);')
+    if not 0 <= i_det < i_common < i_f:
+        problems.append('TruMenu.cpp: As2Check must detect the stage, ask the common rows, the F row only without the stage')
+    if as2.count('{0x00789fe8, kAsPathFn, true, "R read path 0x789fe8"') != 2 or \
+            '{0x007a8584, kTucfThunk, true, "F\' Continue native 0x7a8584"' not in as2:
+        problems.append('TruMenu.cpp: stage mode patches R 0x789fe8 / F\' 0x7a8584 missing')
+    if 'AiPatch *As2PatchSet() { return As2StageMode() ? g_as2StagePatches : g_as2Patches; }' not in as2:
+        problems.append('TruMenu.cpp: As2PatchSet must pick the stage pair in stage mode')
+    gate = fn_body(src, 'void As2GateTick(')
+    if '(!stage || As2PickIsDlc())' not in gate or 'AsApply(As2PatchSet(), 2, want,' not in gate:
+        problems.append('TruMenu.cpp: stage mode gates only for a picked DLC autosave, through As2PatchSet')
+    if 'AsApply(g_as2Patches' in src:
+        problems.append('TruMenu.cpp: the Continue gates must be applied through As2PatchSet() only')
+    way = fn_body(src, 'void As2GameWay(')
+    exe = fn_body(src, 'void As2ExeWay(')
+    if 'if (As2StageMode() && !ram) {' not in way or 'As2ExeWay(why);' not in way or \
+            'reinterpret_cast<SlVoidFn>(kTucfThunk)();' not in exe or 'WriteBytes' in exe:
+        problems.append('TruMenu.cpp: stage mode: every "no read" but the RAM pick must call the exe thunk 0x7804e0')
+    if 'As2StageMode() && !As2PickIsDlc()' not in fn_body(src, 'int As2Decide('):
+        problems.append('TruMenu.cpp: stage mode: As2Decide must leave the standard case to the exe')
+    start = fn_body(src, 'int As2StartRead(')
+    if 'As2StageMode() && part != want' not in start or 'return kAs2Ram;' not in start or \
+            'const int want = pick >= 0 && pick <= 2 ? static_cast<int>(pick) : base;' not in start:
+        problems.append('TruMenu.cpp: As2StartRead: the pick before the default rule, no second choice in stage mode, kAs2Ram')
+    if 'for (AiPatch &p : g_as2StagePatches) AiPatchOff(p);' not in fn_body(src, 'void As2Shutdown('):
+        problems.append('TruMenu.cpp: As2Shutdown must put the stage pair back')
+    pick = fn_body(src, 'void As2PickTick(')
+    if 'g_as2ReadAt || g_as2QueueAt' not in pick or 'state == 10' not in pick:
+        problems.append('TruMenu.cpp: the pick must be dropped outside the main menu, not while a request runs')
+    setp = fn_body(src, 'bool As2SetPick(')
+    if 'As2PickWhyNot(why, sizeof(why))[0]' not in setp or '!As2TargetThere(part, why, sizeof(why))' not in setp:
+        problems.append('TruMenu.cpp: a target needs the main menu / idle save system and an autosave that is there')
+    for line in ('"[Saves] stage tucf: a=%s b=%s c=%s ', '"[Saves] stage tucf.%c unknown: %s ',
+                 '"[Saves] stage tucf.c: Autosave_Other count %lu -> %lu, ', '"[Saves] continue target=%s (src=%s, was %s)%s"',
+                 '"[Saves] continue: the exe\'s way - thunk 0x7804e0 '):
+        if line not in src:
+            problems.append('TruMenu.cpp: log line %s missing' % line)
+    # ---- part 1: items, rows ----
+    if not re.search(r'\{"save\.stage", "info",[^}]*false, ValTucf, nullptr\}', src):
+        problems.append('TruMenu.cpp: item save.stage missing')
+    if not re.search(r'\{"save\.continue", "info",[^}]*false, ValAs2Info, RunAs2Continue\}', src):
+        problems.append('TruMenu.cpp: item save.continue must stay an info item and take a target (RunAs2Continue)')
+    if '"Exe stage tucf: state", "save.stage", "", kQbInfo' not in src or '{"save.stage", "*", ' not in src:
+        problems.append('TruMenu.cpp: page Saves row / help row save.stage missing')
+    if 'if (!_stricmp(id, "save.autopart")) return AsPerPartRowWhy();' not in fn_body(src, 'const char *RadialWhy(') or \
+            '"fixed by the exe (stage tucf.c)"' not in fn_body(src, 'void QbViewOf('):
+        problems.append('TruMenu.cpp: the row save.autopart must be greyed with "fixed by the exe (stage tucf.c)"')
+    if 'kAsPartName[4] = {L"Autosave", L"Autosave_DLC1", L"Autosave_DLC2", L"Autosave_Other"};' not in src or \
+            'for (int part = 0; part < 4; ++part) AsFileText(' not in fn_body(src, 'void ValAsParts('):
+        problems.append('TruMenu.cpp: save.parts must show Autosave_Other as the fourth file')
+    return problems, 'M44e-4 (1 stage mode: %d stage sites = the tucf draft, K / S own checks off the stage hooks, W / C ' \
+                     'aside with tucf.c, Continue R / F\' 0x7a8584 only for a picked DLC, save.stage / save.continue ' \
+                     '<target>)' % len(have)
 
 
 def check_02283():
@@ -11180,6 +11360,10 @@ def main(argv):
     for p in cproblems89: print('Q02289 %s' % p)
     if not cproblems89: print('ok: 0.22.89 %s' % csummary89)
     problems += cproblems89
+    cproblems90, csummary90 = check_02290()   # 0.22.90 (M44e-4)
+    for p in cproblems90: print('Q02290 %s' % p)
+    if not cproblems90: print('ok: 0.22.90 %s' % csummary90)
+    problems += cproblems90
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

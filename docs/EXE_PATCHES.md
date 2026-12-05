@@ -257,6 +257,13 @@ ranges, all catalogued (4 in `.text` = the three entries, 1 in `.tufin` = `up.se
 | tucf.b | TruMenu `kAs2Checks` row 0x7804e0 (`e9 8b 99 00 00`) and gate F patch row 0x7804e0 | the row fails -> Continue gates R / F stay off (`ContinuePicksFile`, `ContinueLastPlayed`); "Continue" is the exe's | TruMenu: report "in the exe", or chain behind the cave if the choice of another autosave is wanted |
 | tucf.a | - | no plugin site; TruMenu `save.dlcmark` (read only) shows the marker | - |
 
+**TruMenu 0.22.90 (M44e-4)** recognises the three entries at start (`save.stage`: original / stage / unknown per
+part; its table `kTucfSites` is checked against the draft JSON byte for byte) and no longer loses anything with them:
+the end-scene gates K / S have their own byte checks (none on a stage site), W / C step aside for `tucf.c`
+("fixed by the exe"), and with `tucf.b` the Continue gate sits on the native's jump 0x7a8584 instead of the thunk
+0x7804e0 and is set only while a DLC autosave is picked. No stage byte is written. Details: ENGINE 6.2 "Stage tucf and
+TruMenu".
+
 **Proposed rows for upstream's chain** (`work/ws/exe_chain/CATENA.md` and `tools/chain.py` are not on this branch, so
 nothing was added there):
 
