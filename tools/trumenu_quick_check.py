@@ -4561,10 +4561,12 @@ def fn_source():
     watch = watch.group(0) if watch else ''
     order = ['if (g_fwInMs <= kFnAfterMs) return;', 'if (g_fnRescues && g_fwInMs - g_fnLastMs < kFnAgainMs) return;',
              'if (g_fnRescues >= kFnMaxRescues) {', 'if (!FwNewestSafe(unit, g_fwInTick, g_fnUsedTick, &s)) {',
-             'if (!(below > kFnBelow)) return;', 'const char *why = FnPauseReason();', 'if (!g_fnOn) {',
-             'const bool placed = UnstuckPlace(player, s.p, s.yaw, &yawOk);']
+             'if (!(below > static_cast<float>(g_fnBelow))) return;', 'const char *why = FnPauseReason();',
+             'if (!g_fnOn) {', 'const bool placed = UnstuckPlace(player, s.p, s.yaw, &yawOk);']
     at = [net.find(x) for x in order]
-    return {'after': num('kFnAfterMs'), 'again': num('kFnAgainMs'), 'below': num('kFnBelow'),
+    # since 0.22.84 the distance is the INI value [Rescue] FallNetBelow: g_fnBelow holds the default, two bounds clamp it
+    return {'after': num('kFnAfterMs'), 'again': num('kFnAgainMs'), 'below': num('g_fnBelow'),
+            'below_min': num('kFnBelowMin'), 'below_max': num('kFnBelowMax'),
             'max': num('kFnMaxRescues'), 'lines': num('kFwMaxLines'), 'window': num('kFwWindowMs'),
             'cap': num('kFwFrameCapMs'), 'fall': num('kFwFallRecord'),
             'records': [int(x) for x in recs.group(1).split(',')] if recs else [],
@@ -4693,9 +4695,11 @@ def fn_fall(m, catch=False, seconds=12.0, fps=30.0, why_at=None, g=-5151.0, star
 
 def check_fallnet():
     c = fn_source()
-    cases = [('source: constants %s / %s / %s / %s, %s lines per %s ms, cap %s, records %s, order / cadence / cap'
-              % (c['after'], c['again'], c['below'], c['max'], c['lines'], c['window'], c['cap'], c['records']),
-              c['after'] == 3000 and c['again'] == 1000 and c['below'] == 3000 and c['max'] == 3 and
+    cases = [('source: constants %s / %s / %s (%s..%s) / %s, %s lines per %s ms, cap %s, records %s, order / cadence / cap'
+              % (c['after'], c['again'], c['below'], c['below_min'], c['below_max'], c['max'], c['lines'], c['window'],
+                 c['cap'], c['records']),
+              c['after'] == 3000 and c['again'] == 1000 and c['below'] == 3000 and c['below_min'] == 500 and
+              c['below_max'] == 50000 and c['max'] == 3 and
               c['lines'] == 40 and c['window'] == 10000 and c['cap'] == 100 and c['fall'] == 1068 and
               c['records'] == [742, 743, 1068, 1080] and c['order'] and c['cadence'] and c['capped'] and c['pause'])]
     if not cases[0][1]:
