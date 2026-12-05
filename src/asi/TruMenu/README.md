@@ -2928,6 +2928,50 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.89 - F8-fix: the six findings of code review F8 (2026-12-05)
+
+Built on 0.22.88 into the workspace folder `local_results/f8fix_0512/build` (not installed); test sheet
+`docs/Testanleitung-F8fix-0512.md`. Review F8 read the diff 0.22.84 - 0.22.88; one commit per finding.
+
+- **1 Sound solo, second sound muted** (`toast.sound.solo`, Character -> Achievement toast -> "Sound solo (rest
+  muted)"): a second toast / list sound while our own solo still runs now replaces that solo with its own rule (before,
+  the new emitter stayed muted by the first solo until it ended, live 2026-12-04 19:51:51). Line `[Toast] sound.solo
+  ...: our own solo e0x... (earlier sound) is replaced by the new sound's rule`. A foreign `snd.solo` stays ("left as it
+  is (not ours)"); a refused new rule takes the old solo back at once.
+- **2 No solo without a sound:** `stream:` gets no solo (a 0x58ac60 stream has no voice; line `no solo: a stream has
+  no voice`), `ui:` / `snd.play` without an emitter gets none (`no emitter - no solo`). `ui:last` without a recorded
+  menu sound plays nothing and creates no stream object (before: the voiceless stream fallback); the line says why.
+- **3 `ui:last` never plays an unproven kept pointer** (ENGINE 18.4 "ui:last and a kept pointer"): the recorded menu
+  data is looked up in the DTP table first and played by that section id (`way: section s<id>`); outside every loaded
+  section only a valid sound node that is persistent (the same pointer noted again in another unit, line `... kept as
+  persistent`) or still in the unit of the record (`way: persistent pointer` / `way: same unit`); else nothing (`way:
+  refused ... open a game menu once here`). Sounds TruMenu plays itself (toast `ui:`, `snd.play`) are never noted as
+  `ui:last`.
+- **4 List sounds can be stopped** (ENGINE 18.4 "Stopping the sounds of one section"): `snd.play` (Character ->
+  Achievement toast -> "Loaded sounds", right = play) keeps its handle (ring of 8) instead of letting it go at once;
+  **Character -> Achievement toast -> "Stop list sounds"** (`snd.stop [<id>]`) calls the game's section stop 0x58b3b0
+  (the unload path's call, 3 byte checks: 0x58b3b0, 0x58b3f6, 0x58bd30) and lets the handles go. `snd.play` of an id
+  that is still held stops that copy first. The stop ends every voice of that section, the game's own too. Lines
+  `[SndList] s<id>: handle ... kept`, `stop via 0x58b3b0 ... -> called`, `snd.stop: n section stop(s), n handle(s)
+  let go`. A handle from another unit is dropped without a release (line; whether the pool is recycled is open).
+- **5 Panel slide jump without PadHook** (Game settings -> Loading screen -> "Skip outfit / weapon panel slide with A"):
+  while the game polls no pad, the Present hook arms and writes too when it runs on the pad thread (or none is known
+  yet; the sound list's rule). The jump line says `written via pad hook` / `written via present`; on another thread
+  Present only reads (line `Present thread ... is not the pad thread`).
+- **6 FL1 watch** (after Character -> Movement / display -> "Flight" off): keeps the unit; a unit change ends the watch
+  (`[FL1] watch ended early (unit 'a' -> 'b')`) before any pull, `cheat.flight 1` ends it too.
+- TruLink: `snd.stop [<id> | s<id> | ui:<id>]` (new, game thread, in a level); no new INI key.
+
+### TO TEST 0.22.89
+
+- Solo on, two sounds from the list within 5 s: the second is heard, the replace line.
+- `toast.sound stream:...` with solo on: the "no solo" line, the game not muted.
+- `snd.loaded` in a level: the `ui:last data ... = section` line; a toast: which `way:` line (section / persistent /
+  same unit / refused); after a level change without a menu: refused or section, never an exception.
+- A looping list sound (e.g. a hum): play, "Stop list sounds", `snd.now` - is the voice gone?
+- Loading screen with skip on: a jump line `written via present` or `via pad hook`, no `dropped` line.
+- Flight off, then a level / unit change within 4 s: `[FL1] watch ended early`.
+
 ## 0.22.88 - SK1: jump the loading screen's outfit / weapon panel slide (2026-12-05)
 
 Built on 0.22.87 into the workspace folder `local_results/sk1_0412/build_b` (not installed; `build` there is the step-2

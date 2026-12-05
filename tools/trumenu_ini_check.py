@@ -9224,6 +9224,9 @@ def check_02289():
         problems.append('F8 6: cheat.flight 1 must end the FL1 watch')
     if 'g_flOffAt = 0;' not in fn_body(src, 'void FlOffDisarm(') or '[FL1] watch ended early' not in src:
         problems.append('F8 6: FlOffDisarm must end the watch with one line')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.22.89 - F8-fix: ' not in readme or '\n### TO TEST 0.22.89' not in readme:
+        problems.append('README.md: section "## 0.22.89 - F8-fix: ..." with "### TO TEST 0.22.89" missing')
     return problems, 'F8-fix (1 solo: a new sound replaces our own solo; 2 no solo for stream: / without an emitter, ' \
                      'ui:last without a record plays nothing; 3 ui:last by section id, else persistent / same-unit ' \
                      'pointer, our own sounds never noted; 4 snd.play keeps 8 handles, snd.stop = section stop ' \
