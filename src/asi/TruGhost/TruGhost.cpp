@@ -579,7 +579,8 @@ DWORD WINAPI NetThread(LPVOID) {
     DWORD seq = 0;
     const double interval = 1000.0 / g_sendRate, start = NowMs();
     double nextSend = start, nextStat = start + 10000.0;
-    LONG statOk = 0, statDropped = 0;
+    LONG statOk = 0, statDropped = 0, statTxErrors = 0;
+    int sendError = 0;                       // 0.2: the code of the last failed send, for the status line
     bool first = true, selectFailed = false;
     while (!g_stop) {
         fd_set readable;
@@ -648,14 +649,16 @@ DWORD WINAPI NetThread(LPVOID) {
             const int sent = sendto(sock, reinterpret_cast<const char *>(packet), kPacketLen, 0,
                                     reinterpret_cast<const sockaddr *>(&g_peerAddr), sizeof(g_peerAddr));
             if (sent == kPacketLen) InterlockedIncrement(&g_txSent);
-            else InterlockedIncrement(&g_txErrors);
+            else { sendError = sent == SOCKET_ERROR ? WSAGetLastError() : -1; InterlockedIncrement(&g_txErrors); }
             nextSend += fresh ? interval : 500.0;
             if (nextSend < now) nextSend = now + (fresh ? interval : 500.0);
         }
         if (now >= nextStat) {
             nextStat = now + 10000.0;
-            const LONG dropped = g_rxDropped;
-            if (g_logLevel >= 2 || dropped != statDropped || (rx.counts[kOk] != 0) != (statOk != 0)) {
+            const LONG dropped = g_rxDropped, txErrors = g_txErrors;
+            // 0.2: new send errors are a reason for the line too (before, they showed only with LogLevel 2)
+            if (g_logLevel >= 2 || dropped != statDropped || txErrors != statTxErrors ||
+                (rx.counts[kOk] != 0) != (statOk != 0)) {
                 char drops[260] = "";
                 size_t used = 0;
                 for (int v = 1; v < kVerdictCount; ++v) {
@@ -664,12 +667,13 @@ DWORD WINAPI NetThread(LPVOID) {
                                               rx.counts[v]);
                     if (w > 0) used += static_cast<size_t>(w);
                 }
-                Log(1, "net: in ok %ld; dropped: other sender %ld, rate %ld, old %ld,%s%s; out %ld (send errors %ld)",
-                    rx.counts[kOk], rx.dropSender, rx.dropRate, rx.dropOld, drops, used ? "" : " broken 0", g_txSent,
-                    g_txErrors);
+                Log(1, "net: in ok %ld; dropped: other sender %ld, rate %ld, old %ld,%s%s; out %ld (send errors %ld, "
+                    "last code %d)", rx.counts[kOk], rx.dropSender, rx.dropRate, rx.dropOld, drops,
+                    used ? "" : " broken 0", g_txSent, txErrors, sendError);
             }
             statOk = rx.counts[kOk];
             statDropped = dropped;
+            statTxErrors = txErrors;
         }
     }
     closesocket(sock);
