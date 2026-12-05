@@ -609,9 +609,22 @@ def manifest(args, exe, rows, input_md5, output_md5):
     }
 
 
+def same_file(one, two):
+    """True if both paths name one file - also in another spelling (case, short name) or through a link."""
+    if os.path.normcase(os.path.realpath(one)) == os.path.normcase(os.path.realpath(two)):
+        return True
+    try:
+        return os.path.samefile(one, two)
+    except OSError:
+        return False   # at least one of the two does not exist (yet)
+
+
 def run(args):
-    if os.path.abspath(args.src) == os.path.abspath(args.dst):
+    if same_file(args.src, args.dst):
         raise Refused('OUT must not be IN')
+    target = args.json or os.path.splitext(args.dst)[0] + '.json'
+    if same_file(args.src, target) or same_file(args.dst, target):
+        raise Refused('the manifest must not be IN or OUT')
     raw = open(args.src, 'rb').read()
     input_md5 = hashlib.md5(raw).hexdigest()
     if input_md5 not in KNOWN_INPUTS and not args.any_input:
@@ -628,7 +641,6 @@ def run(args):
     output_md5 = hashlib.md5(open(args.dst, 'rb').read()).hexdigest()
     if output_md5 != hashlib.md5(exe.data).hexdigest():
         raise Refused('OUT read back with another md5')
-    target = args.json or os.path.splitext(args.dst)[0] + '.json'
     with open(target, 'w', encoding='utf-8', newline='\n') as handle:
         json.dump(manifest(args, exe, rows, input_md5, output_md5), handle, indent=1)
         handle.write('\n')
