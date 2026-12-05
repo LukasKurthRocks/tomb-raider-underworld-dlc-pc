@@ -31,7 +31,8 @@ Usage (from the repository root):
                                             [--unit N] [--offset X,Y,Z] [--loop N] [--max-seconds S]
   ../bin/pyt -t 110 tools/ghost_net.py listen [--bind 127.0.0.1:47801] [--peer 127.0.0.1:47800] [--room N]
                                               [--seconds S] [--count N]
-`send` and `listen` end by themselves and refuse every address outside 127.0.0.0/8 unless --allow-remote is given.
+`send` and `listen` end by themselves and refuse every address outside 127.0.0.0/8 unless --allow-remote is given;
+0.x.x.x (every network card) and 224.x.x.x and above (multicast, reserved) are refused always, as in the plugin.
 A trace is a text file: one line "time_ms,main_unit,player_unit,x,y,z,yaw,anim,flags" per sample ('#' = comment);
 the plugin writes the same format with [Ghost] Record=1.
 Exit code: 0 ok, 1 a self-test check failed / nothing received, 2 usage error.
@@ -228,6 +229,8 @@ def parse_endpoint(text, allow_remote):
     if len(parts) != 4 or not all(p.isdigit() and int(p) < 256 for p in parts) or not port.isdigit():
         raise ValueError('endpoint must be a.b.c.d:port (numbers only, no host names): ' + text)
     if not 0 < int(port) < 65536: raise ValueError('port out of range: ' + text)
+    if int(parts[0]) == 0 or int(parts[0]) >= 224:   # also with --allow-remote: the plugin refuses these too
+        raise ValueError('%s is not one host (0.x = every network card, 224.x and above = multicast / reserved)' % text)
     if parts[0] != '127' and not allow_remote:
         raise ValueError('%s is not a loopback address (127.x.x.x); --allow-remote is needed for anything else' % text)
     return host, int(port)
@@ -519,6 +522,14 @@ def cmd_selftest(argv):
             check('endpoint ' + text, good)
         except ValueError:
             check('endpoint ' + text, not good)
+    # 9b. --allow-remote opens other hosts, never "every network card" or multicast (parsed only, nothing is bound)
+    for text, good in (('192.168.1.5:47800', True), ('0.0.0.0:47800', False), ('224.0.0.1:47800', False),
+                       ('255.255.255.255:47800', False)):
+        try:
+            parse_endpoint(text, True)
+            check('endpoint with --allow-remote ' + text, good)
+        except ValueError:
+            check('endpoint with --allow-remote ' + text, not good)
     # 10. real UDP on 127.0.0.1 (ephemeral ports): the peer's valid packets arrive, everything else is dropped
     a_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     b_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
