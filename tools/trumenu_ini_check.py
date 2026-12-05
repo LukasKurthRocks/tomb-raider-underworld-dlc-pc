@@ -8966,13 +8966,13 @@ def check_02287():
         problems.append('TS2: kTsKindPlex must be 13 (ENGINE 18.4)')
     play = fn_body(src, 'void ToastPlayUiId(')
     if 'if (!TsSectionData(static_cast<DWORD>(id), &entry, &kind)) {' not in play or \
-            'ToastPlayUiCall(what, static_cast<int>(id), 0, solo);' not in play:
+            'ToastPlayUiCall(what, static_cast<int>(id), 0, solo, ' not in play:   # 0.22.89: + keep
         problems.append('TS2: ToastPlayUiId must check the section first and play by id')
     ui = fn_body(src, 'void ToastPlayUi(')
     if 'ToastPlayUiId(id, "ui", true);' not in ui or 'ReadDword(0x00c36f28' in ui:
         problems.append('TS2: ui:<id> must go through ToastPlayUiId')
     call = fn_body(src, 'void ToastPlayUiCall(')
-    if 'void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {' not in src or \
+    if 'void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo, bool keep) {' not in src or \
             'if (fault || !solo) return;' not in call:
         problems.append('TS2: ToastPlayUiCall must take the solo switch')
     lst = fn_body(src, 'bool RunTsList(')
@@ -9162,9 +9162,47 @@ def check_02289():
             problems.append('F8 3: ToastPlayUiLast misses %r' % need)
     if last.find('section = id;') > last.find('ToastPlayUiCall(') or last.find('if (!valid') > last.find('ToastPlayUiCall('):
         problems.append('F8 3: ToastPlayUiLast must try the section and the pointer rule before the pointer call')
+    # ---- 4: snd.play keeps its handles, snd.stop ----
+    if 'if (!keep) reinterpret_cast<ToastUiReleaseFn>(0x00453ec0)(&handle);' not in call or \
+            'if (keep && handle && !fault) TsHeldAdd(static_cast<DWORD>(id), handle);' not in call:
+        problems.append('F8 4: ToastPlayUiCall must keep the handle for the list (TsHeldAdd) and release it otherwise')
+    if 'ToastPlayUiCall(what, static_cast<int>(id), 0, solo, !strcmp(how, "list"));' not in fn_body(src, 'void ToastPlayUiId(') \
+            or 'ToastPlayUiCall(what, 0, r.data, true, false);' not in last:
+        problems.append('F8 4: only the list (how "list") keeps handles; toast ui: / ui:last release at once')
+    if 'const int kTsHeldCap = 8;' not in src:
+        problems.append('F8 4: the handle ring must hold 8')
+    block = src[src.find('const ChCheck kTsStopChecks[] = {'):]
+    block = block[:block.find('\n};')]
+    stop_rows = {int(a, 16): h for a, h in re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', block)}
+    want_stop = {0x0058b3b0: '53 8bd9 8b03 85c0 7520 8b442408 8b4808',
+                 0x0058b3f6: '8b7e08 8b4f08 8b01 8b5008 55 ffd2 84c0 7417',
+                 0x0058bd30: '8b442404 50 e84622fcff 8b0d00818a00 83c404 89442404 e964f6ffff'}
+    if stop_rows != want_stop:
+        problems.append('F8 4: kTsStopChecks must be the 3 rows read in the exe (%d found)' % len(stop_rows))
+    sec_stop = fn_body(src, 'bool TsStopSection(')
+    for need in ('if (!TsStopOk()) return false;', 'const DWORD data = TsSectionData(id, nullptr, nullptr);',
+                 'ReadDword(0x008a8100, &mgr)', 'reinterpret_cast<TsStopFn>(0x0058b3b0)(mgr, data);', '__except'):
+        if need not in sec_stop:
+            problems.append('F8 4: TsStopSection misses %r' % need)
+    if src.count('reinterpret_cast<TsStopFn>(0x0058b3b0)') != 1:
+        problems.append('F8 4: the section stop is called only in TsStopSection')
+    if 'TsHeldStopId(static_cast<DWORD>(id), "snd.play of the same id");' not in fn_body(src, 'bool RunTsPlay('):
+        problems.append('F8 4: snd.play must end the held copy of the same id first')
+    rs = fn_body(src, 'bool RunTsStop(')
+    for need in ('if (!InLevel())', 'TsHeldStopId(', 'a looping sound may keep playing'):
+        if need not in rs:
+            problems.append('F8 4: RunTsStop misses %r' % need)
+    for need in ('{"snd.stop", "action", ', 'true, ValTsHeld, RunTsStop}', '{"snd.stop", "", "'):
+        if need not in src:
+            problems.append('F8 4: missing %r' % need)
+    toast = src[src.find('"Erfolgs-Box (Toast)", "Achievement toast", "-", "fig_toast"'):]
+    toast = toast[:toast.find('kQbGroup', 80)]
+    if '"Stop list sounds", "snd.stop", "", kQbAction' not in toast:
+        problems.append('F8 4: toast group misses the row "Stop list sounds"')
     return problems, 'F8-fix (1 solo: a new sound replaces our own solo; 2 no solo for stream: / without an emitter, ' \
                      'ui:last without a record plays nothing; 3 ui:last by section id, else persistent / same-unit ' \
-                     'pointer, our own sounds never noted)'
+                     'pointer, our own sounds never noted; 4 snd.play keeps 8 handles, snd.stop = section stop ' \
+                     '0x58b3b0 with 3 byte checks + release)'
 
 
 def check_02283():

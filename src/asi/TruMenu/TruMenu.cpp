@@ -44696,8 +44696,52 @@ bool ToastUiOk() {
 typedef DWORD *(__cdecl *ToastUiIdFn)(DWORD *handle, int id);
 typedef DWORD *(__cdecl *ToastUiDataFn)(DWORD *handle, DWORD data);
 typedef void(__thiscall *ToastUiReleaseFn)(DWORD *handle);
-// solo false (0.22.87 TS2 sound list step 2): no toast.sound.solo for this play
-void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {
+// 0.22.89 (F8 4): snd.play keeps its handle instead of letting it go at once (ENGINE 18.2: once the handle is gone a
+// looping plex never ends) - a ring of 8 {id, handle, unit}; snd.play of the same id and snd.stop stop that section
+// (0x58b3b0, section "0.22.87 sound list") and let the handles go. Game thread only (snd.play / snd.stop). The toast
+// way keeps releasing at once.
+struct TsHeld { DWORD id, handle; char unit[64]; };
+const int kTsHeldCap = 8;
+TsHeld g_tsHeld[kTsHeldCap];
+int g_tsHeldNext = 0;
+volatile LONG g_tsHeldN = 0;                 // held now (item value, any thread)
+void TsHeldRelease(TsHeld &h, const char *why) {
+    if (!h.handle) return;
+    char unit[64];
+    CurrentUnit(unit, sizeof(unit));
+    const DWORD id = h.id, kept = h.handle;
+    h.id = h.handle = 0;
+    InterlockedDecrement(&g_tsHeldN);
+    if (_stricmp(unit, h.unit)) {            // 🔶 whether a unit change recycles the handle pool - not touched then
+        Log(1, "[SndList] s%lu: handle 0x%08lx of unit '%s' dropped without a release (now '%s'; %s)", id, kept, h.unit,
+            unit, why);
+        return;
+    }
+    DWORD handle = kept;
+    bool fault = false;
+    __try {
+        reinterpret_cast<ToastUiReleaseFn>(0x00453ec0)(&handle);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fault = true;
+        InterlockedIncrement(&g_ownExceptions);
+    }
+    Log(fault ? 0 : 1, "[SndList] s%lu: handle 0x%08lx let go via 0x453ec0 (%s)%s", id, kept, why,
+        fault ? " - EXCEPTION (caught)" : "");
+}
+void TsHeldAdd(DWORD id, DWORD handle) {
+    TsHeld &h = g_tsHeld[g_tsHeldNext];
+    g_tsHeldNext = (g_tsHeldNext + 1) % kTsHeldCap;
+    if (h.handle) TsHeldRelease(h, "ring full - the oldest goes");
+    h.id = id;
+    h.handle = handle;
+    CurrentUnit(h.unit, sizeof(h.unit));
+    const LONG held = InterlockedIncrement(&g_tsHeldN);
+    Log(1, "[SndList] s%lu: handle 0x%08lx kept (%ld of %d held; snd.stop or the next snd.play of this id ends it)", id,
+        handle, held, kTsHeldCap);
+}
+// solo false (0.22.87 TS2 sound list step 2): no toast.sound.solo for this play; keep (0.22.89): snd.play keeps the
+// handle in the ring (TsHeldAdd) instead of letting it go
+void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo, bool keep) {
     DWORD handle = 0, emitter = 0;
     bool fault = false;
     const LONG before = g_w8Plays;
@@ -44706,12 +44750,13 @@ void ToastPlayUiCall(const char *what, int id, DWORD data, bool solo) {
         if (data) reinterpret_cast<ToastUiDataFn>(0x00593c90)(&handle, data);
         else reinterpret_cast<ToastUiIdFn>(0x005954b0)(&handle, id);
         if (handle) ReadDword(handle, &emitter);   // before the release: a freed handle holds the free-list link
-        reinterpret_cast<ToastUiReleaseFn>(0x00453ec0)(&handle);
+        if (!keep) reinterpret_cast<ToastUiReleaseFn>(0x00453ec0)(&handle);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         fault = true;
         InterlockedIncrement(&g_ownExceptions);
     }
     InterlockedExchange(&g_toastOwnPlay, 0);
+    if (keep && handle && !fault) TsHeldAdd(static_cast<DWORD>(id), handle);
     const LONG voices = g_w8Plays - before;
     char made[64];
     if (!g_w8HooksOn) Out(made, sizeof(made), "? (needs [Sound] SourceHooks)");
@@ -44762,7 +44807,7 @@ void ToastPlayUiId(long id, const char *how, bool solo) {
     char what[112];
     Out(what, sizeof(what), "%s:%ld via 0x5954b0(&h, id) + 0x453ec0 (section 0x%08lx, data 0x%08lx)", how, id, entry,
         entry + 0x10);
-    ToastPlayUiCall(what, static_cast<int>(id), 0, solo);
+    ToastPlayUiCall(what, static_cast<int>(id), 0, solo, !strcmp(how, "list"));   // 0.22.89: the list keeps it
 }
 bool TsNode(DWORD p, DWORD *type, DWORD *data);   // 0.22.89, in the sound list section below
 // 0.22.89 (F8 3): ui:last plays the recorded menu data only where it is proven to live (ENGINE 18.4 "ui:last and a
@@ -44804,7 +44849,7 @@ void ToastPlayUiLast() {
     char what[160];
     Out(what, sizeof(what), "ui:last (wave %d, data 0x%08lx, made at 0x%08lx) via 0x593c90(&h, data) + 0x453ec0",
         g_w12UiWave, r.data, r.site + 5);
-    ToastPlayUiCall(what, 0, r.data, true);
+    ToastPlayUiCall(what, 0, r.data, true, false);
 }
 void ToastPlayUi(const char *arg) {
     if (!ToastUiOk()) { Log(0, "[Toast] sound ui:%s: byte checks failed - not played", arg); return; }
@@ -44972,6 +45017,62 @@ void ValTsList(char *o, size_t n) {
     else Out(o, n, "not built yet (snd.loaded, in a level)");
     ReleaseSRWLockShared(&g_tsLock);
 }
+// 0.22.89 (F8 4, ENGINE 18.4 "Stopping the sounds of one section"): 0x58b3b0 thiscall on the sound manager [0x8a8100]
+// with one argument, the SoundPlex data (lookup result = entry + 0x10), ret 4 - the game's own unload path 0x58bd30
+// (kind-13 handler +8: data = 0x54df80(id), then jmp) and the UI sound release 0x4acce6 call it so; for every emitter
+// in the manager's list whose player answers vtable[2](data) it calls vtable[1](-1.0f) and drops the emitter when that
+// returns 0. It stops EVERY voice of that section, the game's own too.
+const ChCheck kTsStopChecks[] = {
+    {0x0058b3b0, "53 8bd9 8b03 85c0 7520 8b442408 8b4808"},                           // entry: ecx = manager, [esp+8]
+    {0x0058b3f6, "8b7e08 8b4f08 8b01 8b5008 55 ffd2 84c0 7417"},                       // per emitter: vtable[2](data)
+    {0x0058bd30, "8b442404 50 e84622fcff 8b0d00818a00 83c404 89442404 e964f6ffff"},   // unload: data = lookup(id)
+};
+int g_tsStopChecked = 0;                     // 0 not yet, 1 ok, -1 failed
+bool TsStopOk() {
+    if (g_tsStopChecked) return g_tsStopChecked > 0;
+    int bad = 0;
+    for (const ChCheck &c : kTsStopChecks) {
+        if (HexBytesAt(c.at, c.hex)) continue;
+        ++bad;
+        Log(0, "[SndList] stop: 0x%08lx does not match the expected bytes - snd.stop only lets handles go", c.at);
+    }
+    g_tsStopChecked = bad ? -1 : 1;
+    if (!bad) Log(1, "[SndList] stop: byte checks ok (3 rows: 0x58b3b0, 0x58b3f6, 0x58bd30)");
+    return g_tsStopChecked > 0;
+}
+typedef void(__thiscall *TsStopFn)(DWORD mgr, DWORD data);
+bool TsStopSection(DWORD id, const char *why) {
+    if (!TsStopOk()) return false;
+    const DWORD data = TsSectionData(id, nullptr, nullptr);
+    DWORD mgr = 0;
+    if (!data || !ReadDword(0x008a8100, &mgr) || !mgr) {
+        Log(1, "[SndList] s%lu: stop not called (%s; %s)", id, !data ? "not a ready SoundPlex section now" :
+            "no sound manager [0x8a8100]", why);
+        return false;
+    }
+    bool fault = false;
+    __try {
+        reinterpret_cast<TsStopFn>(0x0058b3b0)(mgr, data);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fault = true;
+        InterlockedIncrement(&g_ownExceptions);
+    }
+    Log(fault ? 0 : 1, "[SndList] s%lu: stop via 0x58b3b0([0x8a8100] 0x%08lx, data 0x%08lx) -> %s (%s; every voice of this "
+        "section stops, the game's own too)", id, mgr, data, fault ? "EXCEPTION (caught)" : "called", why);
+    return !fault;
+}
+// the held handles of one id: the section stop once (when one is held), then each handle goes
+void TsHeldStopId(DWORD id, const char *why, int *stopped = nullptr, int *released = nullptr) {
+    bool first = true;
+    for (int i = 0; i < kTsHeldCap; ++i) {
+        TsHeld &h = g_tsHeld[i];
+        if (!h.handle || h.id != id) continue;
+        if (first && TsStopSection(id, why) && stopped) ++*stopped;
+        first = false;
+        TsHeldRelease(h, why);
+        if (released) ++*released;
+    }
+}
 // snd.play <id> | s<id> | ui:<id> | last (game thread): one play of a listed sound the way toast ui: plays it; with
 // toast.sound.solo on, every other voice is muted for the toast's time (ToastSoloRun, same rule as the toast: its emitter,
 // refused -> s<id>)
@@ -44989,9 +45090,43 @@ bool RunTsPlay(const char *arg, char *o, size_t n) {
     char *end = nullptr;
     const long id = strtol(a, &end, 0);
     if (!a[0] || *end || id <= 0 || id >= 0x8000) { Out(o, n, "snd.play %s: an id 1 .. 32767, s<id>, ui:<id> or last", arg); return false; }
+    TsHeldStopId(static_cast<DWORD>(id), "snd.play of the same id");   // 0.22.89 (F8 4): no second copy of a loop
     ToastPlayUiId(id, "list", true);         // 0.22.87 step 3: toast.sound.solo on = this sound alone (its emitter)
     Out(o, n, "snd.play s%ld: see the [Toast] sound list:%ld line in TruMenu.log%s", id, id,
         g_toastSolo ? " (solo: [Toast] sound.solo line)" : "");
+    return true;
+}
+// snd.stop [<id> | s<id> | ui:<id>] (game thread): every held list sound (or that id) - the section stop 0x58b3b0
+// once per id, then the handles go (TsHeldStopId); an id that is not held is stopped too (a loop from before 0.22.89)
+void ValTsHeld(char *o, size_t n) {
+    Out(o, n, "%ld of %d list sound handle(s) held%s", static_cast<LONG>(g_tsHeldN), kTsHeldCap,
+        g_tsStopChecked < 0 ? " (section stop off: byte checks failed)" : "");
+}
+bool RunTsStop(const char *arg, char *o, size_t n) {
+    const char *a = arg ? arg : "";
+    if (!_strnicmp(a, "ui:", 3)) a += 3;
+    else if (a[0] == 's' || a[0] == 'S') a += 1;
+    if (!InLevel()) { Out(o, n, "snd.stop: only in a level"); return false; }
+    long want = 0;
+    if (a[0]) {
+        char *end = nullptr;
+        want = strtol(a, &end, 0);
+        if (*end || want <= 0 || want >= 0x8000) { Out(o, n, "snd.stop %s: nothing, an id 1 .. 32767, s<id> or ui:<id>", arg); return false; }
+    }
+    int stopped = 0, released = 0;
+    if (want) {
+        TsHeldStopId(static_cast<DWORD>(want), "snd.stop", &stopped, &released);
+        if (!stopped && TsStopSection(static_cast<DWORD>(want), "snd.stop, not held")) ++stopped;
+    } else {
+        for (int i = 0; i < kTsHeldCap; ++i)
+            if (g_tsHeld[i].handle) TsHeldStopId(g_tsHeld[i].id, "snd.stop", &stopped, &released);
+    }
+    const bool canStop = TsStopOk();
+    Log(1, "[SndList] snd.stop%s%s: %d section stop(s) via 0x58b3b0, %d handle(s) let go%s", a[0] ? " " : "", a, stopped,
+        released, canStop ? "" : " - the section stop is off (byte checks failed): a looping sound may keep playing "
+        "(open: check with snd.now)");
+    Out(o, n, "snd.stop: %d stopped, %d handle(s) let go%s", stopped, released, canStop ? "" : " (stop off: a loop may "
+        "keep playing - snd.now)");
     return true;
 }
 // snd.loaded.toast <id>: toast.sound = ui:<id> (live) and [Toast] Sound written - resolved by id after a restart
@@ -46016,6 +46151,9 @@ const Item kItems[] = {
     {"snd.play", "action", "0.22.87 <id> | s<id> | ui:<id> | last: play one sound of the list once (0x5954b0 by id, only "
                            "a ready kind-13 section; in a level; toast.sound.solo on = alone for the toast's time)",
      true, ValTsList, RunTsPlay},
+    {"snd.stop", "action", "0.22.89 [<id> | s<id> | ui:<id>]: stop the sounds snd.play started (all held, or that id): "
+                           "the section stop 0x58b3b0 (byte checks; stops every voice of that section, the game's own "
+                           "too), then the kept handles go (ring of 8); in a level", true, ValTsHeld, RunTsStop},
     {"snd.loaded.toast", "action", "0.22.87 <id>: toast.sound = ui:<id> and [Toast] Sound written (resolved by id after "
                                    "a restart)", false, ValTsList, RunTsToast},
     {"trace.enabled", "bool", "0.22.86 [0|1]: TruTrace.ini [Trace] Enabled - takes effect from the NEXT game start (TruTrace "
@@ -51625,6 +51763,7 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Ton allein (Rest stumm)", "Sound solo (rest muted)", "toast.sound.solo", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     // 0.22.87 (TS2): every loaded sound by group - build, open a group, right = play, X = as toast sound
     {"Geladene T\303\266ne lesen", "Read loaded sounds", "snd.loaded", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Listen-T\303\266ne stoppen", "Stop list sounds", "snd.stop", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},   // 0.22.89
     {"Geladene T\303\266ne", "Loaded sounds", "snd.monitor", "loaded", kQbSndMon, -1, kQcNone, 0, kQbSound, 0},
     {"TruTrace (n\303\244chster Start)", "TruTrace (next start)", "trace.enabled", "", kQbBool, -1, kQcNone, 0, kQbWhite,
      0},                                                                                                       // 0.22.86
@@ -53002,6 +53141,8 @@ const QbHelp kQbHelp[] = {
     {"toast.save", "", "Schreibt alle Werte nach TruMenu.ini [Toast]|Writes every value to TruMenu.ini [Toast]"},
     {"toast.sound", "", "stream:, dtp:, file: oder off; X = Standard|stream:, dtp:, file: or off; X = default"},
     {"snd.loaded", "", "Alle geladenen T\303\266ne, nur im Level|Every loaded sound, in a level only"},   // 0.22.87
+    {"snd.stop", "", "Mit Rechts gespielte T\303\266ne beenden (auch Schleifen)|End the sounds played with right "
+                     "(loops too)"},   // 0.22.89
     {"chapter.reload", "", "Sicherung, dann Start des Kapitels von Laras Unit|Backup, then the start of Lara's chapter"},
     {"chapter.keep", "", "Links: Kapitel w\303\244hlen; l\303\244dt mit level.load, Stand bleibt|Left: pick the chapter; "
                          "level.load, the state stays"},   // 0.22.56

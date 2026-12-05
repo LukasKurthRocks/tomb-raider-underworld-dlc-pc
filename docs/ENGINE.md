@@ -2082,6 +2082,20 @@ instances"). TruMenu: kind by sub-group (`kW8GroupSub[80]`, 38 sub-groups), grou
   `[kUnitName]`; "" = main menu counts as a unit) or still in the unit of the record; else nothing. Log lines
   `[Toast] sound ui:last: ... way: section s<id> | persistent pointer | same unit | refused` and `ui:last data ... noted
   again in unit ... kept as persistent` settle the 🔶 live.
+* **Stopping the sounds of one section** (review F8 point 4, 2026-12-05, static ✅ on exe md5 `a077a515...`,
+  `pe_dis.py` / `pe_callers.py` / `pe_bytes_check.py`; live ⬜): **0x58b3b0** = thiscall, ecx = the sound manager
+  `[0x8a8100]`, one stack argument = the SoundPlex data (`entry + 0x10`, the lookup result), `ret 4`. Callers: 0x58bd30
+  (kind-13 handler +8, on unload: `data = 0x54df80(id)`, then `jmp 0x58b3b0`) and 0x4acce6 inside 0x4accc0 (a UI sound
+  object's release: word `[[obj]+0x14]+0xe` - 1, at 0 `stop([[obj]+0x10])`, then `[obj]+0x10` and `+0x14` = 0 - so the
+  data a UI sound object holds can be let go; whether its memory is freed then is open 🔶, relevant to `ui:last`). Body:
+  `[mgr]` = list head (0 -> error print "ILLEGAL RESOURCE RELEASE", string 0x851088, return); per node: emitter-side
+  record `[node+8]`, its player `[rec+8]`: `vtable[2](data)` true -> `[rec+8] = vtable[1](-1.0f)` (float 0x841130);
+  `[rec+8] == 0` -> node erased (0x58a100). It stops every voice of that section, the game's own too. No stop through a
+  held handle was found in the time box: the game's keepers of a handle (0x71e332 0x594c60, 0x7208xx) set the position
+  (0x583340) / 0x583300 and then release it (0x453ec0); 🔶 whether an emitter vtable slot stops one emitter is open.
+  TruMenu 0.22.89 `snd.play` keeps its handle (ring of 8, released by `snd.stop` / the next `snd.play` of the same id;
+  a handle from another unit is dropped without a release 🔶) and `snd.stop` calls 0x58b3b0 with 3 byte checks
+  (0x58b3b0, 0x58b3f6, 0x58bd30). Live: `snd.play <loop id>`, `snd.stop`, then `snd.now` - the voice must be gone.
 
 * .mul streams (cinstream, vo, event, music) use the game's own MMX IMA decoder 0x5957a0 (init 0x595670), whose step table
   0x8a9588 is **capped at 0x1fff** (max per-sample delta 15358); FMOD's own IMA decoder is used for DRM wave sections only.
