@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """patch_tucf.py IN.exe OUT.exe [--parts a,c,b] [--any-input] [--json PATH]
--- "Continue = base game" after DLC play, as the Xbox title update does it.  IN = chain stage tu616 (eee91f78).
+-- "Continue = base game" after DLC play, as the Xbox title update does it.  IN = chain stage tu616 (eee91f78) or
+the stage padshadow built on it (2766ae16).
 
 DRAFT of a new chain stage (fork proposal, built and checked offline, not played). Three parts, each selectable:
 
@@ -27,16 +28,23 @@ DRAFT of a new chain stage (fork proposal, built and checked offline, not played
      Not the TU rule itself (newest file without the marker among all files): the PC save list reads file headers
      only and has no marker per file (docs/ENGINE.md 6.2 "Save list scan reads file headers only").
 
-Code and data: .tufin +0xd20..+0xee0, inside the run 0x1242d0a..0x1243000 that work/ws/exe_chain/CATENA.md names for
-new stages (zero, no absolute reference, no call / jmp into it; freespace.py: FREE). +0xee0..+0x1000 stays free.
+Code and data: ONE block .tufin +0xd80..+0xf40 (STAGE_BASE + the offsets in LAYOUT, nothing else places a byte),
+inside the run 0x1242d0a..0x1243000 that work/ws/exe_chain/CATENA.md names for new stages. The run below the block,
+0x1242d10..0x1242d7f, belongs to the upstream stage `padshadow` (its code ps_held, 111 B at 0x1242d10): this script
+never reads a decision from it and never writes there, so the same block serves both inputs - tu616 alone and tu616 +
+padshadow. The first 16 bytes of the block are the two run-time cells and padding (zero in the file): the listing
+check of padshadow wants 16 zero bytes behind its code. +0xf40..+0x1000 stays free.
+Order with padshadow: padshadow first, then this stage (its script asks for the input md5 of tu616 and for a zero,
+unreferenced run 0x1242d0a..0x1243000, so it does not build on an exe that already holds this stage).
 d_mask (+0x20) is read for the manifest and not changed. No new section, same file size. Absolute addresses are
 written as they are: the exe has no relocation table. The bytes come from the small assembler below (fixed
 encodings, no clang needed); test_tucf.py decodes them from the built exe and runs them.
 
 Checks before anything is written (any failure: exit 1, OUT is not written):
   input md5 (unless --any-input), image base 0x400000 and no relocations, .tufin at 0x1242000 with FIN1, writable and
-  executable, every context byte the caves rely on, every original byte of every site, every zone zero and
-  unreferenced (absolute dwords at any alignment and call / jmp rel32 targets), b only together with c.
+  executable, every context byte the caves rely on, every original byte of every site, the whole block of this stage
+  zero and every zone unreferenced (absolute dwords at any alignment and call / jmp rel32 targets) - the block only,
+  not the rest of the free run -, no site outside the block, b only together with c.
 A part whose sites already hold the new bytes is reported as "already applied" and skipped; when nothing is left to
 write the script ends with exit 3 and writes no OUT.
 
@@ -50,7 +58,8 @@ import os
 import struct
 import sys
 
-KNOWN_INPUTS = {'eee91f786b7d198a51de2b2d7c7cddab': 'tu616 (B274)'}
+KNOWN_INPUTS = {'eee91f786b7d198a51de2b2d7c7cddab': 'tu616 (B274)',
+                '2766ae164d0a0f240b6da2abe33d3841': 'padshadow (on tu616)'}
 IMAGE_BASE = 0x400000
 TUFIN = 0x1242000
 EXTRA_BIT_MASK = 0xefffffff       # marker without the TU extra bit 0x10000000
@@ -78,22 +87,53 @@ SITE_C_COPY = 0x78b164            # xor eax, eax; jmp 0x78b170; 8 B filler
 SITE_C_STATE8 = 0x78adc3          # push L"Autosave"
 GAME_SITES = (SITE_A, SITE_B, SITE_C_COPY, SITE_C_STATE8)
 
-# placement in .tufin
-OTHER_COUNT = TUFIN + 0xd20       # run-time counter: autosaves written as Autosave_Other
-OTHER_LAST = TUFIN + 0xd24        # run-time: raw marker of the last one
-FLOW = TUFIN + 0xd30              # own flow table, 2 entries of 16 B
-NAME_DLC1 = TUFIN + 0xd50
-NAME_DLC2 = TUFIN + 0xd70
-NAME_OTHER = TUFIN + 0xd90
-CAVE_A = TUFIN + 0xdb0
-SET_REQUEST = TUFIN + 0xdf0       # flow step: request byte = 1
-CAVE_B = TUFIN + 0xe00
-CAVE_C = TUFIN + 0xe70
-ZONES = {
-    'a': [(TUFIN + 0xdb0, TUFIN + 0xdf0)],
-    'b': [(TUFIN + 0xd30, TUFIN + 0xd50), (TUFIN + 0xdf0, TUFIN + 0xe70)],
-    'c': [(TUFIN + 0xd20, TUFIN + 0xd30), (TUFIN + 0xd50, TUFIN + 0xdb0), (TUFIN + 0xe70, TUFIN + 0xee0)],
-}
+# placement in .tufin: ONE block. Every address of the stage is STAGE_BASE + an offset of LAYOUT; to move the stage,
+# change STAGE_BASE and nothing else (test_tucf.py and the manifest take the addresses from here).
+PADSHADOW_RUN = (TUFIN + 0xd10, TUFIN + 0xd80)    # upstream stage padshadow (ps_held, 111 B at +0xd10): never ours
+STAGE_BASE = TUFIN + 0xd80        # first byte behind the padshadow run, 16-byte aligned
+QUIET_HEAD = 0x10                 # the first bytes of the block are zero in the file (padshadow's listing check
+                                  # wants 16 zero bytes behind its code, i.e. up to 0x1242d8e)
+LAYOUT = (                        # (slot, offset, size, part); slots are contiguous
+    ('cells', 0x000, 0x010, 'c'),         # run-time: +0 other_count, +4 other_last, 8 B padding
+    ('flow', 0x010, 0x020, 'b'),          # own flow table, 2 entries of 16 B
+    ('name_dlc1', 0x030, 0x020, 'c'),
+    ('name_dlc2', 0x050, 0x020, 'c'),
+    ('name_other', 0x070, 0x020, 'c'),
+    ('cave_a', 0x090, 0x040, 'a'),
+    ('set_request', 0x0d0, 0x010, 'b'),   # flow step: request byte = 1
+    ('cave_b', 0x0e0, 0x070, 'b'),
+    ('cave_c', 0x150, 0x070, 'c'),
+)
+STAGE_SIZE = LAYOUT[-1][1] + LAYOUT[-1][2]
+STAGE_END = STAGE_BASE + STAGE_SIZE
+SLOTS = {name: (STAGE_BASE + offset, size, part) for name, offset, size, part in LAYOUT}
+OTHER_COUNT = SLOTS['cells'][0]   # run-time counter: autosaves written as Autosave_Other
+OTHER_LAST = OTHER_COUNT + 4      # run-time: raw marker of the last one
+FLOW = SLOTS['flow'][0]
+NAME_DLC1 = SLOTS['name_dlc1'][0]
+NAME_DLC2 = SLOTS['name_dlc2'][0]
+NAME_OTHER = SLOTS['name_other'][0]
+CAVE_A = SLOTS['cave_a'][0]
+SET_REQUEST = SLOTS['set_request'][0]
+CAVE_B = SLOTS['cave_b'][0]
+CAVE_C = SLOTS['cave_c'][0]
+
+
+def zones_of(part):
+    """Address ranges of one part: its slots, neighbours merged."""
+    ranges = []
+    for _, offset, size, owner in LAYOUT:
+        if owner != part:
+            continue
+        low = STAGE_BASE + offset
+        if ranges and ranges[-1][1] == low:
+            ranges[-1] = (ranges[-1][0], low + size)
+            continue
+        ranges.append((low, low + size))
+    return ranges
+
+
+ZONES = {part: zones_of(part) for part in 'abc'}
 PART_IDS = {'a': 'tucf.a', 'b': 'tucf.b', 'c': 'tucf.c'}
 
 # bytes of the unpatched game the caves rely on: (part, va, hex, why)
@@ -287,7 +327,11 @@ def site(va, orig, new, what):
     return {'va': va, 'orig': orig, 'new': new, 'what': what}
 
 
-def cave_site(va, new, what):
+def cave_site(slot, new, what):
+    """A site in the block of the stage: placed by its LAYOUT slot, must fit into it."""
+    va, size, _ = SLOTS[slot]
+    if len(new) > size:
+        raise ValueError('slot %s holds 0x%x B, the bytes are 0x%x' % (slot, size, len(new)))
     return site(va, bytes(len(new)), new, what)
 
 
@@ -295,14 +339,14 @@ def build_parts():
     part_a = [
         site(SITE_A, bytes.fromhex('e8d90c0700'), hook(SITE_A, b'\xe8', CAVE_A, 5),
              'call debug stub 0x6457a0 -> call marker cave'),
-        cave_site(CAVE_A, cave_a(), 'marker cave'),
+        cave_site('cave_a', cave_a(), 'marker cave'),
     ]
     part_b = [
         site(SITE_B, bytes.fromhex('e98b990000'), hook(SITE_B, b'\xe9', CAVE_B, 5),
              'Continue thunk: jmp 0x789e70 -> jmp filter cave'),
-        cave_site(FLOW, flow_table(), 'flow table {read Autosave.TRUSave, 0, +1, +1}, {set request, 0, end, end}'),
-        cave_site(SET_REQUEST, cave_set_request(), 'flow step: request byte = 1'),
-        cave_site(CAVE_B, cave_b(), 'Continue filter cave'),
+        cave_site('flow', flow_table(), 'flow table {read Autosave.TRUSave, 0, +1, +1}, {set request, 0, end, end}'),
+        cave_site('set_request', cave_set_request(), 'flow step: request byte = 1'),
+        cave_site('cave_b', cave_b(), 'Continue filter cave'),
     ]
     part_c = [
         site(SITE_C_COPY, bytes.fromhex('33c0eb088da4240000000090'),
@@ -310,10 +354,10 @@ def build_parts():
              'idle state name copy -> call name cave; jmp 0x78b186'),
         site(SITE_C_STATE8, bytes.fromhex('680c148600'), b'\x68' + d32(NAME_BUFFER),
              'state 8: push L"Autosave" -> push the name buffer'),
-        cave_site(NAME_DLC1, wide('Autosave_DLC1', 0x20), 'L"Autosave_DLC1"'),
-        cave_site(NAME_DLC2, wide('Autosave_DLC2', 0x20), 'L"Autosave_DLC2"'),
-        cave_site(NAME_OTHER, wide('Autosave_Other', 0x20), 'L"Autosave_Other"'),
-        cave_site(CAVE_C, cave_c(), 'autosave name cave'),
+        cave_site('name_dlc1', wide('Autosave_DLC1', 0x20), 'L"Autosave_DLC1"'),
+        cave_site('name_dlc2', wide('Autosave_DLC2', 0x20), 'L"Autosave_DLC2"'),
+        cave_site('name_other', wide('Autosave_Other', 0x20), 'L"Autosave_Other"'),
+        cave_site('cave_c', cave_c(), 'autosave name cave'),
     ]
     return {'a': part_a, 'b': part_b, 'c': part_c}
 
@@ -438,17 +482,46 @@ def rel32_into(exe, low, high):
     return found
 
 
-def check_zones(exe, part, sites):
-    for entry in sites:
-        if entry['va'] in GAME_SITES:
+def check_layout(parts):
+    """The placement itself: contiguous slots, an aligned block behind the padshadow run, every site inside its
+    part's zones (so no byte of the stage can land below STAGE_BASE)."""
+    position = 0
+    for name, offset, size, _ in LAYOUT:
+        if offset != position:
+            raise Refused('internal: slot %s starts at +0x%x, expected +0x%x' % (name, offset, position))
+        position += size
+    if STAGE_BASE % 16 or STAGE_BASE < PADSHADOW_RUN[1] or LAYOUT[0][2] < QUIET_HEAD:
+        raise Refused('internal: block 0x%x..0x%x is not aligned, reaches into the padshadow run 0x%x..0x%x or has '
+                      'no quiet head' % ((STAGE_BASE, STAGE_END) + PADSHADOW_RUN))
+    for part, sites in parts.items():
+        for entry in sites:
+            if entry['va'] in GAME_SITES:
+                continue
+            end = entry['va'] + len(entry['new'])
+            if not any(low <= entry['va'] and end <= high for low, high in ZONES[part]):
+                raise Refused('internal: 0x%x..0x%x is outside the zones of part %s' % (entry['va'], end, part))
+
+
+def check_block(exe, states):
+    """The block belongs to this stage and to nothing else: the quiet head is zero in every state, and where a part
+    is not applied yet its zones are zero - selected or not. Only the block is looked at, not the rest of the free
+    run (the padshadow run below it may be in use)."""
+    exe.off(STAGE_BASE, STAGE_SIZE)
+    if exe.rd(STAGE_BASE, QUIET_HEAD) != bytes(QUIET_HEAD):
+        raise Refused('block 0x%x..0x%x: the first %d bytes (run-time cells) are not zero in the file' % (
+            STAGE_BASE, STAGE_END, QUIET_HEAD))
+    for part, state in states.items():
+        if state != 'original':
             continue
-        end = entry['va'] + len(entry['new'])
-        if not any(low <= entry['va'] and end <= high for low, high in ZONES[part]):
-            raise Refused('internal: 0x%x..0x%x is outside the zones of part %s' % (entry['va'], end, part))
+        for low, high in ZONES[part]:
+            if exe.rd(low, high - low) != bytes(high - low):
+                raise Refused('block 0x%x..0x%x: zone 0x%x..0x%x (part %s) is not free (not all zero)' % (
+                    STAGE_BASE, STAGE_END, low, high, part))
+
+
+def check_zones(exe, part):
     data = bytes(exe.data)
     for low, high in ZONES[part]:
-        if exe.rd(low, high - low) != bytes(high - low):
-            raise Refused('zone 0x%x..0x%x is not free (not all zero)' % (low, high))
         absolute = dwords_in(data, low, high)
         if absolute:
             raise Refused('zone 0x%x..0x%x is referenced: dword at file offset 0x%x' % (low, high, absolute[0]))
@@ -490,6 +563,7 @@ def apply(exe, wanted):
     written."""
     parts = build_parts()
     check_header(exe)
+    check_layout(parts)
     check_no_overlap(parts)
     states = {}
     for part, sites in parts.items():
@@ -498,10 +572,11 @@ def apply(exe, wanted):
             raise Refused('part %s is changed or only partly applied: %s' % (part, first_difference(exe, odd)))
     if 'b' in wanted and 'c' not in wanted and states['c'] != 'patched':
         raise Refused('part b needs part c (the base game autosave must stay a base game state)')
+    check_block(exe, states)
     todo = [part for part in wanted if states[part] == 'original']
     for part in todo:
         check_context(exe, part)
-        check_zones(exe, part, parts[part])
+        check_zones(exe, part)
     rows = {}
     for part, sites in parts.items():
         rows[part] = {'id': PART_IDS[part], 'state_before': states[part], 'action': part_action(part, wanted, todo),
@@ -518,11 +593,14 @@ def apply(exe, wanted):
 
 
 def manifest(args, exe, rows, input_md5, output_md5):
-    labels = dict(flow=FLOW, name_dlc1=NAME_DLC1, name_dlc2=NAME_DLC2, name_other=NAME_OTHER, cave_a=CAVE_A,
-                  set_request=SET_REQUEST, cave_b=CAVE_B, cave_c=CAVE_C)
+    labels = {name: va for name, (va, _, _) in SLOTS.items() if name != 'cells'}
     return {
         'stage': 'tucf (draft)', 'input': args.src, 'input_md5': input_md5,
         'input_known': KNOWN_INPUTS.get(input_md5), 'output': args.dst, 'md5': output_md5,
+        'block': {'base': '0x%x' % STAGE_BASE, 'end': '0x%x' % STAGE_END, 'size': STAGE_SIZE,
+                  'quiet_head': QUIET_HEAD, 'file_offset': '0x%x' % exe.off(STAGE_BASE),
+                  'padshadow_run': '0x%x..0x%x' % PADSHADOW_RUN,
+                  'note': 'the padshadow run is the upstream stage padshadow, not part of this stage'},
         'parts': rows, 'labels': {name: '0x%x' % va for name, va in labels.items()},
         'data': {'other_count': '0x%x' % OTHER_COUNT, 'other_last_marker': '0x%x' % OTHER_LAST,
                  'file_offset': '0x%x' % exe.off(OTHER_COUNT), 'note': 'run-time values, zero in the file'},
@@ -537,8 +615,8 @@ def run(args):
     raw = open(args.src, 'rb').read()
     input_md5 = hashlib.md5(raw).hexdigest()
     if input_md5 not in KNOWN_INPUTS and not args.any_input:
-        raise Refused('IN md5 %s is not the stage tu616 (%s); --any-input checks the bytes only' % (
-            input_md5, ', '.join(KNOWN_INPUTS)))
+        raise Refused('IN md5 %s is not a known input (%s); --any-input checks the bytes only' % (
+            input_md5, ', '.join('%s = %s' % (name, md5) for md5, name in KNOWN_INPUTS.items())))
     exe = Exe(raw)
     rows, todo = apply(exe, parse_parts(args.parts))
     if not todo:

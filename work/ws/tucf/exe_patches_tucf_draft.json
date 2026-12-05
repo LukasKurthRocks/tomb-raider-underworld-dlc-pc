@@ -4,6 +4,14 @@
  "note": "Draft entries for the chain stage tucf. Not part of docs/data/exe_patches.json (see docs/EXE_PATCHES.md \"Draft: stage tucf\").",
  "generated_by": "work/ws/tucf/make_catalog_draft.py from the manifest of work/ws/tucf/patch_tucf.py",
  "image_base": "0x400000",
+ "block": {
+  "base": "0x1242d80",
+  "end": "0x1242f40",
+  "size": 448,
+  "quiet_head": 16,
+  "padshadow_run": "0x1242d10..0x1242d80",
+  "note": "the padshadow run is the upstream stage padshadow, not part of this stage"
+ },
  "patches": [
   {
    "id": "tucf.a",
@@ -16,6 +24,7 @@
    "fixed_since": "- (not upstream)",
    "aliases": "",
    "known_since": "2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)",
+   "builds_on": "tu616, or tu616 + padshadow (same sites, same bytes)",
    "where": "work/ws/tucf/patch_tucf.py --parts a",
    "in_game": "no",
    "status": "draft: offline (caves executed in test_tucf.py) / to test (exe)",
@@ -30,22 +39,22 @@
      "len": 5,
      "file_off": "0x1d4ac2",
      "orig": "e8d90c0700",
-     "patched": "e8e9e2c600",
+     "patched": "e849e3c600",
      "what": "call debug stub 0x6457a0 -> call marker cave"
     }
    ],
    "section_sites": [
     {
-     "va": "0x1242db0",
+     "va": "0x1242e10",
      "len": 56,
-     "file_off": "0x62cdb0",
+     "file_off": "0x62ce10",
      "orig": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
      "patched": "8b156492c50085d2742d8b46088b40708b80b40200000fb68890000000e3184933c040d3e00982a401000080f90a7507808aa701000010c3",
      "what": "marker cave"
     }
    ],
    "section_zones": [
-    "0x1242db0..0x1242df0"
+    "0x1242e10..0x1242e50"
    ],
    "runtime_data": [],
    "needed_for": "DLCs",
@@ -62,6 +71,7 @@
    "fixed_since": "- (not upstream)",
    "aliases": "",
    "known_since": "2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)",
+   "builds_on": "tu616, or tu616 + padshadow (same sites, same bytes)",
    "where": "work/ws/tucf/patch_tucf.py --parts c",
    "in_game": "no",
    "status": "draft: offline (caves executed in test_tucf.py) / to test (exe)",
@@ -76,7 +86,7 @@
      "len": 12,
      "file_off": "0x38b164",
      "orig": "33c0eb088da4240000000090",
-     "patched": "e8077dab00e9180000009090",
+     "patched": "e8677dab00e9180000009090",
      "what": "idle state name copy -> call name cave; jmp 0x78b186"
     },
     {
@@ -90,51 +100,51 @@
    ],
    "section_sites": [
     {
-     "va": "0x1242d50",
+     "va": "0x1242db0",
      "len": 32,
-     "file_off": "0x62cd50",
+     "file_off": "0x62cdb0",
      "orig": "0000000000000000000000000000000000000000000000000000000000000000",
      "patched": "4100750074006f0073006100760065005f0044004c0043003100000000000000",
      "what": "L\"Autosave_DLC1\""
     },
     {
-     "va": "0x1242d70",
+     "va": "0x1242dd0",
      "len": 32,
-     "file_off": "0x62cd70",
+     "file_off": "0x62cdd0",
      "orig": "0000000000000000000000000000000000000000000000000000000000000000",
      "patched": "4100750074006f0073006100760065005f0044004c0043003200000000000000",
      "what": "L\"Autosave_DLC2\""
     },
     {
-     "va": "0x1242d90",
+     "va": "0x1242df0",
      "len": 32,
-     "file_off": "0x62cd90",
+     "file_off": "0x62cdf0",
      "orig": "0000000000000000000000000000000000000000000000000000000000000000",
      "patched": "4100750074006f0073006100760065005f004f00740068006500720000000000",
      "what": "L\"Autosave_Other\""
     },
     {
-     "va": "0x1242e70",
+     "va": "0x1242ed0",
      "len": 93,
-     "file_off": "0x62ce70",
+     "file_off": "0x62ced0",
      "orig": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-     "patched": "a16892c500ba0c14860085c074388b88a40100008bc125ffffffef7429ba502d24013d00020000741dba702d24013d000400007411ba902d2401ff05202d2401890d242d2401b938f3fa000fb70266890183c20283c1026685c075efc3",
+     "patched": "a16892c500ba0c14860085c074388b88a40100008bc125ffffffef7429bab02d24013d00020000741dbad02d24013d000400007411baf02d2401ff05802d2401890d842d2401b938f3fa000fb70266890183c20283c1026685c075efc3",
      "what": "autosave name cave"
     }
    ],
    "section_zones": [
-    "0x1242d20..0x1242d30",
-    "0x1242d50..0x1242db0",
-    "0x1242e70..0x1242ee0"
+    "0x1242d80..0x1242d90",
+    "0x1242db0..0x1242e10",
+    "0x1242ed0..0x1242f40"
    ],
    "runtime_data": [
     {
-     "va": "0x1242d20",
+     "va": "0x1242d80",
      "len": 4,
      "what": "u32 counter: autosaves written as Autosave_Other (0 expected; != 0 is a finding)"
     },
     {
-     "va": "0x1242d24",
+     "va": "0x1242d84",
      "len": 4,
      "what": "u32: the raw marker +0x1a4 of the last such autosave"
     }
@@ -153,6 +163,7 @@
    "fixed_since": "- (not upstream)",
    "aliases": "",
    "known_since": "2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)",
+   "builds_on": "tu616, or tu616 + padshadow (same sites, same bytes)",
    "where": "work/ws/tucf/patch_tucf.py --parts b",
    "in_game": "no",
    "status": "draft: offline (caves executed in test_tucf.py) / to test (exe)",
@@ -168,39 +179,39 @@
      "len": 5,
      "file_off": "0x3804e0",
      "orig": "e98b990000",
-     "patched": "e91b29ac00",
+     "patched": "e97b29ac00",
      "what": "Continue thunk: jmp 0x789e70 -> jmp filter cave"
     }
    ],
    "section_sites": [
     {
-     "va": "0x1242d30",
+     "va": "0x1242d90",
      "len": 32,
-     "file_off": "0x62cd30",
+     "file_off": "0x62cd90",
      "orig": "0000000000000000000000000000000000000000000000000000000000000000",
-     "patched": "c09f7800000000000100000001000000f02d240100000000ffff0000ffff0000",
+     "patched": "c09f7800000000000100000001000000502e240100000000ffff0000ffff0000",
      "what": "flow table {read Autosave.TRUSave, 0, +1, +1}, {set request, 0, end, end}"
     },
     {
-     "va": "0x1242df0",
+     "va": "0x1242e50",
      "len": 10,
-     "file_off": "0x62cdf0",
+     "file_off": "0x62ce50",
      "orig": "00000000000000000000",
      "patched": "c605bdf7fa000133c0c3",
      "what": "flow step: request byte = 1"
     },
     {
-     "va": "0x1242e00",
+     "va": "0x1242e60",
      "len": 104,
-     "file_off": "0x62ce00",
+     "file_off": "0x62ce60",
      "orig": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
-     "patched": "833d60ede7000a755aa0dae8fa002c033c01774fa16892c50085c0744680781000744083b8a4010000007437833d58718b0011752e833da0f7fa00007525803dbdf7fa0000751cc705a4f7fa0000000000c605a8f7fa0000c705a0f7fa00302d2401c3e9087054ff",
+     "patched": "833d60ede7000a755aa0dae8fa002c033c01774fa16892c50085c0744680781000744083b8a4010000007437833d58718b0011752e833da0f7fa00007525803dbdf7fa0000751cc705a4f7fa0000000000c605a8f7fa0000c705a0f7fa00902d2401c3e9a86f54ff",
      "what": "Continue filter cave"
     }
    ],
    "section_zones": [
-    "0x1242d30..0x1242d50",
-    "0x1242df0..0x1242e70"
+    "0x1242d90..0x1242db0",
+    "0x1242e50..0x1242ed0"
    ],
    "runtime_data": [],
    "needed_for": "DLCs",
@@ -215,7 +226,48 @@
    "tucf.c",
    "tucf.b"
   ],
-  "md5": "fb730965e676587aacc4c7bccfd4c7c4",
+  "md5": "37ac742e9ffd704cc4546a5c14040ea5",
   "note": "stage tu616 + tucf.a / tucf.c / tucf.b (draft, not published)"
- }
+ },
+ "profile_on_padshadow": {
+  "name": "b274_padshadow_tucf",
+  "base": "b274",
+  "add": [
+   "padshadow",
+   "tucf.a",
+   "tucf.c",
+   "tucf.b"
+  ],
+  "md5": "e1aa5b3f47423414547bc91d2695c012",
+  "input_md5": "2766ae164d0a0f240b6da2abe33d3841",
+  "note": "stage tu616 + upstream stage padshadow + tucf.a / tucf.c / tucf.b (draft, not published)"
+ },
+ "other_stages": [
+  {
+   "id": "padshadow",
+   "owner": "upstream (stage of its own, not part of tucf)",
+   "md5": "2766ae164d0a0f240b6da2abe33d3841",
+   "input_md5": "eee91f786b7d198a51de2b2d7c7cddab",
+   "code": {
+    "va": "0x1242d10",
+    "len": 111
+   },
+   "detect": [
+    {
+     "va": "0x123df5c",
+     "len": 8,
+     "orig": "e8ccfcffff0fb6d8",
+     "patched": "e8af4d00000fb6d8",
+     "what": "shadow_update: call sh_held -> call ps_held (movzx ebx, al kept)"
+    },
+    {
+     "va": "0x1242d10",
+     "len": 16,
+     "orig": "00000000000000000000000000000000",
+     "patched": "e818afffff84c0755d803de6b48a0000",
+     "what": "the first 16 of its 111 code bytes (ps_held)"
+    }
+   ]
+  }
+ ]
 }

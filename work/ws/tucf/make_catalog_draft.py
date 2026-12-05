@@ -1,8 +1,16 @@
 #!/usr/bin/env python3
 """make_catalog_draft.py MANIFEST.json --out DRAFT.json
+        [--on-padshadow MANIFEST2.json] [--padshadow-manifest PADSHADOW.json]
         [--catalog CATALOG.json --merged-out MERGED.json [--tufin-from STAGE.exe]]
 -- catalogue DRAFT for the chain stage tucf: three entries (tucf.a / tucf.b / tucf.c) in the entry format of
 docs/data/exe_patches.json, built from the manifest patch_tucf.py writes.
+
+The stage builds on two inputs with ONE placement (patch_tucf.py): MANIFEST.json = the build on stage tu616,
+--on-padshadow = the manifest of the build on the upstream stage padshadow. Both must name the same sites with the
+same bytes and file offsets (else exit 1); the second build gets a profile of its own (`profile_on_padshadow`).
+--padshadow-manifest = the manifest the upstream script patch_padshadow.py writes: its call site and the first 16
+bytes of its code go into `other_stages` (how a reader recognises that stage; taken from its manifest, not typed
+here). `block` = the run of .tufin this stage owns and the padshadow run below it.
 
 Why a file of its own and not rows in docs/data/exe_patches.json:
   - the stage is a proposal (built and checked offline, not played, not accepted upstream);
@@ -19,7 +27,8 @@ current tool ignores the key); `runtime_data` = cells the code writes while the 
 --merged-out writes catalogue + draft entries + profile `b274_tucf` for a local check run
 (`tools/exe_patches.py check EXE --catalog MERGED.json`). --tufin-from STAGE.exe also puts the md5 of that exe's
 .tufin into up.sections, to show that this md5 is the only thing between the stage exe and "all known".
-Exit: 0 = written, 1 = the manifest does not hold all three parts as written or applied, 2 = usage.
+Exit: 0 = written, 1 = the manifest does not hold all three parts as written or applied, or the two builds do not
+agree, 2 = usage.
 """
 import argparse
 import hashlib
@@ -29,7 +38,9 @@ import sys
 
 TUFIN = 0x1242000
 PROFILE = 'b274_tucf'
+PROFILE_ON_PADSHADOW = 'b274_padshadow_tucf'
 BASE_PROFILE = 'b274'
+DETECT_HEAD = 16                  # bytes of the padshadow code a reader compares
 ORDER = {'tucf.a': 60, 'tucf.c': 61, 'tucf.b': 62}
 KNOWN_SINCE = '2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)'
 
@@ -105,6 +116,7 @@ def entry(part, manifest):
         'id': part_id, 'short': text['short'], 'short_de': text['short_de'], 'order': ORDER[part_id],
         'title': text['title'], 'origin': text['origin'], 'stage': 'tucf (draft, on tu616)',
         'fixed_since': '- (not upstream)', 'aliases': '', 'known_since': KNOWN_SINCE,
+        'builds_on': 'tu616, or tu616 + padshadow (same sites, same bytes)',
         'where': 'work/ws/tucf/patch_tucf.py --parts %s' % part_id[-1],
         'in_game': 'no', 'status': 'draft: offline (caves executed in test_tucf.py) / to test (exe)',
         'stage_evidence': 'manifest of patch_tucf.py on the stage tu616 exe (input md5 %s)' % manifest['input_md5'],
@@ -116,18 +128,44 @@ def entry(part, manifest):
     }
 
 
-def build_draft(manifest):
+def all_sites(manifest):
+    return {part['id']: [catalogue_site(site) for site in part['sites']] for part in manifest['parts'].values()}
+
+
+def padshadow_stage(other):
+    """How to recognise the upstream stage padshadow: its call site and the head of its code, from its manifest."""
+    code = other['code']
+    detect = [{'va': site['va'], 'len': site['len'], 'orig': site['old'], 'patched': site['new'],
+               'what': site['what']} for site in other['sites']]
+    detect.append({'va': code['va'], 'len': DETECT_HEAD, 'orig': '00' * DETECT_HEAD,
+                   'patched': code['hex'][:2 * DETECT_HEAD],
+                   'what': 'the first %d of its %d code bytes (ps_held)' % (DETECT_HEAD, code['len'])})
+    return {'id': 'padshadow', 'owner': 'upstream (stage of its own, not part of tucf)', 'md5': other['md5'],
+            'input_md5': other['input_md5'], 'code': {'va': code['va'], 'len': code['len']}, 'detect': detect}
+
+
+def build_draft(manifest, second=None, other=None):
     parts = sorted(manifest['parts'].values(), key=lambda part: ORDER[part['id']])
-    return {
+    draft = {
         'format': 1, 'draft': True,
         'note': 'Draft entries for the chain stage tucf. Not part of docs/data/exe_patches.json (see '
                 'docs/EXE_PATCHES.md "Draft: stage tucf").',
         'generated_by': 'work/ws/tucf/make_catalog_draft.py from the manifest of work/ws/tucf/patch_tucf.py',
         'image_base': '0x400000',
+        'block': {key: manifest['block'][key] for key in ('base', 'end', 'size', 'quiet_head', 'padshadow_run',
+                                                          'note')},
         'patches': [entry(part, manifest) for part in parts],
         'profile': {'name': PROFILE, 'base': BASE_PROFILE, 'add': [part['id'] for part in parts],
                     'md5': manifest['md5'], 'note': 'stage tu616 + tucf.a / tucf.c / tucf.b (draft, not published)'},
     }
+    if second is not None:
+        draft['profile_on_padshadow'] = {
+            'name': PROFILE_ON_PADSHADOW, 'base': BASE_PROFILE, 'add': ['padshadow'] + [part['id'] for part in parts],
+            'md5': second['md5'], 'input_md5': second['input_md5'],
+            'note': 'stage tu616 + upstream stage padshadow + tucf.a / tucf.c / tucf.b (draft, not published)'}
+    if other is not None:
+        draft['other_stages'] = [padshadow_stage(other)]
+    return draft
 
 
 def section_md5(path, va):
@@ -185,6 +223,8 @@ def main(argv):
     parser = argparse.ArgumentParser(description='catalogue draft for the chain stage tucf')
     parser.add_argument('manifest')
     parser.add_argument('--out', required=True, help='draft entries (JSON)')
+    parser.add_argument('--on-padshadow', help='manifest of the build on the upstream stage padshadow (same sites)')
+    parser.add_argument('--padshadow-manifest', help='manifest of the upstream stage padshadow (read only)')
     parser.add_argument('--catalog', help='docs/data/exe_patches.json (read only)')
     parser.add_argument('--merged-out', help='catalogue + draft, for a local check run (keep it out of docs/data)')
     parser.add_argument('--tufin-from', help='stage exe: its .tufin md5 replaces the one of up.sections in MERGED')
@@ -195,7 +235,16 @@ def main(argv):
     if not complete(manifest):
         print('REFUSED: the manifest does not hold all three parts (build with --parts a,c,b)')
         return 1
-    draft = build_draft(manifest)
+    second = json.load(open(args.on_padshadow, encoding='utf-8')) if args.on_padshadow else None
+    if second is not None and (not complete(second) or all_sites(second) != all_sites(manifest)):
+        print('REFUSED: the build on padshadow does not hold the same sites as the build on tu616')
+        return 1
+    other = json.load(open(args.padshadow_manifest, encoding='utf-8')) if args.padshadow_manifest else None
+    if other is not None and second is not None and second['input_md5'] != other['md5']:
+        print('REFUSED: the build on padshadow has input md5 %s, the padshadow manifest names %s' % (
+            second['input_md5'], other['md5']))
+        return 1
+    draft = build_draft(manifest, second, other)
     write_json(args.out, draft)
     print('draft: %d entries, profile %s md5 %s -> %s' % (len(draft['patches']), PROFILE, manifest['md5'], args.out))
     if args.merged_out:

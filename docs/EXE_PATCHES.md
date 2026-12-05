@@ -212,31 +212,55 @@ A proposal for one more chain stage on top of `tu616`: built and checked offline
 part of the catalogue JSON, not sent upstream**. What it does and why: ENGINE 6.2 "Draft exe stage tucf", Knowledge
 "The Continue fix as an exe stage - draft".
 
+**Place in `.tufin` (moved on 2026-12-05, TU-CF-3):** the stage owns ONE block, 0x1242d80 .. 0x1242f40 (448 bytes;
+`STAGE_BASE` + the offsets of `LAYOUT` in `patch_tucf.py`, nothing else places a byte). **The run 0x1242d10 ..
+0x1242d7f belongs to the upstream stage `padshadow`** (its code `ps_held`, 111 bytes at 0x1242d10, call site
+0x123df5c; a stage of its own on upstream's branch, not part of this draft), **and this stage lies behind it, from
+0x1242d80.** The first draft of the stage (0x1242d20 .. 0x1242ee0) overlapped that run; it was never installed and is
+no longer supported (no switch for it). The same block serves both inputs: `tu616` alone (md5 `eee91f78`) and
+`tu616` + `padshadow` (md5 `2766ae16`) - same sites, same bytes, same file offsets (`make_catalog_draft.py
+--on-padshadow` refuses anything else). The first 16 bytes of the block are the two run-time cells and padding, zero
+in the file: the listing check of `padshadow` wants 16 zero bytes behind its code (0x1242d7f .. 0x1242d8e). Order when
+both are wanted: `padshadow` first, then `tucf` (the `padshadow` script asks for the md5 of `tu616` and for a zero,
+unreferenced run 0x1242d0a .. 0x1243000). 0x1242f40 .. 0x1243000 (192 bytes) stays free.
+
 ```
-../bin/pyt work/ws/tucf/patch_tucf.py TU616_EXE OUT_EXE [--parts a,c,b]      # checks every byte first; manifest OUT.json
-../bin/pyt work/ws/tucf/test_tucf.py OUT_EXE OUT.json --original TU616_EXE \
-    --draft work/ws/tucf/exe_patches_tucf_draft.json   # decode + run the new code; exit 0 = "129 checks, 0 failed"
-                                                       # (117 without --draft, 84 without --original and --draft)
+../bin/pyt work/ws/tucf/patch_tucf.py IN_EXE OUT_EXE [--parts a,c,b]         # IN = tu616 or tu616 + padshadow;
+                                                                             # checks every byte first; manifest OUT.json
+../bin/pyt work/ws/tucf/test_tucf.py OUT_EXE OUT.json --original IN_EXE \
+    --draft work/ws/tucf/exe_patches_tucf_draft.json   # decode + run the new code; exit 0 = "137 checks, 0 failed"
+                                                       # (125 without --draft, 90 without --original and --draft)
+    [--padshadow PADSHADOW_EXE]                        # on tu616 + padshadow: + 6 = "143 checks, 0 failed"
 ../bin/pyt work/ws/tucf/make_catalog_draft.py OUT.json --out work/ws/tucf/exe_patches_tucf_draft.json \
+    [--on-padshadow OUT2.json] [--padshadow-manifest PADSHADOW.json] \
     --catalog docs/data/exe_patches.json --merged-out MERGED.json [--tufin-from OUT_EXE]
 ../bin/pyt tools/exe_patches.py --catalog MERGED.json check OUT_EXE
 ```
 
+`test_tucf.py` takes the placement from `patch_tucf.py` (import, not a second list). Its groups `placement` (no site
+of the stage below 0x1242d80, `.tufin` differs from the input only inside the block, the `padshadow` run as in the
+input, 16 quiet bytes) and `padshadow` (its 111 code bytes and its call site byte for byte as in the `padshadow` exe
+and in its manifest; the stage exe differs from the `padshadow` exe in exactly the 291 bytes this stage changes) are
+the proof that the two stages do not touch each other.
+
 | ID | Sites | Origin | Needed for (evidence) | Stage / build | What | Bytes | Status |
 |---|---|---|---|---|---|---|---|
-| tucf.a | 0x5d4ac2 5; `.tufin` 0x1242db0 56 | TU | DLCs: TU 0x8229ac18 marks every state made in a DLC (level byte 10 = DLC 1 -> 0x200, 11 = DLC 2 -> 0x400 + 0x10000000; Xbox saves hold 0x200 / 0x10000400); the PC listener calls an empty stub there and PC saves hold 0 (ENGINE 6.2 "DLC marker in the game block") | tucf (draft) on tu616 | DLC marker in the save: unit-loaded listener slot 3 sets the level bit in game block +0x1a4 | `e8 d9 0c 07 00` / `e8 e9 e2 c6 00` | draft: offline (run in `test_tucf.py`) / to test (exe) |
-| tucf.c | 0x78b164 12, 0x78adc3 5; `.tufin` 0x1242d50 32, 0x1242d70 32, 0x1242d90 32, 0x1242e70 93; run-time cells 0x1242d20 / 0x1242d24 | PC fix | DLCs: the PC writes `Autosave.TRUSave` after every checkpoint, in the DLCs too (the Xbox writes no autosave there, ENGINE 6.2 "Autosave on the Xbox"); a DLC checkpoint overwrites the base game autosave and `tucf.b` would have no base game state to read | tucf (draft) on tu616 | **PC fix** (no Xbox twin): autosave name by the snapshot marker - `Autosave`, `Autosave_DLC1`, `Autosave_DLC2`, anything else `Autosave_Other` + counter 0x1242d20 (should stay 0) | JSON | draft: offline (run in `test_tucf.py`) / to test (exe) |
-| tucf.b | 0x7804e0 5; `.tufin` 0x1242d30 32, 0x1242df0 10, 0x1242e00 104 | TU | DLCs: Xbox title update - "Continue" after a DLC loads the newest state without the marker (TU 0x824916b8; seen in game 2026-12-04); the PC "Continue" starts the RAM snapshot = the DLC just played | tucf (draft) on tu616 | "Continue" in the main menu with a marked snapshot first reads `Autosave.TRUSave`, then continues; **requires tucf.c** (and does nothing without `tucf.a`) | `e9 8b 99 00 00` / `e9 1b 29 ac 00` | draft: offline (run in `test_tucf.py`) / to test (exe) |
+| tucf.a | 0x5d4ac2 5; `.tufin` 0x1242e10 56 | TU | DLCs: TU 0x8229ac18 marks every state made in a DLC (level byte 10 = DLC 1 -> 0x200, 11 = DLC 2 -> 0x400 + 0x10000000; Xbox saves hold 0x200 / 0x10000400); the PC listener calls an empty stub there and PC saves hold 0 (ENGINE 6.2 "DLC marker in the game block") | tucf (draft) on tu616 | DLC marker in the save: unit-loaded listener slot 3 sets the level bit in game block +0x1a4 | `e8 d9 0c 07 00` / `e8 49 e3 c6 00` | draft: offline (run in `test_tucf.py`) / to test (exe) |
+| tucf.c | 0x78b164 12, 0x78adc3 5; `.tufin` 0x1242db0 32, 0x1242dd0 32, 0x1242df0 32, 0x1242ed0 93; run-time cells 0x1242d80 / 0x1242d84 | PC fix | DLCs: the PC writes `Autosave.TRUSave` after every checkpoint, in the DLCs too (the Xbox writes no autosave there, ENGINE 6.2 "Autosave on the Xbox"); a DLC checkpoint overwrites the base game autosave and `tucf.b` would have no base game state to read | tucf (draft) on tu616 | **PC fix** (no Xbox twin): autosave name by the snapshot marker - `Autosave`, `Autosave_DLC1`, `Autosave_DLC2`, anything else `Autosave_Other` + counter 0x1242d80 (should stay 0) | JSON | draft: offline (run in `test_tucf.py`) / to test (exe) |
+| tucf.b | 0x7804e0 5; `.tufin` 0x1242d90 32, 0x1242e50 10, 0x1242e60 104 | TU | DLCs: Xbox title update - "Continue" after a DLC loads the newest state without the marker (TU 0x824916b8; seen in game 2026-12-04); the PC "Continue" starts the RAM snapshot = the DLC just played | tucf (draft) on tu616 | "Continue" in the main menu with a marked snapshot first reads `Autosave.TRUSave`, then continues; **requires tucf.c** (and does nothing without `tucf.a`) | `e9 8b 99 00 00` / `e9 7b 29 ac 00` | draft: offline (run in `test_tucf.py`) / to test (exe) |
 
 All three need the section `.tufin` (`up.sections`, stage `fin`). Draft entries in the catalogue format:
 `work/ws/tucf/exe_patches_tucf_draft.json` (generated; `sites` = the `.text` sites, `section_sites` = the `.tufin`
-code and data, the same split as `up.chunk` / `up.dtpg`; proposed profile `b274_tucf` = `b274` + the three, md5
-`fb730965e676587aacc4c7bccfd4c7c4`).
+code and data, the same split as `up.chunk` / `up.dtpg`; `block` = the run of the stage and the `padshadow` run
+below it; proposed profile `b274_tucf` = `b274` + the three, md5 `37ac742e9ffd704cc4546a5c14040ea5`;
+`profile_on_padshadow` = the same on `tu616` + `padshadow`, md5 `e1aa5b3f47423414547bc91d2695c012`; `other_stages` =
+how to recognise `padshadow` - its call site 0x123df5c and the first 16 bytes of its code, taken from the manifest
+its own script writes). The first draft exe (md5 `fb730965`, block at 0x1242d20) is obsolete.
 
 **Why the entries are not in `docs/data/exe_patches.json`:**
 
 1. The catalogue keeps `.tufin` as one section site with an md5 (`up.sections`). The stage writes 391 bytes into
-   `.tufin` (0x1242d30 .. 0x1242ecd), so `exe_patches.py check` on the stage exe reports `up.sections` **unknown** (11 / 12 sites patched) and
+   `.tufin` (0x1242d90 .. 0x1242f2d), so `exe_patches.py check` on the stage exe reports `up.sections` **unknown** (11 / 12 sites patched) and
    exits 1 - with the catalogue as it is and with the three entries merged in (then: `tucf.a` / `tucf.c` / `tucf.b`
    patched, 43 patched, 1 unknown). With the `.tufin` md5 of the stage exe put into `up.sections` (`--tufin-from`) the
    same exe is "all known", profile `b274_tucf`, exit 0 - and then `tu616` / B270 are the ones with `up.sections`
@@ -246,7 +270,12 @@ code and data, the same split as `up.chunk` / `up.dtpg`; proposed profile `b274_
 
 Checked 2026-12-05 with the merged catalogue (not kept in the repository): `tu616` exit 0, profile `b274`, the three
 entries original; B270 (`cs2`) exit 0, profile `b270`; Steamless exit 0, 48 original; `diff TU616_EXE OUT_EXE`: 5
-ranges, all catalogued (4 in `.text` = the three entries, 1 in `.tufin` = `up.sections`).
+ranges, all catalogued (4 in `.text` = the three entries, 1 in `.tufin` = `up.sections`). Run again with the moved
+block (TU-CF-3): the stage exe on `tu616` exit 1 with 43 patched, 1 unknown (`up.sections`), exit 0 and profile
+`b274_tucf` with `--tufin-from`; the stage exe on `tu616` + `padshadow` exit 1 with 43 patched, 1 unknown; `tu616`
+exit 0, profile `b274`, the three entries original. B270 and Steamless were not run again (the `.text` sites and
+their original bytes are the same). The `padshadow` exe alone is `up.sections` unknown with the catalogue as it is
+(10 / 12 sites: its call site is in `.tuext`, its code in `.tufin`).
 
 **Plugin overlaps of the draft** (TruMenu 0.22.89 source, read only; 1173 byte-check rows and 22 rel32 patch rows of
 `TruMenu.cpp` compared on both exes; the other plugin sources searched do not name the four `.text` sites):
@@ -264,25 +293,45 @@ the end-scene gates K / S have their own byte checks (none on a stage site), W /
 0x7804e0 and is set only while a DLC autosave is picked. No stage byte is written. Details: ENGINE 6.2 "Stage tucf and
 TruMenu".
 
+**The upstream stage `padshadow` against this draft and this fork's plugins** (TU-CF-3, 2026-12-05; the stage
+changes the rel32 of the call 0x123df5c in `.tuext` and writes 0x1242d10 .. 0x1242d7e in `.tufin`; it reads
+`sh_held` 0x123dc2d and its API block 0x123d820, the control byte 0x8ab4e6, the controller pointer 0xa02b68 and one
+import slot):
+
+| Against | Result | Evidence |
+|---|---|---|
+| stage `tucf` (12 sites) | no conflict since the move | `test_tucf.py` groups `placement` and `padshadow` on the combined exe, 143 checks, 0 failed |
+| TruShadowPower, TruShadowCombat, TruShadowHud | no conflict | their sources name neither 0x123df5c nor 0x123dc2d / `sh_held` nor an address 0x1242dxx (search, no hit) |
+| every other plugin source under `src/asi` | no conflict | the same search hits `TruMenu.cpp` only |
+| TruMenu byte checks and patch sites | no conflict | no row or site of `TruMenu.cpp` lies in 0x123dxxx; in `.tufin` 0x1242d00 .. 0x1242fff only the table `kTucfSites` (0.22.90: the first draft's block, which is why that table is moved with 0.22.91). TruMenu writes the control byte 0x8ab4e6 (`player.control`, photo mode) - `ps_held` reads it as the same gate `sh_held` already uses, so the pad route follows the Shift route |
+| `tools/trumenu_ini_check.py` | no conflict | it names no address of either range; the stage table comes from the draft JSON |
+
 **Proposed rows for upstream's chain** (`work/ws/exe_chain/CATENA.md` and `tools/chain.py` are not on this branch, so
 nothing was added there):
 
 | # | stage | script | in | out | purpose | reproduced |
 |---|---|---|---|---|---|---|
-| 37 | tucf | `work/ws/tucf/patch_tucf.py` | `eee91f78` (tu616) | `fb730965` | DLC marker at unit load (TU 0x8229ac18), autosave per game part (PC fix), "Continue" reads the base game autosave when the snapshot is a DLC state (effect of TU 0x824916b8) | yes: two builds, and a -> c -> b one part at a time, give the same md5 |
+| 37 | tucf | `work/ws/tucf/patch_tucf.py` | `eee91f78` (tu616) | `37ac742e` | DLC marker at unit load (TU 0x8229ac18), autosave per game part (PC fix), "Continue" reads the base game autosave when the snapshot is a DLC state (effect of TU 0x824916b8) | yes: one build with all parts and a -> c -> b one part at a time give the same md5 |
+| 38 | tucf (behind upstream's own 37 `padshadow`) | `work/ws/tucf/patch_tucf.py` | `2766ae16` (padshadow) | `e1aa5b3f` | the same sites and bytes; `padshadow` untouched | yes: one build with all parts and a -> c -> b one part at a time give the same md5 |
 
-`('tucf', 'fb730965e676587aacc4c7bccfd4c7c4', 'ws/tucf/tru_s8n_sap_cs2_tu616_tucf_cs.exe', 'work/ws/tucf/patch_tucf.py', [])`
+`('tucf', '37ac742e9ffd704cc4546a5c14040ea5', 'ws/tucf/tru_s8n_sap_cs2_tu616_tucf_cs.exe', 'work/ws/tucf/patch_tucf.py', [])`
+(behind `padshadow`: md5 `e1aa5b3f47423414547bc91d2695c012`). The `padshadow` exe was built here from upstream's
+script on `tu616` and has the md5 its chain names (`2766ae16`).
 
 **Where the draft leaves upstream's rules for a new stage** (`CATENA.md` "Adding a NEW stage"), each an open point:
 
-- Place: `.tufin` 0x1242d20 .. 0x1242ee0 inside the run 0x1242d0a .. 0x1243000 named there (as asked); the `.text`
-  tail is not used.
-- Assembler: fixed encodings from a small assembler inside the script, not `asmx` / clang (clang is not installed
-  here and `asmx.py` is not on this branch). The bytes are decoded again and run by `test_tucf.py`.
+- Place: `.tufin` 0x1242d80 .. 0x1242f40 inside the run 0x1242d0a .. 0x1243000 named there (as asked), behind the
+  run of `padshadow` (0x1242d10 .. 0x1242d7f); the `.text` tail is not used. **Asked of upstream:** keep a list of
+  the owners of that run in the chain notes (`padshadow` 0x1242d10 + 111, `tucf` 0x1242d80 + 448, free from
+  0x1242f40) - two stages picked the start of the same run on the same day.
+- Assembler: fixed encodings from a small assembler inside the script, not `asmx` / clang (`asmx.py` is not on this
+  branch). The bytes are decoded again and run by `test_tucf.py`.
 - Switch: no bit of the fin mask 0x1242020 (bit 6 is free); the three parts are chosen at build time (`--parts`).
 - Emulation gate: no unicorn here; `test_tucf.py` runs the patched and the unpatched exe in its own small
   interpreter (compares marker, name buffer, registers, stack, written memory, calls) and checks that only the
-  declared sites changed. Not added to `tools/run_gates.py`.
+  declared sites changed. Not added to `tools/run_gates.py`. For the same reason the emulation gate of `padshadow`
+  (`emu_padshadow.py`) was **not run** on the combined exe; what stands in for it is the byte proof above (its code,
+  its call site and everything else outside this stage's 291 bytes are identical to the `padshadow` exe).
 - Manifest: sites with orig / patched, labels and data as in the stage manifests; the md5 is written, the output
   name is the caller's.
 

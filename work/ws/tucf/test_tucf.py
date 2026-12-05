@@ -19,6 +19,14 @@ decoded with capstone and executed in a small interpreter (no emulator package n
             against the first design draft (`entries`) differences are only listed.
   coverage  (with --original) same file size, and every byte that differs from IN.exe lies inside a site of the
             manifest (nothing else was changed).
+  placement the block of the stage as patch_tucf.py places it (STAGE_BASE / LAYOUT are imported from there, not
+            kept twice): the manifest names the same block and slots, no site of the stage lies below STAGE_BASE,
+            the first 16 bytes of the block are zero in the file; with --original no byte of .tufin outside the
+            block differs and the padshadow run below the block is the one of IN.exe.
+  padshadow (with --padshadow P.exe, the exe of the upstream stage padshadow, manifest P.json or
+            --padshadow-manifest) its code run and its call site are in PATCHED.exe byte for byte as in P.exe and in
+            its manifest, the code lies in the padshadow run and has 16 zero bytes behind it, and PATCHED.exe
+            differs from P.exe in exactly the bytes this stage changes.
 
 The interpreter knows only the instructions these paths use and stops with an error on anything else, on a read or
 write outside the image / the test's own memory, and after 20000 steps. Game functions the paths call are replaced by
@@ -27,11 +35,15 @@ Exit 0 = every check passed, 1 = at least one failed, 2 = usage.
 """
 import argparse
 import json
+import os
 import struct
 import sys
 
 import capstone
 from capstone import x86_const as X
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))      # the isolated interpreter has no script folder
+import patch_tucf as stage                                          # noqa: E402  placement: one source
 
 SENTINEL = 0x7fee0000
 STACK_LOW, STACK_TOP = 0x7ff00000, 0x7ff10000
@@ -89,6 +101,12 @@ class Image:
         if None in raw:
             raise Fault('0x%x is not in the image' % va)
         return bytes(raw)
+
+    def offset(self, va):
+        for start, _, rptr, rsize in self.sections:
+            if start <= va < start + rsize:
+                return rptr + va - start
+        raise Fault('0x%x has no file bytes' % va)
 
 
 class Machine:
@@ -510,6 +528,91 @@ def check_coverage(image, original, manifest, report):
                '%d B declared in %d sites' % (declared, len(spans)))
 
 
+def stage_sites(manifest):
+    """The sites of the manifest that lie in .tufin (the others are the hooks in the game code)."""
+    return [site for part in manifest['parts'].values() for site in part['sites']
+            if int(site['va'], 16) >= stage.TUFIN]
+
+
+def differing_offsets(first, second):
+    return {offset for offset in range(len(first)) if first[offset] != second[offset]}
+
+
+def check_placement(image, original, manifest, report):
+    base, end = stage.STAGE_BASE, stage.STAGE_END
+    block = manifest.get('block', {})
+    same_block = block.get('base') == '0x%x' % base and block.get('end') == '0x%x' % end
+    report.add('placement', 'manifest block = patch_tucf.py', same_block, 'manifest %s..%s, script 0x%x..0x%x' % (
+        block.get('base'), block.get('end'), base, end))
+    wanted = {name: '0x%x' % va for name, (va, _, _) in stage.SLOTS.items() if name != 'cells'}
+    cells = manifest['data']['other_count'] == '0x%x' % stage.OTHER_COUNT and \
+        manifest['data']['other_last_marker'] == '0x%x' % stage.OTHER_LAST
+    report.add('placement', 'labels and cells = LAYOUT slots', manifest['labels'] == wanted and cells,
+               '%d labels, counter %s, last marker %s' % (len(wanted), manifest['data']['other_count'],
+                                                           manifest['data']['other_last_marker']))
+    sites = stage_sites(manifest)
+    below = [site['va'] for site in sites if int(site['va'], 16) < base]
+    beyond = [site['va'] for site in sites if int(site['va'], 16) + site['len'] > end]
+    report.add('placement', 'no byte of the stage below 0x%x' % base, sites and not below,
+               '%d sites in .tufin, lowest %s, below: %s' % (len(sites), min(site['va'] for site in sites),
+                                                           ', '.join(below) or 'none'))
+    report.add('placement', 'no byte of the stage beyond 0x%x' % end, sites and not beyond,
+               'beyond: %s' % (', '.join(beyond) or 'none'))
+    aligned = base % 16 == 0 and base >= stage.PADSHADOW_RUN[1]
+    report.add('placement', 'block aligned, behind the padshadow run', aligned,
+               'base 0x%x, padshadow run 0x%x..0x%x' % ((base,) + stage.PADSHADOW_RUN))
+    head = image.read(base, stage.QUIET_HEAD)
+    report.add('placement', 'first %d bytes of the block zero in the file' % stage.QUIET_HEAD,
+               head == bytes(stage.QUIET_HEAD), head.hex())
+    if original is None or len(original.data) != len(image.data):
+        return
+    low, high = image.offset(base), image.offset(end - 1) + 1
+    tufin_low = image.offset(stage.TUFIN)
+    tufin_high = image.offset(stage.TUFIN + 0xfff) + 1
+    changed = sorted(differing_offsets(image.data[tufin_low:tufin_high], original.data[tufin_low:tufin_high]))
+    stray = [tufin_low + offset for offset in changed if not low <= tufin_low + offset < high]
+    report.add('placement', '.tufin differs from the input only inside the block', changed and not stray,
+               '%d bytes differ in .tufin, %d outside 0x%x..0x%x' % (len(changed), len(stray), base, end))
+    run_low, run_high = stage.PADSHADOW_RUN
+    kept = image.read(run_low, run_high - run_low) == original.read(run_low, run_high - run_low)
+    report.add('placement', 'padshadow run 0x%x..0x%x as in the input' % stage.PADSHADOW_RUN, kept,
+               'equal' if kept else 'DIFFERS')
+
+
+def check_padshadow(image, other, other_manifest, manifest, report):
+    """PATCHED.exe on top of the upstream stage padshadow: that stage is still there, byte for byte."""
+    code = other_manifest['code']
+    code_va, code_len, code_raw = int(code['va'], 16), code['len'], bytes.fromhex(code['hex'])
+    run_low, run_high = stage.PADSHADOW_RUN
+    inside = run_low <= code_va and code_va + code_len <= run_high and len(code_raw) == code_len
+    report.add('padshadow', 'its code lies in the padshadow run', inside, '0x%x + %d B, run 0x%x..0x%x' % (
+        code_va, code_len, run_low, run_high))
+    same_code = image.read(code_va, code_len) == other.read(code_va, code_len) == code_raw
+    report.add('padshadow', 'its %d code bytes unchanged' % code_len, same_code,
+               'PATCHED = padshadow exe = its manifest' if same_code else 'DIFFER')
+    behind = image.read(code_va + code_len, 16)
+    report.add('padshadow', '16 zero bytes behind its code', behind == bytes(16), '0x%x: %s' % (
+        code_va + code_len, behind.hex()))
+    for site in other_manifest['sites']:
+        va, raw = int(site['va'], 16), bytes.fromhex(site['new'])
+        same = image.read(va, len(raw)) == other.read(va, len(raw)) == raw
+        report.add('padshadow', 'its call site %s unchanged' % site['va'], same, raw.hex() if same else
+                   'PATCHED %s, padshadow exe %s' % (image.read(va, len(raw)).hex(), other.read(va, len(raw)).hex()))
+    same_size = len(image.data) == len(other.data)
+    report.add('padshadow', 'file size', same_size, '%d B, padshadow exe %d B' % (len(image.data), len(other.data)))
+    if not same_size:
+        return
+    ours = set()
+    for part in manifest['parts'].values():
+        for site in part['sites']:
+            start, old, new = int(site['file_off'], 16), bytes.fromhex(site['orig']), bytes.fromhex(site['patched'])
+            ours.update(start + index for index in range(len(new)) if old[index] != new[index])
+    differing = differing_offsets(image.data, other.data)
+    report.add('padshadow', 'difference to the padshadow exe = exactly this stage', differing == ours,
+               '%d bytes differ, %d changed by the manifest sites, %d only in the file, %d only in the manifest' % (
+                   len(differing), len(ours), len(differing - ours), len(ours - differing)))
+
+
 # ---------------------------------------------------------------- part a
 
 UNIT, LEVEL, ENVIRONMENT, UNIT_INFO, GAME_BLOCK = 0x30000000, 0x30001000, 0x30002000, 0x30003000, 0x30010000
@@ -766,6 +869,8 @@ def main(argv):
     parser.add_argument('--draft', help='catalogue draft (patches[].sites[] + section_sites[], must agree) or the '
                                         'first design draft (entries[].sites[], listed only)')
     parser.add_argument('--dis-out', help='write the listing of the patched sites here (decoded bytes)')
+    parser.add_argument('--padshadow', help='exe of the upstream stage padshadow that PATCHED.exe was built on')
+    parser.add_argument('--padshadow-manifest', help='its manifest (default: --padshadow without extension + .json)')
     args = parser.parse_args(argv)
     image = Image(args.patched)
     original = Image(args.original) if args.original else None
@@ -778,6 +883,11 @@ def main(argv):
             check_coverage(image, original, manifest, report)
         if args.draft:
             check_draft(manifest, json.load(open(args.draft, encoding='utf-8')), report)
+        check_placement(image, original, manifest, report)
+        if args.padshadow:
+            other_manifest = args.padshadow_manifest or os.path.splitext(args.padshadow)[0] + '.json'
+            check_padshadow(image, Image(args.padshadow), json.load(open(other_manifest, encoding='utf-8')),
+                            manifest, report)
         check_part_a(image, report)
         check_part_c(image, manifest, original, report)
         check_part_b(image, manifest, report)
