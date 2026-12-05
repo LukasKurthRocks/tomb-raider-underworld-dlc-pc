@@ -2928,6 +2928,44 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.88 - SK1: jump the loading screen's outfit / weapon panel slide (2026-12-05)
+
+Built on 0.22.87 into the workspace folder `local_results/sk1_0412/build_b` (not installed; `build` there is the step-2
+state without the armed press - do not use it); test sheet `docs/Testanleitung-SK1-0412.md`.
+
+- **What slides** (ENGINE 23 "UI vec3 timelines"): the outfit / weapon choice of the loading screen (script `uiloading`)
+  opens and closes its panel with six UI vec3 timelines of 4.0 s each - top half y -1 <-> -8, bottom half y 1.4 <-> 7.5,
+  scale y 0.505 <-> 0.15. The exe keeps every vec3 timeline in one list (`[0xcdc9f0]` {next, timeline} up to
+  `[0xa13f70]`) and evaluates it against the UI clock `[0xcdca34]`; a timeline's start `+0x0c` decides where it stands.
+- **Game settings -> Loading screen -> "Skip outfit / weapon panel slide with A"** (`menu.skippanel`,
+  `[Menu] SkipPanelAnim`, default 0): pad A or Enter (game window in front, TruMenu's menu and ring closed) jumps every
+  running slide timeline to its end - start := now - duration - 0.01, the game's own end path at its next update. A
+  slide timeline = duration 4.0, no loop, not paused, running, first / last key one of the six pairs (in x, y or z - the
+  log names which). The press stays armed for 500 ms, so the closing slide that the confirm itself starts is jumped
+  too. The press is **not** taken from the game: A still confirms in the game. Written only on the game thread
+  (PadHook); one `[PanelSkip]` line per jump (address, slide name, old / new start, delay to the press), one line when
+  nothing ran within the 500 ms (log level 2, level 1 with the log switch on).
+- **Game settings -> Loading screen -> "Panel slide log (diagnosis)"** (`menu.panelanimlog`, `[Menu] PanelAnimLog`,
+  default 0): `[PanelAnim] start` / `end` lines per run of every running vec3 timeline with the UI clock (end: finished,
+  ended with the +0x21 reset, idle again, started again, gone) and `running` lines at most every 250 ms (not for loops):
+  address, duration, start, now, rest, first / last key, slide name. Read only; shows which timelines are the slide and
+  how long the loading script still waits after it.
+- **Only the picture:** the loading script waits fixed times after starting the slide (f31: a fixed 1, f5: 9 blocks);
+  those waits are not touched, so the choice may take as long as before - whether time is saved is the live question.
+  Skipping the whole choice would be a separate step (not built).
+- 10 byte checks (update 0x5a85b0, its UI clock read 0x5a85d7, the list walk 0x5abeb4 / 0x5abec6, the evaluation
+  0x4cdbb0 at 0x4cdbbc / 0x4cdbca / 0x4cdbe8 / 0x4cdc25 / 0x4cdc36 / 0x4cdc3c); a difference = both switches do
+  nothing, one `[PanelSkip] ... disabled` line, the rows greyed. No hook, no patch; the walk stops after 512 nodes.
+  One line names the PadHook and Present thread ids (are they the same thread?).
+- TruLink: `menu.skippanel [0|1]`, `menu.panelanimlog [0|1]` (no argument = flip; both kept in TruMenu.ini).
+
+### TO TEST 0.22.88
+
+- Log on, one outfit / weapon choice: which `[PanelAnim]` timelines run, with which key component, and the time from
+  the slide's end to the next screen.
+- Skip on: A during the opening slide and as the confirm; `[PanelSkip]` lines, the panel standing at its end at once,
+  the delay of the closing slide to the press (within 500 ms?).
+
 ## 0.22.87 - TS2: every loaded sound as a list, play it, pick it as the toast sound (2026-12-04)
 
 Built on 0.22.86 into the workspace folder `local_results/ts2_0412/build_s3` (not installed); test sheet

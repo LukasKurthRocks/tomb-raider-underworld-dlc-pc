@@ -9106,6 +9106,9 @@ def check_02288():
                  '"Panel slide log (diagnosis)", "menu.panelanimlog", "", kQbBool'):
         if need not in grp:
             problems.append('SK1: bar group set_load misses %r' % need)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.22.88 - SK1: ' not in readme or '\n### TO TEST 0.22.88' not in readme:
+        problems.append('README.md: section "## 0.22.88 - SK1: ..." with "### TO TEST 0.22.88" missing')
     return problems, 'SK1 (panel slide: list [0xcdc9f0] walked with a %d-node guard, %d byte checks, slide = 4.0 s / no ' \
                      'loop / six key pairs, jump +0x0c = now - duration - 0.01 only on the game thread; [Menu] ' \
                      'SkipPanelAnim / PanelAnimLog, Game settings -> Loading screen)' % (512, len(SK1_CHECKS))
