@@ -14,7 +14,9 @@ decoded with capstone and executed in a small interpreter (no emulator package n
             State 8 (0x78adb5..0x78adce): the arguments of the path builder.
   part b    the script native 0x7a8580 is run for marker 0 / != 0 and with every condition switched off once; then
             the game's own flow runner (0x78b2c0) and result function (0x789590) are run on the new table.
-  draft     (with --draft) every site is compared with the draft entries of the same address.
+  draft     (with --draft) every site is compared with the draft entry of the same address. The catalogue draft
+            exe_patches_tucf_draft.json (`patches`: sites + section_sites) must hold every site with the same bytes;
+            against the first design draft (`entries`) differences are only listed.
   coverage  (with --original) same file size, and every byte that differs from IN.exe lies inside a site of the
             manifest (nothing else was changed).
 
@@ -460,18 +462,33 @@ def check_entries(original, sites, report):
                ', '.join('0x%x -> 0x%x' % pair for pair in foreign) or 'none')
 
 
+def draft_sites(draft):
+    """({va: site}, strict). Two formats: the catalogue draft of make_catalog_draft.py (`patches`, the .tufin part
+    under `section_sites`) is generated from the manifest and must agree (strict); the first design draft (`entries`)
+    is older than the placement, differences against it are listed only."""
+    strict = 'patches' in draft
+    entries = draft['patches'] if strict else draft.get('entries')
+    if entries is None:
+        raise SystemExit('--draft: neither "patches" (catalogue draft) nor "entries" (design draft) in the file')
+    sites = {}
+    for entry in entries:
+        for site in entry.get('sites', []) + entry.get('section_sites', []):
+            sites[site['va']] = site
+    return sites, strict
+
+
 def check_draft(manifest, draft, report):
-    drafted = {site['va']: site for entry in draft['entries'] for site in entry['sites']}
+    drafted, strict = draft_sites(draft)
     for part in manifest['parts'].values():
         for site in part['sites']:
+            case = '%s %s' % (part['id'], site['va'])
             old = drafted.get(site['va'])
             if old is None:
-                report.add('draft', '%s %s' % (part['id'], site['va']), True, 'new (not in the draft)')
+                report.add('draft', case, not strict, 'not in the draft' if strict else 'new (not in the draft)')
                 continue
-            same = old['patched'] == site['patched'] and old['orig'] == site['orig']
-            report.add('draft', '%s %s' % (part['id'], site['va']), True,
-                       'same as the draft' if same else 'CHANGED against the draft (%d -> %d B)' % (
-                           old['len'], site['len']))
+            same = old.get('patched') == site['patched'] and old.get('orig') == site['orig']
+            report.add('draft', case, same or not strict, 'same as the draft' if same else
+                       'CHANGED against the draft (%s -> %d B)' % (old.get('len'), site['len']))
 
 
 def check_coverage(image, original, manifest, report):
@@ -746,7 +763,8 @@ def main(argv):
     parser.add_argument('patched')
     parser.add_argument('manifest')
     parser.add_argument('--original', help='the unpatched input exe (entry and comparison checks)')
-    parser.add_argument('--draft', help='draft entries (JSON with entries[].sites[]) to compare the bytes with')
+    parser.add_argument('--draft', help='catalogue draft (patches[].sites[] + section_sites[], must agree) or the '
+                                        'first design draft (entries[].sites[], listed only)')
     parser.add_argument('--dis-out', help='write the listing of the patched sites here (decoded bytes)')
     args = parser.parse_args(argv)
     image = Image(args.patched)

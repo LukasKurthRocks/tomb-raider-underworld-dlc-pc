@@ -214,7 +214,9 @@ part of the catalogue JSON, not sent upstream**. What it does and why: ENGINE 6.
 
 ```
 ../bin/pyt work/ws/tucf/patch_tucf.py TU616_EXE OUT_EXE [--parts a,c,b]      # checks every byte first; manifest OUT.json
-../bin/pyt work/ws/tucf/test_tucf.py OUT_EXE OUT.json --original TU616_EXE  # decode + run the new code; exit 0 = 129 ok
+../bin/pyt work/ws/tucf/test_tucf.py OUT_EXE OUT.json --original TU616_EXE \
+    --draft work/ws/tucf/exe_patches_tucf_draft.json   # decode + run the new code; exit 0 = "129 checks, 0 failed"
+                                                       # (117 without --draft, 84 without --original and --draft)
 ../bin/pyt work/ws/tucf/make_catalog_draft.py OUT.json --out work/ws/tucf/exe_patches_tucf_draft.json \
     --catalog docs/data/exe_patches.json --merged-out MERGED.json [--tufin-from OUT_EXE]
 ../bin/pyt tools/exe_patches.py --catalog MERGED.json check OUT_EXE
