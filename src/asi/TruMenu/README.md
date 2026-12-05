@@ -2928,6 +2928,51 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.91 - TU-CF-3: the stage tucf moved behind the upstream stage padshadow (2026-12-05)
+
+Built on 0.22.90 into the workspace folder `local_results/tucf3_0512/build` (not installed); test sheets
+`docs/Testanleitung-TUCF2-0512.md` and `docs/Testanleitung-M44e4-0512.md`. Offline work: neither stage exe nor this
+build has been played.
+
+- **Why:** upstream's new stage `padshadow` (DLC 2 shadow power also while a pad shoulder button is held) keeps its
+  code in `.tufin` 0x1242d10 .. 0x1242d7e - where the first draft of the stage `tucf` had its block (0x1242d20 ..
+  0x1242ee0). The stage now is one block **0x1242d80 .. 0x1242f40**, the same bytes on an exe with and without
+  `padshadow` (`docs/EXE_PATCHES.md` "Draft: stage tucf").
+- **Stage table:** TruMenu's 12 stage sites follow the moved draft (hooks 0x5d4ac2 / 0x7804e0 / 0x78b164 with their
+  new targets, caves 0x1242e10 / 0x1242e60 / 0x1242ed0, flow table 0x1242d90, request step 0x1242e50, names 0x1242db0 /
+  0x1242dd0 / 0x1242df0). The `Autosave_Other` counter is read at 0x1242d80, its marker at 0x1242d84. Everything
+  stage mode does (0.22.90, below) is unchanged.
+- **Stage `padshadow` shown:** TruMenu reads that stage's call site 0x123df5c and the first 16 bytes of its code at
+  start. Log `[Saves] stage padshadow: 0` or `1` (with a reason when the site holds neither the bytes without the
+  stage nor the stage's, or is not readable - an exe of an older chain state); `save.stage` and Saves -> Autosaves ->
+  "Exe stage tucf: state" show `padshadow=0` / `padshadow=1` behind the three parts. TruMenu does nothing else with
+  it and never writes there.
+- **Unknown layout:** a stage hook that leads into `.tufin` but not to this build's cave (the first draft's exe, or a
+  later move) is reported as `[Saves] stage tucf: unknown layout, no stage mode - hook 0x.. leads to 0x.. in .tufin,
+  this build expects 0x..`. Every part that is not the game's own then reads "unknown" - no part is half recognised
+  as "stage" - and TruMenu's gates of those parts stay off (as for any unknown part; the end-scene gates K / S keep
+  their own checks).
+- No new INI key, no new item. Checker: `tools/trumenu_ini_check.py` `check_02291` (the table, the block, the cells
+  and the `padshadow` rows against the draft JSON).
+
+### TO TEST 0.22.91
+
+- Installed exe (no stage), start: `[Saves] stage tucf: a=original b=original c=original` and
+  `[Saves] stage padshadow: 0` with a reason behind it - expected `0x0123df5c is not readable in this exe` (offline:
+  the installed exe, md5 `a077a515`, has no section at that address; live the line may name other bytes instead).
+  Everything else as 0.22.90.
+- Stage exe on `tu616` (md5 `37ac742e`), start: `a=stage b=stage c=stage`, `[Saves] stage padshadow: 0`; Saves ->
+  Autosaves -> "Exe stage tucf: state" shows `stage tucf: a=stage b=stage c=stage, padshadow=0, Autosave_Other count
+  0`; Saves -> Autosaves -> "Autosave per game part" grey with "fixed by the exe (stage tucf.c)".
+- Stage exe on `padshadow` (md5 `e1aa5b3f`), start: the same with `[Saves] stage padshadow: 1` and `padshadow=1` in
+  Saves -> Autosaves -> "Exe stage tucf: state". DLC 2: the shadow power also with RB / LB held (that is the upstream
+  stage, not TruMenu).
+- The stage tests of 0.22.90 (below) on either stage exe: end scene without autosave, one file per part,
+  `Autosave_Other` count 0, "Continue" without a pick = the main game, a picked DLC through R / F'.
+- First draft's exe (md5 `fb730965`; not meant to be installed): `a=unknown b=unknown c=unknown` and the line
+  `[Saves] stage tucf: unknown layout, no stage mode - hook 0x005d4ac2 leads to 0x01242db0 in .tufin, this build
+  expects 0x01242e10`.
+
 ## 0.22.90 - M44e-4: the exe stage tucf next to TruMenu, LB / RB choose the autosave at "Continue" (2026-12-05)
 
 Built on 0.22.89 into the workspace folder `local_results/m44e4_0512/build` (not installed); test sheet

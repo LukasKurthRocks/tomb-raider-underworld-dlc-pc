@@ -9278,7 +9278,8 @@ def dv_rows(src, name):
 # 0.22.90: the byte check rows of the end-scene gates K / S (S1, S2, the request function, K, record id, query 0x62)
 M44E4_END_ROWS = (0x005d4905, 0x00788b3e, 0x00789e40, 0x006a1e10, 0x006a1da0, 0x0070a593)
 # 0.22.90 part 2: the byte checks of the Continue choice (text by id, the UIText draw's fetch, uiwinsave f2) - the same
-# bytes in the installed exe (md5 a077a515...) and in the stage exe (md5 fb730965...), read with tools/pe_bytes_check.py
+# bytes in the installed exe (md5 a077a515...) and in the stage exe, read with tools/pe_bytes_check.py (first draft's
+# exe md5 fb730965...; read again on the moved stage, md5 37ac742e... and e1aa5b3f... behind padshadow, 2026-12-05)
 M44E4_TEXT_ROWS = ((0x0049a7a0, '8b155838a00085d2741b8b0d5438a00085c974118b44240485c07c093b41047d048b0482c3'),
                    (0x005a7ee4, '8b86100200008b400450e8ad28efff'), (0x007804c0, '51a16492c50083c010'))
 M44E4_KEYS = ('Saves:ContinueChoose', 'Saves:ContinueLabel', 'Saves:ContinueLabelEsc')
@@ -9302,8 +9303,10 @@ def check_02290():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.90 (build M44e-4' not in ver or '; 0.22.89 F8-fix: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.90 (build M44e-4" and keep "; 0.22.89 F8-fix: "')
+    has_02290 = '"TruMenu 0.22.90 (build M44e-4' in ver or '; 0.22.90 M44e-4: ' in ver   # 0.22.91 keeps it as a part
+    if not has_02290 or '; 0.22.89 F8-fix: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.90 (build M44e-4" (or keep it as a part) '
+                        'and keep "; 0.22.89 F8-fix: "')
     # ---- part 1: the stage table equals the draft ----
     sec = section(src, '// ---- 0.22.90 (M44e-4 part 1): the exe stage tucf', '// ---- end of 0.22.90 stage tucf ----')
     if not sec:
@@ -9525,6 +9528,135 @@ def check_02290():
                      'aside with tucf.c, Continue R / F\' 0x7a8584 only for a picked DLC, save.stage / save.continue ' \
                      '<target>; 2 LB / RB choice: %d byte checks, text pointers 122 / 123 swapped and put back, no code ' \
                      'patch, %d INI keys; 3 colour: probe L5 only)' % (len(have), len(as3_rows), len(M44E4_KEYS))
+
+
+def tucf_draft():
+    import json
+    return json.load(open(os.path.join(ROOT, 'work', 'ws', 'tucf', 'exe_patches_tucf_draft.json'), encoding='utf-8'))
+
+
+def padshadow_rows_cpp(src):
+    """kPadShadowSites of TruMenu.cpp as {va: (orig, stage)}"""
+    start = src.find('const PadShadowSite kPadShadowSites[] = {')
+    table = src[start:src.find('\n};', start)] if start >= 0 else ''
+    return {int(m.group(1), 16): (m.group(2), m.group(3)) for m in
+            re.finditer(r'\{0x([0-9a-f]{8}), "([0-9a-f]*)", "([0-9a-f]*)", "[^"\n]*"\}', table)}
+
+
+def check_02291():
+    """0.22.91 (TU-CF-3): kVersion starts with 0.22.91 and keeps the 0.22.90 part.
+    The stage tucf moved: kTucfBlockLo / kTucfBlockHi = the draft's `block`; every .tufin row of kTucfSites lies inside
+    it (none below, none in the padshadow run); the three rel32 hooks of the draft lead to a cave row of their part;
+    the run-time cells = block + 0 / + 4 = the draft's runtime_data; no hook bytes of the first draft are left.
+    kPadShadowSites = the draft's other_stages entry padshadow (call site + the first bytes of its code), its code in
+    the padshadow run below the block. TucfDetect: unknown layout before the start line (TucfForeignLayout,
+    TucfDropForeign leaves no part "stage"), PadShadowDetect; the three log lines; save.stage text; README section.
+    The whole stage section only reads (check_02290)."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.91 (build TU-CF-3' not in ver or '; 0.22.90 M44e-4: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.91 (build TU-CF-3" and keep "; 0.22.90 M44e-4: "')
+    sec = section(src, '// ---- 0.22.91 (TU-CF-3): the stage\'s block moved', '// ---- end of 0.22.90 stage tucf ----')
+    if not sec:
+        problems.append('TruMenu.cpp: section "0.22.91 (TU-CF-3): the stage\'s block moved" missing (inside the stage section)')
+    draft = tucf_draft()
+    block = draft.get('block', {})
+    lo, hi = int(block.get('base', '0'), 16), int(block.get('end', '0'), 16)
+    run = [int(v, 16) for v in block.get('padshadow_run', '0x0..0x0').split('..')]
+    m = re.search(r'const DWORD kTucfBlockLo = 0x([0-9a-f]{8}), kTucfBlockHi = 0x([0-9a-f]{8});', src)
+    if not m or (int(m.group(1), 16), int(m.group(2), 16)) != (lo, hi) or not lo:
+        problems.append('TruMenu.cpp: kTucfBlockLo / kTucfBlockHi must be the draft block 0x%08x .. 0x%08x' % (lo, hi))
+    if 'const DWORD kTufinLo = 0x01242000, kTufinHi = 0x01243000;' not in src:
+        problems.append('TruMenu.cpp: kTufinLo / kTufinHi (section .tufin) missing')
+    if not (run[0] < run[1] <= lo < hi <= 0x01243000) or lo % 16:
+        problems.append('draft: block 0x%x .. 0x%x must lie behind the padshadow run 0x%x .. 0x%x, 16-byte aligned' % (
+            lo, hi, run[0], run[1]))
+    # ---- the table inside the block ----
+    have = tucf_rows_cpp(src)
+    caves = {}
+    for (part, va), (orig, stage) in sorted(have.items()):
+        if va < 0x01242000:
+            continue
+        caves.setdefault(part, []).append(va)
+        if not lo <= va or not va + len(stage) // 2 <= hi:
+            problems.append('TruMenu.cpp: kTucfSites row %d 0x%08x (+%d) is outside the block 0x%08x .. 0x%08x' % (
+                part, va, len(stage) // 2, lo, hi))
+    if sum(len(v) for v in caves.values()) != 8:
+        problems.append('TruMenu.cpp: kTucfSites must hold the 8 .tufin sites of the draft')
+    hooks = 0
+    for (part, va), (orig, stage) in sorted(have.items()):
+        if va >= 0x01242000 or stage[:2] not in ('e8', 'e9'):
+            continue
+        hooks += 1
+        target = (va + 5 + int.from_bytes(bytes.fromhex(stage[2:10]), 'little')) & 0xffffffff
+        if target not in caves.get(part, []):
+            problems.append('TruMenu.cpp: hook row %d 0x%08x leads to 0x%08x, not to a cave row of its part' % (part, va, target))
+    if hooks != 3:
+        problems.append('TruMenu.cpp: kTucfSites must hold the 3 rel32 hooks (has %d)' % hooks)
+    for old in ('e8e9e2c600', 'e91b29ac00', 'e8077dab00'):
+        if old in src:
+            problems.append('TruMenu.cpp: hook bytes of the first draft (%s) are still there' % old)
+    # ---- run-time cells ----
+    if 'const DWORD kTucfOtherCount = kTucfBlockLo, kTucfOtherMark = kTucfBlockLo + 4, kTucfThunk = 0x007804e0;' not in src:
+        problems.append('TruMenu.cpp: the run-time cells must be kTucfBlockLo and kTucfBlockLo + 4')
+    cells = [int(d['va'], 16) for p in draft['patches'] for d in p.get('runtime_data', [])]
+    if cells != [lo, lo + 4]:
+        problems.append('draft: runtime_data must be the block base and base + 4 (is %s)' % ', '.join('0x%x' % c for c in cells))
+    # ---- the upstream stage padshadow ----
+    other = [o for o in draft.get('other_stages', []) if o.get('id') == 'padshadow']
+    want = {int(d['va'], 16): (d['orig'].lower(), d['patched'].lower()) for d in other[0]['detect']} if other else {}
+    rows = padshadow_rows_cpp(src)
+    if not want or rows != want:
+        problems.append('TruMenu.cpp: kPadShadowSites must equal the draft entry other_stages / padshadow byte for byte '
+                        '(%d rows, draft %d)' % (len(rows), len(want)))
+    code = other[0]['code'] if other else {'va': '0x0', 'len': 0}
+    code_lo = int(code['va'], 16)
+    if not (run[0] <= code_lo and code_lo + code['len'] <= run[1]) or code_lo not in want:
+        problems.append('draft: the padshadow code 0x%x + %d must lie in the padshadow run and be a detect row' % (
+            code_lo, code['len']))
+    if any(lo <= va < hi for va in want):
+        problems.append('draft: a padshadow site lies in the block of the stage tucf')
+    # ---- detection ----
+    det = fn_body(src, 'void TucfDetect(')
+    order = [det.find(s) for s in ('g_tucf[part] = TucfDetectPart(part);', 'g_tucfForeign = TucfForeignLayout();',
+                                   'if (g_tucfForeign) TucfDropForeign();', 'PadShadowDetect();',
+                                   '"[Saves] stage tucf: a=%s b=%s c=%s ')]
+    if -1 in order or order != sorted(order):
+        problems.append('TruMenu.cpp: TucfDetect must run the parts, the layout check, the drop and PadShadowDetect before '
+                        'the start line')
+    drop = fn_body(src, 'void TucfDropForeign(')
+    if 'if (g_tucf[part] == kTucfOriginal) continue;' not in drop or 'g_tucf[part] = kTucfUnknown;' not in drop:
+        problems.append('TruMenu.cpp: TucfDropForeign must leave only "original" and "unknown"')
+    foreign = fn_body(src, 'bool TucfForeignLayout(')
+    if 'target < kTufinLo || target >= kTufinHi || target == TucfStageTarget(s)' not in foreign or \
+            'if (!TucfIsRel32Hook(s)) continue;' not in foreign:
+        problems.append('TruMenu.cpp: TucfForeignLayout = a rel32 hook into .tufin that is not the draft\'s target')
+    pad = fn_body(src, 'void PadShadowDetect(')
+    if 'g_padShadow = stage ? 1 : 0;' not in pad or 'for (const PadShadowSite &s : kPadShadowSites)' not in pad:
+        problems.append('TruMenu.cpp: PadShadowDetect: 1 only when every site holds the stage\'s bytes')
+    for line in ('"[Saves] stage padshadow: %d%s%s ', '"[Saves] stage tucf: unknown layout, no stage mode - %s '):
+        if line not in det:
+            problems.append('TruMenu.cpp: log line %s missing in TucfDetect' % line)
+    text = fn_body(src, 'void TucfText(')
+    if '", padshadow=%d", g_padShadow' not in text or '", unknown layout, no stage mode (%s)"' not in text:
+        problems.append('TruMenu.cpp: TucfText (save.stage, row "Exe stage tucf: state") must show padshadow and the '
+                        'unknown layout')
+    if 'padshadow=0|1 (the upstream "' not in src or ', padshadow, Autosave_Other count"}' not in src:
+        problems.append('TruMenu.cpp: the item text / help row of save.stage must name padshadow')
+    # ---- README ----
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    sec91 = section(readme, '\n## 0.22.91 - TU-CF-3: ', '\n## 0.22.90 - M44e-4: ')
+    if not sec91 or '\n### TO TEST 0.22.91' not in sec91:
+        problems.append('README.md: section "## 0.22.91 - TU-CF-3: ..." with "### TO TEST 0.22.91" missing (before 0.22.90)')
+    for need in ('[Saves] stage padshadow: ', 'unknown layout, no stage mode', '0x1242d80', 'padshadow=',
+                 'Saves -> Autosaves -> "Exe stage tucf: state"'):
+        if need not in sec91:
+            problems.append('README.md: section 0.22.91 lacks %r' % need)
+    return problems, 'TU-CF-3 (stage block 0x%08x .. 0x%08x = the draft, %d .tufin rows inside, %d hooks to their caves, ' \
+                     'cells = block + 0 / + 4; padshadow: %d detect rows = the draft, run 0x%08x .. 0x%08x below the ' \
+                     'block; unknown layout -> no part "stage")' % (lo, hi, sum(len(v) for v in caves.values()), hooks,
+                                                                     len(rows), run[0], run[1])
 
 
 def check_02283():
@@ -11477,6 +11609,10 @@ def main(argv):
     for p in cproblems90: print('Q02290 %s' % p)
     if not cproblems90: print('ok: 0.22.90 %s' % csummary90)
     problems += cproblems90
+    cproblems91, csummary91 = check_02291()   # 0.22.91 (TU-CF-3)
+    for p in cproblems91: print('Q02291 %s' % p)
+    if not cproblems91: print('ok: 0.22.91 %s' % csummary91)
+    problems += cproblems91
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
