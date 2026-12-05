@@ -206,6 +206,81 @@ So `ours_b138` touches no plugin site except TruMenu's B274 check (`ours.tu6fe79
 the upstream-based `ours` needs the plugin parts above switched off first (raw list: `work/exe_0112/hook_overlap.py`,
 223 hits in 12 plugins, local; same count with the 45-entry catalogue).
 
+## Draft: stage `tucf` ("Continue" = base game after DLC play; not in the catalogue yet)
+
+A proposal for one more chain stage on top of `tu616`: built and checked offline on 2026-12-05, **not played, not
+part of the catalogue JSON, not sent upstream**. What it does and why: ENGINE 6.2 "Draft exe stage tucf", Knowledge
+"The Continue fix as an exe stage - draft".
+
+```
+../bin/pyt work/ws/tucf/patch_tucf.py TU616_EXE OUT_EXE [--parts a,c,b]      # checks every byte first; manifest OUT.json
+../bin/pyt work/ws/tucf/test_tucf.py OUT_EXE OUT.json --original TU616_EXE  # decode + run the new code; exit 0 = 129 ok
+../bin/pyt work/ws/tucf/make_catalog_draft.py OUT.json --out work/ws/tucf/exe_patches_tucf_draft.json \
+    --catalog docs/data/exe_patches.json --merged-out MERGED.json [--tufin-from OUT_EXE]
+../bin/pyt tools/exe_patches.py --catalog MERGED.json check OUT_EXE
+```
+
+| ID | Sites | Origin | Needed for (evidence) | Stage / build | What | Bytes | Status |
+|---|---|---|---|---|---|---|---|
+| tucf.a | 0x5d4ac2 5; `.tufin` 0x1242db0 56 | TU | DLCs: TU 0x8229ac18 marks every state made in a DLC (level byte 10 = DLC 1 -> 0x200, 11 = DLC 2 -> 0x400 + 0x10000000; Xbox saves hold 0x200 / 0x10000400); the PC listener calls an empty stub there and PC saves hold 0 (ENGINE 6.2 "DLC marker in the game block") | tucf (draft) on tu616 | DLC marker in the save: unit-loaded listener slot 3 sets the level bit in game block +0x1a4 | `e8 d9 0c 07 00` / `e8 e9 e2 c6 00` | draft: offline (run in `test_tucf.py`) / to test (exe) |
+| tucf.c | 0x78b164 12, 0x78adc3 5; `.tufin` 0x1242d50 32, 0x1242d70 32, 0x1242d90 32, 0x1242e70 93; run-time cells 0x1242d20 / 0x1242d24 | PC fix | DLCs: the PC writes `Autosave.TRUSave` after every checkpoint, in the DLCs too (the Xbox writes no autosave there, ENGINE 6.2 "Autosave on the Xbox"); a DLC checkpoint overwrites the base game autosave and `tucf.b` would have no base game state to read | tucf (draft) on tu616 | **PC fix** (no Xbox twin): autosave name by the snapshot marker - `Autosave`, `Autosave_DLC1`, `Autosave_DLC2`, anything else `Autosave_Other` + counter 0x1242d20 (should stay 0) | JSON | draft: offline (run in `test_tucf.py`) / to test (exe) |
+| tucf.b | 0x7804e0 5; `.tufin` 0x1242d30 32, 0x1242df0 10, 0x1242e00 104 | TU | DLCs: Xbox title update - "Continue" after a DLC loads the newest state without the marker (TU 0x824916b8; seen in game 2026-12-04); the PC "Continue" starts the RAM snapshot = the DLC just played | tucf (draft) on tu616 | "Continue" in the main menu with a marked snapshot first reads `Autosave.TRUSave`, then continues; **requires tucf.c** (and does nothing without `tucf.a`) | `e9 8b 99 00 00` / `e9 1b 29 ac 00` | draft: offline (run in `test_tucf.py`) / to test (exe) |
+
+All three need the section `.tufin` (`up.sections`, stage `fin`). Draft entries in the catalogue format:
+`work/ws/tucf/exe_patches_tucf_draft.json` (generated; `sites` = the `.text` sites, `section_sites` = the `.tufin`
+code and data, the same split as `up.chunk` / `up.dtpg`; proposed profile `b274_tucf` = `b274` + the three, md5
+`fb730965e676587aacc4c7bccfd4c7c4`).
+
+**Why the entries are not in `docs/data/exe_patches.json`:**
+
+1. The catalogue keeps `.tufin` as one section site with an md5 (`up.sections`). The stage writes 391 bytes into
+   `.tufin` (0x1242d30 .. 0x1242ecd), so `exe_patches.py check` on the stage exe reports `up.sections` **unknown** (11 / 12 sites patched) and
+   exits 1 - with the catalogue as it is and with the three entries merged in (then: `tucf.a` / `tucf.c` / `tucf.b`
+   patched, 43 patched, 1 unknown). With the `.tufin` md5 of the stage exe put into `up.sections` (`--tufin-from`) the
+   same exe is "all known", profile `b274_tucf`, exit 0 - and then `tu616` / B270 are the ones with `up.sections`
+   unknown. The tool cannot name a part of an added section; one md5 per section fits one exe only.
+2. `src/asi/TruMenu/TruExePatches.h` is generated from the catalogue and tied to its md5
+   (`tools/exe_patches_header.py check`): catalogue rows need a new header in the same step.
+
+Checked 2026-12-05 with the merged catalogue (not kept in the repository): `tu616` exit 0, profile `b274`, the three
+entries original; B270 (`cs2`) exit 0, profile `b270`; Steamless exit 0, 48 original; `diff TU616_EXE OUT_EXE`: 5
+ranges, all catalogued (4 in `.text` = the three entries, 1 in `.tufin` = `up.sections`).
+
+**Plugin overlaps of the draft** (TruMenu 0.22.89 source, read only; 1173 byte-check rows and 22 rel32 patch rows of
+`TruMenu.cpp` compared on both exes; the other plugin sources searched do not name the four `.text` sites):
+
+| Entry | Plugin (site) | Result with the entry in the exe | Proposal |
+|---|---|---|---|
+| tucf.c | TruMenu `kAsChecks` row 0x78adbe (state 8: `... 68 0c 14 86 00 ...`) | the row fails -> all autosave gates stay off: W / C (`[Saves] AutosavePerPart`) and S / K (`AutosaveSkipEndScene`, `AutosaveSkipEndSceneDlc1`). The per-part names then come from the exe (same file names); **the end-scene skips are gone** | TruMenu: accept the stage bytes in that row, keep S / K, leave W / C to the exe |
+| tucf.b | TruMenu `kAs2Checks` row 0x7804e0 (`e9 8b 99 00 00`) and gate F patch row 0x7804e0 | the row fails -> Continue gates R / F stay off (`ContinuePicksFile`, `ContinueLastPlayed`); "Continue" is the exe's | TruMenu: report "in the exe", or chain behind the cave if the choice of another autosave is wanted |
+| tucf.a | - | no plugin site; TruMenu `save.dlcmark` (read only) shows the marker | - |
+
+**Proposed rows for upstream's chain** (`work/ws/exe_chain/CATENA.md` and `tools/chain.py` are not on this branch, so
+nothing was added there):
+
+| # | stage | script | in | out | purpose | reproduced |
+|---|---|---|---|---|---|---|
+| 37 | tucf | `work/ws/tucf/patch_tucf.py` | `eee91f78` (tu616) | `fb730965` | DLC marker at unit load (TU 0x8229ac18), autosave per game part (PC fix), "Continue" reads the base game autosave when the snapshot is a DLC state (effect of TU 0x824916b8) | yes: two builds, and a -> c -> b one part at a time, give the same md5 |
+
+`('tucf', 'fb730965e676587aacc4c7bccfd4c7c4', 'ws/tucf/tru_s8n_sap_cs2_tu616_tucf_cs.exe', 'work/ws/tucf/patch_tucf.py', [])`
+
+**Where the draft leaves upstream's rules for a new stage** (`CATENA.md` "Adding a NEW stage"), each an open point:
+
+- Place: `.tufin` 0x1242d20 .. 0x1242ee0 inside the run 0x1242d0a .. 0x1243000 named there (as asked); the `.text`
+  tail is not used.
+- Assembler: fixed encodings from a small assembler inside the script, not `asmx` / clang (clang is not installed
+  here and `asmx.py` is not on this branch). The bytes are decoded again and run by `test_tucf.py`.
+- Switch: no bit of the fin mask 0x1242020 (bit 6 is free); the three parts are chosen at build time (`--parts`).
+- Emulation gate: no unicorn here; `test_tucf.py` runs the patched and the unpatched exe in its own small
+  interpreter (compares marker, name buffer, registers, stack, written memory, calls) and checks that only the
+  declared sites changed. Not added to `tools/run_gates.py`.
+- Manifest: sites with orig / patched, labels and data as in the stage manifests; the md5 is written, the output
+  name is the caller's.
+
+**Open (owner / upstream):** sub-sites inside an added section for `exe_patches.py` (for example sites that are
+reverted before the section md5 is taken; a missing section = original); a run-time switch on the fin mask;
+asmx source instead of fixed encodings; whether the stage goes upstream as one stage or as three.
+
 ## Candidates (no evidence yet, not patched)
 
 TU functions next to the DLC areas (ranking `work/tudiff_3011/tu_weight.py`) that no entry and no plugin covers. Kept

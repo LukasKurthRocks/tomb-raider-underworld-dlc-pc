@@ -1,0 +1,221 @@
+{
+ "format": 1,
+ "draft": true,
+ "note": "Draft entries for the chain stage tucf. Not part of docs/data/exe_patches.json (see docs/EXE_PATCHES.md \"Draft: stage tucf\").",
+ "generated_by": "work/ws/tucf/make_catalog_draft.py from the manifest of work/ws/tucf/patch_tucf.py",
+ "image_base": "0x400000",
+ "patches": [
+  {
+   "id": "tucf.a",
+   "short": "DLC marker in the save",
+   "short_de": "DLC-Marker im Spielstand",
+   "order": 60,
+   "title": "unit-loaded listener slot 3 0x5d4ab0 (TU 0x8229ac18): level byte n of the unit info != 0 -> game block +0x1a4 |= 1 << (n - 1), n == 11 also 0x10000000; the call 0x5d4ac2 (was the empty debug stub 0x6457a0) goes to a cave in .tufin",
+   "origin": "TU (own translation, hook + cave)",
+   "stage": "tucf (draft, on tu616)",
+   "fixed_since": "- (not upstream)",
+   "aliases": "",
+   "known_since": "2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)",
+   "where": "work/ws/tucf/patch_tucf.py --parts a",
+   "in_game": "no",
+   "status": "draft: offline (caves executed in test_tucf.py) / to test (exe)",
+   "stage_evidence": "manifest of patch_tucf.py on the stage tu616 exe (input md5 eee91f786b7d198a51de2b2d7c7cddab)",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x5d4ac2",
+     "len": 5,
+     "file_off": "0x1d4ac2",
+     "orig": "e8d90c0700",
+     "patched": "e8e9e2c600",
+     "what": "call debug stub 0x6457a0 -> call marker cave"
+    }
+   ],
+   "section_sites": [
+    {
+     "va": "0x1242db0",
+     "len": 56,
+     "file_off": "0x62cdb0",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "8b156492c50085d2742d8b46088b40708b80b40200000fb68890000000e3184933c040d3e00982a401000080f90a7507808aa701000010c3",
+     "what": "marker cave"
+    }
+   ],
+   "section_zones": [
+    "0x1242db0..0x1242df0"
+   ],
+   "runtime_data": [],
+   "needed_for": "DLCs",
+   "needed_for_evidence": "TU 0x8229ac18 marks every state made in a DLC (level byte 10 = DLC 1 -> 0x200, 11 = DLC 2 -> 0x400 + 0x10000000; Xbox saves hold 0x200 / 0x10000400, base game 0). The PC listener calls an empty stub at that place and PC saves hold 0 (ENGINE 6.2 \"DLC marker in the game block\"); tucf.b and tucf.c read the marker"
+  },
+  {
+   "id": "tucf.c",
+   "short": "Autosave per game part",
+   "short_de": "Autosave je Spielteil",
+   "order": 61,
+   "title": "PC fix (no Xbox twin): the idle state of the save state machine picks the autosave name by the snapshot marker m = +0x1a4 & ~0x10000000 (0 Autosave, 0x200 Autosave_DLC1, 0x400 Autosave_DLC2, else Autosave_Other + counter); name copy 0x78b164 -> cave in .tufin, state 8 (0x78adc3) takes the name buffer 0xfaf338",
+   "origin": "PC fix (own, hook + cave; no TU template)",
+   "stage": "tucf (draft, on tu616)",
+   "fixed_since": "- (not upstream)",
+   "aliases": "",
+   "known_since": "2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)",
+   "where": "work/ws/tucf/patch_tucf.py --parts c",
+   "in_game": "no",
+   "status": "draft: offline (caves executed in test_tucf.py) / to test (exe)",
+   "stage_evidence": "manifest of patch_tucf.py on the stage tu616 exe (input md5 eee91f786b7d198a51de2b2d7c7cddab)",
+   "requires": [
+    "up.sections"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x78b164",
+     "len": 12,
+     "file_off": "0x38b164",
+     "orig": "33c0eb088da4240000000090",
+     "patched": "e8077dab00e9180000009090",
+     "what": "idle state name copy -> call name cave; jmp 0x78b186"
+    },
+    {
+     "va": "0x78adc3",
+     "len": 5,
+     "file_off": "0x38adc3",
+     "orig": "680c148600",
+     "patched": "6838f3fa00",
+     "what": "state 8: push L\"Autosave\" -> push the name buffer"
+    }
+   ],
+   "section_sites": [
+    {
+     "va": "0x1242d50",
+     "len": 32,
+     "file_off": "0x62cd50",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "4100750074006f0073006100760065005f0044004c0043003100000000000000",
+     "what": "L\"Autosave_DLC1\""
+    },
+    {
+     "va": "0x1242d70",
+     "len": 32,
+     "file_off": "0x62cd70",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "4100750074006f0073006100760065005f0044004c0043003200000000000000",
+     "what": "L\"Autosave_DLC2\""
+    },
+    {
+     "va": "0x1242d90",
+     "len": 32,
+     "file_off": "0x62cd90",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "4100750074006f0073006100760065005f004f00740068006500720000000000",
+     "what": "L\"Autosave_Other\""
+    },
+    {
+     "va": "0x1242e70",
+     "len": 93,
+     "file_off": "0x62ce70",
+     "orig": "000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "a16892c500ba0c14860085c074388b88a40100008bc125ffffffef7429ba502d24013d00020000741dba702d24013d000400007411ba902d2401ff05202d2401890d242d2401b938f3fa000fb70266890183c20283c1026685c075efc3",
+     "what": "autosave name cave"
+    }
+   ],
+   "section_zones": [
+    "0x1242d20..0x1242d30",
+    "0x1242d50..0x1242db0",
+    "0x1242e70..0x1242ee0"
+   ],
+   "runtime_data": [
+    {
+     "va": "0x1242d20",
+     "len": 4,
+     "what": "u32 counter: autosaves written as Autosave_Other (0 expected; != 0 is a finding)"
+    },
+    {
+     "va": "0x1242d24",
+     "len": 4,
+     "what": "u32: the raw marker +0x1a4 of the last such autosave"
+    }
+   ],
+   "needed_for": "DLCs",
+   "needed_for_evidence": "the PC writes Autosave.TRUSave after every checkpoint, in the DLCs too (the Xbox writes no autosave there, ENGINE 6.2 \"Autosave on the Xbox\"); without the fix a DLC checkpoint overwrites the base game autosave and tucf.b has no base game state to load. Does nothing until tucf.a sets the marker"
+  },
+  {
+   "id": "tucf.b",
+   "short": "Continue = base game",
+   "short_de": "Fortsetzen = Hauptspiel",
+   "order": 62,
+   "title": "Continue thunk 0x7804e0 -> cave in .tufin: in the main menu with a marked snapshot (+0x1a4 != 0) an own flow table first reads Autosave.TRUSave (0x789fc0), then sets the request byte 0xfaf7bd; every other case is the original 0x789e70 (effect of TU 0x824916b8 on the PC save model; requires tucf.c)",
+   "origin": "TU (effect translated to the PC save model, hook + cave)",
+   "stage": "tucf (draft, on tu616)",
+   "fixed_since": "- (not upstream)",
+   "aliases": "",
+   "known_since": "2026-12-04 (design, built as a draft); stage script 2026-12-05 (work/ws/tucf/patch_tucf.py)",
+   "where": "work/ws/tucf/patch_tucf.py --parts b",
+   "in_game": "no",
+   "status": "draft: offline (caves executed in test_tucf.py) / to test (exe)",
+   "stage_evidence": "manifest of patch_tucf.py on the stage tu616 exe (input md5 eee91f786b7d198a51de2b2d7c7cddab)",
+   "requires": [
+    "up.sections",
+    "tucf.c"
+   ],
+   "conflicts": [],
+   "sites": [
+    {
+     "va": "0x7804e0",
+     "len": 5,
+     "file_off": "0x3804e0",
+     "orig": "e98b990000",
+     "patched": "e91b29ac00",
+     "what": "Continue thunk: jmp 0x789e70 -> jmp filter cave"
+    }
+   ],
+   "section_sites": [
+    {
+     "va": "0x1242d30",
+     "len": 32,
+     "file_off": "0x62cd30",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "c09f7800000000000100000001000000f02d240100000000ffff0000ffff0000",
+     "what": "flow table {read Autosave.TRUSave, 0, +1, +1}, {set request, 0, end, end}"
+    },
+    {
+     "va": "0x1242df0",
+     "len": 10,
+     "file_off": "0x62cdf0",
+     "orig": "00000000000000000000",
+     "patched": "c605bdf7fa000133c0c3",
+     "what": "flow step: request byte = 1"
+    },
+    {
+     "va": "0x1242e00",
+     "len": 104,
+     "file_off": "0x62ce00",
+     "orig": "0000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000000",
+     "patched": "833d60ede7000a755aa0dae8fa002c033c01774fa16892c50085c0744680781000744083b8a4010000007437833d58718b0011752e833da0f7fa00007525803dbdf7fa0000751cc705a4f7fa0000000000c605a8f7fa0000c705a0f7fa00302d2401c3e9087054ff",
+     "what": "Continue filter cave"
+    }
+   ],
+   "section_zones": [
+    "0x1242d30..0x1242d50",
+    "0x1242df0..0x1242e70"
+   ],
+   "runtime_data": [],
+   "needed_for": "DLCs",
+   "needed_for_evidence": "Xbox title update: Continue after a DLC loads the newest state without the marker (TU 0x824916b8; seen in game 2026-12-04, Knowledge \"Which save Continue takes\"). The PC Continue starts the RAM snapshot = the DLC just played. The PC save list reads file headers only (ENGINE 6.2 \"Save list scan reads file headers only\"), so the base game autosave file of tucf.c is read instead. Does nothing until tucf.a sets the marker"
+  }
+ ],
+ "profile": {
+  "name": "b274_tucf",
+  "base": "b274",
+  "add": [
+   "tucf.a",
+   "tucf.c",
+   "tucf.b"
+  ],
+  "md5": "fb730965e676587aacc4c7bccfd4c7c4",
+  "note": "stage tu616 + tucf.a / tucf.c / tucf.b (draft, not published)"
+ }
+}
