@@ -210,6 +210,10 @@ def main(argv):
     # ---- 11. non-blocking, exclusive port ----
     check('11 non-blocking socket + select with a timeout', 'ioctlsocket(sock, FIONBIO' in net and 'select(0, &readable' in net)
     check('11 SO_EXCLUSIVEADDRUSE before bind', 0 <= net.find('SO_EXCLUSIVEADDRUSE') < net.find('bind(sock'))
+    check('11 a failed select waits instead of spinning (0.2)', 'const int ready = select(0, &readable' in net and
+          re.search(r'if \(ready < 0\) \{.*?Sleep\(5\);', net, re.S) and 'if (ready > 0) {' in net)
+    check('11 new send errors are a reason for the status line (0.2)', 'txErrors != statTxErrors' in net and
+          'statTxErrors = txErrors;' in net)
 
     # ---- 12. log: no stranger addresses ----
     logs = re.findall(r'Log\([^;]*;', net, re.S)
@@ -239,6 +243,9 @@ def main(argv):
     check('SelfTest.cpp compares with the vectors and runs the loopback test', 'TruGhostValidate' in selftest and
           'TruGhostNetSelfTest' in selftest)
     check('NetSelfTest refuses while enabled', re.search(r'if \(g_enabled \|\| g_baseOk\) \{', nettest))
+    check('NetSelfTest refuses inside the game also with Enabled=0, before any socket call (0.2)',
+          0 < nettest.find('if (g_enabled || g_baseOk) {') <
+          nettest.find('if (HexBytesAt(kBaseChecks[0].at, kBaseChecks[0].hex)) {') < nettest.find('WSAStartup('))
     nettest_raw = function_body(raw, 'int NetSelfTest(char *report, int size, int *checks)') or ''
     check('NetSelfTest uses 127.0.0.1 only', nettest_raw.count('"127.0.0.1"') >= 3 and
           not re.search(r'"\d+\.\d+\.\d+\.\d+"', nettest_raw.replace('"127.0.0.1"', '')))
