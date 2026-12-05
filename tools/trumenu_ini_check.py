@@ -9770,9 +9770,40 @@ def check_02292():
             problems.append('README.md: section 0.22.92 lacks %r' % need)
     if 'Wrong until 0.22.91, fixed in 0.22.92:' not in readme:
         problems.append('README.md: the fight.trace paragraph must say that pc_cam_* were wrong until 0.22.91')
+    # ---- point 1: AB2, the second exception site (W7Emitter's walk) ----
+    up_sec = section(src, '// ---- 0.22.92 (M-0412b 1, AB2: the second exception site) ----',
+                     '// ---- end of 0.22.92 sound link test ----')
+    if not up_sec:
+        problems.append('TruMenu.cpp: section "0.22.92 (M-0412b 1, AB2: the second exception site)" missing')
+    walk = fn_body(src, 'DWORD W7Emitter(')
+    test, first_read = walk.find('if (!W7Readable(p - 0x14, p + 0x78)) { W7UpNote(params, p, depth); return 0; }'), \
+        walk.find('const DWORD e = W6Emitter(p);')
+    if not 0 < test < first_read or walk.find('ReadDword(p + 0x74, &up)') < first_read:
+        problems.append('TruMenu.cpp: W7Emitter must test the link (W7Readable) before W6Emitter(p) and the +0x74 read')
+    readable = fn_body(src, 'bool W7Readable(')
+    for need in ('VirtualQuery(', 'mbi.State != MEM_COMMIT', '(mbi.Protect & PAGE_GUARD)', 'for (DWORD at = lo; at < hi;)'):
+        if need not in readable:
+            problems.append('TruMenu.cpp: W7Readable lacks %r' % need)
+    for bad in ('__try', 'IsBadReadPtr', 'SetUnhandledExceptionFilter', 'AddVectoredExceptionHandler',
+                'RemoveVectoredExceptionHandler'):
+        if bad in up_sec:
+            problems.append('TruMenu.cpp: the sound link test may not use %s (test before the read, handlers untouched)' % bad)
+    note = fn_body(src, 'void W7UpNote(')
+    if 'if (InterlockedIncrement(&g_w7UpBad) != 1) return;' not in note or '"[SndUp] W7Emitter: link %d of the voice object ' not in note:
+        problems.append('TruMenu.cpp: W7UpNote = one "[SndUp] W7Emitter: link ..." line, then only the count')
+    total = fn_body(src, 'void W7UpSumLine(')
+    if '"[SndUp] total %ld links refused without a read (' not in total or 'if (now - at < 60000) return;' not in total:
+        problems.append('TruMenu.cpp: W7UpSumLine = the sum line, at most once a minute')
+    if 'W7UpSumLine();' not in fn_body(src, 'void LowReadTick(') or 'static_cast<LONG>(g_w7UpBad)' not in fn_body(src, 'void ValLowReads('):
+        problems.append('TruMenu.cpp: LowReadTick must call W7UpSumLine and dbg.lowreads must show the count')
+    for need in ('0x107ebd', '`ReadDword` +0x3d', '"read of X - 0x14" / "read of X + 0x74"', '[SndUp] W7Emitter: link',
+                 '[SndUp] total', 'menu dbg.lowreads', 'nothing suppressed'):
+        if need not in sec92:
+            problems.append('README.md: section 0.22.92 lacks %r' % need)
     return problems, 'M-0412b (TruTrace reason: start note + trace.now + start line, hook row = kW12Entry / copy %s, ' \
                      '%d of %d W12 sites inside the %d Sound facts, W12Tick from W8Tick only; camera position: ' \
-                     'CamWorldPos = row 3 of the transform for fight.trace x 2 and FcCamera, %d kFtChecks rows)' % (
+                     'CamWorldPos = row 3 of the transform for fight.trace x 2 and FcCamera, %d kFtChecks rows; AB2 ' \
+                     'second site: W7Emitter tests every link before the read, one line + sum line + dbg.lowreads)' % (
                          entry.group(2) if entry else '?', len(covered), len(sites), len(facts), len(ft_rows))
 
 

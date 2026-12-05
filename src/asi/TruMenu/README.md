@@ -2961,6 +2961,19 @@ Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (no
   `kFtChecks` has 4 more rows (the transform getter, its base, the two readers; 13 checks). When the game sets the
   snapshot byte is not proven 🔶 - one log line per change of it (20 at most): `[Cam] snapshot byte 0xe8eec8 now <0|1>:
   snapshot 0xe8ee30 row 3 ... x y z, camera 0x.. +0x40 ... x y z`.
+- **The second exception site (point 1, AB2):** found in the saved exit trace of the 0.22.80 test (2026-12-03 13:09:20
+  .. 13:13:02): about 13 800 caught first-chance exceptions at TruMenu RVA 0x107ebd = `ReadDword` +0x3d (map of that
+  build), always in pairs "read of X - 0x14" / "read of X + 0x74", one pair a frame from the start of the first music
+  stream voice, two pairs from the second. That is the sound monitor's emitter walk `W7Emitter` (voice object ->
+  `[+0x74]` -> ..., at most 4 links; each link is tested at -0x14 for the emitter vtable): the chain of a stream voice
+  ends in a field that is no pointer, and the walk read around that value. **Fixed at the cause, nothing suppressed:**
+  every link is tested before it is read (`W7Readable`: committed, readable memory by `VirtualQuery`, one region kept
+  for a second) - no read, no exception. Once: `[SndUp] W7Emitter: link <n> of the voice object 0x.. (vtable 0x..) is
+  0x.. - no readable memory, not followed and not read ...`; after that only counted, with a sum line at most once a
+  minute while the count grows (`[SndUp] total <n> links refused without a read (+<m> since the last line ...)`) and
+  the count in `dbg.lowreads`. Which link holds the non-pointer is not proven 🔶 (expected link 2: the second
+  constructor 0x5907a0 of the voice object stores its first argument at +0x74, and a stream passes its own block
+  there) - the `[SndUp]` line names it. The exception handlers and the exit trace are not touched.
 - No new INI key, no new item. Checker: `tools/trumenu_ini_check.py` `check_02292`.
 
 ### TO TEST 0.22.92
@@ -2978,6 +2991,12 @@ Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (no
   `-`) appear while the camera moves, `pc_cam_dist` is a few hundred units, not Lara's distance from the world origin.
   A `[Cam] snapshot byte 0xe8eec8 now 1` line tells when the game switches to the snapshot (cutscene, photo, pause -
   not known); both positions in that line should then lie near each other.
+- Second exception site: play a few minutes in a level with music (the test of 2026-12-03 was DLC 1). TruMenu.log has
+  one `[SndUp] W7Emitter: link ...` line shortly after the music starts and a `[SndUp] total ...` line about once a
+  minute; TruLink `menu dbg.lowreads` shows `W7Emitter links refused without a read (no readable memory): <n>`. The
+  exit trace (TruQoL.exit.log) of that session has no run of `first-chance exception 0xc0000005` lines inside
+  TruMenu.asi with "read of" addresses 0x88 apart any more. No `[SndUp]` line at all with music playing = the walk did
+  not meet the non-pointer in this build's state - then the exit trace decides (still no such run = fine).
 
 ## 0.22.91 - TU-CF-3: the stage tucf moved behind the upstream stage padshadow (2026-12-05)
 

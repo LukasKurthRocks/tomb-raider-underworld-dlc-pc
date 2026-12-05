@@ -1907,6 +1907,22 @@ TruMenu+0x121e80` (test after 0.22.80) is `tlobj::SlotU(DWORD)+0x20` in the map 
 cause in `TruLinkObj.h`: SlotU answers 0 for an instance below 0x10000 without a read and counts it
 (`tlobj::SlotUNoInst`, shown in `dbg.lowreads`, one `[LowRead] tlobj::SlotU called with no instance` line);
 `[Debug] SlotUNullGuard` 0 = the 0.22.80 read. ✅ static / built / ⬜ live (no `TlRead(0x2d0)` line any more)
+**The exception site that was left: the emitter walk on a stream voice** (M-0412b, 2026-12-05; saved exit trace of the
+0.22.80 test, `work/m0412b_0512/map_lookup.py` on the map of build M-0312): after 0.22.80 the trace still has about
+13 800 caught first-chance AVs in 3 min 42 s (2026-12-03 13:09:20.452 .. 13:13:02.178, main thread), all at TruMenu RVA
+**0x107ebd = `ReadDword` +0x3d** and always in pairs "read of X - 0x14" / "read of X + 0x74" (first pair 0x3ce5b2ae /
+0x3ce5b336, X = 0x3ce5b2c2; later X = other float-like values). Pair 1 comes 1 ms before the `snd.start` line of the
+first music stream voice (#732, 13:09:20.453), from the second stream voice (#733, 13:09:20.457) there are two pairs a
+frame. The reader is TruMenu's `W7Emitter` (row "Voice -> emitter -> object", correction 0.22.47): it walks params ->
+`[params+0x74]` (4 links at most), tests each link at -0x14 for the emitter vtable 0x851240 (`W6Emitter`) and reads the
+next link at +0x74 - exactly X - 0x14 and X + 0x74. So on a stream voice one link of the chain is a non-pointer. Static:
+the voice object (voice +0x1c, 0x90 B) has a second constructor **0x5907a0(this, a, b, c)** (ENGINE 18.3 names it next
+to 0x5906e0) that stores its **first argument at +0x74** (0x59082a), b at +0x78 (0x590836), 0 at +0x7c / +0x80; what a
+stream's Play caller (0x593229 / 0x595f95) passes as `a` is not read here 🔶 - expected: the stream's own params block,
+whose +0x74 is no pointer (then the bad link is link 2). TruMenu 0.22.92 tests every link before reading it
+(`W7Readable`: `VirtualQuery`, committed + readable, no guard page; no exception is raised or filtered) and logs
+`[SndUp] W7Emitter: link <n> of the voice object 0x.. (vtable 0x..) is 0x.. - no readable memory` once (the line that
+settles the 🔶), then counts (`dbg.lowreads`, `[SndUp] total` at most once a minute). ✅ trace + static / built / ⬜ live
 **DSP graph (whole)** (2026-11-14 late; live 22:02 read only `work/menu52_1411/dspwalk_live.py` -> `live_dspwalk_1.txt`,
 offline `dspwalk_report.py`): DSPI +0x24 = input list sentinel (node = DSPConnectionI +0), +0x30 output list (node =
 +0xc), +0x3c / +0x40 input / output counts, +0x54 description (name; +0x90 parameter count, **+0xc0 FMOD DSP type**),
