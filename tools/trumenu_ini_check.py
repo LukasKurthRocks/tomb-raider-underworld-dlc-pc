@@ -9674,8 +9674,10 @@ def check_02292():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.92 (build M-0412b' not in ver or '; 0.22.91 TU-CF-3: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.92 (build M-0412b" and keep "; 0.22.91 TU-CF-3: "')
+    has_02292 = '"TruMenu 0.22.92 (build M-0412b' in ver or '; 0.22.92 M-0412b: ' in ver   # 0.22.93 keeps it as a part
+    if not has_02292 or '; 0.22.91 TU-CF-3: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.92 (build M-0412b" (or keep it as a part) '
+                        'and keep "; 0.22.91 TU-CF-3: "')
     # ---- point 3: the TruTrace reason ----
     sec = section(src, '// ---- 0.22.92 (M-0412b 3): why TruTrace did not hook the create ----',
                   '// ---- end of 0.22.92 TruTrace reason ----')
@@ -9844,6 +9846,89 @@ def check_02292():
                      'second site: W7Emitter tests every link before the read, one line + sum line + dbg.lowreads; ' \
                      'US1: UnstuckPlace zeroes inst+0x2a0 under %d byte checks, line 0.5 s later; no dtpg counter)' % (
                          entry.group(2) if entry else '?', len(covered), len(sites), len(facts), len(ft_rows), len(uv_rows))
+
+
+def check_02293():
+    """0.22.93 (FL1, the pull after flight off): kVersion starts with 0.22.93 and keeps the 0.22.92 part.
+    The section "0.22.93 (FL1)" stands before the 0.22.84 FL1 section and only reads: kFbChecks holds the 10 rows of
+    the move step 0x713ef0 (tracker +0x940 cleared, skipped in cheat mode, body getter call, the 316.05 compare and
+    scale, the add to the player position, the store to tracker +0x940) and of the getter 0x48cbe0 / 0x4d8d90 (body =
+    [object+0x718], position = body +0x80); the two calls among them lead to 0x48cbe0 and 0x4d8d90. FbCheck also wants
+    the float 0x85e294 = 316.05. No write and no game call in the section. RunCheat calls FbFlightOn before it stores
+    the new cheatMode, FlOffArm calls FbArm, FlOffTick calls FbFrame before the guard's pull test and FbEnd at the
+    4 s end, FlOffDisarm calls FbEnd; the item dbg.flbody is an info row; the 0.22.84 guard lines stay."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.93 (build FL1' not in ver or '; 0.22.92 M-0412b: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.93 (build FL1" and keep "; 0.22.92 M-0412b: "')
+    head = '// ---- 0.22.93 (FL1): the pull after flight off is Lara\'s collision body ----'
+    tail = '// ---- end of 0.22.93 FL1 collision body ----'
+    sec = section(src, head, tail)
+    old = src.find('// ---- 0.22.84 FL1 (M-0412 point 7): the pull after cheat.flight 0 ----')
+    if not sec or not 0 < src.find(tail) < old:
+        problems.append('TruMenu.cpp: section "0.22.93 (FL1): the pull after flight off ..." missing before the 0.22.84 FL1 section')
+    rows = dict(re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', section(src, 'const DvCheck kFbChecks[] = {', '\n};')))
+    want = {'00713f16': '0f298040090000', '00713f1d': 'f60544f1e70001', '00714069': 'e8728bd7ff',
+            '007140c0': 'd90594e28500', '0071411a': 'dc3db8848500', '0071414f': '0f294820', '00714158': '0540090000',
+            '0048cc11': '8b8e18070000', '0048cc1e': 'e86dc10400', '004d8d94': '8b9180000000'}
+    if rows != want:
+        problems.append('TruMenu.cpp: kFbChecks must hold the 10 rows of the move step and the body getter (has %d)' % len(rows))
+    for at, target in (('00714069', 0x0048cbe0), ('0048cc1e', 0x004d8d90)):
+        call = bytes.fromhex(want[at])
+        if (int(at, 16) + 5 + int.from_bytes(call[1:5], 'little')) & 0xffffffff != target:
+            problems.append('kFbChecks row 0x%s: its call must lead to 0x%x' % (at, target))
+    if int.from_bytes(bytes.fromhex(want['00713f1d'])[2:6], 'little') != 0x00e7f144:
+        problems.append('kFbChecks row 0x00713f1d must test cheatMode 0xe7f144')
+    if int.from_bytes(bytes.fromhex(want['007140c0'])[2:6], 'little') != 0x0085e294:
+        problems.append('kFbChecks row 0x007140c0 must load the float 0x85e294')
+    for need in ('const DWORD kFbShift = 0x940, kFbLimitAt = 0x0085e294, kFbObject = 0x288, kFbBodyPtr = 0x718, kFbBodyPos = 0x80;',
+                 'const float kFbLimit = 316.05f;', 'fabsf(limit - kFbLimit) < 0.01f'):
+        if need not in sec:
+            problems.append('TruMenu.cpp: section 0.22.93 lacks %r' % need)
+    for bad in ('WriteBytes(', 'PutByte(', 'SetPosition(', 'UnstuckPlace(', 'reinterpret_cast<'):
+        if bad in sec:
+            problems.append('TruMenu.cpp: section 0.22.93 only reads - it may not contain %r' % bad)
+    for fn, lines in (('void FbFlightOn(', ('"[FL1] flight on at %.1f %.1f %.1f: collision body 0x%08lx',)),
+                      ('void FbArm(', ('"[FL1] flight off: collision body at %.1f %.1f %.1f - moved %.0f units',
+                                       'PULL EXPECTED', 'no pull expected')),
+                      ('void FbReached(', ('"[FL1] body reached in frame %d:',)),
+                      ('void FbFrameLine(', ('"[FL1] body frame %d: Lara ', 'the shift is the step')),
+                      ('void FbEnd(', ('"[FL1] body sum - %s - %s"', 'the collision body pulled Lara')),
+                      ('void ValFlBody(', ('last watch: %s',))):
+        body = fn_body(src, fn)
+        for line in lines:
+            if line not in body:
+                problems.append('TruMenu.cpp: %s...) must hold %r' % (fn, line))
+    frame = fn_body(src, 'void FbFrame(')
+    if 'if (len <= 50.0f) return;' not in frame or 'if (off <= 30.0f) ++g_fbExplained;' not in frame:
+        problems.append('TruMenu.cpp: FbFrame counts shifts > 50 units and the frames they explain within 30 units')
+    cheat = fn_body(src, 'bool RunCheat(')
+    if not 0 < cheat.find('if (value && !*cheat) FbFlightOn();') < cheat.find('*cheat = value;'):
+        problems.append('TruMenu.cpp: RunCheat must call FbFlightOn before it stores the new cheatMode')
+    if 'FbArm(p);' not in fn_body(src, 'void FlOffArm('):
+        problems.append('TruMenu.cpp: FlOffArm must call FbArm')
+    tick = fn_body(src, 'void FlOffTick(')
+    if not 0 < tick.find('FbFrame(p, g_flLast);') < tick.find('FlOffPull(') or 'FbEnd("4 s watch over");' not in tick:
+        problems.append('TruMenu.cpp: FlOffTick must call FbFrame before the pull test and FbEnd at the 4 s end')
+    if 'FbEnd(why);' not in fn_body(src, 'void FlOffDisarm('):
+        problems.append('TruMenu.cpp: FlOffDisarm must call FbEnd')
+    if '[FL1] guard had to act although the cause is known (0.22.93)' not in fn_body(src, 'void FlOffPull('):
+        problems.append('TruMenu.cpp: FlOffPull must say when the guard had to act')
+    if '{"dbg.flbody", "info", ' not in src or 'false, ValFlBody, nullptr},' not in src:
+        problems.append('TruMenu.cpp: item dbg.flbody (info, ValFlBody) missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    sec93 = section(readme, '\n## 0.22.93 - FL1: ', '\n## 0.22.92 - M-0412b: ')
+    if not sec93 or '\n### TO TEST 0.22.93' not in sec93:
+        problems.append('README.md: section "## 0.22.93 - FL1: ..." with "### TO TEST 0.22.93" missing (before 0.22.92)')
+    for need in ('0x713ef0', '0x71414f', '316.05', 'tracker +0x940', '[inst+0x288]', '0.22.93 flight body: ok (10 checks',
+                 '[FL1] flight on at', '[FL1] flight off: collision body at', '[FL1] body frame', '[FL1] body reached',
+                 '[FL1] body sum', 'menu dbg.flbody', 'Character -> Movement / display -> "Flight"', 'nothing is written',
+                 'PuppetShowState'):
+        if need not in sec93:
+            problems.append('README.md: section 0.22.93 lacks %r' % need)
+    return problems, 'FL1 (the pull after flight off = the collision body: %d kFbChecks rows + the limit 316.05, read ' \
+                     'only, flight on / off lines, frame lines with tracker+0x940, sum line, dbg.flbody; guard kept)' % len(rows)
 
 
 def check_02283():
@@ -11804,6 +11889,10 @@ def main(argv):
     for p in cproblems92: print('Q02292 %s' % p)
     if not cproblems92: print('ok: 0.22.92 %s' % csummary92)
     problems += cproblems92
+    cproblems93, csummary93 = check_02293()   # 0.22.93 (FL1)
+    for p in cproblems93: print('Q02293 %s' % p)
+    if not cproblems93: print('ok: 0.22.93 %s' % csummary93)
+    problems += cproblems93
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

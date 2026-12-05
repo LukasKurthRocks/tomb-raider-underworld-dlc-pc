@@ -2928,6 +2928,59 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.93 - FL1: the pull after flight off is Lara's collision body (2026-12-05)
+
+Built on 0.22.92 into the workspace folder `local_results/fl1_0512/build` (not installed); test sheet
+`docs/Testanleitung-FL1-0512.md` (workspace). Offline work: nothing of this build has been played. This build only
+reads and logs - nothing is written, no game function is called, the 0.22.84 guard works as before.
+
+- **Who moves Lara after flight off (proven from the exe and the saved logs):** the player's own move step
+  **0x713ef0**. It ends with "player position += collision body - Lara": 0x714069 asks the collision object
+  `[inst+0x288]` for the position of its body (getter 0x48cbe0: body = `[object+0x718]`, position = body +0x80, minus
+  the turned offset object +0x670), 0x714073 takes the difference to Lara's reference bone, 0x7140c0 / 0x71411a
+  shorten it to **316.05** units (float 0x85e294, double 0x8584b8), **0x71414f** adds it to the player instance +0x20
+  and 0x714158 keeps it in tracker +0x940 (`[0xfadb58]`, cleared at the start of every step). The whole step is
+  skipped while cheatMode bit 0 is set (0x713f1d). Flight is the player state 3 (`PuppetShowState`) plus that bit: Lara
+  moves, her collision body does not come along. After flight off the step runs again and drags her to the body, 316.05
+  units a frame, whatever the frame time is.
+- **The logs agree:** 146 `cheat.flight 0` in the saved log, 16 of them followed by steps above 150 units a frame -
+  every one 316.0 .. 316.1 units a frame, with dt between 0.97 and 1.29; 7 point within 1.2 degrees at the last safe
+  ground before the flight was switched on. Two of them end with a landing on the height of the ground she started
+  from (2026-12-04 11:29:18 and 11:30:17, z 1525); on 2026-12-04 12:27:48 x / y stopped at 1504 12711 while z went on
+  falling (the fall was faster than 316 units a frame by then). The "moved back into the corridor" of 2026-12-03 17:23
+  is the same pull: flight off at 17:23:55.859, 316.1 units a frame.
+- **Not proven, so no fix in this build:** where the body is during the flight (left at the flight-on place, or
+  carried part of the way), and a safe way to put it at Lara (no setter of the body is known; writing the position
+  field alone would be a guess). The lines below decide the first question at the next flight.
+- **New lines (LogLevel 1):** `0.22.93 flight body: ok (10 checks, limit 316.05)` once;
+  `[FL1] flight on at <Lara>: collision body <address> ... at <x y z>, body - Lara <x y z>` at every flight on;
+  `[FL1] flight off: collision body at <x y z> - moved <n> units since the flight on (0 = it stayed behind), <n> units
+  from the place it belongs to at Lara <x y z>: PULL EXPECTED ... / no pull expected` at every flight off;
+  `[FL1] body frame <n>: Lara ..., step ..., shift tracker+0x940 ... (<n> units = the limit 316.05), body ... - step
+  minus shift <n> units horizontally (the shift is the step / something else moved her too)` for the first three
+  frames with a shift above 50 units and every tenth after (at most 40);
+  `[FL1] body reached in frame <n>: ...` when the shift drops below the limit;
+  `[FL1] body sum - <why>: <n> frame(s), <n> with a body shift > 50 units ...` when the 4 s watch ends.
+  When the 0.22.84 guard still has to put Lara back: `[FL1] guard had to act although the cause is known (0.22.93)` -
+  the put-back does not move the body, so the pull goes on.
+- **New item `dbg.flbody`** (no menu row; TruLink `menu dbg.flbody`): cheatMode, Lara, the body's position, body -
+  Lara, its distance from the place it had at the flight on, the shift of the last move step and the last watch's sum.
+- 10 byte checks (`kFbChecks`) + the value of the limit float; when one fails the lines are not written (one line
+  `0.22.93 flight body: code differs at ...`).
+
+### TO TEST 0.22.93
+
+- Log start: `0.22.93 flight body: ok (10 checks, limit 316.05)` appears at the first flight on.
+- Character -> Movement / display -> "Flight" on while Lara stands: `[FL1] flight on at ...` with `body - Lara` (a
+  small vector, the body's rest place).
+- Fly a few metres in the open, "Flight" off: `[FL1] flight off: collision body at ... - moved <n> units since the
+  flight on ..., <n> units from the place it belongs to ...: no pull expected` or `PULL EXPECTED`; the two numbers say
+  whether the body stays behind (moved 0) or comes along.
+- Fly through a wall or far away (e.g. `dlc_dungeon` from the start balcony across the hall), "Flight" off: `PULL
+  EXPECTED`, `[FL1] body frame` lines with `= the limit 316.05` and `the shift is the step`, then `[FL1] body reached`
+  and `[FL1] body sum - ... the collision body pulled Lara`.
+- TruLink `menu dbg.flbody` while standing, while flying (shift 0 0 0, the distance grows) and after flight off.
+
 ## 0.22.92 - M-0412b: the leftovers of build M-0412 (2026-12-05)
 
 Built on 0.22.91 into the workspace folder `local_results/m0412b_0512/build` (not installed); test sheet
