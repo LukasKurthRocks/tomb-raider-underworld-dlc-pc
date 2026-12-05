@@ -5500,10 +5500,11 @@ def check_02244(switches_path):
     # 0.22.61 [Puzzle] ThorGap, 0.22.62 [Puzzle] Hints + Actions for Help (net 1), 0.22.66 [Sonar] KeepView, 0.22.68 [Puzzle]
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
-    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers, 0.22.88 SK1_KEYS
+    # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers, 0.22.88 SK1_KEYS,
+    # 0.22.90 M44E4_KEYS
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
             len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS):
+            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS) + len(M44E4_KEYS):
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -9276,6 +9277,12 @@ def dv_rows(src, name):
 
 # 0.22.90: the byte check rows of the end-scene gates K / S (S1, S2, the request function, K, record id, query 0x62)
 M44E4_END_ROWS = (0x005d4905, 0x00788b3e, 0x00789e40, 0x006a1e10, 0x006a1da0, 0x0070a593)
+# 0.22.90 part 2: the byte checks of the Continue choice (text by id, the UIText draw's fetch, uiwinsave f2) - the same
+# bytes in the installed exe (md5 a077a515...) and in the stage exe (md5 fb730965...), read with tools/pe_bytes_check.py
+M44E4_TEXT_ROWS = ((0x0049a7a0, '8b155838a00085d2741b8b0d5438a00085c974118b44240485c07c093b41047d048b0482c3'),
+                   (0x005a7ee4, '8b86100200008b400450e8ad28efff'), (0x007804c0, '51a16492c50083c010'))
+M44E4_KEYS = ('Saves:ContinueChoose', 'Saves:ContinueLabel', 'Saves:ContinueLabelEsc')
+M44E4_DEFAULTS = {'Saves:ContinueChoose': '1', 'Saves:ContinueLabel': '3', 'Saves:ContinueLabelEsc': '0'}
 
 
 def check_02290():
@@ -9286,7 +9293,12 @@ def check_02290():
     not asked and not set
     with tucf.c = stage; kAs2Checks: kAs2CommonRows rows off the stage hooks, the F row last and only without the
     stage; stage mode patches R 0x789fe8 / F' 0x7a8584 (no stage hook), set only for a picked DLC autosave; every
-    other outcome calls the exe's thunk; save.stage, save.continue <target>, the greyed bar row."""
+    other outcome calls the exe's thunk; save.stage, save.continue <target>, the greyed bar row.
+    Part 2, LB / RB choice: section "0.22.90 (M44e-4 part 2" patches no code; kAs3Checks = M44E4_TEXT_ROWS, off the
+    stage hooks; the label swaps the text pointers 122 / 123 through the guarded table read and writes back only while
+    table base and slot are its own; top main menu only, menu / bar closed, two targets there, Continue offered; a lone
+    LB / RB press goes through As2SetPick; PadHook clears only the returned bits; L3 / L4 lines; M44E4_KEYS.
+    Part 3: no colour - the ESC probe L5 (save.contesc), off by default."""
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
@@ -9409,9 +9421,100 @@ def check_02290():
     if 'kAsPartName[4] = {L"Autosave", L"Autosave_DLC1", L"Autosave_DLC2", L"Autosave_Other"};' not in src or \
             'for (int part = 0; part < 4; ++part) AsFileText(' not in fn_body(src, 'void ValAsParts('):
         problems.append('TruMenu.cpp: save.parts must show Autosave_Other as the fourth file')
+    # ---- part 2: LB / RB pick the Continue target, the centre label follows (no code patch, no hook) ----
+    as3 = section(src, '// ---- 0.22.90 (M44e-4 part 2 = M44e step 3): LB / RB pick',
+                  '// ---- end of 0.22.90 continue choice ----')
+    if not as3:
+        problems.append('TruMenu.cpp: section "0.22.90 (M44e-4 part 2 = M44e step 3): LB / RB pick" missing')
+    for bad in ('AiPatchOn(', 'AsApply(', 'WriteBytes(', 'VirtualProtect(', 'WriteProcessMemory('):
+        if bad in as3:
+            problems.append('TruMenu.cpp: the Continue choice must not patch code (%s found)' % bad)
+    as3_rows = dv_rows(src, 'kAs3Checks')
+    if as3_rows != list(M44E4_TEXT_ROWS):
+        problems.append('TruMenu.cpp: kAs3Checks must be the three rows 0x49a7a0 / 0x5a7ee4 / 0x7804c0 of M44E4_TEXT_ROWS')
+    for va, hx in as3_rows:
+        if on_hook(va, len(hx) // 2):
+            problems.append('TruMenu.cpp: Continue choice check row 0x%08x lies on a stage tucf hook' % va)
+    if as3.count('WriteDword(') != 2 or \
+            'As3SlotOurs(k) && WriteDword(g_as3Slot[k], g_as3Orig[k])' not in fn_body(src, 'void As3LabelOff(') or \
+            'WriteDword(slot, reinterpret_cast<DWORD>(g_as3Label))' not in fn_body(src, 'void As3LabelOn('):
+        problems.append('TruMenu.cpp: the label writes a text slot only in As3LabelOn, and back only while the slot is ours')
+    ours = fn_body(src, 'bool As3SlotOurs(')
+    if 'table == g_as3Table' not in ours or 'cur == reinterpret_cast<DWORD>(g_as3Label)' not in ours:
+        problems.append('TruMenu.cpp: As3SlotOurs must compare the table base and the slot with TruMenu\'s own pointer')
+    label_on = fn_body(src, 'void As3LabelOn(')
+    if not 0 <= label_on.find('As3LabelOff("target changed");') < label_on.find('As3BuildLabel(') or \
+            'As3GameText(kAs3Ids[k], game, sizeof(game), &slot, &table)' not in label_on or \
+            'orig == reinterpret_cast<DWORD>(g_as3Label)' not in label_on:
+        problems.append('TruMenu.cpp: As3LabelOn must first put the old label back and take the slot through As3GameText')
+    text = fn_body(src, 'bool As3GameText(')
+    if 'id >= count' not in text or 'ReadDword(info + 4, &count)' not in text or 'return ReadString(p, o, n);' not in text:
+        problems.append('TruMenu.cpp: As3GameText must read as 0x49a7a0 (bound [[0xa03854] + 4]), guarded')
+    if 'const DWORD kAs3Ids[2] = {122, 123};' not in as3:
+        problems.append('TruMenu.cpp: the label ids must be 122 / 123')
+    langs = re.findall(r'\{(\d+), "([A-Z ]*)", "([A-Z ]*)"\}', as3[as3.find('const As3Text kAs3Texts[] = {'):])
+    if [int(x[0]) for x in langs[:6]] != [0, 1, 2, 3, 4, 11] or any(not (x[1] or x[2]) for x in langs[:6]):
+        problems.append('TruMenu.cpp: kAs3Texts must hold the six languages 0 / 1 / 2 / 3 / 4 / 11 in ASCII capitals')
+    if 'state == 10 && fe == 3' not in fn_body(src, 'bool As3MenuNow('):
+        problems.append('TruMenu.cpp: the choice belongs to the top main menu only (main state 10, front end 3)')
+    live = fn_body(src, 'const char *As3LiveWhy(')
+    for need in ('if (!g_as3On) return', 'if (g_as3Chk <= 0) return', 'if (!g_as3InMenu) return',
+                 'if (g_menuOpen || g_qbOpen) return', 'g_as2Chk <= 0 || !g_as2On || !AsPerPartNow() || g_as2Refused',
+                 'if (As3ThereCount() < 2) return', 'if (!As3CanContinue()) return'):
+        if need not in live:
+            problems.append('TruMenu.cpp: As3LiveWhy lacks %r' % need)
+    pad = fn_body(src, 'WORD As3PadTick(')
+    if not 0 <= pad.find('if (!As3ChoiceLive()) return 0;') < pad.find('raw & ~prev & both') < pad.find('return both;') or \
+            'edges != both && !(raw & ~both)' not in pad:
+        problems.append('TruMenu.cpp: As3PadTick: nothing while the choice is not live, a lone LB / RB press, both bits back')
+    step = fn_body(src, 'void As3Step(')
+    if 'if (!g_as3There[next]) continue;' not in step or 'As2SetPick(next, src, o, sizeof(o));' not in step or \
+            not 0 <= step.find('As3Scan();') < step.find('As2SetPick('):
+        problems.append('TruMenu.cpp: As3Step must scan, skip targets that are not there and go through As2SetPick')
+    hook = fn_body(src, 'DWORD WINAPI PadHook(')
+    if not 0 <= hook.find('    As2Tick();') < hook.find('const WORD as3Clear = As3PadTick(index, b1Raw);') or \
+            'if (as3Clear) state->wButtons = static_cast<WORD>(state->wButtons & ~as3Clear);' not in hook:
+        problems.append('TruMenu.cpp: PadHook must ask As3PadTick after As2Tick and clear only the returned bits')
+    tick3 = fn_body(src, 'void As3Tick(')
+    for need in ('As3LabelOff("the top main menu was left");', 'As3LabelOff("no DLC target");',
+                 'if (!g_as3On || (pick != 1 && pick != 2)) {', 'if (menu && !g_as3InMenu) As3EnterMenu();'):
+        if need not in tick3:
+            problems.append('TruMenu.cpp: As3Tick lacks %r' % need)
+    if 'As3Tick();' not in fn_body(src, 'void As2Tick(') or 'As3Shutdown();' not in fn_body(src, 'void As2Shutdown(') or \
+            'void As3Shutdown() { As3LabelOff("unload"); }' not in as3:
+        problems.append('TruMenu.cpp: As2Tick must run As3Tick, the unload must put the text pointers back')
+    for line in ('"[Saves] continue menu (L3): target=%s files=%s%s%s; text 122 \\"%s\\", text 123 \\"%s\\", ',
+                 '"[Saves] continue texts (L4): language [0x8900e4] = %lu, text 450 \\"%s\\", text 451 \\"%s\\" ',
+                 '"[Saves] continue label: text %lu \\"%s\\" -> \\"%s\\" (slot 0x%08lx, ',
+                 '"[Saves] continue label back (%s): text %lu slot 0x%08lx %s"',
+                 '"[Saves] continue choice: %s without effect - no other autosave is there ',
+                 '"[Saves] continue label (L5): ESC probe on - 0x1b before and after '):
+        if line not in as3:
+            problems.append('TruMenu.cpp: log line %s missing' % line)
+    # part 3: colour is not built - the ESC probe only, off by default
+    if 'const char *esc = g_as3Esc ? "\\033" : "";' not in fn_body(src, 'void As3BuildLabel(') or \
+            'volatile LONG g_as3Esc = 0;' not in as3:
+        problems.append('TruMenu.cpp: the colour probe L5 must be the ESC pair in As3BuildLabel, off by default')
+    _, opt_rows = table(src)
+    keys = {'%s:%s' % (r[0], r[1]): r[2] for r in opt_rows}
+    for key, val in M44E4_DEFAULTS.items():
+        if keys.get(key) != val:
+            problems.append('TruMenu.cpp: kOpts must hold %s with default %s' % (key, val))
+        if 'OptInt(ini, "Saves", "%s")' % key.split(':')[1] not in src:
+            problems.append('TruMenu.cpp: [Saves] %s is not read' % key.split(':')[1])
+    if not re.search(r'\{"save\.contchoose", "bool",[^}]*false, ValAs3On,\s+RunAs3On\}', src) or \
+            not re.search(r'\{"save\.contesc", "bool",[^}]*true, ValAs3Esc, RunAs3Esc\}', src):
+        problems.append('TruMenu.cpp: items save.contchoose / save.contesc missing')
+    if '"Continue: choose autosave", "save.contchoose", "", kQbBool' not in src or \
+            '{"save.contchoose", "*", ' not in src:
+        problems.append('TruMenu.cpp: page Saves row "Continue: choose autosave" / its help row missing')
+    if 'Continue: choose autosave (save.contchoose, [Saves] ContinueChoose 1)' not in ver or \
+            'colour not built - probe L5 save.contesc' not in ver:
+        problems.append('TruMenu.cpp: kVersion must name the LB / RB choice and the colour probe L5')
     return problems, 'M44e-4 (1 stage mode: %d stage sites = the tucf draft, K / S own checks off the stage hooks, W / C ' \
                      'aside with tucf.c, Continue R / F\' 0x7a8584 only for a picked DLC, save.stage / save.continue ' \
-                     '<target>)' % len(have)
+                     '<target>; 2 LB / RB choice: %d byte checks, text pointers 122 / 123 swapped and put back, no code ' \
+                     'patch, %d INI keys; 3 colour: probe L5 only)' % (len(have), len(as3_rows), len(M44E4_KEYS))
 
 
 def check_02283():
