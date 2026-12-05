@@ -45,6 +45,12 @@ Two sources for the ghost:
 | `Record` | 0 | 1 = own states into `TruGhost.trace.txt` (a trace `tools/ghost_net.py send` plays back) |
 | `LogLevel` | 1 | 2 adds animation changes and a status line every 5 s |
 
+**Two PCs:** each PC's `PeerPort` must be the other PC's `BindPort`, because a datagram is taken only from the peer's
+address **and** port. The simplest setting is 47800 for both keys on both PCs. The shipped pair 47800 / 47801 is for
+one PC with the test script (`tools/ghost_net.py` binds 47801 and sends to 47800); with the shipped pair on both PCs
+each side sends to a port nobody is bound to, and both logs stay at `in ok 0`. A router between the two that changes
+the source port (NAT) has the same effect: the 10 s line then counts `other sender`.
+
 ## Protocol v0
 
 One UDP datagram, 48 bytes, little endian. Reference implementation, sender, listener and test vectors:
@@ -149,4 +155,4 @@ cl /nologo /O2 /MT /W4 src\asi\TruGhost\SelfTest.cpp /Fe<out>\SelfTest.exe      
 | 3 | as 2 with `Figure=1` (back up the saves first) | `figure: doppelganger (id n) requested`, then `born as instance ...`; the figure follows the own path 3 s behind; set `Figure=0` in the INI: gone within a second |
 | 4 | as 3 with `Record=1`, walk a minute, quit | `TruGhost.trace.txt` next to `tru.exe` |
 | 5 | `Mode=net`, addresses as shipped (127.0.0.1); in the same level: `../bin/pyt -t 110 tools/ghost_net.py send <trace> --loop 3` | `net: UDP socket bound to 127.0.0.1:47800`, `first valid packet from the peer`, the figure walks the recorded path; `ghost_net.py listen` shows the own states |
-| 6 | two PCs on one LAN / VPN: `BindAddress` = the own address, `PeerAddress` = the other one, same `BindPort` / `PeerPort` and `Room` on both | each sees the other's figure while both are in the same main unit |
+| 6 | two PCs on one LAN / VPN, on each PC: `BindAddress` = its own address, `PeerAddress` = the other PC's address, `BindPort=47800` and `PeerPort=47800` (see "Two PCs"), the same `Room` | both logs: `net: UDP socket bound to <own address>:47800`, `first valid packet from the peer`, in the 10 s line `in ok` grows and `other sender` stays 0; each sees the other's figure while both are in the same main unit (`ghost: VISIBLE (same main unit)`) |
