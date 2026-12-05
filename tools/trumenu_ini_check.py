@@ -9034,8 +9034,10 @@ def check_02288():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.88 (build SK1' not in ver or '; 0.22.87 TS2: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.88 (build SK1" and keep "; 0.22.87 TS2: "')
+    has_02288 = '"TruMenu 0.22.88 (build SK1' in ver or '; 0.22.88 SK1: ' in ver   # 0.22.89 keeps it as a part
+    if not has_02288 or '; 0.22.87 TS2: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.88 (build SK1" (or keep it as a part) and '
+                        'keep "; 0.22.87 TS2: "')
     block = src[src.find('const ChCheck kSkChecks[] = {'):]
     block = block[:block.find('\n};')]
     rows = {int(a, 16): h for a, h in re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f]+)"\}', block)}
@@ -9112,6 +9114,25 @@ def check_02288():
     return problems, 'SK1 (panel slide: list [0xcdc9f0] walked with a %d-node guard, %d byte checks, slide = 4.0 s / no ' \
                      'loop / six key pairs, jump +0x0c = now - duration - 0.01 only on the game thread; [Menu] ' \
                      'SkipPanelAnim / PanelAnimLog, Game settings -> Loading screen)' % (512, len(SK1_CHECKS))
+
+
+def check_02289():
+    """0.22.89 (F8-fix, review F8 of 0.22.84 - 0.22.88): kVersion starts with 0.22.89 and keeps the 0.22.88 part.
+    1 ToastSoloRun replaces a solo that is still our own (g_toastSoloMine and W6Same) and leaves a foreign one."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.89 (build F8-fix' not in ver or '; 0.22.88 SK1: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.89 (build F8-fix" and keep "; 0.22.88 SK1: "')
+    # ---- 1: a second sound during our own solo ----
+    run = fn_body(src, 'void ToastSoloRun(')
+    for need in ('if (!g_toastSoloMine || !W6Same(g_w6Solo, g_toastSoloRule)) {', 'left as it is (not ours)',
+                 'is replaced by the new sound\'s rule', 'if (replaced && !g_w6SoloOn) {', 'W6Apply();'):
+        if need not in run:
+            problems.append('F8 1: ToastSoloRun misses %r' % need)
+    if run.find('g_w6SoloOn = 0;') < 0 or run.find('g_w6SoloOn = 0;') > run.find('RunW6Solo(rule'):
+        problems.append('F8 1: ToastSoloRun must switch our own solo off before RunW6Solo (no toggle)')
+    return problems, 'F8-fix (1 solo: a new sound replaces our own solo)'
 
 
 def check_02283():
@@ -11056,6 +11077,10 @@ def main(argv):
     for p in cproblems88: print('Q02288 %s' % p)
     if not cproblems88: print('ok: 0.22.88 %s' % csummary88)
     problems += cproblems88
+    cproblems89, csummary89 = check_02289()   # 0.22.89 (F8-fix)
+    for p in cproblems89: print('Q02289 %s' % p)
+    if not cproblems89: print('ok: 0.22.89 %s' % csummary89)
+    problems += cproblems89
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
