@@ -2,12 +2,12 @@
 
 Shows a second player as a "ghost" in the same level of the PC `tru.exe`: where the other player stands and which
 way he faces. Display only - no interaction, no object of the level is changed, nothing is synchronised.
-**Not yet played** - first build 2026-12-05 (0.1). **Off by default** (`[Ghost] Enabled=0`: no hook, no socket, no
-thread).
+**Not yet played** - first build 2026-12-05 (0.1); 0.2 (same day) = the fixes of the second code review, no new
+function (CHANGELOG, "TruGhost 0.2"). **Off by default** (`[Ghost] Enabled=0`: no hook, no socket, no thread).
 
 ## Stages
 
-| Stage | What | State in 0.1 |
+| Stage | What | State in 0.2 |
 |---|---|---|
 | L | the ghost's state is only logged (`TruGhost.log`) and handed out by the export `TruGhostPeer` | built (`Figure=0`, the default) |
 | 0 | a marker / name tag in an overlay at the ghost's projected position (no game object at all) | not built here: the overlay and the world-to-screen projection live in TruMenu; `TruGhostPeer` is the interface for it |
@@ -133,20 +133,21 @@ Stage L and the planned stage 0 change nothing. The figure is a real instance, s
 
 `TruGhostVersion()`; `TruGhostPeer(float pos[3], float *yaw, int *mainUnit, int *ageMs)` -> 1 while a ghost is visible
 (for an overlay marker); offline only: `TruGhostValidate(data, length, room)` (the validator's verdict),
-`TruGhostSelfTest(report, size, &checks)`, `TruGhostNetSelfTest(report, size, &checks)` (refused while enabled).
+`TruGhostSelfTest(report, size, &checks)`, `TruGhostNetSelfTest(report, size, &checks)` (refused while enabled and, since 0.2, in every case inside the game:
+with `Enabled=0` the plugin has not checked the exe, so the test looks at the game's pad poll site itself).
 
 ## Build and tests
 
 ```
 scripts\windows\Build-TruAsi.ps1 -Name TruGhost -OutDir <out>
 cl /nologo /O2 /MT /W4 src\asi\TruGhost\SelfTest.cpp /Fe<out>\SelfTest.exe          (x86 tool prompt)
-../bin/pyt -t 110 tools/ghost_net.py selftest                                        77 checks
+../bin/pyt -t 110 tools/ghost_net.py selftest                                        83 checks
 ../bin/pyt -t 110 tools/ghost_net.py vectors --out <out>/vectors_v0.txt              36 packets
 <out>\SelfTest.exe <out>\TruGhost.asi <out>\vectors_v0.txt net                       23 + 36 + 9 checks
 ../bin/pyt -t 110 tools/ghost_check.py [--exe <tru.exe>]                             source rules (+ the 34 byte checks)
 ```
 
-## TO TEST 0.1 (nothing of this has run in the game)
+## TO TEST 0.2 (nothing of this has run in the game)
 
 | # | Setup | Expected |
 |---|---|---|

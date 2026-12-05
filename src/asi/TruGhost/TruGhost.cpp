@@ -44,8 +44,9 @@ extern "C" __declspec(dllexport) const char *TruGhostVersion();
 namespace {
 
 const char *const kVersion =
-    "TruGhost 0.1 (2026-12-05: a remote player's ghost in the same level - protocol v0, one 48-byte UDP datagram per "
-    "tick; echo mode without any network; figure behind [Ghost] Figure=1; off by default)";
+    "TruGhost 0.2 (2026-12-05: a remote player's ghost in the same level - protocol v0, one 48-byte UDP datagram per "
+    "tick; echo mode without any network; figure behind [Ghost] Figure=1; off by default; 0.2 = the fixes of the "
+    "second code review, no new function)";
 
 // ====================================================================================================================
 // Protocol v0 (pure functions, no game access; the same rules as tools/ghost_net.py, compared by SelfTest.cpp)
@@ -1291,6 +1292,13 @@ int NetSelfTest(char *report, int size, int *checks) {
     *checks = 0;
     if (g_enabled || g_baseOk) {
         strncat_s(report, static_cast<size_t>(size), "refused: offline test only ([Ghost] Enabled=0, outside the game)\n", _TRUNCATE);
+        return 1;
+    }
+    // 0.2: with Enabled=0 Start() returns before the base checks, so inside the game both flags above are 0 as well.
+    // The pad poll site of the game (base check 0, read only, guarded) tells the game from the test program.
+    if (HexBytesAt(kBaseChecks[0].at, kBaseChecks[0].hex)) {
+        strncat_s(report, static_cast<size_t>(size), "refused: offline test only (this process is the game)\n", _TRUNCATE);
+        Log(1, "net self test refused: this process is the game (the test opens sockets; it is for SelfTest.exe only)");
         return 1;
     }
     WSADATA wsa;
