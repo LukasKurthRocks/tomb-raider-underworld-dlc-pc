@@ -1721,7 +1721,7 @@ void FlgTick();        // 0.22.80 (M-0312 AB1a): flight lock guard (section "0.2
 void EsTick();         // 0.22.81 (M44e-2 part 6, AB4): end-record level start (section "0.22.81 end-scene start")
 void LpTick();         // 0.22.82 (LL1): Lara as a lamp (section "0.22.82 (LL1): Lara as a lamp")
 void SkTick();         // 0.22.88 (SK1): panel slide log / jump, game thread (section "0.22.88 (SK1)")
-void SkPresentTick();  // 0.22.88 (SK1): the same, read only, while the game polls no pad
+void SkPresentTick();  // 0.22.88 (SK1): the same while the game polls no pad (0.22.89: writes only on the pad thread)
 void UmTick();         // 0.22.83 (M44e-3): [UnitMove] lines (section "0.22.83 (M44e-3 points 2, 5, 6)")
 void EtTick();         // 0.22.83 (M44e-3): the fixed target on an end record (same section)
 void FlOffTick();      // 0.22.84 (M-0412 FL1): the pull after flight off (section "0.22.84 FL1")
@@ -39836,6 +39836,7 @@ float g_skLastNow = -1.0f;
 bool g_skArmed = false;                          // game thread only: a press is armed (SkArm / SkArmTick)
 DWORD g_skArmAt = 0;
 const char *g_skArmBy = "";
+const char *g_skVia = "pad hook";                // 0.22.89 (F8 5): which tick writes now - "pad hook" / "present"
 float g_skArmNow = 0.0f;                         // the UI clock at the press
 int g_skArmJumps = 0, g_skArmRunning = 0;
 
@@ -40022,8 +40023,8 @@ int SkJumpPass(float now, const char *by, DWORD afterMs, int *running) {
             g_skTrack[i].seenStart = to;
             g_skTrack[i].skipped = true;
         }
-        Log(1, "[PanelSkip] %s (+%lu ms): tl 0x%08lx %s start %.3f -> %.3f (now %.3f, duration %.2f, %.3f s were left, "
-            "started %.3f s %s the press)", by, afterMs, at, panel, SkD(t.start), SkD(to), SkD(now), SkD(t.dur),
+        Log(1, "[PanelSkip] %s (+%lu ms, written via %s): tl 0x%08lx %s start %.3f -> %.3f (now %.3f, duration %.2f, %.3f s "
+            "were left, started %.3f s %s the press)", by, afterMs, g_skVia, at, panel, SkD(t.start), SkD(to), SkD(now), SkD(t.dur),
             SkD(t.start + t.dur - now), SkD(t.start > g_skArmNow ? t.start - g_skArmNow : g_skArmNow - t.start),
             t.start > g_skArmNow ? "after" : "before");
     });
@@ -40074,8 +40075,8 @@ bool SkDropStale() {                             // a press older than kSkPressM
     if (!g_skPress || GetTickCount() - g_skPressAt <= kSkPressMaxMs) return false;
     if (!InterlockedExchange(&g_skPress, 0)) return false;
     InterlockedIncrement(&g_skDropped);
-    Log(1, "[PanelSkip] %s dropped: no game-thread tick (PadHook) within %lu ms - nothing written", g_skPressBy,
-        kSkPressMaxMs);
+    Log(1, "[PanelSkip] %s dropped: no game-thread tick (PadHook, or Present on the pad thread) within %lu ms - nothing "
+        "written", g_skPressBy, kSkPressMaxMs);
     return true;
 }
 void SkTick() {                                  // game thread (PadHook, every poll)
@@ -40095,6 +40096,7 @@ void SkTick() {                                  // game thread (PadHook, every 
             g_skLastNow = now;
             SkLogPass(now);
         }
+        g_skVia = "pad hook";
         if (InterlockedExchange(&g_skPress, 0) && g_skWant) SkArm(now);
         if (g_skArmed) SkArmTick(now);
     } else {
@@ -40102,17 +40104,32 @@ void SkTick() {                                  // game thread (PadHook, every 
     }
     InterlockedExchange(&g_skBusy, 0);
 }
-void SkPresentTick() {                           // Present while the game polls no pad: read and log only, no write
+// Present while the game polls no pad. 0.22.89 (F8 5): on the loading screen PadHook may not run at all, so a press
+// was always dropped; Present now arms and jumps like SkTick when it runs on the pad thread (or no pad thread is known
+// yet) - the rule of W7PresentTick; on another thread it only reads and logs. The stale-press drop comes after that.
+void SkPresentTick() {
+    if (!g_skWant) g_skArmed = false;
     if (!g_skWant && !g_skLog) return;
     if (InterlockedCompareExchange(&g_skBusy, 1, 0)) return;
     float now = 0.0f;
     if (SkCheck() && ReadFloats(kSkUiClock, &now, 1)) {
         SkKeyEdge();
-        SkDropStale();
         if (g_skLog && now != g_skLastNow) {
             g_skLastNow = now;
             SkLogPass(now);
         }
+        const DWORD me = GetCurrentThreadId();
+        if (!g_snGameThread || g_snGameThread == me) {
+            g_skVia = "present";
+            if (InterlockedExchange(&g_skPress, 0) && g_skWant) SkArm(now);
+            if (g_skArmed) SkArmTick(now);
+        } else {
+            static int lines = 0;
+            if (g_skPress && ++lines <= 4)
+                Log(1, "[PanelSkip] Present thread %lu is not the pad thread %lu - no write from Present (a press waits "
+                    "for PadHook, %lu ms)", me, g_snGameThread, kSkPressMaxMs);
+        }
+        SkDropStale();
     }
     InterlockedExchange(&g_skBusy, 0);
 }
@@ -74261,7 +74278,7 @@ void Render(IDirect3DDevice9 *device) {
     QlTick();                                    // 0.22.33 arena.load: progress, ready / stalled lines (every 100 ms)
     if (padIdle) WeaponsTick();
     if (padIdle) NaTick();                       // 0.22.20 menu.noattract: also while the game polls no pad
-    if (padIdle) SkPresentTick();                // 0.22.88 (SK1): log / stale press only - writes stay on PadHook
+    if (padIdle) SkPresentTick();                // 0.22.88 (SK1); 0.22.89: also the jump, on the pad thread only
     if (padIdle) ToastGameTick();                // 0.22.80 (ER0): file: / off also without a pad poll (no game call)
     W7PresentTick(padIdle);                      // 0.22.47: sound list / monitor / switches while the game polls no pad
     GlTick();                                    // 0.22.30 Q95 device glyphs: byte checks + patch once (cheap after)

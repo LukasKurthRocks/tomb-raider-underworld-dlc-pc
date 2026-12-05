@@ -9065,8 +9065,10 @@ def check_02288():
                  'const char *panel = SkPanelNow(t, now);'):
         if need not in jump:
             problems.append('SK1: SkJumpPass misses %r' % need)
-    if src.count('SkWriteFloat(') != 2 or src.count('SkJumpPass(') != 2 or src.count('SkArmTick(') != 2:
-        problems.append('SK1: SkWriteFloat only in SkJumpPass, SkJumpPass only from SkArmTick, SkArmTick only from SkTick')
+    # 0.22.89 (F8 5): SkArmTick also from SkPresentTick on the pad thread (check_02289)
+    if src.count('SkWriteFloat(') != 2 or src.count('SkJumpPass(') != 2 or src.count('SkArmTick(') != 3:
+        problems.append('SK1: SkWriteFloat only in SkJumpPass, SkJumpPass only from SkArmTick, SkArmTick only from SkTick '
+                        '(and SkPresentTick on the pad thread)')
     if 'SkJumpPass(now, g_skArmBy, age, &running);' not in fn_body(src, 'void SkArmTick(') or \
             'if (age <= kSkArmMs) return;' not in fn_body(src, 'void SkArmTick('):
         problems.append('SK1: SkArmTick must jump while the press is armed (kSkArmMs)')
@@ -9077,8 +9079,8 @@ def check_02288():
     if 'const DWORD kSkArmMs = 500;' not in src:
         problems.append('SK1: kSkArmMs must be 500')
     pres = fn_body(src, 'void SkPresentTick(')
-    if not pres or 'SkJumpPass' in pres or 'SkWriteFloat' in pres or 'SkArm' in pres:
-        problems.append('SK1: SkPresentTick must read and log only')
+    if not pres or 'SkJumpPass' in pres or 'SkWriteFloat' in pres:   # 0.22.89: SkArm under the pad-thread rule
+        problems.append('SK1: SkPresentTick must not write directly')
     if 'SkTick();                                 // 0.22.88' not in fn_body(src, 'DWORD WINAPI PadHook('):
         problems.append('SK1: PadHook must call SkTick every poll')
     if 'if (padIdle) SkPresentTick();' not in fn_body(src, 'void Render('):
@@ -9199,10 +9201,22 @@ def check_02289():
     toast = toast[:toast.find('kQbGroup', 80)]
     if '"Stop list sounds", "snd.stop", "", kQbAction' not in toast:
         problems.append('F8 4: toast group misses the row "Stop list sounds"')
+    # ---- 5: the panel slide jump also from Present on the pad thread ----
+    pres = fn_body(src, 'void SkPresentTick(')
+    guard = pres.find('if (!g_snGameThread || g_snGameThread == me) {')
+    arm = pres.find('if (InterlockedExchange(&g_skPress, 0) && g_skWant) SkArm(now);')
+    run_arm = pres.find('if (g_skArmed) SkArmTick(now);')
+    drop = pres.find('SkDropStale();')
+    if not 0 <= guard < arm < run_arm < drop:
+        problems.append('F8 5: SkPresentTick must arm / jump under the pad-thread rule, SkDropStale after it')
+    if 'g_skVia = "present";' not in pres or 'g_skVia = "pad hook";' not in fn_body(src, 'void SkTick('):
+        problems.append('F8 5: both ticks must name their way (g_skVia)')
+    if 'written via %s' not in fn_body(src, 'int SkJumpPass('):
+        problems.append('F8 5: the jump line must name the way it was written (pad hook / present)')
     return problems, 'F8-fix (1 solo: a new sound replaces our own solo; 2 no solo for stream: / without an emitter, ' \
                      'ui:last without a record plays nothing; 3 ui:last by section id, else persistent / same-unit ' \
                      'pointer, our own sounds never noted; 4 snd.play keeps 8 handles, snd.stop = section stop ' \
-                     '0x58b3b0 with 3 byte checks + release)'
+                     '0x58b3b0 with 3 byte checks + release; 5 panel slide jump also from Present on the pad thread)'
 
 
 def check_02283():
