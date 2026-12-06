@@ -177,7 +177,8 @@ $earlierBuilds = @{
                       'a8829f0d65b72af4af686716c384a1d80e337b55ea9f81ff39f01e7df3162fef',   # 0.22.53 sound log trees, sonar extra loads (work\asi\menu0276)
                       '49819658cec87e70f38c717170950e618cf66954e5477dbd72a7397670d3ac2f',   # 0.22.96 T0612 game test points (copied directly, 2026-12-06)
                       '462434dc7c6af4bf1b55a30c4bacfd44f8125ca307278975df32f3c5080fbaa3',   # 0.22.97 GS4 reward.goto, golden shotgun (copied directly, 2026-12-06)
-                      '14678cc11ea14232aac6fdd558f5af1c1a31e772689a1ab5d3d283a9b6fd2453')   # 0.22.98 GS6 weapon.take, reward.reset, DPad (GS6 build, 2026-12-06)
+                      '14678cc11ea14232aac6fdd558f5af1c1a31e772689a1ab5d3d283a9b6fd2453',   # 0.22.98 GS6 weapon.take, reward.reset, DPad (GS6 build, 2026-12-06)
+                      'a6b5b85ab4efbb5619a246cc99c39739f28f0d9f0a55f883a8b81bb9e617e91e')   # 0.22.99 GS7 unlock screen 23339, hints (GS7 build, 2026-12-06)
     'TruMenu.ini' = @('9a82044330189540488a98f2d53224d60e7eadb53a9b3246582eb1109912896a',
                       'dea74bda46400d0f743494d85536c1d11011d347fdea16f3fc5978491e5bd9c1',
                       '91bde312e5a0c2e5bbcaab6d217328f7d63846c2a24ef714bd839177e19393da',

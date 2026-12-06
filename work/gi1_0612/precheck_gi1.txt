@@ -1,0 +1,17 @@
+# TruMenu 0.23.0 (GI1): byte checks of [Hints] AutoHideMs (kHaChecks) = the checks of TruMenu.cpp section
+# "---- 0.23.0 (GI1, plan 5.1b A9" .. "volatile LONG g_haMs" (tools/trumenu_precheck_match.py)
+# UI update -> popup manager getter + popup tick, the tick's reads (time +0x10 vs -1, start +8 / +0xc, x 0.001, time vs
+# elapsed, next / screen object +0x18, close 0x7a5160), name +0x14, the close helper (vt [0x105b784]), the clock, two constants
+0x005abf7b e84021f1ff8bc8e8990ff2ff
+0x004be0c0 a15c3fa100c3
+0x004ccf6e d90530118400d85f10dfe0f6c4440f8bff000000
+0x004ccf82 8b4424182b47088b4c241c1b4f0c
+0x004ccf9c dc0dd0168400
+0x004ccfaa d94710ded9dfe0f6c4410f8ac7000000
+0x004ccfc0 8bc78b3f8b7018
+0x004cd03c e81f812d00
+0x004cd0d0 8b4614
+0x007a5160 568bf18b0e8b410c85c074050fb600eb0233c08b1584b70501
+0x00597f70 e89bffffff6a0068e80300005250e8bde92700c3
+0x00841130 000080bf
+0x008416d0 000000e04d62503f

@@ -2928,6 +2928,63 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.23.0 - GI1: hints hide after a time, unlock-screen sentence, weapon values, give lists (2026-12-06)
+
+Built on 0.22.99 into the workspace folder `local_results/gi1_0612/build` (not installed). Offline work: nothing of this
+build has been played. Three new INI keys (`[Hints] AutoHideMs=6000`, `UnlockScreen=0`, `[Golden] ScreenSentence=1`),
+one changed default (`[Hints] NoFreeze=1`), four new items (`hints.autohide`, `hints.unlockscreen`, `golden.sentence`,
+`weapon.values`), three new bar rows, a Figur group "Waffenwerte" and two give lists on page Rettung. Byte checks
+`work/gi1_0612/precheck_gi1.txt` (13 of 13 equal on the installed exe, = the source section).
+
+- **Hints hide after a time** (`[Hints] AutoHideMs`, `hints.autohide`, 0 = until accept, 1000 .. 60000; bar row
+  "Hinweise ausblenden nach (ms)" below "Hinweise ohne Anhalten", steps 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000;
+  owner 18:47 "ausblenden ab"): `uipopupmgr` f0(text, name, time) keeps each pop-up as a node (+8 / +0xc start, +0x10
+  time, +0x14 name, +0x18 screen) and the UI update's pop-up tick **0x4ccf20** closes a node whose time is reached
+  through **0x7a5160** (script vt 3 of the screen; the pop-up class's vt 3 hides it and takes the node out). The DLC 2
+  scripts pass -1 (until accept) except one hint of 10 s, so this is the game's own path. With NoFreeze on, TruMenu sets
+  a node with -1 once to "now + AutoHideMs"; accept still closes it earlier. Lines `[Hints] AutoHideMs: 13 byte checks
+  ok ...` and one `[Hints] AutoHideMs 6000: popup 'hint_08' ... time -1 -> ...` per hint. The level scripts close their
+  hints with f8 when a stage moves on and never wait for a node, so the stages are untouched.
+- **`[Hints] NoFreeze` default 1** (owner 18:47 "default auf an").
+- **Unlock screen on the hint switch** (`[Hints] UnlockScreen`, `hints.unlockscreen`, default 0 = it stops the game
+  as in 0.22.99; coordinator 18:58): 1 = the pause query skips 23339 too and TruMenu calls its vt 3 after AutoHideMs (=
+  what its accept f3 / vt 14 calls). Line `[Hints] UnlockScreen: screen 23339 ... hidden after ... ms`.
+- **Developer sentence of 23339** (`[Golden] ScreenSentence=1`, `golden.sentence`; coordinator 18:58): m2 is a
+  `uidebugtext`; the class draws on PC (the hint pop-up's text is one), but the installed `dlc_dungeon` holds 10 words of
+  m2's init block that differ from the Xbox file (flag, the size pair near zero, both colours, four counts, -1.0; m1 /
+  m4 are right). TruMenu writes the Xbox values into the loaded section before it creates the screen (each word checked
+  against the installed value, 0 puts them back); line `[Golden] unlock screen sentence (m2 ...): 10 words -> Xbox
+  values`. Which of the words hid the sentence is not proven (size near zero is the candidate).
+- **Weapon values** (`weapon.values [<name>] [raw]`, Figur group "Waffenwerte (live, nur lesen)"; owner 17:58 / 18:47,
+  workspace `Befund-Waffen.md` 8): every weapon of the object list whose object is loaded (tracker status 2), without an
+  instance: data `[object+0x5c]` (class 39, 0xb00b), tuning T = data + 0xe0 (+ 0x1bc under water, only for a carried
+  weapon below a water surface - the query's own test W+0x131), projectile P of object T+0x06 = its data + 0x1c (+ 0x88).
+  Lines: medium, pellets, clip, ammo (reserve or infinite), fire pause (ticks and s, +- random), time per shot
+  (presumed), damage per hit (with fall-off) / per trigger, range and lock-on range (units and m), akimbo, noise, reload
+  (fixed 3.33 s, presumed). A weapon not loaded is grey with the reason; the damage needs the projectile object loaded
+  ("after the 1st shot"). The raw row writes T (0xdc bytes) and P (0x6c bytes) as words into the log. Read only.
+- **Give lists** (page Rettung, group Ausruestung; owner 17:04 / 18:47): sub-groups "Waffen geben / wegnehmen" (12 `wp_*`
+  objects incl. DLC, golden, Natla's two with a confirmation) and "Ausruestung geben" (13 `g_*` objects incl. medipack,
+  grenade launcher, Thor's gauntlets, plus ammo fill), both closed at the start. Right = give (`weapon.give` (1, 1) /
+  `gear.give`), left = `weapon.take` (weapons) or the reason there is none (gear: no game path). A row is grey when the
+  game's FileExists 0x5bf7b0 has no `<name>.drm` (one name every 200 ms on the game thread, `[Weapons] <name>.drm
+  present / missing` lines); `weapon.give` / `gear.give` refuse such a name themselves (the give loads the object and
+  would wait for it).
+
+### TO TEST 0.23.0
+
+- DLC 2 hall02 (NoFreeze 1, AutoHideMs 6000): hint_08 shows, the world runs, after 6 s it goes; lines `[Hints]
+  AutoHideMs: 13 byte checks ok`, `... popup 'hint_08' ... time -1 -> ...`. The next tutorial step still shows its hint.
+  `hints.autohide 0`: hints wait for accept again.
+- `golden.screen` in `dlc_dungeon`: the sentence "YOU'VE UNLOCKED THE GOLDEN SHOTGUN! ..." now visible; line `[Golden]
+  unlock screen sentence ...`. `golden.sentence 0`, `golden.screen` again: without the sentence.
+- `hints.unlockscreen 1`, `golden.screen`: the world runs, after 6 s the screen goes (`[Hints] UnlockScreen: ...
+  hidden`).
+- Figur -> Waffenwerte -> Schrotflinte: 7 / 6 / 30 ticks = 1,00 s / 3000 / 2000 (WD1 table 4.1); under water 5 / 20 /
+  600; golden: pause 60, lock-on 1000, damage 65 after the first shot. `weapon.values raw` -> `[Weapons]` lines.
+- Rettung -> Ausruestung -> Waffen geben: right on Uzis gives them, left takes them; a DLC 2 weapon in DLC 1 grey only if
+  its .drm is missing.
+
 ## 0.22.99 - GS7: unlock screen 23339, hints without stopping, PDA entry 6, give delay (2026-12-06)
 
 Built on 0.22.98 into the workspace folder `local_results/gs7_0612/build` (not installed). Offline work: nothing of this

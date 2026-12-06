@@ -71,7 +71,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 
 namespace {
 
-const char *const kVersion = "TruMenu 0.22.99 (build GS7 2026-12-06, the unlock message is the game's own screen 23339 (golden.unlockscreen, [Golden] Screen=1): the popup manager's steps with id 23339 (FindResource 0x551560, stamp 0x574a10, create 0x579e40, handle 0x4a2fe0, start vf+0x10), then its vt 2 through 0x575fb0 + 0x57b380 - it pushes itself and stops the game until accept; golden.screen opens it for tests, golden.title shows its heading (text 5174), the toast only as the fallback; [Hints] NoFreeze (hints.nofreeze, repo default 0): the call 0x78bb0a (0x5a9b40 before the pause 0x5d4780(1)) skips the hint popup class; [Golden] PdaEntry (golden.pda): g_pda 3360 f8 adds the golden shotgun as entry 6 in its empty line markers once unlocked; reward.reset also removes the intro's saved instance blocks 2 .. 5 (snapshot: memmove, live: the game's 0x5557b0; RR1: the relic's block 4 kept \"no interaction\"), fallback = the block-4 bits only; golden.unlocked 1 ends \"declined\"; [Golden] GiveDelayMs (golden.delay, 0 .. 5000, default 500 ms, was 3 s) after a pause or a new player; 0.22.98 GS6 2026-12-06: weapon.take <name> [<give>] [keepammo] - the give undone through the game's slot clear 0x6f5a10 (both hands, clip back, instances destroyed), reserve back, selector 0x704930; reward.reset <index> [<intro>] - the pickup 0x5db6a0 undone (bit, counters, relic sum, dead bit, live block + snapshot) and cp.reload; weapon.give and [Golden] give with (1, 1) as the PDA choice (no floating weapon); [Golden] pauses during a costume switch / a load (+3 s) and keeps the player's choice; [Cheat] BodyFollow=1 - every teleport takes the collision body along, cp.jump ends with cheat.flight 0 ifon; [DLC2] DPad=1 - D-pad and HUD weapon display in DLC 2, 0 = the Xbox gate; 0.22.97 GS4 2026-12-06: reward.goto <index|intro> - Port to Reward: Lara to a treasure / relic / reward jar (loaded: player.goto <intro> force; a DLC 1 / DLC 2 reward outside the loaded units: cp.jump <unit> <intro> force from a list of 52 rewards), bar rows for the two DLC relics 219 / 235; [Golden] Enabled=1 - the golden shotgun at the DLC 1 relic as a new build (no original trigger): reward bit 219 set and no golden shotgun in a slot -> WM::GiveWeaponByName once, a toast at the pickup, golden.enabled / golden.state; [Golden] HudName=1 / golden.hud - the HUD names weapon kind 5 (port of the title update's sixth case of 0x77bd80, memory only, bytes checked); 0.22.96 T0612 2026-12-06: the eight points of the game test of 2026-12-05: crash fix - a row without a value function (toast.save, exe.set, live.reset and seven more) asked for its value jumped to address 0, every reader goes through ItemValue now; sounds also in the main menu (ui: / ui:last, snd.loaded, snd.play, snd.stop no longer need a level, dtp: still does); the command line's newest answer wraps instead of being cut at 130 characters; a queued quick-bar row shows the game thread's real answer (red on err) instead of 'queued'; cheat.flight 0 is refused once while Lara's collision body is more than 150 units from its place (a teleport in flight leaves it behind and flight off dragged her there - death in the test), again within 5 s = off anyway; the DLC marker row shows the live value beside it; label log ring 1024 instead of 64; frame.now and one [Frame] log line a minute (mean / longest frame time); 0.22.95 F8b 2026-12-05: second code review, no new function -the sound link test W7Readable answers 'not readable' when its range wraps past 0xffffffff (a link field of -1 was read after all and the exception caught, as before 0.22.92), lamp.solo ends by itself when the lamp has had no light for 2 s (before, every other light stayed dark with no light at all); 0.22.94 LL1b: the lamp's power is the instance light factor (table 0xdb90b0 +0x34, the game multiplies it in every frame at 0x5c9935 - 0.22.82 wrote L+0xb0, which the game overwrote), its reach the scene light's own range (interface +0x1c -> bound sphere and cells by the game's update 0x572db0 - L+0xb4 alone left the sphere at 1800, the hard edge); lamp.probe shows what the two lights really have, '[Lamp] reach / height / 0.22.94 point light' lines; lamp.solo ([Cheat] Experimental): every other light dark in memory, undone at 0 / lamp.on 0 / a unit change; 10 + 7 byte checks, no hook, no code patch; 0.22.93 FL1: the pull after flight off is Lara's collision body -the move step 0x713ef0 adds 'body - Lara' (at most 316.05 units a frame) to her position and is skipped in flight; read only: '[FL1] flight on / flight off' lines with the body position and its gap, '[FL1] body frame' lines with the shift tracker+0x940 beside the step, a sum line, dbg.flbody, 10 byte checks; nothing written, the 0.22.84 guard stays; 0.22.92 M-0412b: trace.now names why TruTrace did not hook 0x5935d0 (TruTrace.ini as it was at this game start: [Trace] Enabled / Sound), one log line 'TruTrace entry hook' per start; fight.trace / aim.trace and the facing overlay take the camera position from row 3 of the transform (camera +0x40 or the snapshot 0xe8ee30 as the game's getter 0x5e7850 - CamWorldPos, row order proven by two readers, 4 more byte checks; pc_cam_* of older logs were the rotation), log line '[Cam] snapshot byte' per change; AB2 second exception site: the sound monitor's emitter walk (W7Emitter) tests every link before it reads it - a stream voice's chain ends in a non-pointer (two caught exceptions per voice and pass until now), '[SndUp]' once + a sum line a minute, count in dbg.lowreads; US1: every teleport through UnstuckPlace (player.unstuck, fall net, end target, FL1) also stores 0 in Lara's velocity inst+0x2a0 as the game's drop 0x70e100 does (5 byte checks: writers 0x70e050 / 0x70e100, reader 0x713ef0), '[Unstuck] velocity' before / after and '[Unstuck] 0.5 s later'; no dtpg counter (the installed exe has no guard up.dtpg); 0.22.91 TU-CF-3: the exe stage tucf moved to .tufin 0x1242d80 behind the upstream stage padshadow - the stage table follows the moved draft, padshadow=0|1 read at start (log, save.stage), a stage block anywhere else = unknown layout, no stage mode; 0.22.90 M44e-4: the exe stage tucf next to TruMenu - save.stage (parts a / b / c original / stage / unknown, read at start, nothing written there); the end-scene gates K / S under their own byte checks, also on a stage exe; stage tucf.c: W / C not set, Autosave per game part greyed (fixed by the exe), Autosave_Other and its counter shown; stage tucf.b: the exe's Continue stays, gates R / F' 0x7a8584 only while a DLC autosave is picked; save.continue main|dlc1|dlc2|default picks the Continue target in the main menu; Saves -> Autosaves -> Continue: choose autosave (save.contchoose, [Saves] ContinueChoose 1): LB / RB in the top main menu step through the autosaves that are there (main game, DLC 1, DLC 2), the centre label names a picked DLC (text pointers 122 / 123 swapped, [Saves] ContinueLabel, back on leaving), log lines L3 / L4; colour not built - probe L5 save.contesc; 0.22.89 F8-fix: review F8 fixes -toast.sound.solo: a new sound replaces our own earlier solo, no solo without a voice (stream: / no emitter); ui:last plays by section id or a pointer proven to live (persistent / same unit), never TruMenu's own sounds; snd.play keeps its handles (8) and snd.stop lets them go; the panel slide jump also from Present on the game thread; FL1 watch ends on a unit change and on flight on; 0.22.88 SK1: Game settings -> Loading screen - menu.skippanel ([Menu] SkipPanelAnim): pad A / Enter while the outfit / weapon panel slides jumps that UI vec3 timeline to its end (start = now - duration - 0.01, game thread, the press armed 500 ms for the closing slide it starts, 10 byte checks, no patch; the script's waits stay), menu.panelanimlog ([Menu] PanelAnimLog): [PanelAnim] start / running / end lines with the UI clock; 0.22.87 TS2: Toast -> Loaded sounds - snd.loaded reads every loaded SoundPlex section (DTP kind 13) with its first wave and group, rows by group (open / close), right = play once (snd.play, by id via 0x5954b0; alone with toast.sound.solo), X = as toast sound (snd.loaded.toast: ui:<id>, [Toast] Sound written), TruMenu.soundlist.txt; ui:<id> only for a ready kind-13 section; 0.22.86 TS1-c: [Sound] CreateCallers decided by the bytes at 0x5935d0 (TruTrace hooked or not), not by TruTrace.asi being loaded; Toast -> TruTrace (next start) (trace.enabled writes TruTrace.ini [Trace] Enabled, trace.now); toast.sound.solo also for ui: (its emitter), stream: (cat:ui), file: (no game voice); 0.22.85 TS1-b: toast.sound ui:last / ui:<id> (the game's 2D sound 0x5954b0; the newest menu sound again via 0x593c90), [Sound] CreateCallers (snd.start names who made the emitter); 0.22.84 M-0412: Saves -> Autosaves -> DLC marker (save.dlcmark, live and save state); 0.22.83 M44e-3: Continue accepts the front-end byte 3 or 4 in the main menu (save.contfe4); [UnitMove] lines at every unit change (log.unitmove); toast: dtp: takes the B246 jump at 0x54df80, stream state lines, toast.sound.solo, accent / bar clipped to the rounded box, gamerscore element (toast.score), the saved blue look as defaults; a level start on the end record 9459 puts Lara on the treasure room floor (rescue.endtarget); the overlay shows degrees and the facing of Lara and the camera (overlay.facing, player.facing)); 0.22.82 (build LL1 2026-12-03: Lara as a lamp - lamp.on / color / power / range / height / spot, [Lamp] default off: Lara's flashlight on through its own message 0x19b, its point light DTP 3408 with the lamp's colour / power / range every frame, the cone kept or dark, no code patch, 16 byte checks); 0.22.81 (build M44e-2 2026-12-03: part 1 -the DLC 1 end scene dlc_treasureroom 9459 (the scene's cinematic_object) kept out of snapshot and autosave like 12164 (K / S, save.autoskipend1), one line per checkpoint on a cinematic_object; part 2 - Continue reads the autosave file of the main game as the Xbox title update (gates F 0x7804e0 / R 0x789fe8, own step table with the game's boot read 0x789fc0; save.contfile / contlast / contram, RAM only for the same part); part 3 - the B246 id guard counter 0x1242bf0 read only: present or 'Id guard not present', one [IdGuard] line per increase, row 'Id guard: n' on page Exe patches, final count at exit (dbg.idguard / exe.idguard); part 4 - draw guard D at the call 0x71ec18 (resolver 0 skips the draw, epilogue 0x71ec3e; Xbox 0x823e3400 has no null test either), FlightGuard then allows flight (flight.drawguard); part 5 - tlobj::SlotU answers 0 for a missing instance without reading inst+0x2d0 (LowRead site TruMenu+0x121e80, Uber(LinkInst) of an unresolved link; dbg.slotuguard); part 6 - a level start on an end-scene record: [EndScene] diagnostics, fade channel 10 back with the game's 0x52e8b0(10, 0, 30), fall watch 20 s -> newest safe spot (rescue.endscene)); 0.22.80 (build M-0312 2026-12-03:flight lock guard - cheat.flight 1 refused while CM+8 does not resolve (would crash at 0x71ec1d), one [FlightGuard] line per request, [Cheat] FlightLockGuard; reads below 64 KB refused with one [LowRead] line per caller, W9 send levels only on ChannelSoftware (vtable 0x868a9c); achievement toast - toast.<key> live for every look variant, [Toast], sound stream: / dtp: / file: / off); 0.22.79 (build M44e step 1 2026-12-03: one autosave per game part - Autosave / Autosave_DLC1 / Autosave_DLC2 from the snapshot unit (gates W 0x78a4ac / C 0x78adce, save.autopart), the DLC 2 end scene dlc2_treasure_room_cine kept out of snapshot and autosave (K 0x6a1e12 shared with the guard save gate, S 0x5d490c / 0x788b44, save.autoskipend), save.parts, [Saves] lines L1 / L2), " "0.22.78 (build B3 2026-12-02: M36 part 2 page Exe patches - each row the address first (0x85e4ac), then what it is in a few words (catalogue short / short_de), the state and the id + A/B; the long text (title, origin, need, why) word-wrapped in the footer of the selected row; one place per patch: Tests -> TU candidates no longer holds Ledge floor limit as TU (B274), ledge.tu stays an item and answers with exe.set B274 / page Exe patches; M41 hit target markers - dbg.hittargets (default on): parts in the uber node enableTarget (punch switch 972, capsule switch 978) get a marker hier schlagen / hit here, nearest MarkMax within MarkRadius as the 0.20 markers, [HitTarget] lines), " "0.22.77 (build B2 2026-12-02: M39 / M40 / M42 / M43 puzzle holders - uber.hold <preset> | <intro|o<id>> block <e,..> | map <e>=<f> | off | list: the object command table in memory (block = record count 0, the executor returns at 0x4d77c7; map = another entry's records), every instance of the object, original bytes back at off / level exit, an unloaded table forgotten, written again when it loads; presets checked against the loaded table: crushers 980 / 981, cannons 962, wholeblocks / treadmill 939, cobra 968, goo 926 / 937 (+ entry 0 once); rows in Puzzles nearby, [Hold] lines), 0.22.76 (build B1 2026-12-02:M37 unit.enter <unit|id> - the game's own unit switch 0x5b3a20 into a loaded portal neighbour after the guards, unit.here (reload area: the unit Lara stands in by the portal planes, sides from the units' instances), unit.where, unit.follow / unit.posgo ([Unit] Follow / AfterPosGo, default 0), [Unit] lines, overlay unit line with (here: <unit>); M40 / M39 uber.cmdlog - read-only hook on X vf+4 0x4d77a0, [UberCmd] lines; M43 obj.near / labels at the carrying bone of spawned instances), 0.22.75 (build M1c 2026-12-01: M32 sound distance from the source position (source +0x20, world) to Lara in metres - voice +0x30 is the camera-space vector, 3D without a place = ?; M33 mark <text> -> [Mark], markup.dump [m] -> [Markup]; dead bar row counter of 0.22.72 gone), 0.22.74 (build M1b 2026-12-01: M36 page Exe patches - every entry of docs/data/exe_patches.json with its state in memory (original / patched / replaced / mixed / unknown), A/B switch exe.set <id> 0|1 for B274, ours.k13a, ours.tu5e7db0, ours.tu6fe790 (byte check, VirtualProtect, read-back, [ExePatch] lines), exe.list; ledge.tu writes through exe.set B274; sticky.log: read-only hooks on the stickybool getter 0x7b35a0 / setter 0x7b3520, one [Sticky] line per bad member code pointer, at most 50) - 0.22.73 (build M1a 2026-12-01:B5 row 0 accepts the TU value 0a 13 1a c4 at 0x85e4ac as B274 in exe (exe ours_b138), ledge.tu then shows in exe and writes nothing; M2c LT / RT scroll quick.step rows again (row Scroll step 1 .. 30, default 10), M2b quick.triggers default 1; [Hang] lines end with cam=<s32 at 0xe80548>) - 0.22.72 (build B7 2026-11-29: M25 Puzzles nearby live values per object (live.set / live.reset / live.open / live.xbox, live.hold = a joint kept at its value every frame, [Live] lines, data record + TruMenu.xboxvals.txt columns), M24 guard.on checks before 3 known fault sites (anim table 0x43e2d2 -> the game's anim -1 path, B138 cave notice, null entry note 0x444c5d), red notice, checkpoint save gate 0x6a1e12 (guard.save), M21 input.overlay, log limits ([Hang] 700 / min, [Press] 120 / min, [GrabTry] on launch), M3b / M3c crusher partner > 50 u and puzzle.crusher all, M2b quick.triggers 1 one page, M13 save.backup before puzzle.solve / uber.cmd, Q2 mouse.fgclip 1, M23 menu.classic / menu.ring; 15 byte checks kB7Checks) - 0.22.71 (build B6 2026-11-29: M1 Puzzles nearby folded per object / object kind, M2 LT / RT scroll the open bar (quick.triggers, kept from the game while open), M3 puzzle.crusher (draw_none at '-> crush', restart), M4 [GrabTry] log.grab, M5 [Hang] log.hang (carrier yaw, HInfo box + flags), M9 rune blocks held by their animation time (log.rune), M12 power.box + [Power], M13 puzzle.solve (the 'solved' entry, only with every part there), M14 [Light] log.light (call hook 0x5cf030), M15 [SoundPlex] log.soundplex (jump hook 0x5920d5, read only), Q2 [Focus] log.focus 1 / 2; 13 byte checks kB6Checks) - 0.22.70 (build B5 2026-11-21: (1) a costume switch writes the costume into +0x20c of both game blocks and reloads the last checkpoint (costume.live 1 = the old live switch), [Costume] stale Lara refs; (2) Mouse cursor off only in play; (3) counter hold open / closed from the node names, [Hold] line with the plates; (4) ledge.tu B274 0x85e4ac -628.94 -> -616.30; (5) [Vein] V2 jump kind + target, log.ledge [Ledge] / [Fall] hooks, [Jump] land, [Preview] mismatch, arc from p0, [Parts] + object check count warning, disabled puzzle rows logged, puzzle.pullout <intro> lists candidates; (6) Medipack row = gear.give, [Spawn] line; (7) Rescue / cheats Vehicles: bike.where / bike.tolara / bike.laratobike; (8) uber.cmd <intro> <n>; 11 byte checks kB5Checks) - 0.22.69 (build B4 2026-11-20: (1) chapter.cp <unit> <id> 'Chapter from checkpoint' - backup, the game's checkpoint restart onto the chosen checkpoint (loaded: 0x196(1) to it, records checked; else the record written into snapshot / live block / tracker), restart bit as cp.reload, the group's level-start intro marks kept at 1 on the loading screen, record watched 10 s and set back once; refused across base game / DLC 1 / DLC 2, during the K1 guard, with the alternative record; 20 byte checks kCcChecks; checkpoints from the game data at run time (TruIntroScan ScanCheckpoints, selftest TruCpScanTest 303 / 303), page Chapters rows 'From checkpoint <id>' under each unit, chapter.cplist; (2) sonar.cplabels: checkpoint labels of map-only sonar units at data - Level+0x80 + unit +0xa0, drawn only while the formula holds on the loaded checkpoints (checked at every open), default off) - 0.22.68 (build B2 2026-11-20: (1) puzzle.thor rebuilt - the Thor pillar's reach from the unit's terrain mesh (25-u cells, [Puzzle] ThorStep / ThorFoot, exact distance field, flood fill from the pillar, again at every [Push] end and obstacle move; vertical rays as the fallback), rings coloured by their next target (exit / artifact A / B), unreachable targets grey, height tiles puzzle.thormap, [Thor] terrain / reach / target / pillar / MISMATCH / foot / jump lines; TruThorCore.h, offline selftest TruThorCoreTest; (2) jump.preview takes the kind from the press transitions of Lara's record (activity 541 of the target, stick conditions 405 / 401 / 404 evaluated, unknown ones marked, 7 chart byte checks), the heading by the kind's mode X+0xa0 with the catch X+0xac, kinds with |A| < 10 not drawn, the first candidate solid; (3) cam.nowall 2 also skips the orbit wall check 0x5f0810 on look input (0x600911 74 2c -> eb 2c, 2 byte checks, back only over eb 2c); (4) puzzle.pull <carryable in a holder> = the game's take-out message 0x186 with Lara's record (0x5c0b50), 0x1af the next frame, [Pole] flag lines, row 'Pull out', 7 byte checks; (5) falling rune blocks: 'falls in x s' per block from the seen falls (period measured, 9.0 s until then), puzzle.runehold keeps the clock's script wait (handle table search logged, only inside the 8.5 s pause, read back), 7 byte checks; (6) photo.pose: [Pose] line per frame of the run (processor +0x44, record, +0x1c, the processor words once), the pose requested again while +0x44 shows the chart's slot, '<n> test' outside the photo mode) - 0.22.67 (build B1 2026-11-20: (1) K1 after a live costume switch the checkpoint costume (s16)[gd+0x20c] is requested with a reference (0x5c1760) unless loaded, own reloads refused until it is (no 0x5ff851 crash), [Costume] watch lines; (2) puzzle.pull from on with bit 0x200 = 0: vt 58, then vt 59 once off (one press); (3) puzzle.pullout 'Tuer herausziehen' (joint range left, motor drive past the edge); (4) logs: [Death] (0x6f5030 / 0x6f55a0), log.perch P1-P5 + LIFT, log.vein V1-V3, [Press] / [Flight] / 0x1c7 count, [Jump] velocity turned into the world, [Tempo], [Cam] per frame on look input; (5) fall.box air by record 294 / flight, catch tubes ahead only, dbg.flatedges pass counted + LESSEQUAL) - 0.22.66 (build T2 2026-11-19: (1) sonar.keepview - the next sonar open in the same unit gets the view centre (with the LT / RT zoom), yaw / pitch and floor of the last close (16 byte checks, game thread, the game's floor change of 'back to Lara'); (2) the level-start intro table from patch.000 / bigfile.000 at run time (TruIntroScan.h, background thread), TruMenu.unitintros.txt as the fallback, a file / game data comparison line) - 0.22.65 (build S5 2026-11-19, evidence instead of guesses: (1) log.perch [Perch] lines in the perch / post records (W5 slanted posts) per record change with the attach box, flags, matrix rotated / straight, DROP line with field diffs on > 100 units z in one frame; (2) [Thor] obstacle extents by 4 rays, floor rays terrain / object per cell; [Cam] cam.nowall 2 camera in geometry once a second and the camera water state (0x5ea200 fields)) - 0.22.64 (build S4 2026-11-19: (1) cam.nowall 0 / 1 / 2 = the follow camera as in the game / without the pull-in (0x600598) / through walls (+ 0x60037c, 0x6004e3), 6 byte checks, written on the game thread only while the follow camera 0xe83860 is current, back = the old bytes) - 0.22.63 (build S3 2026-11-19 after the analysis S2: (1) puzzle.pull from on uses vt 58 (the off reaction; S2: vt 59 acts only from off), puzzle.pull <id> lever|off|action = vt 59 / 58 / 55; (2) bal.nofall: the beam fall flag stays 0 (3 bytes 01 -> 00 at 0x742eeb / 0x742f17 / 0x742f3c after 4 byte checks, written back when off); (3) photo.pose lets Lara run 45 frames despite the pause (+0x1c 0x1000, exactly back), photo.hide / photo.show (+0x14 0x800 on Lara and her children, exactly back), photo.shotui (ui shot once the panel is closed); (4) [Push] only while Lara's record holds state 1477, the pushed instance [[0xfae504]+0x148] logged against the kind filter; (5) Thor areas strict (|dz| <= 6) for areas / state / arrow / log, relaxed only with puzzle.thorloose, obstacles of the unit (bodies / breakables, re-query round moved ones), artifacts from the unit's intro list with the measured data -> live offset, galleries chained, exit = the remaining gallery nearest a unit trigger) - 0.22.62 (fix build S1 2026-11-19 after the live test of 18.11.: (a) puzzle.pull uses vt 59 (the lever) also from on - the villa switches - with the lever node in the check after; (b) the puzzle help level is two switches puzzle.hints / puzzle.actions ([Puzzle] Hints / Actions, the old Help still read); (c) bar rows: fall.box / trace.arcs on Figur, puzzle.thor / thorgap on Kapitel, obj.track on Debug, dbg.plates (plates / weights / holes) of its own on Leveldaten; (d) the flight arc takes T+0xa20 while a target is set, else inst+0x2a0 from the frame after the call (the game passes v = 0), jump.preview = dashed arcs of the target slots T+0xb00 / T+0xc90 from the jump table (0x6f1950 byte checked, read only) with 'du landest auf <markup>' / 'kein Ziel, Fallhoehe x m', jump.catch = 300-unit tube; (e) [Jump] sites: 0x766b4f ground move / 0x71b519 restart only at LogLevel 3, 0x71f6e4 pole take-off, a v = 0 call is logged only when a flight follows, re-aims only from the aim solver; (f) the light blue throw path fades out 3 s after the body's rest, [Push] only for pushable objects (uber graph / jointed multibody, no ragdoll pieces) with Lara on the ground, one multibody once; (g) puzzle.pullto 'Figur aufs Ziel' = the n pulls of a chapel wall switch one after the other through puzzle.pull, stop when locked) - 0.22.61 (Thor pillar areas, package R1c 2026-11-18: puzzle.thor computes at run time where the pushable Thor pillar must stand for a jump from its top to the exit gallery / the two artifact galleries / the column rings (floor query 0x493330 per 150-unit cell, unit ledges 1700 .. 2200 above the floor, [Puzzle] ThorGap 600), draws the areas on the floor, the pillar's circle, in the area / x m off and an arrow; (2) holder rule of R4 (named by it / its script names it / nearest free accepting holder), puzzle.insert 'Einstecken' = onto the holder + message 0x165 through the game's send 0x5b3750 (2 byte checks of its callers, check after 2 s), obj.msg (TruLink 0.5.3), counted weights first for a plate) - 0.22.60 (motion data, package R1b 2026-11-18: [Jump] launch / drop lines from the game's launch 0x70e050 / drop 0x70e100 (pass-through, 6 byte checks) with p0, v0, g, target, direction to the heading; [Throw] release / rest of a portable leaving Lara's hands; [Push] start / move (10 / s) / end of a body near Lara, obj.track <id> on|off|list [Track] 5 / s; trace.arcs draws the flight arc to the ground probe hit (0x493330) + the throw path; fall.box ground below + fall height at landing + the last landing's scale) - 0.22.59 (puzzles + landing log, package R1 2026-11-18: (1) mid-chapter keep-state loads keep the loaded same-level intros' played marks at 1 on the loading screen; (9a) puzzle.pull 'Schalter betaetigen' through the switch's own script (vt 59 lever / vt 55 action, 3 byte checks, check after in the log); (9) hold open: closed gates open first (motor drive / the opening set-node record), up to 4 holds at once, the shadow door always offered; (4) puzzle.help 0 off / 1 hints / 2 solve with hint lines in the list and at the objects + the next checkpoint + local TruMenu.puzzlehints.txt; (5) plates / weights / pole holes in the key items view with state; (7) [Fall] landing line from the fall damage check 0x75d080 (R2, read only); (7b) fall.box: fall height box with the run-time limits a / b / c) - 0.22.58 (chapter / loading + costume 857, package Q1b 2026-11-17: (S1) page Kapitel rows by kind - chapter starts = the in-level level start f27 (new game data, intro), mid-chapter units = level.keep (level.load, state kept), [Chapter] UnitFresh=1 (experimental) = f27 + the loaded intro units' played marks kept at 1 on the loading screen (level.start <unit> 0 mark); (S2) level.keep / chapter.keep / level.reload into an intro's own unit set that intro's played mark (sticky int 0:<intro> key 5968) to 0 first, watchdog ': Cine already played' without 'ABOUT TO FADE OUT' within 10 s; (S3) the level-start intro table from TruMenu.unitintros.txt (tools/unit_intro_table.py, game data next to tru.exe); (S4) cp.reload 'Letzten Checkpoint laden' = [0xe7f0b8] |= 0x80000 (the game's death restart request, 6 byte checks), in-place restore vs full reload logged; (S5) level.reload 'Reload unit (unit start, state kept)'; (S6) chapter.reload takes the newest safe-ground unit when Lara is off the map, the row shows the unit; (S7) DLC: 'Reload DLC start'; costume 857 doppelganger_casual outside DLC 2: fix A = dlc_doppel_costume_a by name, [Costume] DoppelLive=1 = the real 857 with game data +0x390 = 0 before message 35 and a slot-0 check two frames later (back to the previous costume when empty; 5 byte checks)) - 0.22.57 (puzzle helpers 2, package Q2 2026-11-17: figures only with the fire, hold open for motor / timer / counter-command gates with the 180 wrap, part labels with part n/N + offset + the door time on the moving part, bring weight behind Lara on own spots, weights -> plate, switch -> command from the loaded scripts, already used = +0x1c bit 0x200, anchor / pole labels, export TruMenuPuzzleList, level not found before queueing); 0.22.56 (puzzle helpers + chapter / camera fixes, package P2b 2026-11-16: (1) exports TruMenuNote / TruMenuNoteClear / TruMenuNoteList (64 notes, one line under the object's label, TruLink 0.5.1 mark.*); (2) P3 fix 1: every TruMenu level change arms a flag, the game-thread hooks zero [0xe804f0+0x110] / [+0x10c] while main state [0xe7ed60] is 2 (stale camera hints of the old level, crash 2026-11-15 22:27; 6 byte checks, 30 s timeout); (3) P3 fix 2: chapter rows and chapter.reload in a level = the in-level level start f27(unit, 0, 0, 1) + f7 + f19 also for base-game units (the new-game block clears the played-intro marks); choice row 'Kapitel (Stand behalten)' (chapter.keep) = level.load with a warning; (4) page Kapitel 'Raetsel in der Naehe' rebuilt from TruLink 0.5's decoders: switches (kind of the target graph, state +32 against +16 / +20 / +24 of the switch base, locked by an up plate), plates (+92 flag, rail, weights / Lara on it), hints from reverse instancerefs, ring figures (current vs the object check's target, commands left, switch learned at run time), puzzle.figures (the pillar commands through X vf+4, one step per idle link), puzzle.hold (joint drive hold-until-off of a motor-closed hinge, TruLinkAct.h), door time 'offen 148 Grad, zu in ~42 s' in the list and the uber labels, puzzle.bring (a weight / pole next to Lara through the game's placement path, back again), puzzle state log lines; the 0.22.31 'solve' rows (joint.set) removed)" " - 0.22.55 (chapter page + display fixes, package P2a 2026-11-16: (1) page Kapitel row 'Aktuelles Kapitel neu laden' (chapter.reload) = Lara's chapter start from kChapOrder through ChapSteps - backup, the pause menu's DLC start / level.load / the mission start; (2) [Cheat] FlightKeepOnLoad (flight.keep, row under Fliegen, default 0): every TruMenu level load turns flight off first; cp.jump never turns flight on (player.goto alone, cheat.flight 0 after unit.go's portal flight); (3) doppelganger_casual (DLC 1 freeze 15.11. 22:11) refused for the live switch unless the doppelganger flag [[0xfadb58]+0x1244] is set; (4) 'level not found': a unit outside the level list without mods\\<unit>.drm is never requested; (5) every metre text of the debug labels / log lines with kUnitsPerMetre 290 (was 100); (6) multibody parts labelled at their model (bone 0 [[inst+0x90]+0x30]) as '<object> - Teil n/N (<node>)', not merged at the shared +0x20; (7) ma_pt_pole_a without a hole in its unit and without an instanceref marked 'kein Loch (Original-Daten)' / 'no hole (original data)' in the labels and the puzzle list, detected at run time)" " - 0.22.54 (two crash fixes + sound switches reset at start, owner 2026-11-15 evening: (1) snd.mute of a sub-group (snd.hear <sub> stumm, 0.22.53) read kHow[7] past the end of its 7 texts - the %s of the log line took the bytes 'ever' as a pointer (TruMenu+0x13aec6 strnlen, main menu music); one text per rule kind now (static_assert) and the index checked; every format string of Log / Out / LabelAdd / TextAdd / IniPut / Text / ShotNote / LxAppend / SndNote / ClkNote / QbResult and the ImGui text calls checked by MSVC /analyze (_Printf_format_string_, work\\fmt_1511\\Test-TruMenuFormats.ps1): 2 sign mismatches fixed; (2) the sonar extra loads (S7): the find 0x6e2a60 appends a new list entry whose constructor 0x6dd820 leaves the load handle +0x88 unset - S7Extend took that heap garbage for 'requested already' (no load, the recursion stopped after one step) and the close 0x6dff20 -> 0x6dd780 passed it to 0x54f050 (tru+0x14f05d, 1.0f as a handle); a new entry gets +0x88 / +0xb2 / +0xb4 = 0 at once (S7FreshEntry), 6 more byte checks (23); (3) [Sound] ResetAtStart (default 1, row 'Ton-Schalter beim Start zuruecksetzen'): MuteMusic / MuteAmbient / ReverbOff back to 0 at every start, also in TruMenu.ini; the log filters, ReverbFollowsMute and SonarMute stay; (4) sub-group mu_menu 'Menue-Musik' = group 1 (the main theme stream), mu_music = g2-3, g10-12; (5) the heading row Schnell-Hoeren removed; the start line names LogFollowMute; (6) joint.set (owner 20:28, a door rail moved far the wrong way, out of its limits): target clamped into the joint's own limits, the lock point ramps from the value towards the target with a short lead, the drive stops at once when the value leaves the limits / moves away / overshoots, one log line per tick (value, velocity, lock), a row whose drive stood at the target without a node change says 'range not armed here (tried)')" " - 0.22.53 (sound log trees + kind Waffen + sonar extra loads + markups in the sonar view, owner wishes 2026-11-14 night (docs\\Status-2026-11-14.md W-53 / LT-2310): Spiel-Einstellungen / Ton / Ton-Log in the owner's layout - the settings rows, [+] Filter (Zeigen) (log display only: kind rows snd.logcat, sub-group rows snd.logsub, [Sound] LogHideSubs, 'Filter folgt Stumm' snd.logfollow [Sound] LogFollowMute default 1), the plain heading Schnell-Hoeren, [+] Stumm / Solo (sound only: Alles zurueck, Neuester Ton solo, Hall folgt Stumm, Hall aus, then per kind / sub-group one value row snd.hear normal / stumm / solo = snd.mute / snd.solo cat: / sub:); both trees kind -> named sub-groups of the game's sound groups (38, kW8Sub), nesting levels 2 / 3 (kQfLv2 / kQfLv3); a new kind Waffen (groups 51 / 52 / 58 / 59 / 61 / 62 / 63 - 'Stumm: Lara' no longer mutes the weapons), Lara's voice 68 / 69 and the DLC 2 player groups 77 / 78 are Lara's; a group-14 'world default' sound whose source is Lara or her gear (+0x54 = the player) = Waffen for a wp_* owner or a weapon-only wave of the data (optional TruMenu.weaponwaves.txt from weapon_waves.py - game data, not in the source), else Lara / Ausruestung; the monitor's voices under kind -> sub-group headings, the box lines and history rows name kind / sub-group; [Sonar] LoadNeighbourFloors / LoadAllConnected (default 0, with FullMap): R1 0x6e4e3f call 0x6e2e60 -> S7LoadStub (the game's neighbour rule first, then more units through the game's 0x6e2a60 / 0x6e4e80 inside the load callback, only in mode 1 with the pause byte 6 and no PDA map heap; caps LoadMaxUnits 24 and TriangleCap; released by the game's close 0x6dff20; 17 byte checks, one log line per open); the markup layer projects with the camera matrix 0xe804a0 while the sonar is open, like the trigger layer)" " - 0.22.52 (reverb mark + DSP graph + sonar shader fade + area colours + joint row fix, owner wishes 2026-11-14 late evening:the whole FMOD DSP graph walked (live 22:02: 189 units - one SFX Reverb, two ParamEQ inserts of groups 58 / 59, stream codecs, 162 group heads; static: createDSPByType only 0x586fda / 0x5839f3 (oscillator, played as its own channel) / 0x5876df (group / node effects = ChannelGroup::addDSP inserts behind the mute), DSP::addInput only 0x58223b / 0x584188) - the reverb send is the only path past FMOD's mute; a reverb mark per line in box and monitor (arcs = reverb audible, struck = muted by ReverbFollowsMute / ReverbOff, dot = no send), monitor rows for the graph and every effect, a muted voice's send zeroed at once (W10Sweep, 50 ms) and the voice update rate counted; [Sonar] FadeFar drives the real dimming = the face shader lib 192 of materials 3348 / 3349 (1/d falloff floor c110.x 0.5, fade to black c108.w .. c109.w 200 .. 600 m; 6 byte checks), fog off for every value != 0; [Sonar] TintOthers 2 = a muted colour per area with a legend in the sonar view state; page Kapitel Raetsel: no drive for an open-ended range on a free hinge (motion detector), the range cut to the joint's limits, our lock taken back after a node change) - 0.22.51 (sonar view + base PDA + X default + DLC start from a level + reverb follows mute, owner wishes 2026-11-14 evening: the game's SFX reverb (holder [0xccde98]) gets a send from every pool voice that FMOD's mute never reaches - 'Hall folgt Stumm' [Sound] ReverbFollowsMute = call redirects 0x591591 / 0x5841bf -> W9SendStub (a muted voice sends 0), 'Hall aus' [Sound] ReverbOff = reverb -> master setMix 0 (old level back on off), audible = not paused and (dry > 0 or send > 0 with the reverb out > 0) in box / monitor, a reverb row, 11 more byte checks; 'Sonar: Abblenden Ferne' [Sonar] FadeFar = the sonar view's fog (0 game: near = far = 65536, n m = fog n/2 .. n, -1 aus; call redirects 0x6e4d94 / 0x6e4bf9 -> S5FogStub); 'Bereich anzeigen' = one unit of the sonar's own list drawn (0x6e42ac -> S5UnitStub, no load, no camera move); 'andere Bereiche einfaerben' [Sonar] TintOthers = units but Lara's drawn with an amber draw colour [0xee03bc] for their call; sonar.why + the open line log the view centre / axis and per unit the cut plane of 0x6dfa60 ((v0 - centre) . axis < -4000); 'Shadow-PDA durch Basis-PDA ersetzen' [PDA] ShadowPdaAsBasePda = g_pda script 3347 f1 word 04000001 -> 04000000 (ScriptSection hash map 0x8a6ed0, only the DLC g_pda, only while the PDA is closed); X on a value row = its default, footer 'X: Standard'; Kapitel DLC rows in a level = the pause menu's DLC start (RegisterAcceptChanges case 8 as the title update: f27(unit, rule, 0, 1), f7, f19); command line: level.start suggests every unit, level.load in the main menu suggests level.start; 22 byte checks) - 0.22.50 (sound log readable + FMOD channels + source hooks, chapters from the main menu, owner wishes 2026-11-14: the bottom-right sound box per line with an on / off box from FMOD's own mute bit (ChannelI +0x74 bit 3), the group as text, the source, a loop mark (FMOD mode 0x2 / 0x4), repetitions collapsed (same wave + source = one line xn, newest on top), a 'laeuft gerade' block of the looping channels; filters per kind (Lara, enemies, world, objects, PDA / UI, speech, music), only audible, collapse, max distance ([Sound] Log*, live); quick hearing per kind mute / solo (snd.catmute / snd.catsolo = snd.mute / snd.solo cat:<kind>: whole groups + per channel + the FMOD channels outside the pool), newest sound solo, everything back; two code redirects V1 0x591351 (the wave node's Play call: voice -> emitter of the node) and E1 0x5b99fc (6 bytes after the untouched create call of the anim event, TruTrace keys on it: emitter -> instance), [Sound] SourceHooks; the owner list walk at most once a second and only while shown, W6EmitterOwner gone; the monitor counts every used FMOD channel (SystemI +0x150), shows FMOD's mute / pause, 'Fremdkanal (DSP)' rows and the music slots; ONE 'Ambient aus' (media.muteambient = snd.ambmute: groups 15 .. 24 + the '_amb_' beds, kept) and ONE 'Musik aus'; page Kapitel from the main menu = the game's mission start (level.start, DLC starts as the DLC menu), the DLC start rows refused in a level (level.load keeps Lara's costume), cp.jump from the main menu; 27 byte checks) - 0.22.49 (sonar all floors + map info, adrenaline options, owner wishes 2026-11-14:[Sonar] AllFloors with FullMap = the frame 0x6e4130 also draws the map units of other floors the sonar loaded itself (0x6e429b je -> nop nop; the game's open path loads the floor's units and their direct portal neighbours - no load added), item sonar.allfloors 'Alle verbundenen Bereiche'; info row sonar.unitmap 'Karte dieser Unit' (real N faces / placeholder only / no file, read from the sonar's unit list while it is open) and one log line per sonar open (floor, radius, view distance, every map unit with mask / state / faces); [Sonar] TriangleCap with FullMap (default 300000; the imm32 of 0x6dfa69 = the per-frame budget 93572 - only a counter: the triangles are flushed in batches of 2000 into the device's growing vertex pool); 3 more byte checks (16); adren.keep renamed 'Nach Einsatz auffuellen' (it refills only outside the mode), adren.stayfull 'Adrenalin bleibt voll' = TruShadowCombat [Adrenaline] DrainPercent / DrainModePercent 0 (old values kept in TruMenu.ini, back when off); ModeWithoutTarget / StrikeWithoutButton options (no '(Test)'), AssistPointer 'Zielhilfe Kreis', a DLC 2 note; snd.sonar log line printed the wave list's address as SonarMute) - 0.22.48 (adrenaline at Lara + sonar full map, owner wishes 2026-11-14: page Figur group Adrenalin (Lara) owns adren.meter / adren.fill / adren.keep and the TruShadowCombat [Adrenaline] switches (FillPercent, DrainPercent, DrainModePercent, StrikeWithoutFullMeter, AssistPointer, ModeWithoutTarget, StrikeWithoutButton, Log), page Tests keeps copies; the switches rows ModeWithoutTarget / StrikeWithoutButton live (TruShadowCombat M15ReadSwitches, once a second); teaser display default 12 (small circle + count badge); page Kapitel without '(debug)', the unused slots named readable; Sonar komplett [Sonar] FullMap = every vertex counts as revealed in the draw 0x6e3a00 (0x6e3b25 / 0x6e3b59 / 0x6e3ba2, display only, no save data), HidePlaceholder = call stub at 0x6e3ab0 skips the 100-face / 56-vertex MAP mesh, FloorMarkers = 0x6e40c6, all live, the game's bytes when off, one line when the triangle cap [0xee03ec] is hit; 12 byte checks kSoChecks) - 0.22.47 (sound monitor, owner wishes 2026-11-14: the wave id of a voice from the wave entry +4 (0x591348 - 0.20.1 .. 0.22.46 read every voice as 'Stream') and the emitter through the node's params object +0x74 (0x5906e0); bar group Ton-Monitor (live) and Paket B: every voice playing / paused with name, wave / section, group name, volume, 2D / 3D, distance, state and source (object #intro / UI / music / stream), the last [Sound] HistoryMax starts, the active rules, right = mute w<id> / e<hex>; snd.monitor / snd.history to the log; the bottom-right box as a log ([Sound] OverlayStyle 1: newest on top, colour + ImGui-drawn icon per kind, fading); Sonar-Ton aus [Sound] SonarMute 1 = waves 914 / 915 / 916 of g_pda.drm per channel (2 = the whole group 57 incl. Lara's hints in child group 70), kept in TruMenu.ini; the list / switches also run from the Present hook while the game polls no pad (main menu); 6 byte checks) - 0.22.46 (arena from the main menu,owner live 2026-11-14 12:07 'arena.go 1a refused: level change pending (GameTracker+0xb9 = 1)': in the front end +0xb9 = 1 is a request nobody serves - only main state 1 serves one (0x5e0050 -> 0x5dab40), the next level start clears it (0x5de864), here TruMenu's own level.load of the unit.go step; LevelChangePending ignores it in main state 10, level.load is refused in the front end (main state 6 / 10), arena.go from the main menu starts the unit through the game's mission start (level.start <unit> 0 = uigamedata f22, f27(unit, 0, 0, 1), stdscreenmgr f19 + f7; new game data, fresh player tracker = main-game mode), waits for it, places Lara, cheat.onehitkill 0, arena.mode <spot> with unit + one-hit kill byte; refused outside the main menu itself (front-end state 0xfae8da != 3), during a one-shot movie or a cutscene, without a level; level.start [0|1] = f27's selection argument; 'level up' log line of the shortcut runner; 10 byte checks kFeChecks) - 0.22.45 (W6 sound switches,owner live notes 2026-11-13: snd.mute <target> [1|0] - single waves / SoundPlex sections / emitters per channel through FMOD's own ChannelI::setMute 0x7c92b5 behind the game's handle validate 0x7c7e5a, sound groups and ambience (group 15 + the '_amb_' srmusic beds) through ChannelGroupI::setMute, music tracks by name through the game's srmusic stop; snd.solo, snd.mutes, snd.ambmute, snd.now (voices with emitter + SoundPlex section), music.stop / music.next / music.mute; one 'snd.wave <id> START' log line per start of a watched wave ([Sound] WaveLog / WaveIds 10 / WaveLogMax) with unit, emitter (params - 0x14, vtable 0x851240), SoundPlex section and the object whose sound list [inst+0x248] holds it; 15 byte checks) - 0.22.44 (W2 order, owner live notes 2026-11-13: page Tests by the test guide packages A - F of 14.11. (group tg_1411, sub-groups tg_a .. tg_f with the items each package needs, checks tg<A-F>.<name>), the 11.11. Q90 packages, test spots, light / depth diagnosis and hall02 rows in the closed group Archiv / Alt (nothing deleted); Barrierefreiheit: no leading spaces, Arachnophobie in its own sub-group, the planned rows (no item) in the closed group Geplant; planned rows without the 3-space prefix; an INI without [Menu] Load (written before 0.22.18) reads Enabled the old way = Load, the big window stays off; row DeviceGlyphs on page Spiel-Einstellungen / Steuerung; kQbViewMax 256) - 0.22.43 (W5 markup, owner live notes 2026-11-13:draw.markup puts object markup (box +0xc owner) through the owner's bone matrix like the engine (0x5be360 / 0x49ba20, only with owner +0x2d8) - before every object ledge was drawn around the world origin (the dungeon 'coil' 21:53 = dlc1_uo_pillar_of_doom ledges); boxes the engine's markup query skips (record +0x32, disabled bit 31, owner flags, stream unit +5) are not drawn; label 'type #id' (DE / EN) within 15 m of Lara, nearest 24, one colour per type; dbg.roomonly and the occlusion fading apply to markup too; bar rows Markup / Nur Kanten first in their group; 6 byte checks) - 0.22.42 (W3 debug view, owner live notes 2026-11-13: RoomOnly keeps an object of another unit when its own stream unit +0xe0 is Lara's or it is within [Debug] RoomNear 3000 (dlc_level1_start holds copies of the dlc_caverns bridge objects), each drop / keep logged once; DistMetres default 1; labels within [Debug] OcclNear 600 and Lara's own never fade, test point 1 m above the origin; labels de-cluttered - one label per instance and frame (uber labels join it with their state line), same object x n, LabelStack 3, LabelCellMax 5 per screen cell; [Debug] HideEmptyPots 1 - no labels at plain / empty jars; teaser icon only in the main menu (front-end state 3, no one-shot Bink movie - not in the credits)) - 0.22.41 (Q126c compact attract styles, owner 2026-11-14 after trying 0.22.40: [Menu] AttractIcon 8 .. 16 appended, all without a box - 8 / 9 small circle without / with the red strike, 10 / 11 / 12 small circle + only the counter beside / below / as a badge on its edge, 13 terse 12s . 3, 14 terse 12/40 . x3, 15 / 16 only the counter as a word / with a skip arrow; no time next to a circle; blink at the limit for all; 0 .. 7 unchanged, default 7) - 0.22.40 (Q126b attract display styles, owner 2026-11-13: one cycle switch [Menu] AttractIcon 0 .. 7 (menu.attracticon, bar row Teaser-Anzeige with the style name) instead of AttractIcon 0 / 1 + AttractIconText - 0 off, 1 text only, 2 circle, 3 circle + red strike, 4 text inside the circle, 5 text below, 6 = 4 + strike, 7 the 0.22.39 look (default); a 0.22.39 INI is mapped once (1 + 1 -> 7, 1 + 0 -> 3) and AttractIconText removed; blink at the limit for all) - 0.22.39 (Q126 attract icon,owner idea 2026-11-13: [Menu] AttractIcon default 1 (menu.attracticon): top right in the main menu a circle that fills with the game's AttractTimer clock toward its limit (elapsed +0x10 / alarm +0x14 of the captured clock, NoAttract holding: the shadow count modulo the alarm), a play icon in the middle (crossed out while NoAttract holds), [Menu] AttractIconText seconds + counter skipped / teaser started, 3 orange blinks at each limit; read only through the 0.22.20 update slot, live re-read of both keys) - 0.22.38 (PD, owner decisions 2026-11-13: [Input] DeviceGlyphs default 1 (pad / keyboard prompts by the last used device); the co_ / fx_ filter also takes dlc_ / dlc1_ / dlc2_ in front (dlc_fx_*, dlc1_fx_*; exceptions co_rock*, *_grab_prompt kept); trigger edges with occlusion on are drawn whole and faded instead of cut by the depth test (one occlusion query pair per edge / circle, Occlusion 2 drops hidden edges), [Debug] TriggerNearest (dbg.trignear: only triggers with Lara + the n nearest) and TriggerCornerId (dbg.trigcorner: the intro id at one box corner)) - 0.22.37 (debug view P5, Paket R / Q119:labels as name / symbol / both per layer ([Debug] Style*, dbg.labelstyle; ImGui symbols + legend), room always + readable (kRoomNames, LabelRoom) and metres (DistMetres), key items layer dbg.keyitems (parts, switches, doors, grapple points, P1 part -> target lines, state from link parent +0x228 / uber node), the game's reward bit +0x3ed90 as 'collected' (LabelCollected semantics), DrawDistance + TruMenu.debugview.txt per unit, labels behind walls faded / hidden by D3D9 occlusion queries in the depth pass (Occlusion), co_ / fx_ hidden (HideCo / HideFx), live wishes: uber labels + key items of Lara's room only (RoomOnly, dbg.roomonly; then every _uo_ / _ei_ / _pt_ object of the room, readable name + node 'Kanaltor, verschlossen'), uber labels fade behind walls, readable names (kP5Readable: 'Wandschalter (einmalig)'), grey 'versteckt' for hidden non-collectibles, kChapOrder after Paket R (CP 76 return visit, 160 / 42, going_in / going_out, 7 return rows), arena.load references released at a level change; 6 byte checks) - 0.22.36 (label filter, live 2026-11-12: the name labels dbg.labels / dbg.names ask the 0.21 collected / hidden check LfNotDrawn as the collectibles layer - [Debug] LabelCollected 0 none / 1 grey 'eingesammelt'; Lara's own gear by game data (parent +0x54 = player from BirthObject, weapon-manager slots + gear list) - [Debug] LabelLaraGear 0 none / 1 shown; both live, items dbg.labelcollected / dbg.labelgear, 11 byte checks) - 0.22.35 (level chain, Q113: base-game checkpoints of the Kapitel page in walking order, loop directions + l4_temple side trip as headings) - 0.22.34 (achievements, photo.pose, group M; Q20 / I-2: [Achievements] Enabled=1 (default, read at the start) bends the 16 push immediates of the achievement binder 0x7abb80 (script 66, all bound to the empty 0x796620) to TruMenu's stubs before the generalbank binds them - 'achievement <id> <name> unlocked' once per profile (= the save folder) in TruMenu.log and TruMenu.achievements.txt, names / gamerscore of the Xbox ids f0 1 .. f15 18 (f12 - f15 unsure), repeats counted; ach.list / ach.status, page Figur group Erfolge, big window page Achievements; F2: photo.pose 1..7|next|off = Lara's screen_capture_0n (anim table 1605 - n, section checked, resident) through the game's anim request 0x444ba0 mode 0 (the uber / script play-anim path) - photo mode only; off / photo.off = the slot noted from processor +0x44 again in mode 1; J-5: chapter 1.2 heading before l1_kraken_entrance (title card from intro 696); K follow-up: ai.spawn warns when a resident kind's children are not loaded; 36 byte checks); " "0.22.33 (photo mode, arena.load, glyphs.status, group K; F1 / Q78: photo.on = the game's own FreeCamera (camera manager mode 5 through its switch 0x5edd70(mgr, 5, 0) - CAMERA_SetMode knows only 6 / 11 / 12; its own stick / mouse input and generalbank DTP 16 values) + the world pause bit 0x1000 (the camera update still runs) + the UI byte 0xcdc9a0 (the game's screenshot task hides the HUD the same way); photo.off / leaving by itself on a level change, a new player / unit, main state != 1, a cutscene, the game's pause menu or a camera the game took = mode, Lara's control, pause bit and HUD as before; refused in cutscenes / loading / pause / flight / cine.pause / another camera layer; photo.shot = shot.save clean photo_<n>; Q83: arena.load <kind> requests one of the 26 enemy kinds with the game's object request with reference 0x5c1760 (checks tracker 204 / anim pool 3000 / 3D navgraph / DRMs, at most 2 kinds), ready = object + children at status 2 and anim slots resolved (log line), ai.spawn refuses it before; arena.unload <kind>|all = STREAM_DumpObject 0x5c1790 once for its own requests; arena.enemies lists the states; Q95: glyphs.status = DeviceGlyphs, device now (pad / keyboard / mouse), last switch time, prompt counters; 37 byte checks, no new INI key); " "0.22.32 (arena, group A; Q86: ai.spawn names the LP each spawned enemy got from the game's enemy init (brain+0x2c64; tune health record by the EnemyHP step [[0xc59264]+0x3ef98]), the EnemyHP step and warns while one-hit kill [0xe91ffd] is on - the 2026-11-11 21:02 thrall 'LP 0' was that cheat, its AI ran; no name / an inexact or unloaded name = the list of the loaded AI enemy kinds with the reason; Q100: arena.mode [spot] = player object, doppelganger byte [[0xfadb58]+0x1244] and TruDlc2Player flag, fits / WARNING per spot, logged; arena.go reads the mode first - a main-game spot with the flag set loads with level.load (new game tracker clears it), a DLC 2 spot without it warns - and ends with arena.mode <spot>; Q98: spots 1d l5_valgrind CP 7329, 1e l2_puzzleroom CP 2074, 1f l4_traprooms CP 5722 - the largest open navmesh floors with a resident enemy kind; read only, no new INI key, no hook); " "0.22.31 (level navigation + puzzles, group B; Q105: the 15 unit names in no PC archive (q105_units.tsv: three base units of the level list, six container / costume / cine names, the six known DLC slots) grey and refused by level.load / level.start / unit.go / cp.jump unless a mods\\<unit>.drm exists, one 'units:' log line; page Kapitel base game in play order from the stream portals with chapter headings (callers of generalbank script 72 SetChapterUIData) and the checkpoint intros per unit - right 2x = backup + load, a checkpoint row = cp.jump <unit> <cp> force (new optional third word: cheat.flight 1;player.goto <cp> force); Q106: uber.dump prints every joint-range transition (condition 14 / 15) with the joint's live value (the engine's getter 0x4e1ef0 / 0x4e1ea0), joint.set <intro> <joint> <value>|stop drives a hinge / rail joint with the engine's limit setters 0x4d9fc0 / 0x4d9f50 / 0x4da0c0 + wake 0x4d8fd0 until the uber leaves its node or 6 s (game thread, a cheat), page Kapitel group 'Raetsel in der Naehe' lists the uber objects with their current node and joint targets, 'solve' rows run joint.set; 27 byte checks); " "0.22.30 (log dates, device glyphs, drawn guards; Q107: every TruMenu.log line starts with 'YYYY-MM-DD HH:MM:SS.mmm' and the first line of a process is the session header '=== <date time> TruMenu <version> session start (pid n) ===' (src/asi/TruLog.h, shared with the other plugins); the log page / overlay take a stamp with or without the date and show the time; Q95: [Input] DeviceGlyphs=1 (default 0) - the last used device (pad: a button, a trigger or a stick past its dead zone in the game's poll; keyboard / mouse: a key, a click, the wheel, a mouse move away from the client centre) decides the button prompts of UIText: 23 bytes of 0x5a7c20 at 0x5a7d75 call GlName - pad = the symbol of the first XInput binding (Start / Back U+1810 / U+1811 too), keyboard / mouse = the name of the first other binding, else the game's own name; 12 byte checks, 'glyphs:' log lines; Q103 rest: the quick bar's presses and every widget of the big menu (ImGuiItemFlags_Disabled) act only after 3 drawn frames since the open, else 'quick: buttons 0x.... ignored - not drawn (n frames)' / 'menu: input ignored - not drawn (n frames)'); " "0.22.29 (radial lock, Q103:[Radial] Enabled=0 also closes a ring that is still open (settings.reset) and drops its pending release / open / close requests; a release, confirm, A / click or R3 runs a ring entry only when DrawRadial drew the ring in at least 3 frames since the open, else 'radial: <what> ignored - not drawn (n frames)'; the close line names the drawn frames; no new INI key); " "0.22.28 (test packages, Q90: page Tests group 'Testpakete 11.11. (Q90)' with one closed sub-group per package A, 1 .. 9 of docs\\Testpakete-1111.md - a hint line, jump / load rows of existing items (level.start, level.load, arena.go), the existing switch rows of TruMenu.switches.txt the package toggles (kQbSwitch = the page Fixes row: TruShadowPower ShakeTuTimeStep / [Player] TuTimeStep / DoppelgangerSettings / CameraTuTimeStep, TruQoL [FrameLimit] Enabled / MaxFps, TruRockVein JumpTarget / LedgeProbe, TruMenu [Log] Save), probe rows (save.inv / save.find 5240 / 5695 / save.pending / save.waiting, adren.meter / adren.fill, phys.status, log.script / log.scriptfile) and TO TEST checks (kQbCheck tp<package>.<name>: right ok, left fail, X skip, again = open; added with test.add at the first mark, TruMenu.log 'tests: test.mark <id> <state>'); every row flagged kQfTp (test-package content: a real row of its page or deleted after the tests); no new INI key, no hook); " "0.22.27 (save probe, Q79:save.pending / save.inv / save.waiting / save.find read the save arenas - live [0xc59258] and checkpoint snapshot [0xc5925c], the restore buffer 0xc57258 with the reason a block waits (unit / object / link parent, as 0x555640 / 0x5bb160 / 0x5bb640), the inventory area +0x34c of both game blocks (15 + 8 intro ids, 6 counts), the 64-slot waiting table 0xc592a8, dead bits; read only, 32 byte checks (TruSaveProbe.h); [Log] Save=1 (default 0, live) = two TruMenu.log lines per SAVE_SaveGame / SAVE_RestoreGame through their memcpy calls 0x557127 / 0x5571a3, 5 more byte checks); " "0.22.26 (test arena, Q76:page Tests group 'Arena 1 - Kampf (Q76)' - three flat floors with resident AI enemy kinds, arena.go 1a|1b|1c = one shortcut as cp.jump (backup, unit.go, wait.unit, flight, player.goto <intro> force; 1a l7_helheim03 generator 8785, 1b l7_yggdrasil_hall02 generator 8762, 1c dlc_yggdrasil_hall02 checkpoint 10644), arena.list (one list of arenas / spots: arena 2 Museum later), flight / god mode, the ai.spawn rows, ai.remove spawned (only the instances ai.spawn made, by address + allocation stamp +0x44), fight diagnosis rows; adrenaline meter: adren.meter (CM+0x3c / max [[0xfad764]+0x2d0], CM+0x1fc bits 22 / 27, doppelganger byte [[0xfadb58]+0x1244]; read only), adren.fill (the game's meter-full 0x6e6630, body of the script native 0x777a50; cheat), adren.keep 1|0 (refill once per game frame while below the maximum and bits 22 / 27 clear; not kept); 6 byte checks); " "0.22.25 (settings.reset writes the whole TruMenu.ini: the default text is measured and built in a buffer of its size - 0.10 .. 0.22.24 kept it in a static 16384-byte buffer and wrote only the first 16383 of the 42 KB, a truncated INI; text built before the backup, write and close checked, the answer names bytes and keys; other table texts: TruMenu.log lines up to 2047 characters (was 511, light.cut lines were cut), [Quick] Closed 1023 characters (was 383, too short for every group) and like [Debug] CheckpointHide only whole keys / ids, settings.show ends with the count of the keys it could not hold); " "0.22.24 (fall watch + fall net, Q19 hall02 fall out of the world: TruMenu.log lines at LogLevel 1 for Lara's chart records 742 / 743 / 1068 / 1080 and states 1008 / 1015 with position, a watchdog line every second while in the fall record 1068, safe-ground ring additions, rate-limited; [Rescue] FallNet=1 (default 0, live) puts Lara back on the newest safe-ground sample when she is more than 3 s in 1068 and more than 3000 units below it - player.unstuck's teleport, at most 3 per fall, never in menus / cinematics; 2 byte checks); " "0.22.23 (switches file limit:TruMenu.switches.txt holds up to 512 switch lines (was 160; 24 groups as before), file format unchanged; switch lines past 512 and group lines past 24 are not shown and named in one TruMenu.log line each with the count and the first line number, sw.reload / the bar head say so; the quick bar page Fixes (128 rows) names the rows of an open group it cannot hold instead of cutting them silently - the long menu section Fixes shows every row); " "0.22.22 (teaser timer line, live 2026-11-10: the line follows the bar language [Quick] Language as every overlay; it shows the game clock (the dt the clock got since its (re)start) next to TruMenu's wall clock since that (re)start, and 'Pause-Bit aktiv (halbe Zeit)' / 'Pause bit set (half time)' while the frame time [0xe7f188] is the fixed 0.5 of the pause bit [0xe7f0b4] & 0x10000000 - read only, 4 byte checks); " "0.22.21 (teaser timer: menu.attracttimer 1|0 / [Menu] AttractTimerShow, bar row 'Teaser-Uhr anzeigen' in Spiel-Einstellungen / Hauptmen\303\274 - while in the front end (main state 6 / 10) a line in a screen corner ([Menu] AttractTimerPosition, default tr) shows the AttractTimer clock: elapsed / alarm, or while menu.noattract holds it a shadow count (the dt the game hands the clock update while the clock runs, back to 0 when the game restarts the clock) that flashes 1 s and writes one TruMenu.log line each time it passes the alarm (40 s, then every 40 s with repeat) - the moment the teaser would have started; with menu.noattract off it flashes when the real clock fires; read only through the same update slot 0x84584c, no behaviour change, no new byte checks); " "0.22.20 (main menu attract video off: menu.noattract 1|0 / [Menu] NoAttract, bar row 'Hauptmen\303\274-Video aus' in Spiel-Einstellungen / Hauptmen\303\274 - the clock f11 native 0x795cc0 (called only by the AttractTimer script 60) hands TruMenu the AttractTimer clock, the clock update slot 0x84584c holds its elapsed time at 0 in the front end (main state 6 / 10), so the alarm never fires: no stopTitleMusic, no StopMovie, no teaser; every other clock and the menu background stay the game's; 13 byte checks); " "0.22.19 (pages remembered:the quick bar opens on the page it showed last ([Quick] LastPage, written 1 s after a page change or at the close; a name that is no page any more = page 1, logged) and the big window with the pages that were open ([Menu] OpenPages, written when a page is opened / closed), also after a restart, RememberPage=0 = off; power.infinite 1|0 = TruShadowPower 0.23 [Meter] Infinite written into TruShadowPower.ini (only that line, a missing key added), bar row 'Kraft unendlich' in Rettung / Cheats, greyed with the reason while TruShadowPower.asi 0.23+ is not loaded or its INI is missing); " "0.22.18 (volumes / mouse saved through the game's own write 0x4796b0 (0x478010 only refreshes their mirrors); every bar section a collapsible group, sub-groups, rows indented per level with a guide line, the long menu's groups collapsible; frame stepping: View held = step mode (each RB tap one frame), RB + View held 0.4 s = [Settings] StepRate frames per s; subtitles top / free height and left / right with a margin (origin x of 0x477180 moved per line); voice.lang = speech language only (MultiFS mask 0x472d80 while 0x472be0 is free), voice.full = speech now + registry Language; media list fallback, media.music.inlevels, music volume 0 warning row; goo drip candidate columns (bone 0, old position, physics body); light.demote = a 4th shadow caster takes a free plain place (hooks 0x504e06 / 0x504341); bar settings written back to TruMenu.ini (quick.lang, camera, mute, light switches); defaults: big menu window and ring off, quick bar on, bar language English; TruShadowPower [Meter] Infinite row); " "0.22.17 (subtitle fallback: a cutscene subtitle record without the wanted language id goes to the reader 0x4538d0 with its English entry (id 0) as that id - only while no record of the same stream (cinematic handler, new on a handler change or when the stream time [s+0x384] goes back) carried the wanted id, so the DLC cinematics (ids 0 1 2 3 4 11) get English lines in Russian (9) and the base cutscenes with their own per-language cue times never mix; [Settings] SubtitleFallback=1, 0 = the game's; sub.lang rewrite and TruMenu's parse use the same rule; SbName(9)); " "0.22.16 (bar page Spiel-Einstellungen: the game's own options live - volumes, inversion, vibration, combat mode, mouse through the option setter 0x5d5100 and the settings save 0x478010 2 s after the last change; subtitle look (show, size, bar, bar opacity, colour, height) through the draw parameters of 0x583e20, kept in TruMenu.ini [Settings]; live graphics (fullscreen effects, depth of field, shadows, water, reflections, volumetric, filter, aspect) through ApplySettings 0x522a10 on a copy of the active block, PadHook only; gfx.save; gfx.next = registry values for the next start; D3D-reset settings as greyed rows; sub.lang cycles -1 / 0..4 / 11 (Nederlands) and a rewritten line is found again (U3); bar reorganised - Rettung / Cheats, Figur with the doppelganger switch groups, Gegner (KI), Render, Zeit / Ablauf, Licht (Diagnose) group; 29 byte checks); " "0.22.15 (aim.trace 1|0: the lock-on path per change into TruAim.log - aim input RT action 33 / LT action 35 held (+0x630 / +0x690 bit 2 of the action records; LT = pad code 4, RT = 5), tuning bytes [0xfad764]+0x294 / +0x27c (the LT / RT aim timer values), game gates 0x8ab4e6 / 0xe7f144 / 0xe7f143, weapon slot [[P+0x500]+0x134], aim timers P+0x588 / +0x58c / +0x798 / +0x788, CM+0x1fc bits 9 / 10 / 11 / 18 / 19 / 20 / 21, Lara's chart records, targeter 0 flags / target / candidates per filter group or rejected with distance and camera angle, the nearest enemy and a why code; aim.why info item: the first blocking step for the nearest enemy in plain words; read only, 25 byte checks);" "0.22.14 (sub.lang switches the subtitle lines on screen at once, also in a cutscene held by cine.pause: the call 0x4574ec of the cinematic handler update copies each subtitle record (every language, '<id>\\r<text>\\r...') into TruMenu's ring of the last 2 records before the reader 0x4538d0 runs, the call 0x453a17 notes the lines the reader hands to the box; sub.lang <v> then picks the new language from the stored records as the reader does and rewrites the box lines 0xccdec0 +0 / +0x100 - clock and floats stay, a line of no stored record (Bink movie) stays and is logged); " "0.22.13 (cutscene pad combos: LB + View / RB + View fire on release and only when no third combo button joined while they were held, the photo combo LB + RB + View at once; cine.pause also holds the subtitle line clock [0xccdec0+0x208] - the subtitle draw 0x583e20 counts it down by the scaled frame time 0xe7f188, its disp32 at 0x583f24 points to TruMenu's own value while a cutscene is held; sub.lang calls the game's settings save 0x478010 (the registry write of the shutdown path 0x5df930) so the language survives a restart; ring.bits info item, an enemy panel line and fight.trace columns for the combat reticle request (CM+0x1fc bits 9 / 10 / 11 / 21, HUD group 12 of 0xfae924, style 0xfae8ac, reticle +0x40); fight.trace goo drip columns (sources 10706 / 10707: uber node / time; copies 929 / 942: count, nearest position / dz / iflags / node) and Lara's LP drop per sample; enemy panel 'Kampf-Spur: an (n Zeilen)'); 0.22.12 (fight.trace also writes a Lara-only line (enemy columns -) when Lara's chart record of machine 1 or 2 or her machine-1 state ids change - before only machine 1's record counted; quick bar: bool rows whose value starts with the id (fight.trace, combo.trace) show an / aus again instead of always aus, action rows of value items show the value (sub.lang: subtitle language now)); 0.22.11 (Xbox comparison, PC side: fight.trace 1|0 writes TruFight.log in TruXenia's TSV column layout plus PC columns - enemies within 6000 units on change (LP, stamina, states, requested state, target, distance, attack slot, MeleeAttack record, last hit), Lara LP / chart records / state ids / position, shadow meter, power mode, world / player time scale, the meter's 7 time-scale request slots and the selector's choice, the last time-ramp native call (gamebase 23 / 24 = 0x776030 / 0x776090, pass-through counter, one TruMenu.log line per call), camera object / mode / offset to Lara / FOV; enemy.panel 1|0 = Gegneranzeige at the right edge for the nearest enemy); 0.22.10 (light cut of the set builder 0x504cc0: light.cutlabels shows the sets / cut sets of the last frame and a label at every dropped light, light.cut [frames] [all] writes the sets with the offered list (+ kept, - dropped) to TruMenu.log; light.stablecut / [Light] StableCut orders each object's lights before the cut - sun, shadow map, caster, plain, then address - the per-object alternative to light.stable); 0.22.9 (enemy diagnosis: a third enemy label line with target, attack-slot requests / grants (coordinator 0x67d780, pass-through counter), gate bits, requested state, layer 1, stamina, last hit reaction; ai.why [id] writes the full set to TruMenu.log; combo.trace 1|0 logs Lara's chart record path and the enemy's reaction per hit; sub.lang -1|0..4|7|9..12 sets the subtitle language live through the game's option setter 0x5d5100); 0.22.8 (cutscene pad combos on by default - PausePad 0x0120 View + LB, StepPad 0x0220 View + RB, ShotPad 0x0320 View + LB + RB; pause acts only while a cutscene plays or is held, step only while held; the pause badge shows a second line with the keys / combos as set now); 0.22.7 (cutscene keys: [Cine] PauseKey / StepKey / ShotKey keyboard keys and PausePad / StepPad / ShotPad XInput combos for cine.pause, cine.step 1 and claude.mark - map extra pad buttons (8BitDo R4 / L4) to a combo; all 0 = off by default; help texts within 60 characters again); 0.22.6 (Present re-entry guard against the Steam overlay loop of 2026-11-08: a nested Present / SwapChain Present call draws nothing and goes to d3d9 directly through a hot-patch trampoline behind the overlay's jmp, or returns D3D_OK; one log line; German texts with umlauts - tools/trumenu_umlauts.py wrote 251 words of a fixed list as octal UTF-8 escapes inside the string literals, the INI option table stays ASCII); 0.22.5 (light.stable on by default: [Light] Stable=1 in TruMenu.ini, read at the start, a missing key counts as 1 - better a steady light set than the end-cutscene flicker until the real fix; 0 = the game's own order); 0.22.4 (light.stable now sorts the light pass's own collected list +0x250 / +0x258 by address right after the collection loop - 6 bytes at 0x56d69a -> jmp LsStub, put back when off; the 0.22.3 visible-list sort never changed anything); 0.22.3 (light.stable 1|0: the scene lights (visible-entity list +0x9c entries with +0x1e0 == 10) sorted by address in their own slots before the light pass 0x56d5c0 (call 0x5723cb) - test / fix for the rotating shadow slots of the throne flicker); 0.22.2 (light.frame [n]: the per-frame light lists of the scene - instances scene+0x20 / +0x1020, light bytes when changed, resources scene+0x1024 / +0x11a4 - captured at the frame end call 0x5098ca of the reset 0x504c50 into TruMenu.lightframe.txt, summary per light with BLINK?; for the throne flicker); 0.22.1 (cutscene pause, live wishes of 2026-11-08: the sound is held with the picture - master channel group paused through the game's ChannelGroup_SetPaused 0x7b9490, only by TruMenu and only given back by it, cine.step runs it muted; badge '|| Szene angehalten  <s> s' top centre; cine.mark / cine.pauseat <seconds> hold the next cutscene at a remembered time (armed over loads); cine.pause without an argument only reports); 0.22 (cine.pause / cine.step / cine.status: hold a playing cutscene - the stream walk calls 0x5904e3 / 0x5954f8 of the stream update 0x5901a0 point to a gate that skips the playing cutscene stream ([obj+0x77c] handler, state 4) while the world, particles and lights run on; off by itself at a load; bar page Tests); 0.21.11 (light.list: the scene's PCRenderLights with the shadow gate fields (+0xc5 bit 2, resource +0x1878 / +0x1879, frame flags +0x64 / +0x65, position, NEW since the last list); light.shadow <n> 0|1 = SetCastShadows vf+0x4c on the game thread); 0.21.10 (page Kapitel: group of the unused DLC slots dlc_level3..6_start + dlc_level1_left / _right, grey 'ungenutzt - keine Daten (17p/17s)' with the engine's reaction to a load (Can't open file pc-w\\<unit>.drm: error box, the game exits); level list, command line values, level.load, level.start and the start-up scan mark and refuse dlc_level3..6_start like left / right); 0.21.9 (page Tests: test spots of 17i (cp.jump <unit> <checkpoint> = backup, unit.go, wait.unit, dbg.cpgo; end scene 020_ghoul, floor 25057, ceremony room 030_pod); DLC 1 / DLC 2 units without a .drm in mods grey and refused by level.load; page Kapitel: DLC 1 / DLC 2 units in play order (ring marked Rundweg) with their checkpoints as jump rows (left opens them); goo drip uber label (mode, next drop, hard without exit, goo_off commands); navmesh labels / legend with meaning (bit 26 custom, bit 27 blocked by an obstacle, penalty multipliers, violet = dbg.enemycoll?); TO TEST INI toggles name the switch's when column; F11 shot key in the bar footer / help); 0.21.8 (quick command line: suggestions under the input (the menu bar's list), the menu's on-screen keyboard with Y (one keyboard, target = the line; Start kept from the game while it is open), the picked history line shown before A runs it, kCmdDanger lines (cheats, god mode, level / unit / save loads, save writes, costume resets, sw.set ...) ask for a second A within 3 s; favourites with an argument ([Favorites] Ids \"<id>|<argument>\": Fixes switches, costume rows, chapter units, rows with an argument) and a star on pinned rows; story values story.values (hall02 population / deaths / tutorial / wall, Croft Manor flags; read only); sound group sliders snd.group / snd.vol.* ([SoundGroups], the FMOD channel groups of the eight proposed sliders); ai.kill check 0x6203e9 (TruShadowCombat 0.6.5 owns the call 0x6203e4); SweepAndPrune checks accept the TruRockVein 0.10 limits (3000 / 500)); 0.21.7 (bar footer: Y: - on rows that refuse Y, L3 = command line, a help line for rows that are not self-explanatory (kQbHelp; page Fixes from the hint column DE // EN), pad NOT held warning; TruMenu.switches.txt UTF-8 with umlauts; costume rows the game refuses (0x5c54e0, checked on the game thread) grey and skipped; page Kapitel: the units per chapter / DLC (level.load, DLC 2 note); uber labels dbg.uber / uber.dump (gate / platform node + time left, [Debug] UberRadius 8000); shader labels shader.labels / shader.dump / shader.reload (TruMenu.shaderlabel.txt, file vs live shader libs); navmesh labels nav.labels (layer.graph #area, unit, flag bits, colour legend); SweepAndPrune read-out sap.status / sap.reset (markup collision boxes / pair links / proxies, peaks, [Debug] SapWatch); front-end pad diagnosis lines); 0.21.6 (bar page Kost\303\274me: costume row left / right through the outfit cycle list, switched once the choice stood 0.5 s (X = now), list of all costumes, next costume, choose for the next load + reload; flight key line bottom right while flying ([Cheat] FlightHint); quick command line in the bar (L3, the command bar's path); Render-Details pass / Navmesh rows show an / aus (orange + reason when a Navmesh switch cannot draw)); 0.21.5 (bar page Fixes + menu section Fixes: the plugin INI switches of TruMenu.switches.txt, sw.set / sw.list / sw.reload; the ring is frozen - its ring-only entries are bar rows (new page Render-Details) and the menu section Quick bar pages shows every bar row); 0.21.4 (hall02 counter rescue for saves whose checkpoint 11258 already holds tutorial thralls: fix.hall02 sets dispatcher 11270 population = 0 (tutorial 2) when no tutorial thrall lives; thrall.scriptval shows the thrall-script int +8 (restored 0 / generator-born 2)); 0.21.3 (quick bar: Y pins / unpins the row as a favourite, X runs it (confirmation rows: X twice), X / Y kept from the game while the bar is open; the sound list is as wide as its rows of this frame); 0.21.2 (queued items run in the Present hook while another pad hook sits outside PadHook - an item's pad poll no longer makes TruLink cut the pad chain); 0.21.1 (ai.kill nearest / others / all / <intro> the game's own kill (death state: scripts count it), ai.remove warns about story enemies; sticky.get / sticky.set; room check for player.goto (parked templates, unloaded / far units, force) and pos.go, unit.go (thrall-fight Prepare), label 'geparkt', pot label from the drawn instance; phys.status / phys.dump (physics bodies of the ChunkDoll crash); ai.spawn of the loaded enemy kinds; bar: page 0 Favoriten / Zuletzt, page Tests (Prepare, teleports, TO TEST), collapsible groups ([Quick] Closed), the KI page in three groups; export TruMenuPadBlock; "
+const char *const kVersion = "TruMenu 0.23.0 (build GI1 2026-12-06, hints hide after a time: [Hints] AutoHideMs (hints.autohide, default 6000; 0 = until accept) with [Hints] NoFreeze (default 1 now) gives a popup node that waits for accept (time -1) the time now + AutoHideMs - the game's own popup tick 0x4ccf20 closes it through 0x7a5160 (script vt 3) as its 10 s hint in dlc_level2_start; [Hints] UnlockScreen (hints.unlockscreen, default 0): screen 23339 does not stop the game and gets its vt 3 after AutoHideMs (what accept calls); [Golden] ScreenSentence (golden.sentence, default 1): the 10 init words of 23339 m2 (uidebugtext) that the converter wrote wrong get the Xbox values before the screen is created, so its developer sentence can show; weapon values (weapon.values [name] [raw], page Figur group Waffenwerte): every loaded wp_* object read without an instance - tracker object, data [object+0x5c], tuning T +0xe0 / +0x1bc, projectile P +0x1c / +0x88 - pellets, clip, ammo, fire pause, time per shot, damage, range, lock-on range, akimbo, noise, reload; give lists (page Rettung, Ausruestung: Waffen geben / wegnehmen, Ausruestung geben): every wp_* / g_* object, right = give, left = weapon.take, grey without <name>.drm (FileExists 0x5bf7b0 on the game thread; weapon.give / gear.give refuse it too); 0.22.99 GS7 2026-12-06,the unlock message is the game's own screen 23339 (golden.unlockscreen, [Golden] Screen=1): the popup manager's steps with id 23339 (FindResource 0x551560, stamp 0x574a10, create 0x579e40, handle 0x4a2fe0, start vf+0x10), then its vt 2 through 0x575fb0 + 0x57b380 - it pushes itself and stops the game until accept; golden.screen opens it for tests, golden.title shows its heading (text 5174), the toast only as the fallback; [Hints] NoFreeze (hints.nofreeze, repo default 0): the call 0x78bb0a (0x5a9b40 before the pause 0x5d4780(1)) skips the hint popup class; [Golden] PdaEntry (golden.pda): g_pda 3360 f8 adds the golden shotgun as entry 6 in its empty line markers once unlocked; reward.reset also removes the intro's saved instance blocks 2 .. 5 (snapshot: memmove, live: the game's 0x5557b0; RR1: the relic's block 4 kept \"no interaction\"), fallback = the block-4 bits only; golden.unlocked 1 ends \"declined\"; [Golden] GiveDelayMs (golden.delay, 0 .. 5000, default 500 ms, was 3 s) after a pause or a new player; 0.22.98 GS6 2026-12-06: weapon.take <name> [<give>] [keepammo] - the give undone through the game's slot clear 0x6f5a10 (both hands, clip back, instances destroyed), reserve back, selector 0x704930; reward.reset <index> [<intro>] - the pickup 0x5db6a0 undone (bit, counters, relic sum, dead bit, live block + snapshot) and cp.reload; weapon.give and [Golden] give with (1, 1) as the PDA choice (no floating weapon); [Golden] pauses during a costume switch / a load (+3 s) and keeps the player's choice; [Cheat] BodyFollow=1 - every teleport takes the collision body along, cp.jump ends with cheat.flight 0 ifon; [DLC2] DPad=1 - D-pad and HUD weapon display in DLC 2, 0 = the Xbox gate; 0.22.97 GS4 2026-12-06: reward.goto <index|intro> - Port to Reward: Lara to a treasure / relic / reward jar (loaded: player.goto <intro> force; a DLC 1 / DLC 2 reward outside the loaded units: cp.jump <unit> <intro> force from a list of 52 rewards), bar rows for the two DLC relics 219 / 235; [Golden] Enabled=1 - the golden shotgun at the DLC 1 relic as a new build (no original trigger): reward bit 219 set and no golden shotgun in a slot -> WM::GiveWeaponByName once, a toast at the pickup, golden.enabled / golden.state; [Golden] HudName=1 / golden.hud - the HUD names weapon kind 5 (port of the title update's sixth case of 0x77bd80, memory only, bytes checked); 0.22.96 T0612 2026-12-06: the eight points of the game test of 2026-12-05: crash fix - a row without a value function (toast.save, exe.set, live.reset and seven more) asked for its value jumped to address 0, every reader goes through ItemValue now; sounds also in the main menu (ui: / ui:last, snd.loaded, snd.play, snd.stop no longer need a level, dtp: still does); the command line's newest answer wraps instead of being cut at 130 characters; a queued quick-bar row shows the game thread's real answer (red on err) instead of 'queued'; cheat.flight 0 is refused once while Lara's collision body is more than 150 units from its place (a teleport in flight leaves it behind and flight off dragged her there - death in the test), again within 5 s = off anyway; the DLC marker row shows the live value beside it; label log ring 1024 instead of 64; frame.now and one [Frame] log line a minute (mean / longest frame time); 0.22.95 F8b 2026-12-05: second code review, no new function -the sound link test W7Readable answers 'not readable' when its range wraps past 0xffffffff (a link field of -1 was read after all and the exception caught, as before 0.22.92), lamp.solo ends by itself when the lamp has had no light for 2 s (before, every other light stayed dark with no light at all); 0.22.94 LL1b: the lamp's power is the instance light factor (table 0xdb90b0 +0x34, the game multiplies it in every frame at 0x5c9935 - 0.22.82 wrote L+0xb0, which the game overwrote), its reach the scene light's own range (interface +0x1c -> bound sphere and cells by the game's update 0x572db0 - L+0xb4 alone left the sphere at 1800, the hard edge); lamp.probe shows what the two lights really have, '[Lamp] reach / height / 0.22.94 point light' lines; lamp.solo ([Cheat] Experimental): every other light dark in memory, undone at 0 / lamp.on 0 / a unit change; 10 + 7 byte checks, no hook, no code patch; 0.22.93 FL1: the pull after flight off is Lara's collision body -the move step 0x713ef0 adds 'body - Lara' (at most 316.05 units a frame) to her position and is skipped in flight; read only: '[FL1] flight on / flight off' lines with the body position and its gap, '[FL1] body frame' lines with the shift tracker+0x940 beside the step, a sum line, dbg.flbody, 10 byte checks; nothing written, the 0.22.84 guard stays; 0.22.92 M-0412b: trace.now names why TruTrace did not hook 0x5935d0 (TruTrace.ini as it was at this game start: [Trace] Enabled / Sound), one log line 'TruTrace entry hook' per start; fight.trace / aim.trace and the facing overlay take the camera position from row 3 of the transform (camera +0x40 or the snapshot 0xe8ee30 as the game's getter 0x5e7850 - CamWorldPos, row order proven by two readers, 4 more byte checks; pc_cam_* of older logs were the rotation), log line '[Cam] snapshot byte' per change; AB2 second exception site: the sound monitor's emitter walk (W7Emitter) tests every link before it reads it - a stream voice's chain ends in a non-pointer (two caught exceptions per voice and pass until now), '[SndUp]' once + a sum line a minute, count in dbg.lowreads; US1: every teleport through UnstuckPlace (player.unstuck, fall net, end target, FL1) also stores 0 in Lara's velocity inst+0x2a0 as the game's drop 0x70e100 does (5 byte checks: writers 0x70e050 / 0x70e100, reader 0x713ef0), '[Unstuck] velocity' before / after and '[Unstuck] 0.5 s later'; no dtpg counter (the installed exe has no guard up.dtpg); 0.22.91 TU-CF-3: the exe stage tucf moved to .tufin 0x1242d80 behind the upstream stage padshadow - the stage table follows the moved draft, padshadow=0|1 read at start (log, save.stage), a stage block anywhere else = unknown layout, no stage mode; 0.22.90 M44e-4: the exe stage tucf next to TruMenu - save.stage (parts a / b / c original / stage / unknown, read at start, nothing written there); the end-scene gates K / S under their own byte checks, also on a stage exe; stage tucf.c: W / C not set, Autosave per game part greyed (fixed by the exe), Autosave_Other and its counter shown; stage tucf.b: the exe's Continue stays, gates R / F' 0x7a8584 only while a DLC autosave is picked; save.continue main|dlc1|dlc2|default picks the Continue target in the main menu; Saves -> Autosaves -> Continue: choose autosave (save.contchoose, [Saves] ContinueChoose 1): LB / RB in the top main menu step through the autosaves that are there (main game, DLC 1, DLC 2), the centre label names a picked DLC (text pointers 122 / 123 swapped, [Saves] ContinueLabel, back on leaving), log lines L3 / L4; colour not built - probe L5 save.contesc; 0.22.89 F8-fix: review F8 fixes -toast.sound.solo: a new sound replaces our own earlier solo, no solo without a voice (stream: / no emitter); ui:last plays by section id or a pointer proven to live (persistent / same unit), never TruMenu's own sounds; snd.play keeps its handles (8) and snd.stop lets them go; the panel slide jump also from Present on the game thread; FL1 watch ends on a unit change and on flight on; 0.22.88 SK1: Game settings -> Loading screen - menu.skippanel ([Menu] SkipPanelAnim): pad A / Enter while the outfit / weapon panel slides jumps that UI vec3 timeline to its end (start = now - duration - 0.01, game thread, the press armed 500 ms for the closing slide it starts, 10 byte checks, no patch; the script's waits stay), menu.panelanimlog ([Menu] PanelAnimLog): [PanelAnim] start / running / end lines with the UI clock; 0.22.87 TS2: Toast -> Loaded sounds - snd.loaded reads every loaded SoundPlex section (DTP kind 13) with its first wave and group, rows by group (open / close), right = play once (snd.play, by id via 0x5954b0; alone with toast.sound.solo), X = as toast sound (snd.loaded.toast: ui:<id>, [Toast] Sound written), TruMenu.soundlist.txt; ui:<id> only for a ready kind-13 section; 0.22.86 TS1-c: [Sound] CreateCallers decided by the bytes at 0x5935d0 (TruTrace hooked or not), not by TruTrace.asi being loaded; Toast -> TruTrace (next start) (trace.enabled writes TruTrace.ini [Trace] Enabled, trace.now); toast.sound.solo also for ui: (its emitter), stream: (cat:ui), file: (no game voice); 0.22.85 TS1-b: toast.sound ui:last / ui:<id> (the game's 2D sound 0x5954b0; the newest menu sound again via 0x593c90), [Sound] CreateCallers (snd.start names who made the emitter); 0.22.84 M-0412: Saves -> Autosaves -> DLC marker (save.dlcmark, live and save state); 0.22.83 M44e-3: Continue accepts the front-end byte 3 or 4 in the main menu (save.contfe4); [UnitMove] lines at every unit change (log.unitmove); toast: dtp: takes the B246 jump at 0x54df80, stream state lines, toast.sound.solo, accent / bar clipped to the rounded box, gamerscore element (toast.score), the saved blue look as defaults; a level start on the end record 9459 puts Lara on the treasure room floor (rescue.endtarget); the overlay shows degrees and the facing of Lara and the camera (overlay.facing, player.facing)); 0.22.82 (build LL1 2026-12-03: Lara as a lamp - lamp.on / color / power / range / height / spot, [Lamp] default off: Lara's flashlight on through its own message 0x19b, its point light DTP 3408 with the lamp's colour / power / range every frame, the cone kept or dark, no code patch, 16 byte checks); 0.22.81 (build M44e-2 2026-12-03: part 1 -the DLC 1 end scene dlc_treasureroom 9459 (the scene's cinematic_object) kept out of snapshot and autosave like 12164 (K / S, save.autoskipend1), one line per checkpoint on a cinematic_object; part 2 - Continue reads the autosave file of the main game as the Xbox title update (gates F 0x7804e0 / R 0x789fe8, own step table with the game's boot read 0x789fc0; save.contfile / contlast / contram, RAM only for the same part); part 3 - the B246 id guard counter 0x1242bf0 read only: present or 'Id guard not present', one [IdGuard] line per increase, row 'Id guard: n' on page Exe patches, final count at exit (dbg.idguard / exe.idguard); part 4 - draw guard D at the call 0x71ec18 (resolver 0 skips the draw, epilogue 0x71ec3e; Xbox 0x823e3400 has no null test either), FlightGuard then allows flight (flight.drawguard); part 5 - tlobj::SlotU answers 0 for a missing instance without reading inst+0x2d0 (LowRead site TruMenu+0x121e80, Uber(LinkInst) of an unresolved link; dbg.slotuguard); part 6 - a level start on an end-scene record: [EndScene] diagnostics, fade channel 10 back with the game's 0x52e8b0(10, 0, 30), fall watch 20 s -> newest safe spot (rescue.endscene)); 0.22.80 (build M-0312 2026-12-03:flight lock guard - cheat.flight 1 refused while CM+8 does not resolve (would crash at 0x71ec1d), one [FlightGuard] line per request, [Cheat] FlightLockGuard; reads below 64 KB refused with one [LowRead] line per caller, W9 send levels only on ChannelSoftware (vtable 0x868a9c); achievement toast - toast.<key> live for every look variant, [Toast], sound stream: / dtp: / file: / off); 0.22.79 (build M44e step 1 2026-12-03: one autosave per game part - Autosave / Autosave_DLC1 / Autosave_DLC2 from the snapshot unit (gates W 0x78a4ac / C 0x78adce, save.autopart), the DLC 2 end scene dlc2_treasure_room_cine kept out of snapshot and autosave (K 0x6a1e12 shared with the guard save gate, S 0x5d490c / 0x788b44, save.autoskipend), save.parts, [Saves] lines L1 / L2), " "0.22.78 (build B3 2026-12-02: M36 part 2 page Exe patches - each row the address first (0x85e4ac), then what it is in a few words (catalogue short / short_de), the state and the id + A/B; the long text (title, origin, need, why) word-wrapped in the footer of the selected row; one place per patch: Tests -> TU candidates no longer holds Ledge floor limit as TU (B274), ledge.tu stays an item and answers with exe.set B274 / page Exe patches; M41 hit target markers - dbg.hittargets (default on): parts in the uber node enableTarget (punch switch 972, capsule switch 978) get a marker hier schlagen / hit here, nearest MarkMax within MarkRadius as the 0.20 markers, [HitTarget] lines), " "0.22.77 (build B2 2026-12-02: M39 / M40 / M42 / M43 puzzle holders - uber.hold <preset> | <intro|o<id>> block <e,..> | map <e>=<f> | off | list: the object command table in memory (block = record count 0, the executor returns at 0x4d77c7; map = another entry's records), every instance of the object, original bytes back at off / level exit, an unloaded table forgotten, written again when it loads; presets checked against the loaded table: crushers 980 / 981, cannons 962, wholeblocks / treadmill 939, cobra 968, goo 926 / 937 (+ entry 0 once); rows in Puzzles nearby, [Hold] lines), 0.22.76 (build B1 2026-12-02:M37 unit.enter <unit|id> - the game's own unit switch 0x5b3a20 into a loaded portal neighbour after the guards, unit.here (reload area: the unit Lara stands in by the portal planes, sides from the units' instances), unit.where, unit.follow / unit.posgo ([Unit] Follow / AfterPosGo, default 0), [Unit] lines, overlay unit line with (here: <unit>); M40 / M39 uber.cmdlog - read-only hook on X vf+4 0x4d77a0, [UberCmd] lines; M43 obj.near / labels at the carrying bone of spawned instances), 0.22.75 (build M1c 2026-12-01: M32 sound distance from the source position (source +0x20, world) to Lara in metres - voice +0x30 is the camera-space vector, 3D without a place = ?; M33 mark <text> -> [Mark], markup.dump [m] -> [Markup]; dead bar row counter of 0.22.72 gone), 0.22.74 (build M1b 2026-12-01: M36 page Exe patches - every entry of docs/data/exe_patches.json with its state in memory (original / patched / replaced / mixed / unknown), A/B switch exe.set <id> 0|1 for B274, ours.k13a, ours.tu5e7db0, ours.tu6fe790 (byte check, VirtualProtect, read-back, [ExePatch] lines), exe.list; ledge.tu writes through exe.set B274; sticky.log: read-only hooks on the stickybool getter 0x7b35a0 / setter 0x7b3520, one [Sticky] line per bad member code pointer, at most 50) - 0.22.73 (build M1a 2026-12-01:B5 row 0 accepts the TU value 0a 13 1a c4 at 0x85e4ac as B274 in exe (exe ours_b138), ledge.tu then shows in exe and writes nothing; M2c LT / RT scroll quick.step rows again (row Scroll step 1 .. 30, default 10), M2b quick.triggers default 1; [Hang] lines end with cam=<s32 at 0xe80548>) - 0.22.72 (build B7 2026-11-29: M25 Puzzles nearby live values per object (live.set / live.reset / live.open / live.xbox, live.hold = a joint kept at its value every frame, [Live] lines, data record + TruMenu.xboxvals.txt columns), M24 guard.on checks before 3 known fault sites (anim table 0x43e2d2 -> the game's anim -1 path, B138 cave notice, null entry note 0x444c5d), red notice, checkpoint save gate 0x6a1e12 (guard.save), M21 input.overlay, log limits ([Hang] 700 / min, [Press] 120 / min, [GrabTry] on launch), M3b / M3c crusher partner > 50 u and puzzle.crusher all, M2b quick.triggers 1 one page, M13 save.backup before puzzle.solve / uber.cmd, Q2 mouse.fgclip 1, M23 menu.classic / menu.ring; 15 byte checks kB7Checks) - 0.22.71 (build B6 2026-11-29: M1 Puzzles nearby folded per object / object kind, M2 LT / RT scroll the open bar (quick.triggers, kept from the game while open), M3 puzzle.crusher (draw_none at '-> crush', restart), M4 [GrabTry] log.grab, M5 [Hang] log.hang (carrier yaw, HInfo box + flags), M9 rune blocks held by their animation time (log.rune), M12 power.box + [Power], M13 puzzle.solve (the 'solved' entry, only with every part there), M14 [Light] log.light (call hook 0x5cf030), M15 [SoundPlex] log.soundplex (jump hook 0x5920d5, read only), Q2 [Focus] log.focus 1 / 2; 13 byte checks kB6Checks) - 0.22.70 (build B5 2026-11-21: (1) a costume switch writes the costume into +0x20c of both game blocks and reloads the last checkpoint (costume.live 1 = the old live switch), [Costume] stale Lara refs; (2) Mouse cursor off only in play; (3) counter hold open / closed from the node names, [Hold] line with the plates; (4) ledge.tu B274 0x85e4ac -628.94 -> -616.30; (5) [Vein] V2 jump kind + target, log.ledge [Ledge] / [Fall] hooks, [Jump] land, [Preview] mismatch, arc from p0, [Parts] + object check count warning, disabled puzzle rows logged, puzzle.pullout <intro> lists candidates; (6) Medipack row = gear.give, [Spawn] line; (7) Rescue / cheats Vehicles: bike.where / bike.tolara / bike.laratobike; (8) uber.cmd <intro> <n>; 11 byte checks kB5Checks) - 0.22.69 (build B4 2026-11-20: (1) chapter.cp <unit> <id> 'Chapter from checkpoint' - backup, the game's checkpoint restart onto the chosen checkpoint (loaded: 0x196(1) to it, records checked; else the record written into snapshot / live block / tracker), restart bit as cp.reload, the group's level-start intro marks kept at 1 on the loading screen, record watched 10 s and set back once; refused across base game / DLC 1 / DLC 2, during the K1 guard, with the alternative record; 20 byte checks kCcChecks; checkpoints from the game data at run time (TruIntroScan ScanCheckpoints, selftest TruCpScanTest 303 / 303), page Chapters rows 'From checkpoint <id>' under each unit, chapter.cplist; (2) sonar.cplabels: checkpoint labels of map-only sonar units at data - Level+0x80 + unit +0xa0, drawn only while the formula holds on the loaded checkpoints (checked at every open), default off) - 0.22.68 (build B2 2026-11-20: (1) puzzle.thor rebuilt - the Thor pillar's reach from the unit's terrain mesh (25-u cells, [Puzzle] ThorStep / ThorFoot, exact distance field, flood fill from the pillar, again at every [Push] end and obstacle move; vertical rays as the fallback), rings coloured by their next target (exit / artifact A / B), unreachable targets grey, height tiles puzzle.thormap, [Thor] terrain / reach / target / pillar / MISMATCH / foot / jump lines; TruThorCore.h, offline selftest TruThorCoreTest; (2) jump.preview takes the kind from the press transitions of Lara's record (activity 541 of the target, stick conditions 405 / 401 / 404 evaluated, unknown ones marked, 7 chart byte checks), the heading by the kind's mode X+0xa0 with the catch X+0xac, kinds with |A| < 10 not drawn, the first candidate solid; (3) cam.nowall 2 also skips the orbit wall check 0x5f0810 on look input (0x600911 74 2c -> eb 2c, 2 byte checks, back only over eb 2c); (4) puzzle.pull <carryable in a holder> = the game's take-out message 0x186 with Lara's record (0x5c0b50), 0x1af the next frame, [Pole] flag lines, row 'Pull out', 7 byte checks; (5) falling rune blocks: 'falls in x s' per block from the seen falls (period measured, 9.0 s until then), puzzle.runehold keeps the clock's script wait (handle table search logged, only inside the 8.5 s pause, read back), 7 byte checks; (6) photo.pose: [Pose] line per frame of the run (processor +0x44, record, +0x1c, the processor words once), the pose requested again while +0x44 shows the chart's slot, '<n> test' outside the photo mode) - 0.22.67 (build B1 2026-11-20: (1) K1 after a live costume switch the checkpoint costume (s16)[gd+0x20c] is requested with a reference (0x5c1760) unless loaded, own reloads refused until it is (no 0x5ff851 crash), [Costume] watch lines; (2) puzzle.pull from on with bit 0x200 = 0: vt 58, then vt 59 once off (one press); (3) puzzle.pullout 'Tuer herausziehen' (joint range left, motor drive past the edge); (4) logs: [Death] (0x6f5030 / 0x6f55a0), log.perch P1-P5 + LIFT, log.vein V1-V3, [Press] / [Flight] / 0x1c7 count, [Jump] velocity turned into the world, [Tempo], [Cam] per frame on look input; (5) fall.box air by record 294 / flight, catch tubes ahead only, dbg.flatedges pass counted + LESSEQUAL) - 0.22.66 (build T2 2026-11-19: (1) sonar.keepview - the next sonar open in the same unit gets the view centre (with the LT / RT zoom), yaw / pitch and floor of the last close (16 byte checks, game thread, the game's floor change of 'back to Lara'); (2) the level-start intro table from patch.000 / bigfile.000 at run time (TruIntroScan.h, background thread), TruMenu.unitintros.txt as the fallback, a file / game data comparison line) - 0.22.65 (build S5 2026-11-19, evidence instead of guesses: (1) log.perch [Perch] lines in the perch / post records (W5 slanted posts) per record change with the attach box, flags, matrix rotated / straight, DROP line with field diffs on > 100 units z in one frame; (2) [Thor] obstacle extents by 4 rays, floor rays terrain / object per cell; [Cam] cam.nowall 2 camera in geometry once a second and the camera water state (0x5ea200 fields)) - 0.22.64 (build S4 2026-11-19: (1) cam.nowall 0 / 1 / 2 = the follow camera as in the game / without the pull-in (0x600598) / through walls (+ 0x60037c, 0x6004e3), 6 byte checks, written on the game thread only while the follow camera 0xe83860 is current, back = the old bytes) - 0.22.63 (build S3 2026-11-19 after the analysis S2: (1) puzzle.pull from on uses vt 58 (the off reaction; S2: vt 59 acts only from off), puzzle.pull <id> lever|off|action = vt 59 / 58 / 55; (2) bal.nofall: the beam fall flag stays 0 (3 bytes 01 -> 00 at 0x742eeb / 0x742f17 / 0x742f3c after 4 byte checks, written back when off); (3) photo.pose lets Lara run 45 frames despite the pause (+0x1c 0x1000, exactly back), photo.hide / photo.show (+0x14 0x800 on Lara and her children, exactly back), photo.shotui (ui shot once the panel is closed); (4) [Push] only while Lara's record holds state 1477, the pushed instance [[0xfae504]+0x148] logged against the kind filter; (5) Thor areas strict (|dz| <= 6) for areas / state / arrow / log, relaxed only with puzzle.thorloose, obstacles of the unit (bodies / breakables, re-query round moved ones), artifacts from the unit's intro list with the measured data -> live offset, galleries chained, exit = the remaining gallery nearest a unit trigger) - 0.22.62 (fix build S1 2026-11-19 after the live test of 18.11.: (a) puzzle.pull uses vt 59 (the lever) also from on - the villa switches - with the lever node in the check after; (b) the puzzle help level is two switches puzzle.hints / puzzle.actions ([Puzzle] Hints / Actions, the old Help still read); (c) bar rows: fall.box / trace.arcs on Figur, puzzle.thor / thorgap on Kapitel, obj.track on Debug, dbg.plates (plates / weights / holes) of its own on Leveldaten; (d) the flight arc takes T+0xa20 while a target is set, else inst+0x2a0 from the frame after the call (the game passes v = 0), jump.preview = dashed arcs of the target slots T+0xb00 / T+0xc90 from the jump table (0x6f1950 byte checked, read only) with 'du landest auf <markup>' / 'kein Ziel, Fallhoehe x m', jump.catch = 300-unit tube; (e) [Jump] sites: 0x766b4f ground move / 0x71b519 restart only at LogLevel 3, 0x71f6e4 pole take-off, a v = 0 call is logged only when a flight follows, re-aims only from the aim solver; (f) the light blue throw path fades out 3 s after the body's rest, [Push] only for pushable objects (uber graph / jointed multibody, no ragdoll pieces) with Lara on the ground, one multibody once; (g) puzzle.pullto 'Figur aufs Ziel' = the n pulls of a chapel wall switch one after the other through puzzle.pull, stop when locked) - 0.22.61 (Thor pillar areas, package R1c 2026-11-18: puzzle.thor computes at run time where the pushable Thor pillar must stand for a jump from its top to the exit gallery / the two artifact galleries / the column rings (floor query 0x493330 per 150-unit cell, unit ledges 1700 .. 2200 above the floor, [Puzzle] ThorGap 600), draws the areas on the floor, the pillar's circle, in the area / x m off and an arrow; (2) holder rule of R4 (named by it / its script names it / nearest free accepting holder), puzzle.insert 'Einstecken' = onto the holder + message 0x165 through the game's send 0x5b3750 (2 byte checks of its callers, check after 2 s), obj.msg (TruLink 0.5.3), counted weights first for a plate) - 0.22.60 (motion data, package R1b 2026-11-18: [Jump] launch / drop lines from the game's launch 0x70e050 / drop 0x70e100 (pass-through, 6 byte checks) with p0, v0, g, target, direction to the heading; [Throw] release / rest of a portable leaving Lara's hands; [Push] start / move (10 / s) / end of a body near Lara, obj.track <id> on|off|list [Track] 5 / s; trace.arcs draws the flight arc to the ground probe hit (0x493330) + the throw path; fall.box ground below + fall height at landing + the last landing's scale) - 0.22.59 (puzzles + landing log, package R1 2026-11-18: (1) mid-chapter keep-state loads keep the loaded same-level intros' played marks at 1 on the loading screen; (9a) puzzle.pull 'Schalter betaetigen' through the switch's own script (vt 59 lever / vt 55 action, 3 byte checks, check after in the log); (9) hold open: closed gates open first (motor drive / the opening set-node record), up to 4 holds at once, the shadow door always offered; (4) puzzle.help 0 off / 1 hints / 2 solve with hint lines in the list and at the objects + the next checkpoint + local TruMenu.puzzlehints.txt; (5) plates / weights / pole holes in the key items view with state; (7) [Fall] landing line from the fall damage check 0x75d080 (R2, read only); (7b) fall.box: fall height box with the run-time limits a / b / c) - 0.22.58 (chapter / loading + costume 857, package Q1b 2026-11-17: (S1) page Kapitel rows by kind - chapter starts = the in-level level start f27 (new game data, intro), mid-chapter units = level.keep (level.load, state kept), [Chapter] UnitFresh=1 (experimental) = f27 + the loaded intro units' played marks kept at 1 on the loading screen (level.start <unit> 0 mark); (S2) level.keep / chapter.keep / level.reload into an intro's own unit set that intro's played mark (sticky int 0:<intro> key 5968) to 0 first, watchdog ': Cine already played' without 'ABOUT TO FADE OUT' within 10 s; (S3) the level-start intro table from TruMenu.unitintros.txt (tools/unit_intro_table.py, game data next to tru.exe); (S4) cp.reload 'Letzten Checkpoint laden' = [0xe7f0b8] |= 0x80000 (the game's death restart request, 6 byte checks), in-place restore vs full reload logged; (S5) level.reload 'Reload unit (unit start, state kept)'; (S6) chapter.reload takes the newest safe-ground unit when Lara is off the map, the row shows the unit; (S7) DLC: 'Reload DLC start'; costume 857 doppelganger_casual outside DLC 2: fix A = dlc_doppel_costume_a by name, [Costume] DoppelLive=1 = the real 857 with game data +0x390 = 0 before message 35 and a slot-0 check two frames later (back to the previous costume when empty; 5 byte checks)) - 0.22.57 (puzzle helpers 2, package Q2 2026-11-17: figures only with the fire, hold open for motor / timer / counter-command gates with the 180 wrap, part labels with part n/N + offset + the door time on the moving part, bring weight behind Lara on own spots, weights -> plate, switch -> command from the loaded scripts, already used = +0x1c bit 0x200, anchor / pole labels, export TruMenuPuzzleList, level not found before queueing); 0.22.56 (puzzle helpers + chapter / camera fixes, package P2b 2026-11-16: (1) exports TruMenuNote / TruMenuNoteClear / TruMenuNoteList (64 notes, one line under the object's label, TruLink 0.5.1 mark.*); (2) P3 fix 1: every TruMenu level change arms a flag, the game-thread hooks zero [0xe804f0+0x110] / [+0x10c] while main state [0xe7ed60] is 2 (stale camera hints of the old level, crash 2026-11-15 22:27; 6 byte checks, 30 s timeout); (3) P3 fix 2: chapter rows and chapter.reload in a level = the in-level level start f27(unit, 0, 0, 1) + f7 + f19 also for base-game units (the new-game block clears the played-intro marks); choice row 'Kapitel (Stand behalten)' (chapter.keep) = level.load with a warning; (4) page Kapitel 'Raetsel in der Naehe' rebuilt from TruLink 0.5's decoders: switches (kind of the target graph, state +32 against +16 / +20 / +24 of the switch base, locked by an up plate), plates (+92 flag, rail, weights / Lara on it), hints from reverse instancerefs, ring figures (current vs the object check's target, commands left, switch learned at run time), puzzle.figures (the pillar commands through X vf+4, one step per idle link), puzzle.hold (joint drive hold-until-off of a motor-closed hinge, TruLinkAct.h), door time 'offen 148 Grad, zu in ~42 s' in the list and the uber labels, puzzle.bring (a weight / pole next to Lara through the game's placement path, back again), puzzle state log lines; the 0.22.31 'solve' rows (joint.set) removed)" " - 0.22.55 (chapter page + display fixes, package P2a 2026-11-16: (1) page Kapitel row 'Aktuelles Kapitel neu laden' (chapter.reload) = Lara's chapter start from kChapOrder through ChapSteps - backup, the pause menu's DLC start / level.load / the mission start; (2) [Cheat] FlightKeepOnLoad (flight.keep, row under Fliegen, default 0): every TruMenu level load turns flight off first; cp.jump never turns flight on (player.goto alone, cheat.flight 0 after unit.go's portal flight); (3) doppelganger_casual (DLC 1 freeze 15.11. 22:11) refused for the live switch unless the doppelganger flag [[0xfadb58]+0x1244] is set; (4) 'level not found': a unit outside the level list without mods\\<unit>.drm is never requested; (5) every metre text of the debug labels / log lines with kUnitsPerMetre 290 (was 100); (6) multibody parts labelled at their model (bone 0 [[inst+0x90]+0x30]) as '<object> - Teil n/N (<node>)', not merged at the shared +0x20; (7) ma_pt_pole_a without a hole in its unit and without an instanceref marked 'kein Loch (Original-Daten)' / 'no hole (original data)' in the labels and the puzzle list, detected at run time)" " - 0.22.54 (two crash fixes + sound switches reset at start, owner 2026-11-15 evening: (1) snd.mute of a sub-group (snd.hear <sub> stumm, 0.22.53) read kHow[7] past the end of its 7 texts - the %s of the log line took the bytes 'ever' as a pointer (TruMenu+0x13aec6 strnlen, main menu music); one text per rule kind now (static_assert) and the index checked; every format string of Log / Out / LabelAdd / TextAdd / IniPut / Text / ShotNote / LxAppend / SndNote / ClkNote / QbResult and the ImGui text calls checked by MSVC /analyze (_Printf_format_string_, work\\fmt_1511\\Test-TruMenuFormats.ps1): 2 sign mismatches fixed; (2) the sonar extra loads (S7): the find 0x6e2a60 appends a new list entry whose constructor 0x6dd820 leaves the load handle +0x88 unset - S7Extend took that heap garbage for 'requested already' (no load, the recursion stopped after one step) and the close 0x6dff20 -> 0x6dd780 passed it to 0x54f050 (tru+0x14f05d, 1.0f as a handle); a new entry gets +0x88 / +0xb2 / +0xb4 = 0 at once (S7FreshEntry), 6 more byte checks (23); (3) [Sound] ResetAtStart (default 1, row 'Ton-Schalter beim Start zuruecksetzen'): MuteMusic / MuteAmbient / ReverbOff back to 0 at every start, also in TruMenu.ini; the log filters, ReverbFollowsMute and SonarMute stay; (4) sub-group mu_menu 'Menue-Musik' = group 1 (the main theme stream), mu_music = g2-3, g10-12; (5) the heading row Schnell-Hoeren removed; the start line names LogFollowMute; (6) joint.set (owner 20:28, a door rail moved far the wrong way, out of its limits): target clamped into the joint's own limits, the lock point ramps from the value towards the target with a short lead, the drive stops at once when the value leaves the limits / moves away / overshoots, one log line per tick (value, velocity, lock), a row whose drive stood at the target without a node change says 'range not armed here (tried)')" " - 0.22.53 (sound log trees + kind Waffen + sonar extra loads + markups in the sonar view, owner wishes 2026-11-14 night (docs\\Status-2026-11-14.md W-53 / LT-2310): Spiel-Einstellungen / Ton / Ton-Log in the owner's layout - the settings rows, [+] Filter (Zeigen) (log display only: kind rows snd.logcat, sub-group rows snd.logsub, [Sound] LogHideSubs, 'Filter folgt Stumm' snd.logfollow [Sound] LogFollowMute default 1), the plain heading Schnell-Hoeren, [+] Stumm / Solo (sound only: Alles zurueck, Neuester Ton solo, Hall folgt Stumm, Hall aus, then per kind / sub-group one value row snd.hear normal / stumm / solo = snd.mute / snd.solo cat: / sub:); both trees kind -> named sub-groups of the game's sound groups (38, kW8Sub), nesting levels 2 / 3 (kQfLv2 / kQfLv3); a new kind Waffen (groups 51 / 52 / 58 / 59 / 61 / 62 / 63 - 'Stumm: Lara' no longer mutes the weapons), Lara's voice 68 / 69 and the DLC 2 player groups 77 / 78 are Lara's; a group-14 'world default' sound whose source is Lara or her gear (+0x54 = the player) = Waffen for a wp_* owner or a weapon-only wave of the data (optional TruMenu.weaponwaves.txt from weapon_waves.py - game data, not in the source), else Lara / Ausruestung; the monitor's voices under kind -> sub-group headings, the box lines and history rows name kind / sub-group; [Sonar] LoadNeighbourFloors / LoadAllConnected (default 0, with FullMap): R1 0x6e4e3f call 0x6e2e60 -> S7LoadStub (the game's neighbour rule first, then more units through the game's 0x6e2a60 / 0x6e4e80 inside the load callback, only in mode 1 with the pause byte 6 and no PDA map heap; caps LoadMaxUnits 24 and TriangleCap; released by the game's close 0x6dff20; 17 byte checks, one log line per open); the markup layer projects with the camera matrix 0xe804a0 while the sonar is open, like the trigger layer)" " - 0.22.52 (reverb mark + DSP graph + sonar shader fade + area colours + joint row fix, owner wishes 2026-11-14 late evening:the whole FMOD DSP graph walked (live 22:02: 189 units - one SFX Reverb, two ParamEQ inserts of groups 58 / 59, stream codecs, 162 group heads; static: createDSPByType only 0x586fda / 0x5839f3 (oscillator, played as its own channel) / 0x5876df (group / node effects = ChannelGroup::addDSP inserts behind the mute), DSP::addInput only 0x58223b / 0x584188) - the reverb send is the only path past FMOD's mute; a reverb mark per line in box and monitor (arcs = reverb audible, struck = muted by ReverbFollowsMute / ReverbOff, dot = no send), monitor rows for the graph and every effect, a muted voice's send zeroed at once (W10Sweep, 50 ms) and the voice update rate counted; [Sonar] FadeFar drives the real dimming = the face shader lib 192 of materials 3348 / 3349 (1/d falloff floor c110.x 0.5, fade to black c108.w .. c109.w 200 .. 600 m; 6 byte checks), fog off for every value != 0; [Sonar] TintOthers 2 = a muted colour per area with a legend in the sonar view state; page Kapitel Raetsel: no drive for an open-ended range on a free hinge (motion detector), the range cut to the joint's limits, our lock taken back after a node change) - 0.22.51 (sonar view + base PDA + X default + DLC start from a level + reverb follows mute, owner wishes 2026-11-14 evening: the game's SFX reverb (holder [0xccde98]) gets a send from every pool voice that FMOD's mute never reaches - 'Hall folgt Stumm' [Sound] ReverbFollowsMute = call redirects 0x591591 / 0x5841bf -> W9SendStub (a muted voice sends 0), 'Hall aus' [Sound] ReverbOff = reverb -> master setMix 0 (old level back on off), audible = not paused and (dry > 0 or send > 0 with the reverb out > 0) in box / monitor, a reverb row, 11 more byte checks; 'Sonar: Abblenden Ferne' [Sonar] FadeFar = the sonar view's fog (0 game: near = far = 65536, n m = fog n/2 .. n, -1 aus; call redirects 0x6e4d94 / 0x6e4bf9 -> S5FogStub); 'Bereich anzeigen' = one unit of the sonar's own list drawn (0x6e42ac -> S5UnitStub, no load, no camera move); 'andere Bereiche einfaerben' [Sonar] TintOthers = units but Lara's drawn with an amber draw colour [0xee03bc] for their call; sonar.why + the open line log the view centre / axis and per unit the cut plane of 0x6dfa60 ((v0 - centre) . axis < -4000); 'Shadow-PDA durch Basis-PDA ersetzen' [PDA] ShadowPdaAsBasePda = g_pda script 3347 f1 word 04000001 -> 04000000 (ScriptSection hash map 0x8a6ed0, only the DLC g_pda, only while the PDA is closed); X on a value row = its default, footer 'X: Standard'; Kapitel DLC rows in a level = the pause menu's DLC start (RegisterAcceptChanges case 8 as the title update: f27(unit, rule, 0, 1), f7, f19); command line: level.start suggests every unit, level.load in the main menu suggests level.start; 22 byte checks) - 0.22.50 (sound log readable + FMOD channels + source hooks, chapters from the main menu, owner wishes 2026-11-14: the bottom-right sound box per line with an on / off box from FMOD's own mute bit (ChannelI +0x74 bit 3), the group as text, the source, a loop mark (FMOD mode 0x2 / 0x4), repetitions collapsed (same wave + source = one line xn, newest on top), a 'laeuft gerade' block of the looping channels; filters per kind (Lara, enemies, world, objects, PDA / UI, speech, music), only audible, collapse, max distance ([Sound] Log*, live); quick hearing per kind mute / solo (snd.catmute / snd.catsolo = snd.mute / snd.solo cat:<kind>: whole groups + per channel + the FMOD channels outside the pool), newest sound solo, everything back; two code redirects V1 0x591351 (the wave node's Play call: voice -> emitter of the node) and E1 0x5b99fc (6 bytes after the untouched create call of the anim event, TruTrace keys on it: emitter -> instance), [Sound] SourceHooks; the owner list walk at most once a second and only while shown, W6EmitterOwner gone; the monitor counts every used FMOD channel (SystemI +0x150), shows FMOD's mute / pause, 'Fremdkanal (DSP)' rows and the music slots; ONE 'Ambient aus' (media.muteambient = snd.ambmute: groups 15 .. 24 + the '_amb_' beds, kept) and ONE 'Musik aus'; page Kapitel from the main menu = the game's mission start (level.start, DLC starts as the DLC menu), the DLC start rows refused in a level (level.load keeps Lara's costume), cp.jump from the main menu; 27 byte checks) - 0.22.49 (sonar all floors + map info, adrenaline options, owner wishes 2026-11-14:[Sonar] AllFloors with FullMap = the frame 0x6e4130 also draws the map units of other floors the sonar loaded itself (0x6e429b je -> nop nop; the game's open path loads the floor's units and their direct portal neighbours - no load added), item sonar.allfloors 'Alle verbundenen Bereiche'; info row sonar.unitmap 'Karte dieser Unit' (real N faces / placeholder only / no file, read from the sonar's unit list while it is open) and one log line per sonar open (floor, radius, view distance, every map unit with mask / state / faces); [Sonar] TriangleCap with FullMap (default 300000; the imm32 of 0x6dfa69 = the per-frame budget 93572 - only a counter: the triangles are flushed in batches of 2000 into the device's growing vertex pool); 3 more byte checks (16); adren.keep renamed 'Nach Einsatz auffuellen' (it refills only outside the mode), adren.stayfull 'Adrenalin bleibt voll' = TruShadowCombat [Adrenaline] DrainPercent / DrainModePercent 0 (old values kept in TruMenu.ini, back when off); ModeWithoutTarget / StrikeWithoutButton options (no '(Test)'), AssistPointer 'Zielhilfe Kreis', a DLC 2 note; snd.sonar log line printed the wave list's address as SonarMute) - 0.22.48 (adrenaline at Lara + sonar full map, owner wishes 2026-11-14: page Figur group Adrenalin (Lara) owns adren.meter / adren.fill / adren.keep and the TruShadowCombat [Adrenaline] switches (FillPercent, DrainPercent, DrainModePercent, StrikeWithoutFullMeter, AssistPointer, ModeWithoutTarget, StrikeWithoutButton, Log), page Tests keeps copies; the switches rows ModeWithoutTarget / StrikeWithoutButton live (TruShadowCombat M15ReadSwitches, once a second); teaser display default 12 (small circle + count badge); page Kapitel without '(debug)', the unused slots named readable; Sonar komplett [Sonar] FullMap = every vertex counts as revealed in the draw 0x6e3a00 (0x6e3b25 / 0x6e3b59 / 0x6e3ba2, display only, no save data), HidePlaceholder = call stub at 0x6e3ab0 skips the 100-face / 56-vertex MAP mesh, FloorMarkers = 0x6e40c6, all live, the game's bytes when off, one line when the triangle cap [0xee03ec] is hit; 12 byte checks kSoChecks) - 0.22.47 (sound monitor, owner wishes 2026-11-14: the wave id of a voice from the wave entry +4 (0x591348 - 0.20.1 .. 0.22.46 read every voice as 'Stream') and the emitter through the node's params object +0x74 (0x5906e0); bar group Ton-Monitor (live) and Paket B: every voice playing / paused with name, wave / section, group name, volume, 2D / 3D, distance, state and source (object #intro / UI / music / stream), the last [Sound] HistoryMax starts, the active rules, right = mute w<id> / e<hex>; snd.monitor / snd.history to the log; the bottom-right box as a log ([Sound] OverlayStyle 1: newest on top, colour + ImGui-drawn icon per kind, fading); Sonar-Ton aus [Sound] SonarMute 1 = waves 914 / 915 / 916 of g_pda.drm per channel (2 = the whole group 57 incl. Lara's hints in child group 70), kept in TruMenu.ini; the list / switches also run from the Present hook while the game polls no pad (main menu); 6 byte checks) - 0.22.46 (arena from the main menu,owner live 2026-11-14 12:07 'arena.go 1a refused: level change pending (GameTracker+0xb9 = 1)': in the front end +0xb9 = 1 is a request nobody serves - only main state 1 serves one (0x5e0050 -> 0x5dab40), the next level start clears it (0x5de864), here TruMenu's own level.load of the unit.go step; LevelChangePending ignores it in main state 10, level.load is refused in the front end (main state 6 / 10), arena.go from the main menu starts the unit through the game's mission start (level.start <unit> 0 = uigamedata f22, f27(unit, 0, 0, 1), stdscreenmgr f19 + f7; new game data, fresh player tracker = main-game mode), waits for it, places Lara, cheat.onehitkill 0, arena.mode <spot> with unit + one-hit kill byte; refused outside the main menu itself (front-end state 0xfae8da != 3), during a one-shot movie or a cutscene, without a level; level.start [0|1] = f27's selection argument; 'level up' log line of the shortcut runner; 10 byte checks kFeChecks) - 0.22.45 (W6 sound switches,owner live notes 2026-11-13: snd.mute <target> [1|0] - single waves / SoundPlex sections / emitters per channel through FMOD's own ChannelI::setMute 0x7c92b5 behind the game's handle validate 0x7c7e5a, sound groups and ambience (group 15 + the '_amb_' srmusic beds) through ChannelGroupI::setMute, music tracks by name through the game's srmusic stop; snd.solo, snd.mutes, snd.ambmute, snd.now (voices with emitter + SoundPlex section), music.stop / music.next / music.mute; one 'snd.wave <id> START' log line per start of a watched wave ([Sound] WaveLog / WaveIds 10 / WaveLogMax) with unit, emitter (params - 0x14, vtable 0x851240), SoundPlex section and the object whose sound list [inst+0x248] holds it; 15 byte checks) - 0.22.44 (W2 order, owner live notes 2026-11-13: page Tests by the test guide packages A - F of 14.11. (group tg_1411, sub-groups tg_a .. tg_f with the items each package needs, checks tg<A-F>.<name>), the 11.11. Q90 packages, test spots, light / depth diagnosis and hall02 rows in the closed group Archiv / Alt (nothing deleted); Barrierefreiheit: no leading spaces, Arachnophobie in its own sub-group, the planned rows (no item) in the closed group Geplant; planned rows without the 3-space prefix; an INI without [Menu] Load (written before 0.22.18) reads Enabled the old way = Load, the big window stays off; row DeviceGlyphs on page Spiel-Einstellungen / Steuerung; kQbViewMax 256) - 0.22.43 (W5 markup, owner live notes 2026-11-13:draw.markup puts object markup (box +0xc owner) through the owner's bone matrix like the engine (0x5be360 / 0x49ba20, only with owner +0x2d8) - before every object ledge was drawn around the world origin (the dungeon 'coil' 21:53 = dlc1_uo_pillar_of_doom ledges); boxes the engine's markup query skips (record +0x32, disabled bit 31, owner flags, stream unit +5) are not drawn; label 'type #id' (DE / EN) within 15 m of Lara, nearest 24, one colour per type; dbg.roomonly and the occlusion fading apply to markup too; bar rows Markup / Nur Kanten first in their group; 6 byte checks) - 0.22.42 (W3 debug view, owner live notes 2026-11-13: RoomOnly keeps an object of another unit when its own stream unit +0xe0 is Lara's or it is within [Debug] RoomNear 3000 (dlc_level1_start holds copies of the dlc_caverns bridge objects), each drop / keep logged once; DistMetres default 1; labels within [Debug] OcclNear 600 and Lara's own never fade, test point 1 m above the origin; labels de-cluttered - one label per instance and frame (uber labels join it with their state line), same object x n, LabelStack 3, LabelCellMax 5 per screen cell; [Debug] HideEmptyPots 1 - no labels at plain / empty jars; teaser icon only in the main menu (front-end state 3, no one-shot Bink movie - not in the credits)) - 0.22.41 (Q126c compact attract styles, owner 2026-11-14 after trying 0.22.40: [Menu] AttractIcon 8 .. 16 appended, all without a box - 8 / 9 small circle without / with the red strike, 10 / 11 / 12 small circle + only the counter beside / below / as a badge on its edge, 13 terse 12s . 3, 14 terse 12/40 . x3, 15 / 16 only the counter as a word / with a skip arrow; no time next to a circle; blink at the limit for all; 0 .. 7 unchanged, default 7) - 0.22.40 (Q126b attract display styles, owner 2026-11-13: one cycle switch [Menu] AttractIcon 0 .. 7 (menu.attracticon, bar row Teaser-Anzeige with the style name) instead of AttractIcon 0 / 1 + AttractIconText - 0 off, 1 text only, 2 circle, 3 circle + red strike, 4 text inside the circle, 5 text below, 6 = 4 + strike, 7 the 0.22.39 look (default); a 0.22.39 INI is mapped once (1 + 1 -> 7, 1 + 0 -> 3) and AttractIconText removed; blink at the limit for all) - 0.22.39 (Q126 attract icon,owner idea 2026-11-13: [Menu] AttractIcon default 1 (menu.attracticon): top right in the main menu a circle that fills with the game's AttractTimer clock toward its limit (elapsed +0x10 / alarm +0x14 of the captured clock, NoAttract holding: the shadow count modulo the alarm), a play icon in the middle (crossed out while NoAttract holds), [Menu] AttractIconText seconds + counter skipped / teaser started, 3 orange blinks at each limit; read only through the 0.22.20 update slot, live re-read of both keys) - 0.22.38 (PD, owner decisions 2026-11-13: [Input] DeviceGlyphs default 1 (pad / keyboard prompts by the last used device); the co_ / fx_ filter also takes dlc_ / dlc1_ / dlc2_ in front (dlc_fx_*, dlc1_fx_*; exceptions co_rock*, *_grab_prompt kept); trigger edges with occlusion on are drawn whole and faded instead of cut by the depth test (one occlusion query pair per edge / circle, Occlusion 2 drops hidden edges), [Debug] TriggerNearest (dbg.trignear: only triggers with Lara + the n nearest) and TriggerCornerId (dbg.trigcorner: the intro id at one box corner)) - 0.22.37 (debug view P5, Paket R / Q119:labels as name / symbol / both per layer ([Debug] Style*, dbg.labelstyle; ImGui symbols + legend), room always + readable (kRoomNames, LabelRoom) and metres (DistMetres), key items layer dbg.keyitems (parts, switches, doors, grapple points, P1 part -> target lines, state from link parent +0x228 / uber node), the game's reward bit +0x3ed90 as 'collected' (LabelCollected semantics), DrawDistance + TruMenu.debugview.txt per unit, labels behind walls faded / hidden by D3D9 occlusion queries in the depth pass (Occlusion), co_ / fx_ hidden (HideCo / HideFx), live wishes: uber labels + key items of Lara's room only (RoomOnly, dbg.roomonly; then every _uo_ / _ei_ / _pt_ object of the room, readable name + node 'Kanaltor, verschlossen'), uber labels fade behind walls, readable names (kP5Readable: 'Wandschalter (einmalig)'), grey 'versteckt' for hidden non-collectibles, kChapOrder after Paket R (CP 76 return visit, 160 / 42, going_in / going_out, 7 return rows), arena.load references released at a level change; 6 byte checks) - 0.22.36 (label filter, live 2026-11-12: the name labels dbg.labels / dbg.names ask the 0.21 collected / hidden check LfNotDrawn as the collectibles layer - [Debug] LabelCollected 0 none / 1 grey 'eingesammelt'; Lara's own gear by game data (parent +0x54 = player from BirthObject, weapon-manager slots + gear list) - [Debug] LabelLaraGear 0 none / 1 shown; both live, items dbg.labelcollected / dbg.labelgear, 11 byte checks) - 0.22.35 (level chain, Q113: base-game checkpoints of the Kapitel page in walking order, loop directions + l4_temple side trip as headings) - 0.22.34 (achievements, photo.pose, group M; Q20 / I-2: [Achievements] Enabled=1 (default, read at the start) bends the 16 push immediates of the achievement binder 0x7abb80 (script 66, all bound to the empty 0x796620) to TruMenu's stubs before the generalbank binds them - 'achievement <id> <name> unlocked' once per profile (= the save folder) in TruMenu.log and TruMenu.achievements.txt, names / gamerscore of the Xbox ids f0 1 .. f15 18 (f12 - f15 unsure), repeats counted; ach.list / ach.status, page Figur group Erfolge, big window page Achievements; F2: photo.pose 1..7|next|off = Lara's screen_capture_0n (anim table 1605 - n, section checked, resident) through the game's anim request 0x444ba0 mode 0 (the uber / script play-anim path) - photo mode only; off / photo.off = the slot noted from processor +0x44 again in mode 1; J-5: chapter 1.2 heading before l1_kraken_entrance (title card from intro 696); K follow-up: ai.spawn warns when a resident kind's children are not loaded; 36 byte checks); " "0.22.33 (photo mode, arena.load, glyphs.status, group K; F1 / Q78: photo.on = the game's own FreeCamera (camera manager mode 5 through its switch 0x5edd70(mgr, 5, 0) - CAMERA_SetMode knows only 6 / 11 / 12; its own stick / mouse input and generalbank DTP 16 values) + the world pause bit 0x1000 (the camera update still runs) + the UI byte 0xcdc9a0 (the game's screenshot task hides the HUD the same way); photo.off / leaving by itself on a level change, a new player / unit, main state != 1, a cutscene, the game's pause menu or a camera the game took = mode, Lara's control, pause bit and HUD as before; refused in cutscenes / loading / pause / flight / cine.pause / another camera layer; photo.shot = shot.save clean photo_<n>; Q83: arena.load <kind> requests one of the 26 enemy kinds with the game's object request with reference 0x5c1760 (checks tracker 204 / anim pool 3000 / 3D navgraph / DRMs, at most 2 kinds), ready = object + children at status 2 and anim slots resolved (log line), ai.spawn refuses it before; arena.unload <kind>|all = STREAM_DumpObject 0x5c1790 once for its own requests; arena.enemies lists the states; Q95: glyphs.status = DeviceGlyphs, device now (pad / keyboard / mouse), last switch time, prompt counters; 37 byte checks, no new INI key); " "0.22.32 (arena, group A; Q86: ai.spawn names the LP each spawned enemy got from the game's enemy init (brain+0x2c64; tune health record by the EnemyHP step [[0xc59264]+0x3ef98]), the EnemyHP step and warns while one-hit kill [0xe91ffd] is on - the 2026-11-11 21:02 thrall 'LP 0' was that cheat, its AI ran; no name / an inexact or unloaded name = the list of the loaded AI enemy kinds with the reason; Q100: arena.mode [spot] = player object, doppelganger byte [[0xfadb58]+0x1244] and TruDlc2Player flag, fits / WARNING per spot, logged; arena.go reads the mode first - a main-game spot with the flag set loads with level.load (new game tracker clears it), a DLC 2 spot without it warns - and ends with arena.mode <spot>; Q98: spots 1d l5_valgrind CP 7329, 1e l2_puzzleroom CP 2074, 1f l4_traprooms CP 5722 - the largest open navmesh floors with a resident enemy kind; read only, no new INI key, no hook); " "0.22.31 (level navigation + puzzles, group B; Q105: the 15 unit names in no PC archive (q105_units.tsv: three base units of the level list, six container / costume / cine names, the six known DLC slots) grey and refused by level.load / level.start / unit.go / cp.jump unless a mods\\<unit>.drm exists, one 'units:' log line; page Kapitel base game in play order from the stream portals with chapter headings (callers of generalbank script 72 SetChapterUIData) and the checkpoint intros per unit - right 2x = backup + load, a checkpoint row = cp.jump <unit> <cp> force (new optional third word: cheat.flight 1;player.goto <cp> force); Q106: uber.dump prints every joint-range transition (condition 14 / 15) with the joint's live value (the engine's getter 0x4e1ef0 / 0x4e1ea0), joint.set <intro> <joint> <value>|stop drives a hinge / rail joint with the engine's limit setters 0x4d9fc0 / 0x4d9f50 / 0x4da0c0 + wake 0x4d8fd0 until the uber leaves its node or 6 s (game thread, a cheat), page Kapitel group 'Raetsel in der Naehe' lists the uber objects with their current node and joint targets, 'solve' rows run joint.set; 27 byte checks); " "0.22.30 (log dates, device glyphs, drawn guards; Q107: every TruMenu.log line starts with 'YYYY-MM-DD HH:MM:SS.mmm' and the first line of a process is the session header '=== <date time> TruMenu <version> session start (pid n) ===' (src/asi/TruLog.h, shared with the other plugins); the log page / overlay take a stamp with or without the date and show the time; Q95: [Input] DeviceGlyphs=1 (default 0) - the last used device (pad: a button, a trigger or a stick past its dead zone in the game's poll; keyboard / mouse: a key, a click, the wheel, a mouse move away from the client centre) decides the button prompts of UIText: 23 bytes of 0x5a7c20 at 0x5a7d75 call GlName - pad = the symbol of the first XInput binding (Start / Back U+1810 / U+1811 too), keyboard / mouse = the name of the first other binding, else the game's own name; 12 byte checks, 'glyphs:' log lines; Q103 rest: the quick bar's presses and every widget of the big menu (ImGuiItemFlags_Disabled) act only after 3 drawn frames since the open, else 'quick: buttons 0x.... ignored - not drawn (n frames)' / 'menu: input ignored - not drawn (n frames)'); " "0.22.29 (radial lock, Q103:[Radial] Enabled=0 also closes a ring that is still open (settings.reset) and drops its pending release / open / close requests; a release, confirm, A / click or R3 runs a ring entry only when DrawRadial drew the ring in at least 3 frames since the open, else 'radial: <what> ignored - not drawn (n frames)'; the close line names the drawn frames; no new INI key); " "0.22.28 (test packages, Q90: page Tests group 'Testpakete 11.11. (Q90)' with one closed sub-group per package A, 1 .. 9 of docs\\Testpakete-1111.md - a hint line, jump / load rows of existing items (level.start, level.load, arena.go), the existing switch rows of TruMenu.switches.txt the package toggles (kQbSwitch = the page Fixes row: TruShadowPower ShakeTuTimeStep / [Player] TuTimeStep / DoppelgangerSettings / CameraTuTimeStep, TruQoL [FrameLimit] Enabled / MaxFps, TruRockVein JumpTarget / LedgeProbe, TruMenu [Log] Save), probe rows (save.inv / save.find 5240 / 5695 / save.pending / save.waiting, adren.meter / adren.fill, phys.status, log.script / log.scriptfile) and TO TEST checks (kQbCheck tp<package>.<name>: right ok, left fail, X skip, again = open; added with test.add at the first mark, TruMenu.log 'tests: test.mark <id> <state>'); every row flagged kQfTp (test-package content: a real row of its page or deleted after the tests); no new INI key, no hook); " "0.22.27 (save probe, Q79:save.pending / save.inv / save.waiting / save.find read the save arenas - live [0xc59258] and checkpoint snapshot [0xc5925c], the restore buffer 0xc57258 with the reason a block waits (unit / object / link parent, as 0x555640 / 0x5bb160 / 0x5bb640), the inventory area +0x34c of both game blocks (15 + 8 intro ids, 6 counts), the 64-slot waiting table 0xc592a8, dead bits; read only, 32 byte checks (TruSaveProbe.h); [Log] Save=1 (default 0, live) = two TruMenu.log lines per SAVE_SaveGame / SAVE_RestoreGame through their memcpy calls 0x557127 / 0x5571a3, 5 more byte checks); " "0.22.26 (test arena, Q76:page Tests group 'Arena 1 - Kampf (Q76)' - three flat floors with resident AI enemy kinds, arena.go 1a|1b|1c = one shortcut as cp.jump (backup, unit.go, wait.unit, flight, player.goto <intro> force; 1a l7_helheim03 generator 8785, 1b l7_yggdrasil_hall02 generator 8762, 1c dlc_yggdrasil_hall02 checkpoint 10644), arena.list (one list of arenas / spots: arena 2 Museum later), flight / god mode, the ai.spawn rows, ai.remove spawned (only the instances ai.spawn made, by address + allocation stamp +0x44), fight diagnosis rows; adrenaline meter: adren.meter (CM+0x3c / max [[0xfad764]+0x2d0], CM+0x1fc bits 22 / 27, doppelganger byte [[0xfadb58]+0x1244]; read only), adren.fill (the game's meter-full 0x6e6630, body of the script native 0x777a50; cheat), adren.keep 1|0 (refill once per game frame while below the maximum and bits 22 / 27 clear; not kept); 6 byte checks); " "0.22.25 (settings.reset writes the whole TruMenu.ini: the default text is measured and built in a buffer of its size - 0.10 .. 0.22.24 kept it in a static 16384-byte buffer and wrote only the first 16383 of the 42 KB, a truncated INI; text built before the backup, write and close checked, the answer names bytes and keys; other table texts: TruMenu.log lines up to 2047 characters (was 511, light.cut lines were cut), [Quick] Closed 1023 characters (was 383, too short for every group) and like [Debug] CheckpointHide only whole keys / ids, settings.show ends with the count of the keys it could not hold); " "0.22.24 (fall watch + fall net, Q19 hall02 fall out of the world: TruMenu.log lines at LogLevel 1 for Lara's chart records 742 / 743 / 1068 / 1080 and states 1008 / 1015 with position, a watchdog line every second while in the fall record 1068, safe-ground ring additions, rate-limited; [Rescue] FallNet=1 (default 0, live) puts Lara back on the newest safe-ground sample when she is more than 3 s in 1068 and more than 3000 units below it - player.unstuck's teleport, at most 3 per fall, never in menus / cinematics; 2 byte checks); " "0.22.23 (switches file limit:TruMenu.switches.txt holds up to 512 switch lines (was 160; 24 groups as before), file format unchanged; switch lines past 512 and group lines past 24 are not shown and named in one TruMenu.log line each with the count and the first line number, sw.reload / the bar head say so; the quick bar page Fixes (128 rows) names the rows of an open group it cannot hold instead of cutting them silently - the long menu section Fixes shows every row); " "0.22.22 (teaser timer line, live 2026-11-10: the line follows the bar language [Quick] Language as every overlay; it shows the game clock (the dt the clock got since its (re)start) next to TruMenu's wall clock since that (re)start, and 'Pause-Bit aktiv (halbe Zeit)' / 'Pause bit set (half time)' while the frame time [0xe7f188] is the fixed 0.5 of the pause bit [0xe7f0b4] & 0x10000000 - read only, 4 byte checks); " "0.22.21 (teaser timer: menu.attracttimer 1|0 / [Menu] AttractTimerShow, bar row 'Teaser-Uhr anzeigen' in Spiel-Einstellungen / Hauptmen\303\274 - while in the front end (main state 6 / 10) a line in a screen corner ([Menu] AttractTimerPosition, default tr) shows the AttractTimer clock: elapsed / alarm, or while menu.noattract holds it a shadow count (the dt the game hands the clock update while the clock runs, back to 0 when the game restarts the clock) that flashes 1 s and writes one TruMenu.log line each time it passes the alarm (40 s, then every 40 s with repeat) - the moment the teaser would have started; with menu.noattract off it flashes when the real clock fires; read only through the same update slot 0x84584c, no behaviour change, no new byte checks); " "0.22.20 (main menu attract video off: menu.noattract 1|0 / [Menu] NoAttract, bar row 'Hauptmen\303\274-Video aus' in Spiel-Einstellungen / Hauptmen\303\274 - the clock f11 native 0x795cc0 (called only by the AttractTimer script 60) hands TruMenu the AttractTimer clock, the clock update slot 0x84584c holds its elapsed time at 0 in the front end (main state 6 / 10), so the alarm never fires: no stopTitleMusic, no StopMovie, no teaser; every other clock and the menu background stay the game's; 13 byte checks); " "0.22.19 (pages remembered:the quick bar opens on the page it showed last ([Quick] LastPage, written 1 s after a page change or at the close; a name that is no page any more = page 1, logged) and the big window with the pages that were open ([Menu] OpenPages, written when a page is opened / closed), also after a restart, RememberPage=0 = off; power.infinite 1|0 = TruShadowPower 0.23 [Meter] Infinite written into TruShadowPower.ini (only that line, a missing key added), bar row 'Kraft unendlich' in Rettung / Cheats, greyed with the reason while TruShadowPower.asi 0.23+ is not loaded or its INI is missing); " "0.22.18 (volumes / mouse saved through the game's own write 0x4796b0 (0x478010 only refreshes their mirrors); every bar section a collapsible group, sub-groups, rows indented per level with a guide line, the long menu's groups collapsible; frame stepping: View held = step mode (each RB tap one frame), RB + View held 0.4 s = [Settings] StepRate frames per s; subtitles top / free height and left / right with a margin (origin x of 0x477180 moved per line); voice.lang = speech language only (MultiFS mask 0x472d80 while 0x472be0 is free), voice.full = speech now + registry Language; media list fallback, media.music.inlevels, music volume 0 warning row; goo drip candidate columns (bone 0, old position, physics body); light.demote = a 4th shadow caster takes a free plain place (hooks 0x504e06 / 0x504341); bar settings written back to TruMenu.ini (quick.lang, camera, mute, light switches); defaults: big menu window and ring off, quick bar on, bar language English; TruShadowPower [Meter] Infinite row); " "0.22.17 (subtitle fallback: a cutscene subtitle record without the wanted language id goes to the reader 0x4538d0 with its English entry (id 0) as that id - only while no record of the same stream (cinematic handler, new on a handler change or when the stream time [s+0x384] goes back) carried the wanted id, so the DLC cinematics (ids 0 1 2 3 4 11) get English lines in Russian (9) and the base cutscenes with their own per-language cue times never mix; [Settings] SubtitleFallback=1, 0 = the game's; sub.lang rewrite and TruMenu's parse use the same rule; SbName(9)); " "0.22.16 (bar page Spiel-Einstellungen: the game's own options live - volumes, inversion, vibration, combat mode, mouse through the option setter 0x5d5100 and the settings save 0x478010 2 s after the last change; subtitle look (show, size, bar, bar opacity, colour, height) through the draw parameters of 0x583e20, kept in TruMenu.ini [Settings]; live graphics (fullscreen effects, depth of field, shadows, water, reflections, volumetric, filter, aspect) through ApplySettings 0x522a10 on a copy of the active block, PadHook only; gfx.save; gfx.next = registry values for the next start; D3D-reset settings as greyed rows; sub.lang cycles -1 / 0..4 / 11 (Nederlands) and a rewritten line is found again (U3); bar reorganised - Rettung / Cheats, Figur with the doppelganger switch groups, Gegner (KI), Render, Zeit / Ablauf, Licht (Diagnose) group; 29 byte checks); " "0.22.15 (aim.trace 1|0: the lock-on path per change into TruAim.log - aim input RT action 33 / LT action 35 held (+0x630 / +0x690 bit 2 of the action records; LT = pad code 4, RT = 5), tuning bytes [0xfad764]+0x294 / +0x27c (the LT / RT aim timer values), game gates 0x8ab4e6 / 0xe7f144 / 0xe7f143, weapon slot [[P+0x500]+0x134], aim timers P+0x588 / +0x58c / +0x798 / +0x788, CM+0x1fc bits 9 / 10 / 11 / 18 / 19 / 20 / 21, Lara's chart records, targeter 0 flags / target / candidates per filter group or rejected with distance and camera angle, the nearest enemy and a why code; aim.why info item: the first blocking step for the nearest enemy in plain words; read only, 25 byte checks);" "0.22.14 (sub.lang switches the subtitle lines on screen at once, also in a cutscene held by cine.pause: the call 0x4574ec of the cinematic handler update copies each subtitle record (every language, '<id>\\r<text>\\r...') into TruMenu's ring of the last 2 records before the reader 0x4538d0 runs, the call 0x453a17 notes the lines the reader hands to the box; sub.lang <v> then picks the new language from the stored records as the reader does and rewrites the box lines 0xccdec0 +0 / +0x100 - clock and floats stay, a line of no stored record (Bink movie) stays and is logged); " "0.22.13 (cutscene pad combos: LB + View / RB + View fire on release and only when no third combo button joined while they were held, the photo combo LB + RB + View at once; cine.pause also holds the subtitle line clock [0xccdec0+0x208] - the subtitle draw 0x583e20 counts it down by the scaled frame time 0xe7f188, its disp32 at 0x583f24 points to TruMenu's own value while a cutscene is held; sub.lang calls the game's settings save 0x478010 (the registry write of the shutdown path 0x5df930) so the language survives a restart; ring.bits info item, an enemy panel line and fight.trace columns for the combat reticle request (CM+0x1fc bits 9 / 10 / 11 / 21, HUD group 12 of 0xfae924, style 0xfae8ac, reticle +0x40); fight.trace goo drip columns (sources 10706 / 10707: uber node / time; copies 929 / 942: count, nearest position / dz / iflags / node) and Lara's LP drop per sample; enemy panel 'Kampf-Spur: an (n Zeilen)'); 0.22.12 (fight.trace also writes a Lara-only line (enemy columns -) when Lara's chart record of machine 1 or 2 or her machine-1 state ids change - before only machine 1's record counted; quick bar: bool rows whose value starts with the id (fight.trace, combo.trace) show an / aus again instead of always aus, action rows of value items show the value (sub.lang: subtitle language now)); 0.22.11 (Xbox comparison, PC side: fight.trace 1|0 writes TruFight.log in TruXenia's TSV column layout plus PC columns - enemies within 6000 units on change (LP, stamina, states, requested state, target, distance, attack slot, MeleeAttack record, last hit), Lara LP / chart records / state ids / position, shadow meter, power mode, world / player time scale, the meter's 7 time-scale request slots and the selector's choice, the last time-ramp native call (gamebase 23 / 24 = 0x776030 / 0x776090, pass-through counter, one TruMenu.log line per call), camera object / mode / offset to Lara / FOV; enemy.panel 1|0 = Gegneranzeige at the right edge for the nearest enemy); 0.22.10 (light cut of the set builder 0x504cc0: light.cutlabels shows the sets / cut sets of the last frame and a label at every dropped light, light.cut [frames] [all] writes the sets with the offered list (+ kept, - dropped) to TruMenu.log; light.stablecut / [Light] StableCut orders each object's lights before the cut - sun, shadow map, caster, plain, then address - the per-object alternative to light.stable); 0.22.9 (enemy diagnosis: a third enemy label line with target, attack-slot requests / grants (coordinator 0x67d780, pass-through counter), gate bits, requested state, layer 1, stamina, last hit reaction; ai.why [id] writes the full set to TruMenu.log; combo.trace 1|0 logs Lara's chart record path and the enemy's reaction per hit; sub.lang -1|0..4|7|9..12 sets the subtitle language live through the game's option setter 0x5d5100); 0.22.8 (cutscene pad combos on by default - PausePad 0x0120 View + LB, StepPad 0x0220 View + RB, ShotPad 0x0320 View + LB + RB; pause acts only while a cutscene plays or is held, step only while held; the pause badge shows a second line with the keys / combos as set now); 0.22.7 (cutscene keys: [Cine] PauseKey / StepKey / ShotKey keyboard keys and PausePad / StepPad / ShotPad XInput combos for cine.pause, cine.step 1 and claude.mark - map extra pad buttons (8BitDo R4 / L4) to a combo; all 0 = off by default; help texts within 60 characters again); 0.22.6 (Present re-entry guard against the Steam overlay loop of 2026-11-08: a nested Present / SwapChain Present call draws nothing and goes to d3d9 directly through a hot-patch trampoline behind the overlay's jmp, or returns D3D_OK; one log line; German texts with umlauts - tools/trumenu_umlauts.py wrote 251 words of a fixed list as octal UTF-8 escapes inside the string literals, the INI option table stays ASCII); 0.22.5 (light.stable on by default: [Light] Stable=1 in TruMenu.ini, read at the start, a missing key counts as 1 - better a steady light set than the end-cutscene flicker until the real fix; 0 = the game's own order); 0.22.4 (light.stable now sorts the light pass's own collected list +0x250 / +0x258 by address right after the collection loop - 6 bytes at 0x56d69a -> jmp LsStub, put back when off; the 0.22.3 visible-list sort never changed anything); 0.22.3 (light.stable 1|0: the scene lights (visible-entity list +0x9c entries with +0x1e0 == 10) sorted by address in their own slots before the light pass 0x56d5c0 (call 0x5723cb) - test / fix for the rotating shadow slots of the throne flicker); 0.22.2 (light.frame [n]: the per-frame light lists of the scene - instances scene+0x20 / +0x1020, light bytes when changed, resources scene+0x1024 / +0x11a4 - captured at the frame end call 0x5098ca of the reset 0x504c50 into TruMenu.lightframe.txt, summary per light with BLINK?; for the throne flicker); 0.22.1 (cutscene pause, live wishes of 2026-11-08: the sound is held with the picture - master channel group paused through the game's ChannelGroup_SetPaused 0x7b9490, only by TruMenu and only given back by it, cine.step runs it muted; badge '|| Szene angehalten  <s> s' top centre; cine.mark / cine.pauseat <seconds> hold the next cutscene at a remembered time (armed over loads); cine.pause without an argument only reports); 0.22 (cine.pause / cine.step / cine.status: hold a playing cutscene - the stream walk calls 0x5904e3 / 0x5954f8 of the stream update 0x5901a0 point to a gate that skips the playing cutscene stream ([obj+0x77c] handler, state 4) while the world, particles and lights run on; off by itself at a load; bar page Tests); 0.21.11 (light.list: the scene's PCRenderLights with the shadow gate fields (+0xc5 bit 2, resource +0x1878 / +0x1879, frame flags +0x64 / +0x65, position, NEW since the last list); light.shadow <n> 0|1 = SetCastShadows vf+0x4c on the game thread); 0.21.10 (page Kapitel: group of the unused DLC slots dlc_level3..6_start + dlc_level1_left / _right, grey 'ungenutzt - keine Daten (17p/17s)' with the engine's reaction to a load (Can't open file pc-w\\<unit>.drm: error box, the game exits); level list, command line values, level.load, level.start and the start-up scan mark and refuse dlc_level3..6_start like left / right); 0.21.9 (page Tests: test spots of 17i (cp.jump <unit> <checkpoint> = backup, unit.go, wait.unit, dbg.cpgo; end scene 020_ghoul, floor 25057, ceremony room 030_pod); DLC 1 / DLC 2 units without a .drm in mods grey and refused by level.load; page Kapitel: DLC 1 / DLC 2 units in play order (ring marked Rundweg) with their checkpoints as jump rows (left opens them); goo drip uber label (mode, next drop, hard without exit, goo_off commands); navmesh labels / legend with meaning (bit 26 custom, bit 27 blocked by an obstacle, penalty multipliers, violet = dbg.enemycoll?); TO TEST INI toggles name the switch's when column; F11 shot key in the bar footer / help); 0.21.8 (quick command line: suggestions under the input (the menu bar's list), the menu's on-screen keyboard with Y (one keyboard, target = the line; Start kept from the game while it is open), the picked history line shown before A runs it, kCmdDanger lines (cheats, god mode, level / unit / save loads, save writes, costume resets, sw.set ...) ask for a second A within 3 s; favourites with an argument ([Favorites] Ids \"<id>|<argument>\": Fixes switches, costume rows, chapter units, rows with an argument) and a star on pinned rows; story values story.values (hall02 population / deaths / tutorial / wall, Croft Manor flags; read only); sound group sliders snd.group / snd.vol.* ([SoundGroups], the FMOD channel groups of the eight proposed sliders); ai.kill check 0x6203e9 (TruShadowCombat 0.6.5 owns the call 0x6203e4); SweepAndPrune checks accept the TruRockVein 0.10 limits (3000 / 500)); 0.21.7 (bar footer: Y: - on rows that refuse Y, L3 = command line, a help line for rows that are not self-explanatory (kQbHelp; page Fixes from the hint column DE // EN), pad NOT held warning; TruMenu.switches.txt UTF-8 with umlauts; costume rows the game refuses (0x5c54e0, checked on the game thread) grey and skipped; page Kapitel: the units per chapter / DLC (level.load, DLC 2 note); uber labels dbg.uber / uber.dump (gate / platform node + time left, [Debug] UberRadius 8000); shader labels shader.labels / shader.dump / shader.reload (TruMenu.shaderlabel.txt, file vs live shader libs); navmesh labels nav.labels (layer.graph #area, unit, flag bits, colour legend); SweepAndPrune read-out sap.status / sap.reset (markup collision boxes / pair links / proxies, peaks, [Debug] SapWatch); front-end pad diagnosis lines); 0.21.6 (bar page Kost\303\274me: costume row left / right through the outfit cycle list, switched once the choice stood 0.5 s (X = now), list of all costumes, next costume, choose for the next load + reload; flight key line bottom right while flying ([Cheat] FlightHint); quick command line in the bar (L3, the command bar's path); Render-Details pass / Navmesh rows show an / aus (orange + reason when a Navmesh switch cannot draw)); 0.21.5 (bar page Fixes + menu section Fixes: the plugin INI switches of TruMenu.switches.txt, sw.set / sw.list / sw.reload; the ring is frozen - its ring-only entries are bar rows (new page Render-Details) and the menu section Quick bar pages shows every bar row); 0.21.4 (hall02 counter rescue for saves whose checkpoint 11258 already holds tutorial thralls: fix.hall02 sets dispatcher 11270 population = 0 (tutorial 2) when no tutorial thrall lives; thrall.scriptval shows the thrall-script int +8 (restored 0 / generator-born 2)); 0.21.3 (quick bar: Y pins / unpins the row as a favourite, X runs it (confirmation rows: X twice), X / Y kept from the game while the bar is open; the sound list is as wide as its rows of this frame); 0.21.2 (queued items run in the Present hook while another pad hook sits outside PadHook - an item's pad poll no longer makes TruLink cut the pad chain); 0.21.1 (ai.kill nearest / others / all / <intro> the game's own kill (death state: scripts count it), ai.remove warns about story enemies; sticky.get / sticky.set; room check for player.goto (parked templates, unloaded / far units, force) and pos.go, unit.go (thrall-fight Prepare), label 'geparkt', pot label from the drawn instance; phys.status / phys.dump (physics bodies of the ChunkDoll crash); ai.spawn of the loaded enemy kinds; bar: page 0 Favoriten / Zuletzt, page Tests (Prepare, teleports, TO TEST), collapsible groups ([Quick] Closed), the KI page in three groups; export TruMenuPadBlock; "
                              "0.21 (Arachnophobie: arachno.on / .hide / .picture / .mute - spider model off "
                              "through the InstanceDrawable slot 7 (draw-group mask only during the spider's draw call), "
                              "a wobbling picture at its bones (TruMenu.arachno.png next to tru.exe or a built-in one), "
@@ -1271,6 +1271,9 @@ const OptDef kOpts[] = {
                               "the toast only when that fails; 0 = the toast"},
     {"Golden", "ScreenTitle", "1", "0.22.99 (GS7, golden.title): 1 = screen 23339 shows its heading (text 5174, the weapon "
                                    "name since GS4); 0 = hidden as the\noriginal constructor does"},
+    {"Golden", "ScreenSentence", "1", "0.23.0 (GI1, golden.sentence): 1 = screen 23339 shows its developer sentence - the "
+                                      "init words of m2 (uidebugtext, 10 words\nthe converter wrote wrong) as on the Xbox, "
+                                      "memory only, each word checked; 0 = the installed words (the sentence stays\ninvisible)"},
     {"Golden", "PdaEntry", "1", "0.22.99 (GS7, golden.pda): 1 = once unlocked the PDA weapon page (g_pda 3360) lists the "
                                 "golden shotgun as entry 6 (memory\nonly, words checked, written while the PDA is closed); "
                                 "0 = five entries as the original"},
@@ -1278,9 +1281,16 @@ const OptDef kOpts[] = {
                           "display (generalbank 8:37 +0x5908,\nmemory only, word checked, only while the doppelganger "
                           "plays) and the golden shotgun for her too; 0 = as on the Xbox\n(title update gate ported to "
                           "0x71fa40, no golden shotgun in DLC 2)"},
-    {"Hints", "NoFreeze", "0", "0.22.99 (GS7, hints.nofreeze): 1 = the hint popups (uipopupmgr, e.g. the DLC 2 tutorial "
-                               "hints) stay on screen but do not stop\nthe game (the call 0x78bb0a skips the popup class); "
-                               "0 = as the original (the game stops until the hint is closed)"},
+    {"Hints", "NoFreeze", "1", "0.22.99 (GS7, hints.nofreeze; default 1 since 0.23.0): 1 = the hint popups (uipopupmgr, e.g. "
+                               "the DLC 2 tutorial hints) stay\non screen but do not stop the game (the call 0x78bb0a skips "
+                               "the popup class); 0 = as the original (the game stops until the\nhint is closed)"},
+    {"Hints", "AutoHideMs", "6000", "0.23.0 (GI1, hints.autohide): with NoFreeze=1 a hint hides itself after this many ms "
+                                    "(1000 .. 60000) - its time in the popup\nmanager goes from -1 (until accept) to the "
+                                    "value, the game's own timer closes it as its 10 s hint in dlc_level2_start;\n0 = until "
+                                    "accept (the original)"},
+    {"Hints", "UnlockScreen", "0", "0.23.0 (GI1, hints.unlockscreen): 1 = the golden shotgun's unlock screen 23339 lets the "
+                                   "game run and hides after AutoHideMs\n(its vt 3, what accept calls); 0 = it stops the game "
+                                   "until accept (as 0.22.99)"},
 };
 const char *const kIniHeader = "TruMenu.asi options - put next to tru.exe together with TruMenu.asi (optional; defaults below)";
 
@@ -6774,6 +6784,7 @@ DWORD PlayerState() {
     return p;
 }
 void GoldenNoteGiven(const char *name);      // 0.22.98 (GS6), section "golden shotgun at the DLC 1 relic"
+bool WvGiveLoadable(const char *name, char *o, size_t n);   // 0.23.0 (GI1), section "weapon values, give lists"
 void ValWeaponList(char *o, size_t n) {
     size_t used = 0;
     o[0] = 0;
@@ -6803,6 +6814,7 @@ bool RunWeaponGive(const char *arg, char *o, size_t n) {
     }
     if (mode[0] && _stricmp(mode, "keep")) { Out(o, n, "usage: weapon.give <object name> [keep]"); return false; }
     if (!ObjectId(name)) { Out(o, n, "'%s' is not in the object list", name); return false; }
+    if (!WvGiveLoadable(name, o, n)) return false;   // 0.23.0 (GI1): a missing .drm would block the load wait
     // 0.22.98 (GS6 B1, workspace docs\Befund-GS5-0612.md 3): (1, 1) as the PDA choice (script 3347 f19) - the weapon of
     // the slot goes through 0x6f5a10 (clip back to the reserve, both instances destroyed); (1, 0) = the default loadout's
     // call left the old weapon floating (0x6e7c10 drops only hand 0). "keep" = the old (1, 0) way.
@@ -6974,6 +6986,7 @@ bool RunGearGive(const char *arg, char *o, size_t n) {
     strncpy_s(name, sizeof(name), arg, _TRUNCATE);
     int id = ObjectId(name);
     if (!id) { Out(o, n, "'%s' is not in the object list", name); return false; }
+    if (!WvGiveLoadable(name, o, n)) return false;   // 0.23.0 (GI1)
     __try {
         reinterpret_cast<GiveObjectFn>(kGiveObject)(player, id, kGearCallback, 1);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -7014,6 +7027,342 @@ const DWORD kSpawnTimeoutMs = 3000;
 bool g_spawnOk = false;
 const char *g_spawnWhy = "not checked";
 LONG g_spawnCount = 0;
+
+// ---- 0.23.0 (GI1, plan 5.1b A22 / A18; owner 2026-12-06 17:04 / 17:58 / 18:47): weapon values, give lists ----
+// workspace docs\Befund-Waffen.md (WD1) and docs\Befund-GI1-0612.md. Every value is read without an instance: the
+// object tracker (0xdb7400, 0xcc entries of 0x24: +8 object, +0xc s16 id, +0xe status, 2 = loaded) gives the object, its
+// data is [object+0x5c] (the instance setup copies it to instance +0x50 at 0x5ba857; the weapon query 0x6c1cf0 reads
+// that; weapon data: u16 class 39 at +2, 0xb00b at +4). Tuning T = data + 0xe0 on land, + 0x1bc under water (the
+// query's choice by W+0x131, W = [[[inst+0x2d0]]+0x2ec]); projectile object T+0x06, P = its data + 0x1c on land,
+// + 0x88 under water (the projectile query 0x6b6d10). A weapon Lara carries shows the set the game uses now, any other
+// loaded weapon its land set. Nothing is written. Give lists: WM::GiveWeaponByName loads the object itself (0x716130:
+// request 0x5c1730, then it waits for the load - a missing .drm would never load), GiveObject 0x555f60 the same for gear;
+// so a row is grey when the game's FileExists 0x5bf7b0 has no <name>.drm (checked on the game thread, one name / 200 ms).
+void LabelAdd(char *o, size_t n, size_t *used, _Printf_format_string_ const char *fmt, ...);   // below (0.13)
+struct WvDef { const char *name, *de, *en; };
+const WvDef kWvWeapons[] = {
+    {"wp_handgun", "Pistolen", "Pistols"}, {"wp_dlc_handgun", "DLC-Pistolen (DLC 2)", "DLC pistols (DLC 2)"},
+    {"wp_shotgun", "Schrotflinte", "Shotgun"}, {"wp_dlc_gold_shotgun", "Goldene Schrotflinte", "Golden shotgun"},
+    {"wp_uzi", "Uzis", "Uzis"}, {"wp_assault_rifle", "Sturmgewehr", "Assault rifle"}, {"wp_akrifle", "AK-Gewehr", "AK rifle"},
+    {"wp_tranq", "Bet\303\244ubungsgewehr", "Tranquilliser"}, {"wp_speargun", "Harpune", "Speargun"},
+    {"wp_thorhammer", "Thors Hammer", "Thor's hammer"}, {"wp_natla_fireball", "Natla-Feuerball", "Natla fireball"},
+    {"wp_natla_fireball_adren", "Natla-Feuerball (Adrenalin)", "Natla fireball (adrenaline)"}};
+const WvDef kWvGear[] = {
+    {"g_healthpack", "Medipack", "Medipack"}, {"g_grenade_thrower", "Granatwerfer", "Grenade launcher"},
+    {"g_grapple", "Enterhaken", "Grapple"}, {"g_binoculars", "Fernglas", "Binoculars"}, {"g_pda", "PDA", "PDA"},
+    {"g_personal_light", "Taschenlampe", "Flashlight"}, {"g_lighter", "Feuerzeug", "Lighter"},
+    {"g_tanks", "Tauchflaschen", "Diving tanks"}, {"g_divinggear", "Tauchausr\303\274stung", "Diving gear"},
+    {"g_belt", "G\303\274rtel", "Belt"}, {"g_gauntletleft", "Thors Handschuh links", "Thor's gauntlet left"},
+    {"g_gauntletright", "Thors Handschuh rechts", "Thor's gauntlet right"},
+    {"g_gauntletpair", "Thors Handschuhe", "Thor's gauntlets"}};
+const int kWvWeaponN = static_cast<int>(sizeof(kWvWeapons) / sizeof(kWvWeapons[0]));
+const int kWvGearN = static_cast<int>(sizeof(kWvGear) / sizeof(kWvGear[0]));
+const int kWvAllN = kWvWeaponN + kWvGearN;
+const WORD kWvClass = 39, kWvMagic = 0xb00b;
+const float kWvUnitsPerMetre = 290.0f;       // ENGINE 4.3 (about)
+enum WvWhy { kWvOk = 0, kWvNoId, kWvNotLoaded, kWvNoData, kWvUnreadable };
+struct WvVals {
+    const WvDef *def;
+    int id, slot, why;
+    DWORD obj, data, t, p, flags;
+    WORD cls, magic, reserve;
+    bool water;
+    signed char kind, pellets, ammoType, noise;
+    BYTE clip, falloff;
+    short proj;
+    float range, lock, t1, pause, rnd, t3, dmg, dmgMin;
+};
+const char *WvWhyText(int why, bool de) {
+    switch (why) {
+    case kWvNoId: return de ? "nicht in der Objektliste" : "not in the object list";
+    case kWvNotLoaded: return de ? "nicht geladen (erst geben)" : "not loaded (give it first)";
+    case kWvNoData: return de ? "keine Waffen-Daten (Klasse)" : "no weapon data (class)";
+    case kWvUnreadable: return de ? "Werte nicht lesbar" : "values not readable";
+    default: return "";
+    }
+}
+// the loaded object of an id (tracker status 2) or 0
+DWORD WvObject(int id) {
+    for (int i = 0; id > 0 && i < kObjectEntries; ++i) {
+        const DWORD e = kObjectTable + static_cast<DWORD>(i) * 0x24;
+        WORD status = 0, oid = 0;
+        DWORD obj = 0;
+        if (!ReadWord(e + 0xe, &status) || status != 2 || !ReadWord(e + 0xc, &oid)) continue;
+        if (static_cast<SHORT>(oid) != id) continue;
+        return ReadDword(e + 8, &obj) ? obj : 0;
+    }
+    return 0;
+}
+// the instance of the right hand that holds this object, its slot (-1 = not carried)
+DWORD WvCarried(const char *name, int *slot) {
+    *slot = -1;
+    const DWORD wm = WeaponManager();
+    for (int s = 0; wm && s < 15; ++s) {
+        const DWORD inst = HandleInstance(wm + 0x4 + 0x10 * s);
+        char nm[64];
+        if (!inst || !InstanceObjectName(inst, nm, sizeof(nm)) || _stricmp(nm, name)) continue;
+        *slot = s;
+        return inst;
+    }
+    return 0;
+}
+// the query 0x6c1cf0's own test: W = [[[inst+0x2d0]]+0x2ec], byte W+0x131 (set by 0x69c690 below a water surface)
+bool WvUnderWater(DWORD inst) {
+    DWORD a = 0, b = 0, w = 0;
+    BYTE uw = 0;
+    return inst && ReadDword(inst + 0x2d0, &a) && a && ReadDword(a, &b) && b && ReadDword(b + 0x2ec, &w) && w &&
+           ReadByte(w + 0x131, &uw) && uw;
+}
+bool WvS8(DWORD at, signed char *out) {
+    BYTE b = 0;
+    if (!ReadByte(at, &b)) return false;
+    *out = static_cast<signed char>(b);
+    return true;
+}
+// projectile set P of the object T+0x06 (land / water as the weapon); stays 0 when that object is not loaded
+void WvShot(WvVals *v) {
+    DWORD pd = 0;
+    float f[2] = {0.0f, 0.0f};
+    BYTE fall = 0;
+    if (v->proj <= 0) return;
+    const DWORD pobj = WvObject(v->proj);
+    if (!pobj || !ReadDword(pobj + 0x5c, &pd) || !pd) return;
+    const DWORD p = pd + (v->water ? 0x88 : 0x1c);
+    if (!ReadFloats(p + 0x18, f, 2) || !ReadByte(p + 0x20, &fall) || !(f[0] >= 0.0f && f[0] < 100000.0f)) return;
+    v->p = p;
+    v->dmg = f[0];
+    v->dmgMin = f[1];
+    v->falloff = fall;
+}
+bool WvReadTuning(WvVals *v) {
+    const DWORD t = v->t;
+    WORD proj = 0;
+    float a[2] = {}, b[4] = {};
+    BYTE clip = 0;
+    const bool ok = WvS8(t + 4, &v->kind) && WvS8(t + 5, &v->pellets) && ReadWord(t + 6, &proj) &&
+                    WvS8(t + 0xa, &v->ammoType) && ReadByte(t + 0xb, &clip) && ReadFloats(t + 0x18, a, 1) &&
+                    ReadFloats(t + 0x20, a + 1, 1) && ReadFloats(t + 0x68, b, 4) && WvS8(t + 0x84, &v->noise) &&
+                    ReadDword(t + 0x88, &v->flags);
+    if (!ok || v->pellets < 0 || v->pellets > 64) return false;
+    v->proj = static_cast<short>(proj);
+    v->clip = clip;
+    v->range = a[0];
+    v->lock = a[1];
+    v->t1 = b[0];
+    v->pause = b[1];
+    v->t3 = b[2];
+    v->rnd = b[3];
+    return true;
+}
+int WvIdOf(const char *name);                 // below: ObjectId, cached while the object name table stays
+bool WvRead(const WvDef &d, WvVals *v) {
+    memset(v, 0, sizeof(*v));
+    v->def = &d;
+    v->slot = -1;
+    v->id = WvIdOf(d.name);
+    if (!v->id) { v->why = kWvNoId; return false; }
+    v->water = WvUnderWater(WvCarried(d.name, &v->slot));
+    v->obj = WvObject(v->id);
+    if (!v->obj) { v->why = kWvNotLoaded; return false; }
+    if (!ReadDword(v->obj + 0x5c, &v->data) || !v->data || !ReadWord(v->data + 2, &v->cls) ||
+        !ReadWord(v->data + 4, &v->magic) || v->magic != kWvMagic || v->cls != kWvClass) {
+        v->why = kWvNoData;
+        return false;
+    }
+    v->t = v->data + (v->water ? 0x1bc : 0xe0);
+    if (!WvReadTuning(v)) { v->why = kWvUnreadable; return false; }
+    WvShot(v);
+    const DWORD player = PlayerState();
+    if (player && v->ammoType >= 0 && v->ammoType <= 5 && !(v->flags & 0x80))
+        ReadWord(player + 0x51c + 2 * static_cast<DWORD>(v->ammoType), &v->reserve);
+    return true;
+}
+// a number with the German decimal comma
+void WvNum(char *o, size_t n, double x, int decimals, bool de) {
+    Out(o, n, "%.*f", decimals, x);
+    if (!de) return;
+    for (char *c = o; *c; ++c)
+        if (*c == '.') *c = ',';
+}
+void WvTicks(char *o, size_t n, float ticks, bool de) {   // "<ticks> Takte = <s> s" (the game counts 1/30 s)
+    char a[16], b[16];
+    WvNum(a, sizeof(a), ticks, ticks == static_cast<float>(static_cast<int>(ticks)) ? 0 : 1, de);
+    WvNum(b, sizeof(b), ticks / 30.0, 2, de);
+    Out(o, n, de ? "%s Takte = %s s" : "%s ticks = %s s", a, b);
+}
+void WvDistance(char *o, size_t n, float units, bool de) {
+    char m[16];
+    WvNum(m, sizeof(m), units / kWvUnitsPerMetre, 1, de);
+    Out(o, n, de ? "%.0f = etwa %s m" : "%.0f = about %s m", static_cast<double>(units), m);
+}
+void WvDamage(char *o, size_t n, const WvVals &v, bool de) {
+    if (v.proj <= 0) { Out(o, n, "%s", de ? "kein Geschoss-Objekt" : "no projectile object"); return; }
+    if (!v.p) { Out(o, n, "%s", de ? "nach 1. Schuss (Geschoss nicht geladen)" : "after the 1st shot (not loaded)"); return; }
+    if (v.falloff) Out(o, n, de ? "%.0f -> %.0f (Abfall)" : "%.0f -> %.0f (falloff)", static_cast<double>(v.dmg),
+                       static_cast<double>(v.dmgMin));
+    else Out(o, n, "%.0f", static_cast<double>(v.dmg));
+}
+// fn(label, value) for every line of the page "Waffenwerte" / weapon.values (WD1 plan section 8)
+template <typename F> void WvLines(const WvVals &v, bool de, F fn) {
+    char s[64], u[32];
+    if (v.slot >= 0) Out(s, sizeof(s), de ? "%s (getragen, Platz %d)" : "%s (carried, slot %d)",
+                         v.water ? (de ? "unter Wasser" : "under water") : (de ? "Land" : "land"), v.slot);
+    else Out(s, sizeof(s), "%s", de ? "Land-Satz (nicht getragen)" : "land set (not carried)");
+    fn(de ? "Umgebung" : "Medium", s);
+    Out(s, sizeof(s), "%d", v.pellets);
+    fn(de ? "Sch\303\274sse je Abzug" : "Pellets per shot", s);
+    Out(s, sizeof(s), "%u", v.clip);
+    fn(de ? "Magazin" : "Clip", s);
+    if (v.ammoType < 0 || (v.flags & 0x80)) Out(s, sizeof(s), "%s", de ? "unendlich" : "infinite");
+    else Out(s, sizeof(s), de ? "%u Vorrat (Art %d)" : "%u reserve (type %d)", v.reserve, v.ammoType);
+    fn(de ? "Munition" : "Ammo", s);
+    WvTicks(s, sizeof(s), v.pause, de);
+    WvNum(u, sizeof(u), v.rnd, 1, de);
+    if (v.rnd != 0.0f) Out(s + strlen(s), sizeof(s) - strlen(s), " (+- %s)", u);
+    fn(de ? "Feuerpause" : "Fire pause", s);
+    WvTicks(s, sizeof(s), v.t1 + v.pause + v.t3, de);
+    fn(de ? "Zeit je Schuss (vermutet)" : "Time per shot (presumed)", s);
+    WvDamage(s, sizeof(s), v, de);
+    fn(de ? "Schaden je Treffer" : "Damage per hit", s);
+    if (v.p) Out(s, sizeof(s), "%.0f", static_cast<double>(v.dmg) * v.pellets);
+    else Out(s, sizeof(s), "%s", "-");
+    fn(de ? "Schaden je Abzug" : "Damage per trigger", s);
+    WvDistance(s, sizeof(s), v.range, de);
+    fn(de ? "Schussweite" : "Range", s);
+    WvDistance(s, sizeof(s), v.lock, de);
+    fn(de ? "Ziel-Reichweite" : "Lock-on range", s);
+    fn("Akimbo", (v.flags & 0x20) ? (de ? "ja (zwei H\303\244nde)" : "yes (two hands)") : (de ? "nein" : "no"));
+    Out(s, sizeof(s), "%d", v.noise);
+    fn(de ? "L\303\244rm" : "Noise", s);
+    fn(de ? "Nachladen" : "Reload", de ? "fest 3,33 s, alle Waffen (vermutet)" : "fixed 3.33 s, every weapon (presumed)");
+}
+void WvRawLog(const char *what, const char *name, DWORD at, DWORD bytes) {
+    for (DWORD off = 0; off < bytes; off += 0x20) {
+        char line[128] = "";
+        size_t used = 0;
+        for (DWORD k = off; k < off + 0x20 && k < bytes; k += 4) {
+            DWORD w = 0;
+            if (!ReadDword(at + k, &w)) { LabelAdd(line, sizeof(line), &used, " ????????"); continue; }
+            LabelAdd(line, sizeof(line), &used, " %08lx", w);
+        }
+        Log(1, "[Weapons] %s %s+0x%02lx (0x%08lx):%s", name, what, off, at + off, line);
+    }
+}
+void WvLog(const WvVals &v, bool raw) {
+    Log(1, "[Weapons] %s (object %d, data 0x%08lx, %s set T 0x%08lx, projectile %d P 0x%08lx):", v.def->name, v.id, v.data,
+        v.water ? "water" : "land", v.t, v.proj, v.p);
+    WvLines(v, false, [&](const char *label, const char *value) { Log(1, "[Weapons] %s: %s = %s", v.def->name, label, value); });
+    if (!raw) return;
+    WvRawLog("T", v.def->name, v.t, 0xdc);
+    if (v.p) WvRawLog("P", v.def->name, v.p, 0x6c);
+}
+void ValWeaponValues(char *o, size_t n) {
+    size_t used = 0;
+    o[0] = 0;
+    for (const WvDef &d : kWvWeapons) {
+        WvVals v;
+        if (!WvRead(d, &v)) continue;
+        LabelAdd(o, n, &used, "%s%s%s", used ? ", " : "", d.name, v.slot >= 0 ? " (carried)" : "");
+    }
+    if (!used) Out(o, n, "no weapon object loaded");
+}
+// weapon.values [<name>] [raw]: the lines of every loaded weapon (or one) into the log, raw = the words of T and P
+bool RunWeaponValues(const char *arg, char *o, size_t n) {
+    char name[64] = "", mode[8] = "";
+    if (arg && *arg) sscanf_s(arg, "%63s %7s", name, static_cast<unsigned>(sizeof(name)), mode, static_cast<unsigned>(sizeof(mode)));
+    if (!_stricmp(name, "raw")) { name[0] = 0; strncpy_s(mode, sizeof(mode), "raw", _TRUNCATE); }
+    const bool raw = !_stricmp(mode, "raw");
+    int asked = 0, loaded = 0;
+    for (const WvDef &d : kWvWeapons) {
+        if (name[0] && _stricmp(name, d.name)) continue;
+        ++asked;
+        WvVals v;
+        if (!WvRead(d, &v)) { Log(1, "[Weapons] %s: %s", d.name, WvWhyText(v.why, false)); continue; }
+        ++loaded;
+        WvLog(v, raw);
+    }
+    if (!asked) { Out(o, n, "weapon.values: '%s' is none of the %d weapons (weapon.values = all)", name, kWvWeaponN); return false; }
+    Out(o, n, "weapon.values: %d of %d loaded, the lines in TruMenu.log ([Weapons]%s)", loaded, asked, raw ? ", raw words" : "");
+    return true;
+}
+// give lists: FileExists 0x5bf7b0 per name on the game thread (0 unknown, 1 present, -1 missing)
+volatile LONG g_wvDrm[kWvAllN] = {};
+int g_wvDrmNext = 0, g_wvDrmCode = 0;
+DWORD g_wvDrmAt = 0;
+const char *WvAllName(int i) { return i < kWvWeaponN ? kWvWeapons[i].name : kWvGear[i - kWvWeaponN].name; }
+// ObjectId walks about 1000 names: the ids of the list again only when the object name table moved (as CosRefresh)
+int WvIdOf(const char *name) {
+    static int ids[kWvAllN];
+    static DWORD table = 1;
+    DWORD now = 0;
+    ReadDword(kObjNames, &now);
+    if (now != table) {
+        table = now;
+        for (int i = 0; i < kWvAllN; ++i) ids[i] = ObjectId(WvAllName(i));
+    }
+    for (int i = 0; i < kWvAllN; ++i)
+        if (!_stricmp(WvAllName(i), name)) return ids[i];
+    return ObjectId(name);
+}
+bool WvDrmCodeOk() {
+    if (!g_wvDrmCode) {
+        const bool ok = HexBytesAt(kDrmExists, "81ec04010000 a1e8d78b00 33c4 89842400010000 8b842408010000 50 8d442404 50 "
+                                               "e89a81ebff 83c408 e87233ebff 8b10 8b5208 8d0c24 51 8bc8 ffd2") &&
+                        HexBytesAt(0x00477970, "8b442408 8b4c2404 50 682438a000 68bc438400 51 e86cc23900 83c410 c3") &&
+                        HexBytesAt(0x008443bc, "25732573 2e64726d 00") && HexBytesAt(0x00472b50, "a178e29c00 c3");
+        g_wvDrmCode = ok ? 1 : -1;
+        if (!ok) Log(0, "[Weapons] FileExists 0x5bf7b0 bytes differ - the give lists stay without the .drm check");
+    }
+    return g_wvDrmCode > 0;
+}
+void WvDrmTick() {
+    const DWORD now = GetTickCount();
+    if (now - g_wvDrmAt < 200 || !InLevel() || !WvDrmCodeOk()) return;
+    g_wvDrmAt = now;
+    const int i = g_wvDrmNext;
+    g_wvDrmNext = (i + 1) % kWvAllN;
+    bool exists = false;
+    __try {
+        exists = reinterpret_cast<DrmExistsFn>(kDrmExists)(WvAllName(i));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return;
+    }
+    const LONG state = exists ? 1 : -1;
+    if (InterlockedExchange(&g_wvDrm[i], state) != state)
+        Log(1, "[Weapons] %s.drm %s (FileExists 0x5bf7b0) - its give row is %s", WvAllName(i), exists ? "present" : "missing",
+            exists ? "active" : "grey");
+}
+int WvDrmState(const char *name) {
+    for (int i = 0; i < kWvAllN; ++i)
+        if (!_stricmp(WvAllName(i), name)) return static_cast<int>(g_wvDrm[i]);
+    return 0;
+}
+// why a give-list row is grey ("" = active): not in the object list, or no <name>.drm
+const char *WvRowWhy(const char *id, const char *arg) {
+    static char why[96];
+    if (!arg || !arg[0] || (_stricmp(id, "weapon.give") && _stricmp(id, "gear.give"))) return "";
+    const bool de = g_qbLang == 0;
+    if (!WvIdOf(arg)) { Out(why, sizeof(why), "%s", de ? "nicht in der Objektliste" : "not in the object list"); return why; }
+    if (WvDrmState(arg) >= 0) return "";
+    Out(why, sizeof(why), de ? "nicht ladbar: keine %s.drm" : "cannot load: no %s.drm", arg);
+    return why;
+}
+// game thread, before a give: the object must have its .drm, else GiveWeaponByName / GiveObject would wait forever
+bool WvGiveLoadable(const char *name, char *o, size_t n) {
+    if (!WvDrmCodeOk()) return true;
+    bool exists = false;
+    __try {
+        exists = reinterpret_cast<DrmExistsFn>(kDrmExists)(name);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        Out(o, n, "exception in FileExists 0x5bf7b0");
+        return false;
+    }
+    if (!exists) Out(o, n, "refused: no %s.drm (the game's FileExists 0x5bf7b0) - the give would wait for a load that never "
+                     "comes", name);
+    return exists;
+}
 
 bool SpawnCheck() {
     bool drm = HexBytesAt(kDrmExists, "81ec04010000 a1e8d78b00 33c4 89842400010000 8b842408010000 50 8d442404 50 "
@@ -47731,6 +48080,14 @@ void ValGoldenPda(char *o, size_t n);
 bool RunGoldenPda(const char *arg, char *o, size_t n);
 void ValHintsNoFreeze(char *o, size_t n);
 bool RunHintsNoFreeze(const char *arg, char *o, size_t n);
+void ValGoldenSentence(char *o, size_t n);   // 0.23.0 (GI1), section "unlock screen 23339"
+bool RunGoldenSentence(const char *arg, char *o, size_t n);
+void ValHintsAutoHide(char *o, size_t n);    // 0.23.0 (GI1), section "[Hints] AutoHideMs"
+bool RunHintsAutoHide(const char *arg, char *o, size_t n);
+void ValHintsUnlockScreen(char *o, size_t n);
+bool RunHintsUnlockScreen(const char *arg, char *o, size_t n);
+void ValWeaponValues(char *o, size_t n);     // 0.23.0 (GI1), section "weapon values"
+bool RunWeaponValues(const char *arg, char *o, size_t n);
 void ValSndReset(char *o, size_t n);        // 0.22.54, below (next to ReadOptions)
 bool RunSndReset(const char *arg, char *o, size_t n);
 // 0.22.76 (B1), section "0.22.76 build B1": unit.enter / unit.here / unit.where / unit.follow / unit.posgo, uber.cmdlog
@@ -48805,6 +49162,19 @@ const Item kItems[] = {
     {"hints.nofreeze", "bool", "0.22.99 [Hints] NoFreeze: 1 = the hint popups (uipopupmgr, e.g. DLC 2 tutorial hints) do "
                                "not stop the game - the call 0x78bb0a (0x5a9b40 before the pause 0x5d4780(1)) skips the "
                                "popup class; 0 = original", false, ValHintsNoFreeze, RunHintsNoFreeze},
+    {"golden.sentence", "bool", "0.23.0 [Golden] ScreenSentence: 1 = the developer sentence of screen 23339 shows - the 10 "
+                                "init words of m2 (uidebugtext) as on the Xbox before the screen is created (memory only, "
+                                "checked); 0 = the installed words", false, ValGoldenSentence, RunGoldenSentence},
+    {"hints.autohide", "int", "0.23.0 [Hints] AutoHideMs <0 | 1000 .. 60000>: with hints.nofreeze 1 a hint hides itself after "
+                              "this time - its popup node time -1 -> the value, the game's popup tick 0x4ccf20 closes it "
+                              "(0x7a5160, vt 3); 0 = until accept", false, ValHintsAutoHide, RunHintsAutoHide},
+    {"hints.unlockscreen", "bool", "0.23.0 [Hints] UnlockScreen: 1 = the unlock screen 23339 does not stop the game and "
+                                   "hides after hints.autohide (its vt 3 = what accept calls); 0 = it stops the game until "
+                                   "accept", false, ValHintsUnlockScreen, RunHintsUnlockScreen},
+    {"weapon.values", "action", "0.23.0 [<name>] [raw]: the values of the loaded weapons (tuning T / T2 of the object data "
+                                "+0xe0 / +0x1bc, projectile P +0x1c / +0x88) - pellets, clip, ammo, fire pause, damage, "
+                                "range, lock-on range, akimbo, noise; raw = the words of T and P into the log (read only)",
+     false, ValWeaponValues, RunWeaponValues},
     {"reward.reset", "action", "0.22.98 <index> [<intro>] [noreload]: the pickup 0x5db6a0 undone - reward bit, counters "
                                "and relic health sum in the live block and the snapshot, dead bit in both arenas, then "
                                "cp.reload (the reward is born again)", true, ValGoldenState, RunRewardReset},
@@ -53135,7 +53505,9 @@ enum QbFlag { kQfConfirm = 1, kQfBackup = 2,
                                            // 0.22.44 (W2): the Q90 packages are archived (group Archiv / Alt)
               kQfTg = 32,                  // 0.22.44 (W2): content of a test guide package (docs\Testanleitung-1411.md,
                                            // packages A - F; block "TG 1411" of kQbTests) - rows of existing items only
-              kQfLv2 = 64, kQfLv3 = 128 }; // 0.22.53 W11: a kQbGroup / kQbLabel at nesting level 2 / 3 (the sound log trees)
+              kQfLv2 = 64, kQfLv3 = 128,   // 0.22.53 W11: a kQbGroup / kQbLabel at nesting level 2 / 3 (the sound log trees)
+              kQfTake = 256,               // 0.23.0 (GI1): a give-list weapon row - left = weapon.take <arg>
+              kQfNoTake = 512 };           // 0.23.0 (GI1): a give-list gear row - left = why there is no take
 enum QbCount { kQcNone = 0, kQcLayer, kQcTriggers, kQcTrgLabels, kQcLaraIn, kQcEncl, kQcLabels, kQcMarkup, kQcFlat, kQcOn,
                kQcCine, kQcAi,            // 0.19 kQcAi: enemies in the ai.dumb scope (last frame)
                kQcPhys,                   // 0.21.1: physics bodies used / capacity
@@ -53158,7 +53530,8 @@ enum QbVal { kQvNone = 0, kQvDepth, kQvAlpha, kQvBright, kQvEncl, kQvSpeed, kQvP
              kQvChapKeep,                                 // 0.22.56 chapter.keep: the chapter (choice row)
              kQvScrollStep,                               // 0.22.73 (M1a M2c) quick.step 1 .. 30 rows
              kQvToast,                                    // 0.22.80 (M-0312 ER0) toast.<key>: the key's own steps (QbRowArg)
-             kQvGiveDelay };                              // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
+             kQvGiveDelay,                                // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
+             kQvHintHide };                               // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
 // colour 0 = the layer's; flags = QbFlag
 struct QbRow { const char *de, *en, *id, *arg; int kind, layer, count, val; ImU32 colour; int flags; };
 // 0.22.18 (owner 2026-11-10, shot pc_leiste_gruppen_164959): the nesting level of a group heading - 0 top, 1 a sub-group
@@ -53619,6 +53992,11 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.22.99 (GS7, plan 5.1b A9): [Hints] NoFreeze, repo default off (original), the owner's INI on
     {"Hinweise ohne Anhalten", "Hints without stopping the game", "hints.nofreeze", "", kQbBool, -1, kQcNone, 0, kQbPlayer,
      0},
+    // 0.23.0 (GI1, owner 2026-12-06 18:47 "ausblenden ab"): the time below the switch; 23339 on its own switch (18:58)
+    {"Hinweise ausblenden nach (ms)", "Hide hints after (ms)", "hints.autohide", "", kQbValue, -1, kQcNone, kQvHintHide,
+     kQbPlayer, 0},
+    {"Freischalt-Bildschirm: weiterlaufen", "Unlock screen: keep the game running", "hints.unlockscreen", "", kQbBool, -1,
+     kQcNone, 0, kQbPlayer, 0},
     {"Positions-Anzeige", "Position overlay", "overlay.position", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Lara-drin-Zeile", "Lara-in line", "overlay.larain", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Blickrichtung + Kamera", "Facing + camera", "overlay.facing", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // 0.22.83
@@ -54081,6 +54459,8 @@ const QbRow kQbLevel[] = {
      kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Bildschirm: \303\234berschrift zeigen", "Unlock screen: show the heading", "golden.title", "", kQbBool, -1,
      kQcNone, 0, kQbWhite, 0},
+    {"Freischalt-Bildschirm: Entwickler-Satz zeigen", "Unlock screen: show the developer sentence", "golden.sentence", "",
+     kQbBool, -1, kQcNone, 0, kQbWhite, 0},                       // 0.23.0 (GI1)
     {"PDA-Waffenseite: Goldene als 6. Eintrag", "PDA weapon page: golden shotgun as entry 6", "golden.pda", "", kQbBool, -1,
      kQcNone, 0, kQbWhite, 0},
     {"Relikt DLC 1 zur\303\274cksetzen (219)", "Reset the DLC 1 relic (219)", "reward.reset", "219", kQbAction, -1, kQcNone,
@@ -54296,6 +54676,58 @@ const QbRow kQbRescue[] = {
     {"Medipack geben", "Give medipack", "gear.give", "g_healthpack", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"Waffe geben", "Give weapon", "weapon.give", "", kQbChoice, -1, kQcNone, kQvWeapon, kQbCheat, 0},
     {"Munition voll", "Ammo fill", "ammo.fill", "", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    // 0.23.0 (GI1, owner 2026-12-06 17:04 / 18:47): every weapon / gear object of the object list, folded as the sound
+    // list - right = give ((1, 1) as the PDA, GS6), left = take (weapon.take); grey with the reason when it has no .drm
+    {"Waffen geben / wegnehmen", "Give / take weapons", "-", "rc_wpgive", kQbGroup, -1, kQcNone, 0, kQbCheat, kQfSub},
+    {"Pistolen (wp_handgun)", "Pistols (wp_handgun)", "weapon.give", "wp_handgun", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfTake},
+    {"DLC-Pistolen (wp_dlc_handgun)", "DLC pistols (wp_dlc_handgun)", "weapon.give", "wp_dlc_handgun", kQbAction, -1,
+     kQcNone, 0, kQbCheat, kQfTake},
+    {"Schrotflinte (wp_shotgun)", "Shotgun (wp_shotgun)", "weapon.give", "wp_shotgun", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfTake},
+    {"Goldene Schrotflinte (wp_dlc_gold_shotgun)", "Golden shotgun (wp_dlc_gold_shotgun)", "weapon.give",
+     "wp_dlc_gold_shotgun", kQbAction, -1, kQcNone, 0, kQbCheat, kQfTake},
+    {"Uzis (wp_uzi)", "Uzis (wp_uzi)", "weapon.give", "wp_uzi", kQbAction, -1, kQcNone, 0, kQbCheat, kQfTake},
+    {"Sturmgewehr (wp_assault_rifle)", "Assault rifle (wp_assault_rifle)", "weapon.give", "wp_assault_rifle", kQbAction,
+     -1, kQcNone, 0, kQbCheat, kQfTake},
+    {"AK-Gewehr (wp_akrifle)", "AK rifle (wp_akrifle)", "weapon.give", "wp_akrifle", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfTake},
+    {"Bet\303\244ubungsgewehr (wp_tranq)", "Tranquilliser (wp_tranq)", "weapon.give", "wp_tranq", kQbAction, -1, kQcNone, 0,
+     kQbCheat, kQfTake},
+    {"Harpune (wp_speargun)", "Speargun (wp_speargun)", "weapon.give", "wp_speargun", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfTake},
+    {"Thors Hammer (wp_thorhammer)", "Thor's hammer (wp_thorhammer)", "weapon.give", "wp_thorhammer", kQbAction, -1,
+     kQcNone, 0, kQbCheat, kQfTake},
+    {"Natla-Feuerball (wp_natla_fireball)", "Natla fireball (wp_natla_fireball)", "weapon.give", "wp_natla_fireball",
+     kQbAction, -1, kQcNone, 0, kQbCheat, kQfTake | kQfConfirm},
+    {"Natla-Feuerball Adrenalin (wp_natla_fireball_adren)", "Natla fireball adrenaline (wp_natla_fireball_adren)",
+     "weapon.give", "wp_natla_fireball_adren", kQbAction, -1, kQcNone, 0, kQbCheat, kQfTake | kQfConfirm},
+    {"Ausr\303\274stung geben", "Give gear", "-", "rc_geargive", kQbGroup, -1, kQcNone, 0, kQbCheat, kQfSub},
+    {"Medipack (g_healthpack)", "Medipack (g_healthpack)", "gear.give", "g_healthpack", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfNoTake},
+    {"Granatwerfer (g_grenade_thrower)", "Grenade launcher (g_grenade_thrower)", "gear.give", "g_grenade_thrower",
+     kQbAction, -1, kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Enterhaken (g_grapple)", "Grapple (g_grapple)", "gear.give", "g_grapple", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfNoTake},
+    {"Fernglas (g_binoculars)", "Binoculars (g_binoculars)", "gear.give", "g_binoculars", kQbAction, -1, kQcNone, 0,
+     kQbCheat, kQfNoTake},
+    {"PDA (g_pda)", "PDA (g_pda)", "gear.give", "g_pda", kQbAction, -1, kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Taschenlampe (g_personal_light)", "Flashlight (g_personal_light)", "gear.give", "g_personal_light", kQbAction, -1,
+     kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Feuerzeug (g_lighter)", "Lighter (g_lighter)", "gear.give", "g_lighter", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfNoTake},
+    {"Tauchflaschen (g_tanks)", "Diving tanks (g_tanks)", "gear.give", "g_tanks", kQbAction, -1, kQcNone, 0, kQbCheat,
+     kQfNoTake},
+    {"Tauchausr\303\274stung (g_divinggear)", "Diving gear (g_divinggear)", "gear.give", "g_divinggear", kQbAction, -1,
+     kQcNone, 0, kQbCheat, kQfNoTake},
+    {"G\303\274rtel (g_belt)", "Belt (g_belt)", "gear.give", "g_belt", kQbAction, -1, kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Thors Handschuh links (g_gauntletleft)", "Thor's gauntlet left (g_gauntletleft)", "gear.give", "g_gauntletleft",
+     kQbAction, -1, kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Thors Handschuh rechts (g_gauntletright)", "Thor's gauntlet right (g_gauntletright)", "gear.give", "g_gauntletright",
+     kQbAction, -1, kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Thors Handschuhe (g_gauntletpair)", "Thor's gauntlets (g_gauntletpair)", "gear.give", "g_gauntletpair", kQbAction, -1,
+     kQcNone, 0, kQbCheat, kQfNoTake},
+    {"Munition voll (alle Arten)", "Ammo fill (every type)", "ammo.fill", "", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     // 0.22.16: page Notfall / Cheats merged into Rettung (its rows that Rettung did not have)
     {"Cheats", "Cheats", "-", "rc_cheats", kQbGroup, -1, kQcNone, 0, kQbCheat, 0},
     {"Volle Gesundheit", "Full health", "player.health", "", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
@@ -55316,6 +55748,14 @@ const QbHelp kQbHelp[] = {
     {"dlc2.dpad", "", "An: Steuerkreuz wie am PC + Waffenanzeige; aus = wie Xbox|On: D-pad as on PC + weapon display; off "
                       "= as on Xbox"},
     {"hints.nofreeze", "", "Hinweis bleibt sichtbar, das Spiel l\303\244uft weiter|The hint stays, the game keeps running"},
+    // 0.23.0 (GI1)
+    {"golden.sentence", "", "Satz \"YOU'VE UNLOCKED ...\" wie auf der Xbox|Sentence \"YOU'VE UNLOCKED ...\" as on the Xbox"},
+    {"hints.autohide", "", "Hinweis verschwindet nach der Zeit; 0 = bis Best\303\244tigen|The hint goes after the time; 0 = "
+                           "until accept"},
+    {"hints.unlockscreen", "", "23339 h\303\244lt nicht an, verschwindet nach der Zeit|23339 does not stop the game, goes "
+                               "after the time"},
+    {"weapon.give", "*", "Rechts = geben (wie PDA), links = wegnehmen|Right = give (as the PDA), left = take it"},
+    {"gear.give", "*", "Rechts = geben; wegnehmen: kein Spiel-Weg bekannt|Right = give; take: no game path known"},
     {"golden.unlockscreen", "", "Spiel-eigener Bildschirm beim Freischalten; aus = Toast|The game's own screen at the "
                                 "unlock; off = toast"},
     {"golden.screen", "", "\303\226ffnet Bildschirm 23339 (nur in dlc_dungeon)|Opens screen 23339 (only in dlc_dungeon)"},
@@ -55521,7 +55961,10 @@ bool QbRowOn(const QbRow &r) {
     bool isBool = false;
     return RadialOn(e, &isBool);
 }
+const char *WvRowWhy(const char *id, const char *arg);   // 0.23.0 (GI1), section "weapon values, give lists"
 const char *QbWhy(const QbRow &r) {
+    const char *wv = WvRowWhy(r.id, r.arg);  // 0.23.0 (GI1): a give-list row whose object has no .drm
+    if (wv[0]) return wv;
     RadItem e;
     QbEntry(r, &e);
     return RadialWhy(e);
@@ -55537,6 +55980,9 @@ bool QbRowHint(const QbRow &r, bool de, char *o, size_t n) {
 // a new player (was a fixed 3 s); 0 .. 5000 ms, default 500; the steps of the row "Goldene: Wartezeit"
 const int kGdDelaySteps[7] = {0, 250, 500, 1000, 2000, 3000, 5000};
 volatile LONG g_gdDelay = 500;
+// 0.23.0 (GI1): [Hints] AutoHideMs - the steps of the row "Hinweise ausblenden nach (ms)" (0 = until accept)
+const int kHaSteps[7] = {0, 3000, 4000, 6000, 8000, 10000, 15000};
+extern volatile LONG g_haMs;
 // value rows: the steps left / right walk through (as the item's argument), the step of the current value
 int QbValueCount(int val) {
     return val == kQvDepth || val == kQvEncl || val == kQvTime || val == kQvAssist ? 3 : val == kQvAlpha ? 10
@@ -55554,6 +56000,7 @@ int QbValueCount(int val) {
          : val == kQvHear ? 3                                                    // 0.22.53 W11 snd.hear
          : val == kQvScrollStep ? kQbScrollStepMax                               // 0.22.73 (M1a M2c) quick.step
          : val == kQvGiveDelay ? 7                                               // 0.22.99 (GS7) golden.delay
+         : val == kQvHintHide ? 7                                                // 0.23.0 (GI1) hints.autohide
          : val == kQvSoFade ? kS5FadeStepN : val == kQvSoArea ? S5AreaCount() : 0;   // 0.22.51 S5
 }
 // 0.22.16: sub.lang steps - game language, English, French, German, Italian, Spanish, Dutch (the DLC 2 records' ids)
@@ -55605,6 +56052,7 @@ void QbValueArg(int val, int i, char *o, size_t n) {
     case kQvSoTint: Out(o, n, "%d", i); break;              // 0.22.52
     case kQvScrollStep: Out(o, n, "%d", i + 1); break;      // 0.22.73 (M1a M2c) quick.step
     case kQvGiveDelay: Out(o, n, "%d", kGdDelaySteps[i < 0 || i > 6 ? 2 : i]); break;   // 0.22.99 (GS7) golden.delay
+    case kQvHintHide: Out(o, n, "%d", kHaSteps[i < 0 || i > 6 ? 3 : i]); break;          // 0.23.0 (GI1) hints.autohide
     case kQvHear: Out(o, n, "%s", kW8HearWord[i < 0 || i > 2 ? 0 : i]); break;   // 0.22.53 W11 (the row arg in front: QbHearArg)
     default: o[0] = 0;
     }
@@ -55681,6 +56129,10 @@ int QbValueNow(int val) {
     case kQvGiveDelay:                                  // 0.22.99 (GS7): the nearest step
         for (int i = 0; i < 7; ++i)
             if (abs(static_cast<int>(g_gdDelay) - kGdDelaySteps[i]) < abs(static_cast<int>(g_gdDelay) - kGdDelaySteps[v])) v = i;
+        break;
+    case kQvHintHide:                                   // 0.23.0 (GI1): the nearest step
+        for (int i = 0; i < 7; ++i)
+            if (abs(static_cast<int>(g_haMs) - kHaSteps[i]) < abs(static_cast<int>(g_haMs) - kHaSteps[v])) v = i;
         break;
     case kQvSndPos: v = g_snPos; break;                 // 0.20.1
     case kQvSndSort: v = g_snSort; break;
@@ -55775,6 +56227,7 @@ bool QbValueDefault(int val, char *o, size_t n) {
     case kQvHear: i = 0; break;                             // 0.22.53 W11: normal (hoerbar)
     case kQvScrollStep: i = kQbScrollStepDefault - 1; break;   // 0.22.73 (M1a M2c): 10 rows
     case kQvGiveDelay: i = 2; break;                          // 0.22.99 (GS7): 500 ms
+    case kQvHintHide: i = 3; break;                           // 0.23.0 (GI1): 6000 ms
     default: return false;                                // kQvVol / kQvMouse / kQvGfx3 / kQvPass / kQvNone
     }
     if (i < 0 || i >= QbValueCount(val)) return false;
@@ -55858,7 +56311,8 @@ const char *const kQbStartClosed[] = {"set_gfxn", "set_gfxdev", "set_tm", "ton_g
                                       // 0.22.53 W11: the two trees and their kinds start closed ([+], owner's layout)
                                       "ton_log_filter", "ton_log_hear", "tlf_lara", "tlf_wp", "tlf_en", "tlf_wo", "tlf_ob",
                                       "tlf_ui", "tlf_sp", "tlf_mu", "tls_lara", "tls_wp", "tls_en", "tls_wo", "tls_ob",
-                                      "tls_ui", "tls_sp", "tls_mu"};
+                                      "tls_ui", "tls_sp", "tls_mu",
+                                      "rc_wpgive", "rc_geargive", "fig_wpvals"};   // 0.23.0 (GI1): give lists, values
 bool QbStartClosed(const char *key) {
     for (const char *k : kQbStartClosed)
         if (!_stricmp(k, key)) return true;
@@ -56236,6 +56690,15 @@ void QbActRow(int page, const QbRow &r, int dir) {
         int &i = QbChoiceIndex(r.val);
         i = (i + 1) % count;
         QbResult(false, "%s: %s", name, de ? c[i].de : c[i].en);
+        return;
+    }
+    if ((r.flags & kQfTake) && dir < 0) {    // 0.23.0 (GI1): give list - left = take it (the game's slot clear, GS6)
+        QbRun(QbPageName(page, true), r.de, name, "weapon.take", r.arg);
+        return;
+    }
+    if ((r.flags & kQfNoTake) && dir < 0) {  // 0.23.0 (GI1): gear has no take path in the game (only the give)
+        QbResult(true, "%s: %s", name, de ? "wegnehmen: kein Spiel-Weg bekannt, rechts = geben"
+                                          : "take: no game path known, right = give");
         return;
     }
     const char *why = QbWhy(r);
@@ -58557,6 +59020,7 @@ void GoldenTick() {
     UsTick();                                // 0.22.99 (GS7): unlock screen 23339 (request, open, release)
     HnTick();                                // 0.22.99 (GS7): [Hints] NoFreeze, once per change
     Wp6Tick();                               // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
+    WvDrmTick();                             // 0.23.0 (GI1): the give lists' .drm check, one name per frame
     if (!g_goldenOn || !g_weaponOk || !g_slotsOk || !g_p5Ok) return;
     const DWORD now = GetTickCount();
     DWORD player = 0;
@@ -59690,7 +60154,8 @@ enum QbDynKind { kQdNone = 0, kQdPos, kQdCpActive, kQdCpAll, kQdCp, kQdBackupNow
                  kQdFigGroup,                               // 0.22.16: page Figur (switch group; 0.22.18: no planned row)
                  kQdPz,                                     // 0.22.31: page Kapitel group Raetsel (Q106; a puzzle row)
                  kQdPzFold,                                 // 0.22.71 (B6 M1): a folded object / object kind of Raetsel
-                 kQdExe };                                  // 0.22.74 (M1b M36): page Exe patches, one catalogue entry
+                 kQdExe,                                    // 0.22.74 (M1b M36): page Exe patches, one catalogue entry
+                 kQdWvFold, kQdWvRaw };                     // 0.23.0 (GI1): page Figur, Waffenwerte (a weapon, its raw row)
 struct QbDyn { int kind; LONG intro; char arg[64], unit[48]; bool loaded; };
 QbDyn g_qbDyn[kQbViewMax];
 int g_qbDynN = 0;
@@ -60242,6 +60707,111 @@ int QbFigDoppel() {                          // 1 doppelganger, 0 Lara, -1 unkno
     }
     return v ? 1 : 0;
 }
+// ---- 0.23.0 (GI1, plan 5.1b A22): page Figur, group "Waffenwerte" (read only, live; core in "weapon values, give
+// lists") - one fold per weapon of kWvWeapons, one open at a time, its value lines below and a raw row (weapon.values
+// <name> raw into the log); a weapon whose object is not loaded is grey with the reason ----
+int g_wvOpen = -1;                           // render thread: the open weapon (index of kWvWeapons, -1 none)
+void WvRowClear(QbView &w, QbDyn &q) {
+    memset(&w, 0, sizeof(w));
+    memset(&q, 0, sizeof(q));
+    w.src = -1;
+}
+// the values of every weapon, read again at most every 250 ms (the bar is built every frame)
+struct WvCache { WvVals v[kWvWeaponN]; bool ok[kWvWeaponN]; int loaded; DWORD at; };
+WvCache g_wvCache = {};
+const WvCache &WvCached() {
+    const DWORD now = GetTickCount();
+    if (g_wvCache.at && now - g_wvCache.at < 250) return g_wvCache;
+    g_wvCache.at = now ? now : 1;
+    g_wvCache.loaded = 0;
+    for (int k = 0; k < kWvWeaponN; ++k) {
+        g_wvCache.ok[k] = WvRead(kWvWeapons[k], &g_wvCache.v[k]);
+        g_wvCache.loaded += g_wvCache.ok[k] ? 1 : 0;
+    }
+    return g_wvCache;
+}
+int WvWeaponRows(int k, QbView *v, QbDyn *d, int max, bool de) {
+    const WvCache &c = WvCached();
+    const WvVals &x = c.v[k];
+    const WvDef &def = kWvWeapons[k];
+    const bool ok = c.ok[k], open = ok && g_wvOpen == k;
+    int n = 0;
+    QbView &h = v[n];
+    WvRowClear(h, d[n]);
+    Out(h.name, sizeof(h.name), "%s %s (%s)", open ? "[-]" : "[+]", de ? def.de : def.en, def.name);
+    if (!ok) Out(h.state, sizeof(h.state), "%s", WvWhyText(x.why, de));
+    else if (x.slot >= 0) Out(h.state, sizeof(h.state), de ? "Platz %d, %s" : "slot %d, %s", x.slot,
+                              x.water ? (de ? "unter Wasser" : "under water") : (de ? "Land" : "land"));
+    else Out(h.state, sizeof(h.state), "%s", de ? "geladen, nicht getragen" : "loaded, not carried");
+    h.col = ok ? kQbWhite : IM_COL32(130, 130, 130, 255);
+    h.stateCol = ok ? IM_COL32(110, 230, 120, 255) : IM_COL32(150, 150, 150, 255);
+    d[n].kind = kQdWvFold;
+    d[n].intro = k;
+    ++n;
+    if (!open) return n;
+    WvLines(x, de, [&](const char *label, const char *value) {
+        if (n >= max) return;
+        QbView &r = v[n];
+        WvRowClear(r, d[n]);
+        r.skip = true;
+        r.depth = 1;
+        Out(r.name, sizeof(r.name), "%s", label);
+        Out(r.state, sizeof(r.state), "%s", value);
+        r.col = IM_COL32(235, 235, 235, 255);
+        r.stateCol = IM_COL32(190, 200, 255, 255);
+        d[n].kind = kQdLabel;
+        ++n;
+    });
+    if (n >= max) return n;
+    QbView &raw = v[n];
+    WvRowClear(raw, d[n]);
+    Out(raw.name, sizeof(raw.name), "%s", de ? "Rohwerte T / P ins Log" : "Raw words T / P into the log");
+    Out(raw.state, sizeof(raw.state), "%s", de ? "rechts = schreiben" : "right = write");
+    raw.col = kQbGrey;
+    raw.stateCol = IM_COL32(170, 170, 170, 255);
+    d[n].kind = kQdWvRaw;
+    d[n].intro = k;
+    return n + 1;
+}
+int WvBarRows(QbView *v, QbDyn *d, int max, bool de) {
+    if (max <= 0) return 0;
+    const bool closed = QbGroupClosed("fig_wpvals");
+    QbView &w = v[0];
+    WvRowClear(w, d[0]);
+    Out(w.name, sizeof(w.name), "%s %s", closed ? "[+]" : "[-]", de ? "Waffenwerte (live, nur lesen)"
+                                                                     : "Weapon values (live, read only)");
+    Out(w.state, sizeof(w.state), de ? "%d von %d geladen" : "%d of %d loaded", WvCached().loaded, kWvWeaponN);
+    w.col = kQbBlue;
+    w.stateCol = IM_COL32(170, 170, 170, 255);
+    d[0].kind = kQdFigGroup;
+    d[0].intro = 3;
+    int n = 1;
+    for (int k = 0; !closed && k < kWvWeaponN && n < max; ++k) n += WvWeaponRows(k, v + n, d + n, max - n, de);
+    return n;
+}
+// right = open (only one at a time), left = close, X = toggle; a weapon that is not loaded says why
+void WvFoldAct(const QbDyn &q, int dir) {
+    const bool de = g_qbLang == 0;
+    const int k = static_cast<int>(q.intro);
+    if (k < 0 || k >= kWvWeaponN) return;
+    const bool open = g_wvOpen == k, close = dir == kQbXDir ? open : dir < 0;
+    if (close) {
+        if (open) g_wvOpen = -1;
+        QbResult(false, "%s", de ? "zu" : "closed");
+        return;
+    }
+    WvVals x;
+    if (!WvRead(kWvWeapons[k], &x)) { QbResult(true, "%s: %s", kWvWeapons[k].name, WvWhyText(x.why, de)); return; }
+    g_wvOpen = k;
+    QbResult(false, "%s", de ? "auf" : "open");
+}
+void WvRawAct(const QbDyn &q, int dir) {
+    const int k = static_cast<int>(q.intro);
+    if (dir < 0 || k < 0 || k >= kWvWeaponN) return;
+    char arg[80];
+    Out(arg, sizeof(arg), "%s raw", kWvWeapons[k].name);
+    QbRun("Figur", "weapon.values", kWvWeapons[k].name, "weapon.values", arg);
+}
 int QbFigRows(QbView *v, QbDyn *d, int max, bool de) {
     int n = QbPosRows(v, d, max, de);
     SwRefresh();
@@ -60321,11 +60891,11 @@ int QbFigRows(QbView *v, QbDyn *d, int max, bool de) {
             LeaveCriticalSection(&g_achLock);
         }
     }
-    return n;
+    return n + WvBarRows(v + n, d + n, max - n, de);   // 0.23.0 (GI1): group "Waffenwerte"
 }
 void QbFigAct(const QbDyn &q, int dir) {
     const bool de = g_qbLang == 0;
-    const char *key = q.intro == 2 ? "fig_ach" : q.intro ? "fig_combat" : "fig_shadow";   // 0.22.34: fig_ach
+    const char *key = q.intro == 3 ? "fig_wpvals" : q.intro == 2 ? "fig_ach" : q.intro ? "fig_combat" : "fig_shadow";
     const bool closed = QbGroupClosed(key);
     const bool close = dir == kQbXDir ? !closed : dir < 0;
     if (close == closed) {
@@ -63010,8 +63580,10 @@ struct UsState {
     DWORD slot, obj, screen, since, wantSince;
     bool seen;
     char why[48];
+    bool hid;                                  // 0.23.0 (GI1): [Hints] UnlockScreen + AutoHideMs called its vt 3
 };
 UsState g_us = {};
+void UsAutoHide(DWORD now);                    // 0.23.0 (GI1), section "[Hints] AutoHideMs" below
 int g_usChecked = 0;                           // 0 = not yet, 1 = ok, -1 = failed
 bool UsOk() {
     if (!g_usChecked) {
@@ -63053,6 +63625,7 @@ void UsRelease(const char *why) {
     }
     g_us.obj = g_us.screen = 0;
     g_us.seen = false;
+    g_us.hid = false;
 }
 // the popup manager's steps 0x4ccdd4 .. 0x4cce94 with class 23339 instead of the popup class; 0 = failed
 DWORD UsCreate(DWORD res, DWORD bytes, char *err, size_t n) {
@@ -63084,33 +63657,35 @@ DWORD UsCreate(DWORD res, DWORD bytes, char *err, size_t n) {
     }
     return obj;
 }
-// vt 2 (23339 f1: push, show, fade in) through 0x575fb0 + 0x57b380, only when the entry is one of the chain's vt-2 functions
-bool UsCallOpen(DWORD obj, DWORD *sid, char *err, size_t n) {
+// a script vt of the screen through 0x575fb0 + 0x57b380, only when the entry is one of the chain's functions of that vt;
+// vt 2 = 23339 f1 (push, show, fade in), vt 3 = 23339 f2 (f92, colour, f7 hide = what its accept f3 / vt 14 calls)
+bool UsCallVt(DWORD obj, WORD vt, DWORD *sid, char *err, size_t n) {
     DWORD data = 0, entry = 0, proto = 0, cand[8];
     BYTE level = 0;
     if (!ReadDword(obj + 0xc, &data) || !data || !ReadByte(data, &level)) { Out(err, n, "no instance data"); return false; }
-    const int cn = SpVtEntries(obj, kUsVtOpen, cand, 8);
+    const int cn = SpVtEntries(obj, vt, cand, 8);
     __try {
-        entry = reinterpret_cast<SpFindFn>(0x00575fb0)(reinterpret_cast<void *>(obj), level, kUsVtOpen);
+        entry = reinterpret_cast<SpFindFn>(0x00575fb0)(reinterpret_cast<void *>(obj), level, vt);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         InterlockedIncrement(&g_ownExceptions);
-        Out(err, n, "exception in 0x575fb0 (vt 2)");
+        Out(err, n, "exception in 0x575fb0 (vt %u)", vt);
         return false;
     }
     bool known = false;
     for (int i = 0; i < cn; ++i) known = known || cand[i] == entry;
     *sid = 0;
     if (ReadDword(entry, &proto) && proto) ReadDword(proto, sid);
-    if (!known) { Out(err, n, "vt 2 entry 0x%08lx is none of the chain's %d vt-2 functions", entry, cn); return false; }
+    if (!known) { Out(err, n, "vt %u entry 0x%08lx is none of the chain's %d vt-%u functions", vt, entry, cn, vt); return false; }
     __try {
         reinterpret_cast<SpCallFn>(0x0057b380)(reinterpret_cast<void *>(obj), entry, 0, 0, 0);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         InterlockedIncrement(&g_ownExceptions);
-        Out(err, n, "exception in 0x57b380 (vt 2 entry 0x%08lx)", entry);
+        Out(err, n, "exception in 0x57b380 (vt %u entry 0x%08lx)", vt, entry);
         return false;
     }
     return true;
 }
+bool UsCallOpen(DWORD obj, DWORD *sid, char *err, size_t n) { return UsCallVt(obj, kUsVtOpen, sid, err, n); }
 // [Golden] ScreenTitle=1: the heading m1 (text 5174 = the weapon name since GS4), which 23339 f0 hides, shown with the
 // game's own uitext f3 on the member object (instance +16; m4 +52 is the other uitext - both must share one vtable)
 bool UsShowTitle(DWORD obj) {
@@ -63124,6 +63699,52 @@ bool UsShowTitle(DWORD obj) {
         InterlockedIncrement(&g_ownExceptions);
         return false;
     }
+    return true;
+}
+// 0.23.0 (GI1, coordinator 18:58: the developer sentence m2 does not show): the init block of m2 (uidebugtext, 8:91,
+// section +0x544) in the installed dlc_dungeon differs from the Xbox file in 10 words - the converter wrote them as u16
+// halves or took other values (work/gi1_0612/cmp_23339.py): +0x544 flag 0x00010000 (Xbox 1), +0x578 / +0x57c the size
+// pair 2.4e-41 / -1.1e8 (Xbox 9.0 / 0.1; the hint popup's own uidebugtext 8:9 has 12.0 / 0.1 there), +0x590 / +0x59c
+// the colours, +0x5a4 / +0x5ac / +0x5b0 / +0x5b4 four counts, +0x5bc -1.0. m1 / m4 (uitext) are right. [Golden]
+// ScreenSentence=1 writes the Xbox values into the loaded section before TruMenu creates 23339 (memory only, every word
+// checked against the installed value first; 0 puts them back).
+struct UsWordFix { DWORD off, pc, xbox; };
+const UsWordFix kUsSentenceFix[] = {{0x544, 0x00010000, 0x00000001}, {0x578, 0x000042f0, 0x41100000},
+                                    {0x57c, 0xcccd334f, 0x3dcccccd}, {0x590, 0x32ff0112, 0xff3232ff},
+                                    {0x59c, 0x60600140, 0xff606060}, {0x5a4, 0x00040000, 0x00000004},
+                                    {0x5ac, 0x000e0000, 0x0000000e}, {0x5b0, 0x00000102, 0x00000001},
+                                    {0x5b4, 0x00020000, 0x00000002}, {0x5bc, 0x0000c160, 0xbf800000}};
+volatile LONG g_usSentence = 1;
+// all words of one side (installed / Xbox) or none: write the other side; logs what it did
+void UsSentenceApply(DWORD bytes) {
+    const bool want = g_usSentence != 0;
+    int atPc = 0, atXbox = 0;
+    const int count = static_cast<int>(_countof(kUsSentenceFix));
+    for (const UsWordFix &f : kUsSentenceFix) {
+        DWORD w = 0;
+        if (!ReadDword(bytes + f.off, &w)) continue;
+        atPc += w == f.pc ? 1 : 0;
+        atXbox += w == f.xbox ? 1 : 0;
+    }
+    if ((want && atXbox == count) || (!want && atPc == count)) return;
+    if ((want && atPc != count) || (!want && atXbox != count)) {
+        Log(0, "[Golden] unlock screen sentence (m2): section 0x%08lx has %d installed / %d Xbox words of %d - neither "
+               "side whole, nothing written", bytes, atPc, atXbox, count);
+        return;
+    }
+    for (const UsWordFix &f : kUsSentenceFix) {
+        const DWORD v = want ? f.xbox : f.pc;
+        WriteBytes(bytes + f.off, reinterpret_cast<const BYTE *>(&v), 4);
+    }
+    Log(1, "[Golden] unlock screen sentence (m2 uidebugtext init, section 0x%08lx +0x544 .. +0x5bc): %d words -> %s values "
+           "([Golden] ScreenSentence=%d)", bytes, count, want ? "Xbox" : "installed", want ? 1 : 0);
+}
+void ValGoldenSentence(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_usSentence)); }
+bool RunGoldenSentence(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_usSentence != 0);
+    InterlockedExchange(&g_usSentence, on ? 1 : 0);
+    Out(o, n, "golden.sentence %d (1 = the m2 init words of 23339 as on the Xbox before the next golden.screen / unlock; "
+        "0 = the installed words; [Golden] ScreenSentence keeps it)", on ? 1 : 0);
     return true;
 }
 bool UsOpenTry(const char *why, char *err, size_t n) {
@@ -63142,6 +63763,7 @@ bool UsOpenTry(const char *why, char *err, size_t n) {
         Out(err, n, "FindResource 0x551560 gave 0x%08lx, by hand 0x%08lx", res, byHand);
         return false;
     }
+    UsSentenceApply(bytes);                  // 0.23.0 (GI1): [Golden] ScreenSentence, before the members are built
     const DWORD obj = UsCreate(res, bytes, err, n);
     if (!obj) return false;
     g_us.obj = obj;
@@ -63183,6 +63805,7 @@ void UsTick() {
             g_us.seen = true;
             Log(1, "[Golden] unlock screen 23339 is on the UI stack (screen 0x%08lx)", g_us.screen);
         }
+        if (on && g_us.seen) UsAutoHide(now);   // 0.23.0 (GI1): [Hints] UnlockScreen + AutoHideMs
         if (!on && g_us.seen) UsRelease("left the UI stack (accept: f3 -> f2 = uiscreen f92, hide)");
         else if (!on && now - g_us.since > 3000) {
             Log(0, "[Golden] unlock screen 23339 did not reach the UI stack within 3 s - the toast instead");
@@ -63242,7 +63865,9 @@ const ChCheck kHnChecks[] = {
     {0x005a9b6e, "80b93402000000 750b"},                            // ... its +0x234 test
 };
 const BYTE kHnOrigCall[5] = {0xe8, 0x31, 0xe0, 0xe1, 0xff};
-volatile LONG g_hnWant = 0, g_hnOn = 0, g_hnSkips = 0;
+// 0.23.0 (GI1): the hook is in while [Hints] NoFreeze (the popup class) or [Hints] UnlockScreen (screen 23339) is on;
+// g_hnOn = the call at 0x78bb0a is ours, each switch decides on its own which screens do not count
+volatile LONG g_hnWant = 1, g_hnUsWant = 0, g_hnOn = 0, g_hnSkips = 0;
 DWORD g_hnLastSkip = 0;
 DWORD HnPopupClass() {
     DWORD mgr = 0, id = 0;
@@ -63255,14 +63880,20 @@ DWORD HnScreenClass(DWORD screen) {
     return ReadDword(screen + 0x240, &so) && so && ReadDword(so + 8, &type) && type && ReadDword(type + 8, &root) &&
            root && ReadWord(root + 0x14, &id) ? id : 0;
 }
-void HnNoteSkip(DWORD screen, DWORD cls) {
+void HnNoteSkip(DWORD screen, DWORD cls, const char *what) {
     if (screen == g_hnLastSkip) return;
     g_hnLastSkip = screen;
     InterlockedIncrement(&g_hnSkips);
-    Log(1, "[Hints] NoFreeze: hint popup screen 0x%08lx (script %lu, the popup manager's class) on the UI stack - no game "
-           "pause (0x5d4780(1) not asked for), the world keeps running", screen, cls);
+    Log(1, "[Hints] %s: screen 0x%08lx (script %lu) on the UI stack - no game pause (0x5d4780(1) not asked for), the "
+           "world keeps running", what, screen, cls);
 }
-// = 0x5a9b40 (a visible screen [0xcdc9e0] that is on the UI stack and has +0x234), except for the popup class
+// a pausing screen that does not stop the game: the popup class ([Hints] NoFreeze) or 23339 ([Hints] UnlockScreen)
+bool HnSkipScreen(DWORD scr, DWORD cls, DWORD popup) {
+    if (g_hnWant && popup && cls == popup) { HnNoteSkip(scr, cls, "NoFreeze (hint popup, the popup manager's class)"); return true; }
+    if (g_hnUsWant && cls == kUsScript) { HnNoteSkip(scr, cls, "UnlockScreen (unlock screen 23339)"); return true; }
+    return false;
+}
+// = 0x5a9b40 (a visible screen [0xcdc9e0] that is on the UI stack and has +0x234), except for the skipped classes
 bool __cdecl HnPauseQuery() {
     DWORD end = 0, vis = 0;
     const DWORD popup = HnPopupClass();
@@ -63273,8 +63904,7 @@ bool __cdecl HnPauseQuery() {
         if (!ReadDword(vis + 4, &scr) || !ReadDword(vis, &next)) return false;
         vis = next;
         if (!scr || !ReadByte(scr + 0x234, &pauses) || !pauses || !UiStackHas(scr)) continue;
-        const DWORD cls = HnScreenClass(scr);
-        if (popup && cls == popup) { HnNoteSkip(scr, cls); continue; }
+        if (HnSkipScreen(scr, HnScreenClass(scr), popup)) continue;
         return true;
     }
     return false;
@@ -63285,9 +63915,12 @@ bool HnOursAt() {
     const DWORD want = reinterpret_cast<DWORD>(&HnPauseQuery) - (kHnCall + 5);
     return ReadByte(kHnCall, &op) && op == 0xe8 && ReadDword(kHnCall + 1, &rel) && rel == want;
 }
-// game thread (GoldenTick): applies hints.nofreeze / [Hints] NoFreeze once per change
+void HaPopupTick();                            // 0.23.0 (GI1), below
+// game thread (GoldenTick): applies hints.nofreeze / [Hints] NoFreeze and hints.unlockscreen / [Hints] UnlockScreen once
+// per change; 0.23.0 (GI1): then [Hints] AutoHideMs on the popup manager's list
 void HnTick() {
-    const bool want = g_hnWant != 0;
+    HaPopupTick();
+    const bool want = g_hnWant != 0 || g_hnUsWant != 0;
     if (want == (g_hnOn != 0)) return;
     bool tail = true;
     for (const ChCheck &k : kHnChecks) tail = tail && HexBytesAt(k.at, k.hex);
@@ -63297,24 +63930,153 @@ void HnTick() {
     memcpy(call + 1, &rel, 4);
     const bool ok = want ? (ours || (orig && WriteBytes(kHnCall, call, 5))) : (orig || (ours && WriteBytes(kHnCall, kHnOrigCall, 5)));
     if (!ok) {
-        Log(0, "[Hints] NoFreeze %s refused - bytes at 0x%08lx / 0x%08lx are neither the original nor ours", want ? "on" :
-            "off", kHnCall, kHnQuery);
-        InterlockedExchange(&g_hnWant, g_hnOn);
+        Log(0, "[Hints] NoFreeze / UnlockScreen %s refused - bytes at 0x%08lx / 0x%08lx are neither the original nor ours",
+            want ? "on" : "off", kHnCall, kHnQuery);
+        InterlockedExchange(&g_hnWant, 0);
+        InterlockedExchange(&g_hnUsWant, 0);
         return;
     }
     InterlockedExchange(&g_hnOn, want ? 1 : 0);
-    Log(1, "[Hints] NoFreeze %s: 0x%08lx call %s (popup class %lu; other pausing screens - pause menu, PDA, unlock screen "
-           "- stop the game as before)", want ? "on" : "off", kHnCall, want ? "HnPauseQuery" : "0x5a9b40 (original)",
-        HnPopupClass());
+    Log(1, "[Hints] NoFreeze %ld / UnlockScreen %ld: 0x%08lx call %s (popup class %lu; the pause menu, the PDA and every "
+           "other pausing screen stop the game as before)", static_cast<LONG>(g_hnWant), static_cast<LONG>(g_hnUsWant),
+        kHnCall, want ? "HnPauseQuery" : "0x5a9b40 (original)", HnPopupClass());
 }
 void ValHintsNoFreeze(char *o, size_t n) {
-    Out(o, n, "%ld%s", static_cast<LONG>(g_hnOn), g_hnSkips ? " (popups seen)" : "");
+    Out(o, n, "%d%s", g_hnOn && g_hnWant ? 1 : 0, g_hnSkips ? " (popups seen)" : "");
 }
 bool RunHintsNoFreeze(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_hnWant != 0);
     InterlockedExchange(&g_hnWant, on ? 1 : 0);
     Out(o, n, "hints.nofreeze %d requested (1 = hint popups do not stop the game; written on the game thread after the "
         "byte check; [Hints] NoFreeze keeps it)", on ? 1 : 0);
+    return true;
+}
+// ---- 0.23.0 (GI1, plan 5.1b A9, owner 2026-12-06 18:47): [Hints] AutoHideMs - a hint hides itself after a time ----
+// workspace docs\Befund-GI1-0612.md. uipopupmgr f0(text, name, time) keeps every popup as a node of the manager's list
+// [[0xa13f5c]]: +0 next (the list head is its own end), +8 / +0xc the start (0x597f70, a 64-bit clock), +0x10 the time
+// (float, -1 = until closed), +0x14 the name, +0x18 the screen object (reads of 0x4ccf20 / 0x4cd0b0). The UI update calls
+// 0x4ccf20 every frame (0x5abf7b: manager 0x4be0c0, then the tick): a node whose time is not -1 ([0x841130]) and whose
+// (now - start) x 0.001 ([0x8416d0]) reached the time gets 0x7a5160 = the screen's script function of index
+// [0x105b784] (uiscreen f17, the default of vt 3; the popup class 8:9 vt 3 = func 3: uiscreen f7 hide, uipopupmgr f7 =
+// 0x4ceaf0 takes the node out). The game uses that itself: dlc_level2_start 20089 shows hint_05 with 10 (+0x16b0) where
+// every other hint has -1. AutoHideMs > 0 with NoFreeze on: a node with -1 gets time = (now - start) x 0.001 +
+// AutoHideMs / 1000 - the game's own timer closes it AutoHideMs after TruMenu saw it; accept still closes it earlier.
+// The level scripts close their hints with uipopupmgr f8 (0x4d03a0, every node) when a stage moves on; nothing waits
+// for a node to close (the scripts call only f0 and f8), so the stages run as before. Screen 23339 (not a popup node):
+// [Hints] UnlockScreen=1 lets the world run and calls its vt 3 after AutoHideMs (= what its accept f3 / vt 14 calls).
+const DWORD kHaUntilClosed = 0xbf800000;       // -1.0f, the time of a popup that waits for accept
+const DWORD kHaClock = 0x00597f70;
+typedef unsigned __int64(__cdecl *HaClockFn)();
+const ChCheck kHaChecks[] = {
+    {0x005abf7b, "e84021f1ff 8bc8 e8990ff2ff"},                        // UI update: manager 0x4be0c0, tick 0x4ccf20
+    {0x004be0c0, "a15c3fa100 c3"},                                     // the manager [0xa13f5c]
+    {0x004ccf6e, "d90530118400 d85f10 dfe0 f6c444 0f8bff000000"},       // time +0x10 == -1: skip
+    {0x004ccf82, "8b442418 2b4708 8b4c241c 1b4f0c"},                    // now - start (+8 / +0xc)
+    {0x004ccf9c, "dc0dd0168400"},                                      // x 0.001
+    {0x004ccfaa, "d94710 ded9 dfe0 f6c441 0f8ac7000000"},               // time > elapsed: skip
+    {0x004ccfc0, "8bc7 8b3f 8b7018"},                                  // next, screen object +0x18
+    {0x004cd03c, "e81f812d00"},                                        // 0x7a5160 on it
+    {0x004cd0d0, "8b4614"},                                            // name +0x14 (f2 by name)
+    {0x007a5160, "56 8bf1 8b0e 8b410c 85c0 7405 0fb600 eb02 33c0 8b1584b70501"},   // vt [0x105b784]
+    {0x00597f70, "e89bffffff 6a00 68e8030000 52 50 e8bde92700 c3"},     // the clock
+    {0x00841130, "000080bf"},                                          // -1.0f
+    {0x008416d0, "000000e04d62503f"},                                  // 0.001 (double)
+};
+volatile LONG g_haMs = 6000, g_haSet = 0;
+int g_haChecked = 0;                           // 0 = not yet, 1 = ok, -1 = failed
+bool HaOk() {
+    if (g_haChecked) return g_haChecked > 0;
+    int bad = 0;
+    for (const ChCheck &k : kHaChecks) {
+        if (HexBytesAt(k.at, k.hex)) continue;
+        ++bad;
+        Log(0, "[Hints] AutoHideMs: 0x%08lx does not match - hints are not hidden after a time", k.at);
+    }
+    g_haChecked = bad ? -1 : 1;
+    DWORD vt = 0;
+    ReadDword(0x0105b784, &vt);
+    if (!bad) Log(1, "[Hints] AutoHideMs: %d byte checks ok (UI update -> popup tick 0x4ccf20, node time +0x10, start +8, "
+                     "close 0x7a5160 with script vt [0x105b784] = %lu)", static_cast<int>(_countof(kHaChecks)), vt);
+    return !bad;
+}
+unsigned __int64 HaNow() {
+    __try {
+        return reinterpret_cast<HaClockFn>(kHaClock)();
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return 0;
+    }
+}
+// one node waiting for accept: its time from -1 to "now + AutoHideMs" in the game's own units
+void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms) {
+    DWORD lo = 0, hi = 0, name = 0, obj = 0;
+    char text[48] = "?";
+    if (!ReadDword(node + 8, &lo) || !ReadDword(node + 0xc, &hi)) return;
+    if (ReadDword(node + 0x14, &name) && name) ReadString(name, text, sizeof(text));
+    ReadDword(node + 0x18, &obj);
+    const unsigned __int64 start = (static_cast<unsigned __int64>(hi) << 32) | lo;
+    const double shown = now > start ? static_cast<double>(now - start) * 0.001 : 0.0;
+    const float t = static_cast<float>(shown + ms / 1000.0);
+    __try {
+        *reinterpret_cast<volatile float *>(node + 0x10) = t;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return;
+    }
+    InterlockedIncrement(&g_haSet);
+    Log(1, "[Hints] AutoHideMs %ld: popup '%s' (node 0x%08lx, screen object 0x%08lx, shown %.2f s) time -1 -> %.2f s - "
+           "the game's popup tick 0x4ccf20 closes it then (0x7a5160, script vt 3)", ms, text, node, obj, shown,
+        static_cast<double>(t));
+}
+// game thread, every frame (HnTick): the nodes of the popup manager that wait for accept
+void HaPopupTick() {
+    const LONG ms = g_haMs;
+    if (!g_hnOn || !g_hnWant || ms <= 0 || !HaOk()) return;
+    DWORD mgr = 0, head = 0, node = 0;
+    if (!ReadDword(kPopupMgr, &mgr) || !mgr || !ReadDword(mgr, &head) || !head || !ReadDword(head, &node)) return;
+    unsigned __int64 now = 0;
+    for (int i = 0; node && node != head && i < 32; ++i) {
+        DWORD next = 0, time = 0;
+        if (!ReadDword(node, &next) || !ReadDword(node + 0x10, &time)) return;
+        if (time == kHaUntilClosed) {
+            if (!now) now = HaNow();
+            if (now) HaNodeSet(node, now, ms);
+        }
+        node = next;
+    }
+}
+// game thread (UsTick): screen 23339 open, on the stack, [Hints] UnlockScreen on - vt 3 after AutoHideMs (its accept path)
+void UsAutoHide(DWORD now) {
+    const LONG ms = g_haMs;
+    if (g_us.hid || !g_hnOn || !g_hnUsWant || ms <= 0 || now - g_us.since < static_cast<DWORD>(ms)) return;
+    g_us.hid = true;
+    char err[160] = "";
+    DWORD sid = 0;
+    if (!UsCallVt(g_us.obj, 3, &sid, err, sizeof(err))) {
+        Log(0, "[Hints] UnlockScreen: screen 23339 not hidden after %ld ms - %s (accept still closes it)", ms, err);
+        return;
+    }
+    Log(1, "[Hints] UnlockScreen: screen 23339 (object 0x%08lx) hidden after %ld ms - vt 3 of script %lu called (f2: "
+           "uiscreen f92, colour, f7 hide = what accept f3 calls)", g_us.obj, ms, sid);
+}
+void ValHintsAutoHide(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_haMs)); }
+bool RunHintsAutoHide(const char *arg, char *o, size_t n) {
+    if (!arg || !*arg) { Out(o, n, "hints.autohide %ld ms (0 = until accept, 1000 .. 60000)", static_cast<LONG>(g_haMs)); return true; }
+    long ms = atol(arg);
+    ms = ms <= 0 ? 0 : (ms < 1000 ? 1000 : (ms > 60000 ? 60000 : ms));
+    InterlockedExchange(&g_haMs, ms);
+    IniKeepInt("Hints", "AutoHideMs", ms);
+    Log(1, "[Hints] hints.autohide %ld: with NoFreeze a hint hides itself after %ld ms (0 = until accept; [Hints] "
+           "AutoHideMs written)", ms, ms);
+    Out(o, n, "hints.autohide %ld ms ([Hints] AutoHideMs written to TruMenu.ini; needs hints.nofreeze 1)", ms);
+    return true;
+}
+void ValHintsUnlockScreen(char *o, size_t n) { Out(o, n, "%d", g_hnOn && g_hnUsWant ? 1 : 0); }
+bool RunHintsUnlockScreen(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_hnUsWant != 0);
+    InterlockedExchange(&g_hnUsWant, on ? 1 : 0);
+    Out(o, n, "hints.unlockscreen %d requested (1 = the unlock screen 23339 lets the game run and hides after "
+        "hints.autohide; 0 = it stops the game until accept; [Hints] UnlockScreen keeps it)", on ? 1 : 0);
     return true;
 }
 // ---- [Golden] PdaEntry (GS5 B3): g_pda 3360 f8 adds the golden shotgun as entry 6 ----
@@ -76052,6 +76814,12 @@ void QbSpecialAct(int special, int row, int dir) {
     case kQdFigGroup:                        // 0.22.16 page Figur (0.22.18: the planned row is a real switch now)
         QbFigAct(q, dir);
         return;
+    case kQdWvFold:                          // 0.23.0 (GI1): page Figur, Waffenwerte
+        WvFoldAct(q, dir);
+        return;
+    case kQdWvRaw:
+        WvRawAct(q, dir);
+        return;
     case kQdCosPick:                         // 0.21.6 page Kostueme
     case kQdCosNext:
     case kQdCosRec:
@@ -78744,8 +79512,14 @@ void ReadOptions(const char *dir) {
     }
     InterlockedExchange(&g_usScreen, OptInt(ini, "Golden", "Screen") != 0 ? 1 : 0);           // 0.22.99 (GS7, A14)
     InterlockedExchange(&g_usTitle, OptInt(ini, "Golden", "ScreenTitle") != 0 ? 1 : 0);       // 0.22.99 (GS7, A14)
+    InterlockedExchange(&g_usSentence, OptInt(ini, "Golden", "ScreenSentence") != 0 ? 1 : 0); // 0.23.0 (GI1)
     InterlockedExchange(&g_wp6Want, OptInt(ini, "Golden", "PdaEntry") != 0 ? 1 : 0);          // 0.22.99 (GS7, B3)
     InterlockedExchange(&g_hnWant, OptInt(ini, "Hints", "NoFreeze") != 0 ? 1 : 0);            // 0.22.99 (GS7, A9)
+    InterlockedExchange(&g_hnUsWant, OptInt(ini, "Hints", "UnlockScreen") != 0 ? 1 : 0);      // 0.23.0 (GI1)
+    {                                                                                          // 0.23.0 (GI1)
+        const int ms = OptInt(ini, "Hints", "AutoHideMs");
+        InterlockedExchange(&g_haMs, ms <= 0 ? 0 : (ms < 1000 ? 1000 : (ms > 60000 ? 60000 : ms)));
+    }
     ToastReadOptions(ini);                                                           // 0.22.80 (ER0) [Toast]
     InterlockedExchange(&g_toastSolo, OptInt(ini, "Toast", "SoundSolo") != 0 ? 1 : 0);   // 0.22.83 (M44e-3 3): default 0
     // 0.10 [Radial]: HoldButtons / Key also as hex ("0x00C0", "0x78")

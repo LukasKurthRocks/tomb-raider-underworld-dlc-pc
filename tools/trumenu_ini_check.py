@@ -4930,8 +4930,8 @@ def check_02240(ini_path, switches_path):
     # 0.22.56: kQvChapKeep after kQvHear; 0.22.73: kQvScrollStep after kQvChapKeep
     if not re.search(r'kQvAtStyle,[^\n]*\n\s*kQvSoFade, kQvSoArea(,[^\n]*\n\s*kQvSoTint(,[^\n]*\n\s*kQvHear'
                      r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep(,[^\n]*\n\s*kQvToast'
-                     r'(,[^\n]*\n\s*kQvGiveDelay)?)?)?)?)?)? \};', src):
-        # 0.22.80: kQvToast after kQvScrollStep; 0.22.99 (GS7): kQvGiveDelay after kQvToast
+                     r'(,[^\n]*\n\s*kQvGiveDelay(,[^\n]*\n\s*kQvHintHide)?)?)?)?)?)?)? \};', src):
+        # 0.22.80: kQvToast after kQvScrollStep; 0.22.99 (GS7): kQvGiveDelay after kQvToast; 0.23.0 (GI1): kQvHintHide
         problems.append('TruMenu.cpp: kQvAtStyle must be in the QbVal enum (0.22.51: before kQvSoFade, kQvSoArea)')
     if ': val == kQvAtStyle ? kAtStyleN ' not in fn_body(src, 'int QbValueCount('):
         problems.append('TruMenu.cpp: QbValueCount must give kAtStyleN for kQvAtStyle')
@@ -10199,10 +10199,11 @@ def check_02299():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.99 (build GS7' not in ver or '; 0.22.98 GS6 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.99 (build GS7" and keep "; 0.22.98 GS6 "')
+    # 0.23.0 (GI1): later builds keep 0.22.99 as a part ("; 0.22.99 GS7 "); [Hints] NoFreeze default 1 since 0.23.0
+    if ('"TruMenu 0.22.99 (build GS7' not in ver and '; 0.22.99 GS7 ' not in ver) or '; 0.22.98 GS6 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.99 GS7 part and keep "; 0.22.98 GS6 "')
     for need in ('{"Golden", "Screen", "1"', '{"Golden", "ScreenTitle", "1"', '{"Golden", "PdaEntry", "1"',
-                 '{"Hints", "NoFreeze", "0"', '{"golden.unlockscreen", "bool"', '{"golden.screen", "action"',
+                 '{"Hints", "NoFreeze", ', '{"golden.unlockscreen", "bool"', '{"golden.screen", "action"',
                  '{"golden.title", "bool"', '{"golden.pda", "bool"', '{"hints.nofreeze", "bool"',
                  '"hints.nofreeze", "", kQbBool', '"golden.unlockscreen", "",', '"golden.pda", "", kQbBool',
                  '{"hints.nofreeze", "", "', '{"golden.pda", "", "', '{"golden.screen", "", "',
@@ -10243,6 +10244,47 @@ def check_02299():
     if not 0 <= i_safe < i_wr:
         problems.append('TruMenu.cpp: Wp6Tick must write only after S5PdaSafe')
     return problems, 'GS7 (unlock screen 23339, hints.nofreeze, golden.pda, golden.unlocked clears declined)'
+
+
+def check_02300():
+    """0.23.0 (GI1): kVersion starts with 0.23.0 and keeps the 0.22.99 part; [Hints] NoFreeze default 1, [Hints]
+    AutoHideMs / UnlockScreen and [Golden] ScreenSentence are in kOpts, the item table, the bar rows and the help rows;
+    HnTick runs HaPopupTick and hooks for NoFreeze or UnlockScreen; HaPopupTick writes only after HaOk and only nodes with
+    time -1; UsTick hides 23339 through UsAutoHide (vt 3); UsOpenTry applies the sentence words before UsCreate; the give
+    lists (rc_wpgive / rc_geargive, kQfTake / kQfNoTake) and weapon.give / gear.give refuse a missing .drm; weapon.values
+    and the Figur group fig_wpvals read only."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.23.0 (build GI1' not in ver or '; 0.22.99 GS7 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.0 (build GI1" and keep "; 0.22.99 GS7 "')
+    for need in ('{"Hints", "NoFreeze", "1"', '{"Hints", "AutoHideMs", "6000"', '{"Hints", "UnlockScreen", "0"',
+                 '{"Golden", "ScreenSentence", "1"', '{"hints.autohide", "int"', '{"hints.unlockscreen", "bool"',
+                 '{"golden.sentence", "bool"', '{"weapon.values", "action"', '"hints.autohide", "", kQbValue',
+                 '"hints.unlockscreen", "", kQbBool', '"golden.sentence", "",', '{"hints.autohide", "", "',
+                 '{"hints.unlockscreen", "", "', '{"golden.sentence", "", "',
+                 'const int kHaSteps[7] = {0, 3000, 4000, 6000, 8000, 10000, 15000};', '"rc_wpgive", kQbGroup',
+                 '"rc_geargive", kQbGroup', '"rc_wpgive", "rc_geargive", "fig_wpvals"'):
+        if need not in src:
+            problems.append('TruMenu.cpp: %r missing' % need)
+    hn = fn_body(src, 'void HnTick(')
+    if 'HaPopupTick();' not in hn or 'const bool want = g_hnWant != 0 || g_hnUsWant != 0;' not in hn:
+        problems.append('TruMenu.cpp: HnTick must run HaPopupTick and hook for NoFreeze or UnlockScreen')
+    ha = fn_body(src, 'void HaPopupTick(')
+    if 'HaOk()' not in ha or 'if (time == kHaUntilClosed)' not in ha or 'WriteBytes' in ha:
+        problems.append('TruMenu.cpp: HaPopupTick must check HaOk and touch only nodes with time -1')
+    if 'UsAutoHide(now);' not in fn_body(src, 'void UsTick(') or 'UsCallVt(g_us.obj, 3,' not in fn_body(src, 'void UsAutoHide('):
+        problems.append('TruMenu.cpp: UsTick must hide 23339 through UsAutoHide (vt 3)')
+    op = fn_body(src, 'bool UsOpenTry(')
+    i_s, i_c = op.find('UsSentenceApply(bytes);'), op.find('UsCreate(res, bytes, err, n)')
+    if not 0 <= i_s < i_c:
+        problems.append('TruMenu.cpp: UsOpenTry must apply the sentence words before UsCreate')
+    for fn in ('bool RunWeaponGive(', 'bool RunGearGive('):
+        if 'WvGiveLoadable(name, o, n)' not in fn_body(src, fn):
+            problems.append('TruMenu.cpp: %s must refuse a missing .drm (WvGiveLoadable)' % fn.split()[1])
+    if 'WriteBytes' in fn_body(src, 'bool RunWeaponValues(') or 'WriteBytes' in fn_body(src, 'bool WvRead('):
+        problems.append('TruMenu.cpp: weapon.values must read only')
+    return problems, 'GI1 (hints.autohide, hints.unlockscreen, golden.sentence, weapon.values, give lists)'
 
 
 def check_02283():
@@ -12219,6 +12261,10 @@ def main(argv):
     for p in cproblems98: print('Q02298 %s' % p)
     if not cproblems98: print('ok: 0.22.98 %s' % csummary98)
     problems += cproblems98
+    cproblems300, csummary300 = check_02300()   # 0.23.0 (GI1)
+    for p in cproblems300: print('Q02300 %s' % p)
+    if not cproblems300: print('ok: 0.23.0 %s' % csummary300)
+    problems += cproblems300
     cproblems99, csummary99 = check_02299()   # 0.22.99 (GS7)
     for p in cproblems99: print('Q02299 %s' % p)
     if not cproblems99: print('ok: 0.22.99 %s' % csummary99)
