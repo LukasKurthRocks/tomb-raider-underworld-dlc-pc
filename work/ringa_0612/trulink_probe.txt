@@ -1,5 +1,5 @@
 # RING-A 2026-12-07 - live probe list for the ring-centre glow (memory only, nothing in files; gone at game end).
-# Run by the coordinator with Lukas only (NOT run by RING-A). Replaces P2 / P3 of work/cl1_0612/trulink_probe.txt:
+# Run by the coordinator with the owner only (NOT run by RING-A). Replaces P2 / P3 of work/cl1_0612/trulink_probe.txt:
 # no memory scan any more - the ring is reached by a fixed chain (workspace docs\Befund-RING-0612.md section 2).
 # All reads answer little-endian bytes; "<X>" = the dword read in an earlier step, written back as an address.
 # Exe md5 a077a515 (installed). Float bytes: work/cl1_0612/probe_helper.py argb / floats.
@@ -71,7 +71,7 @@ write <P34+10> f8f7773fc1c0403f8180803e0000803f
 #   gold f7c040 as a normal tint: expected dark olive 23/65/36 (the blue texture limits it)
 menu shot.save ui ringa_p3_gold_on_blue
 write <Q34+10> f8f7773fc1c0403f8180803e0000803f
-#   the SYMBOL 0x6d8 (white texture) in gold: expected a real gold figure in the centre (alternative "ring" for Lukas)
+#   the SYMBOL 0x6d8 (white texture) in gold: expected a real gold figure in the centre (alternative "ring" for the owner)
 menu shot.save ui ringa_p3_symbol_gold
 write <Q34+10> c9c8483ee7e6e63ebab9393f0000803f
 write <P34+10> c1c0403fc1c0403fc1c0403f0000803f

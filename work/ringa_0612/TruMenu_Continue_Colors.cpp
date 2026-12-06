@@ -1,6 +1,6 @@
 // TruMenu_Continue_Colors.cpp - DRAFT v2 (RING-A, 2026-12-07; v1 = work/cl1_0612/TruMenu_Continue_Colors.cpp, CL1).
 // NOT built, NOT in Build-TruAsi.ps1 Sources. Sub-module "Colors" of the module "Continue" ("Spielstand & Fortsetzen /
-// DLC laden", Lukas 06.12. 19:12). Written against the module interface TruMenu_Module.h (MOD1, TruMenu 0.23.1): it uses
+// DLC laden", owner 06.12. 19:12). Written against the module interface TruMenu_Module.h (MOD1, TruMenu 0.23.1): it uses
 // only Log, Out, BoolArg, OptInt, IniKeepInt, ReadDword, ReadByte, WriteBytes, HexBytesAt, g_qbLang from the core.
 // From the Continue module (today still in TruMenu.cpp, section 0.22.90 "continue choice") it reads g_as3Esc,
 // g_as3Swapped, g_as3Shown and As3MenuNow() - when Continue is cut into TruMenu_Continue.cpp these go into a small
