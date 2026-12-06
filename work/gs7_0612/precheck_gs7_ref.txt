@@ -1,0 +1,21 @@
+# TruMenu 0.22.99 (GS7): reference bytes of the findings that TruMenu does not check itself (read for docs\Befund-GS7-0612.md)
+# uiscreen f99 (0x4b20e0: +0x234 = 1), f90 (0x4b2030 -> push 0x5aaaf0), the +0x234 setter 0x59bb70
+0x004b20e0 8b49206a01e8869a0e00c3
+0x004b2030 8b4920e9b88a0f00
+0x0059bb70 8a442404888134020000c20400
+# the push 0x5a9ba0: +0x234 set and not yet on the stack -> 0x482780 (mouse / UI input mode), byte 0xcdcc04
+0x005a9c20 80be3402000000741084db750ce84e8bedff
+# the UI update: query 0x5a9b40, then the in-game pause 0x5d4780(1); false while paused -> [0xe7f0b4] |= 0x40000000
+0x0078bb28 803d43f1e70006750a810db4f0e70000000040
+# in-game pause 0x5d4780: arg 1 skips the pause menu (0x5d47ca cmp byte [esp+4],0; jne)
+0x005d47ca 807c2404007518
+# uipopupmgr f0 = 0x7a3f30 -> 0x4cdee0 (mgr [0xa13f5c]) -> 0x4ccdb0
+0x004cdeef 8b0d5c3fa100
+0x004cdefa e8b1eeffff
+# the popup manager's class id: [[0xe7ee50]+0xec] -> mgr +4 (0x4d040d)
+0x004d040d 8b0d50eee7008b91ec000000895004
+# puzzle.pull's native-to-script call (used for vt 2): 0x575fb0, 0x57b380
+0x00575fb0 8b41088b48088b51448b4424088b04820fb7108b4c24043bca7d078b448804c20800
+0x0057b380 55568b74240c85f68be90f8421010000837d0c000f841701000053bb01000000845e04741e
+# the uimenu member builder 0x4ca180 is called only from 0x7a1eae (uimenu type vt+0x24 = member construction)
+0x007a1eae e8cd82d2ff

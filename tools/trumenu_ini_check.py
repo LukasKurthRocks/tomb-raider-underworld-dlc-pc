@@ -273,7 +273,8 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
                   'sonar.fade', 'sonar.area',                                    # 0.22.51 S5
                   'sonar.tint',                                                  # 0.22.52 aus / ein / je Bereich
                   'snd.hear',                                                    # 0.22.53 W11 (kQvHear, arg = key)
-                  'quick.step') + tuple(                                         # 0.22.73 (M1a M2c) scroll step
+                  'quick.step',                                                  # 0.22.73 (M1a M2c) scroll step
+                  'golden.delay') + tuple(                                       # 0.22.99 (GS7) [Golden] GiveDelayMs
     # 0.22.80 (M-0312 ER0): the toast's non-bool keys (kQvToast, steps from kToastKeys)
     'toast.' + k for k in ('sound', 'volume', 'streammode', 'duration', 'anchor', 'margin', 'pos', 'scale', 'width',
                            'iconsize', 'headersize', 'titlesize', 'textsize', 'bg', 'bg2', 'rounding', 'bordercol',
@@ -4928,8 +4929,9 @@ def check_02240(ini_path, switches_path):
     # 0.22.52: kQvSoTint after kQvSoArea; 0.22.53: kQvHear after kQvSoTint
     # 0.22.56: kQvChapKeep after kQvHear; 0.22.73: kQvScrollStep after kQvChapKeep
     if not re.search(r'kQvAtStyle,[^\n]*\n\s*kQvSoFade, kQvSoArea(,[^\n]*\n\s*kQvSoTint(,[^\n]*\n\s*kQvHear'
-                     r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep(,[^\n]*\n\s*kQvToast)?)?)?)?)? \};', src):
-        # 0.22.80: kQvToast after kQvScrollStep
+                     r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep(,[^\n]*\n\s*kQvToast'
+                     r'(,[^\n]*\n\s*kQvGiveDelay)?)?)?)?)?)? \};', src):
+        # 0.22.80: kQvToast after kQvScrollStep; 0.22.99 (GS7): kQvGiveDelay after kQvToast
         problems.append('TruMenu.cpp: kQvAtStyle must be in the QbVal enum (0.22.51: before kQvSoFade, kQvSoArea)')
     if ': val == kQvAtStyle ? kAtStyleN ' not in fn_body(src, 'int QbValueCount('):
         problems.append('TruMenu.cpp: QbValueCount must give kAtStyleN for kQvAtStyle')
@@ -10170,8 +10172,9 @@ def check_02298():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.98 (build GS6' not in ver or '; 0.22.97 GS4 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.98 (build GS6" and keep "; 0.22.97 GS4 "')
+    # 0.22.99 (GS7): later builds keep 0.22.98 as a part ("; 0.22.98 GS6 ")
+    if ('"TruMenu 0.22.98 (build GS6' not in ver and '; 0.22.98 GS6 ' not in ver) or '; 0.22.97 GS4 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.98 GS6 part and keep "; 0.22.97 GS4 "')
     for need in ('{"weapon.take", "action"', '{"reward.reset", "action"', '{"body.follow", "bool"', '{"dlc2.dpad", "bool"',
                  '{"Cheat", "BodyFollow", "1"', '{"DLC2", "DPad", "1"', '{"Golden", "Unlocked", "0"',
                  '{"golden.unlocked", "bool"', 'if (doppel && !g_dpad) return;'):
@@ -10185,6 +10188,61 @@ def check_02298():
     if not 0 <= i_pause < i_sec:
         problems.append('TruMenu.cpp: GoldenTick must check GoldenPauseWhy every frame, before the one-second read')
     return problems, 'GS6 (weapon.take, reward.reset, body.follow, dlc2.dpad, (1, 1) gives, [Golden] pause)'
+
+
+def check_02299():
+    """0.22.99 (GS7): kVersion starts with 0.22.99 and keeps the 0.22.98 part; the unlock screen 23339 ([Golden] Screen /
+    ScreenTitle, golden.unlockscreen / golden.screen / golden.title), [Hints] NoFreeze (hints.nofreeze), [Golden] PdaEntry
+    (golden.pda) are in kOpts, the item table, the bar rows and the help rows; GoldenPickup announces through UsAnnounce
+    (toast only as the fallback); GoldenTick runs UsTick / HnTick / Wp6Tick before its enabled test; golden.unlocked 1
+    clears "declined"; HnTick writes only after the byte checks; Wp6Tick only while S5PdaSafe."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.99 (build GS7' not in ver or '; 0.22.98 GS6 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.99 (build GS7" and keep "; 0.22.98 GS6 "')
+    for need in ('{"Golden", "Screen", "1"', '{"Golden", "ScreenTitle", "1"', '{"Golden", "PdaEntry", "1"',
+                 '{"Hints", "NoFreeze", "0"', '{"golden.unlockscreen", "bool"', '{"golden.screen", "action"',
+                 '{"golden.title", "bool"', '{"golden.pda", "bool"', '{"hints.nofreeze", "bool"',
+                 '"hints.nofreeze", "", kQbBool', '"golden.unlockscreen", "",', '"golden.pda", "", kQbBool',
+                 '{"hints.nofreeze", "", "', '{"golden.pda", "", "', '{"golden.screen", "", "',
+                 '{"Golden", "GiveDelayMs", "500"', '{"golden.delay", "int"', '"golden.delay", "", kQbValue',
+                 'const int kGdDelaySteps[7] = {0, 250, 500, 1000, 2000, 3000, 5000};'):
+        if need not in src:
+            problems.append('TruMenu.cpp: %r missing' % need)
+    pick = fn_body(src, 'void GoldenPickup(')
+    if 'UsAnnounce("pickup", false);' not in pick or 'GoldenToast();' in pick:
+        problems.append('TruMenu.cpp: GoldenPickup must announce through UsAnnounce (the toast only as its fallback)')
+    tick = fn_body(src, 'void GoldenTick(')
+    order = [tick.find(x) for x in ('UsTick();', 'HnTick();', 'Wp6Tick();', 'if (!g_goldenOn ||')]
+    if min(order) < 0 or order != sorted(order):
+        problems.append('TruMenu.cpp: GoldenTick must call UsTick, HnTick, Wp6Tick before its enabled test')
+    unl = fn_body(src, 'bool RunGoldenUnlocked(')
+    if 'if (on && InterlockedExchange(&g_goldenDeclined, 0))' not in unl:
+        problems.append('TruMenu.cpp: golden.unlocked 1 must clear "declined"')
+    hn = fn_body(src, 'void HnTick(')
+    i_chk, i_wr = hn.find('for (const ChCheck &k : kHnChecks)'), hn.find('WriteBytes(kHnCall')
+    if not 0 <= i_chk < i_wr:
+        problems.append('TruMenu.cpp: HnTick must check kHnChecks before it writes the call')
+    res = fn_body(src, 'void GoldenResume(')
+    if 'GoldenSettle(now);' not in res or '[Golden] GiveDelayMs' not in res or 'now + 3000' in res:
+        problems.append('TruMenu.cpp: GoldenResume must wait [Golden] GiveDelayMs (GoldenSettle) and name it in its line')
+    if 'g_gd.settleTick = now + 3000;' in fn_body(src, 'void GoldenTick('):
+        problems.append('TruMenu.cpp: GoldenTick must wait GiveDelayMs for a new player, not 3 s')
+    rr = fn_body(src, 'bool RunRewardReset(')
+    i_dead, i_blk, i_rel = rr.find('RrDeadClear(SvArena(true)'), rr.find('RrSavedBlocks('), rr.find('RunCpReload(')
+    if not 0 <= i_dead < i_blk < i_rel:
+        problems.append('TruMenu.cpp: reward.reset must remove the saved blocks after the dead bits and before cp.reload')
+    sb = fn_body(src, 'int RrSavedBlocks(')
+    if 'if (!RrBlkCheck()) return RrClearBlockBits(' not in sb or 'RrBlockLine(' not in sb or \
+            sb.find('RrBlockLine(') > sb.find('RrRemoveOne('):
+        problems.append('TruMenu.cpp: RrSavedBlocks must check 0x5557b0 first (fallback: bits) and log each block before '
+                        'it removes it')
+    wp = fn_body(src, 'void Wp6Tick(')
+    i_safe, i_wr = wp.find('S5PdaSafe('), wp.find('WriteBytes(')
+    if not 0 <= i_safe < i_wr:
+        problems.append('TruMenu.cpp: Wp6Tick must write only after S5PdaSafe')
+    return problems, 'GS7 (unlock screen 23339, hints.nofreeze, golden.pda, golden.unlocked clears declined)'
 
 
 def check_02283():
@@ -12161,6 +12219,10 @@ def main(argv):
     for p in cproblems98: print('Q02298 %s' % p)
     if not cproblems98: print('ok: 0.22.98 %s' % csummary98)
     problems += cproblems98
+    cproblems99, csummary99 = check_02299()   # 0.22.99 (GS7)
+    for p in cproblems99: print('Q02299 %s' % p)
+    if not cproblems99: print('ok: 0.22.99 %s' % csummary99)
+    problems += cproblems99
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

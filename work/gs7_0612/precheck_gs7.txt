@@ -1,0 +1,19 @@
+# TruMenu 0.22.99 (GS7): byte checks of the unlock screen 23339 (kUsChecks) and [Hints] NoFreeze (kHnCall, kHnChecks);
+# = the checks of TruMenu.cpp section "---- 0.22.99 (GS7" .. "struct PzPull {" (tools/trumenu_precheck_match.py)
+# unlock screen: the popup manager's creation steps (FindResource, stamp, create, handle, start), the helpers themselves,
+# uitext f3 (show), the UI stack head read of the push 0x5a9ba0, NsUIScreen vf+0x10
+0x004ccdd4 e8874708008bf083c4043bf70f84210100008b4608668b48088b3d5c4fcc0083c008
+0x004ccdf6 66894c2414668b50028d442416508d4c2416518bce668954241ee8fb7b0a00508bcfe823d00a00
+0x004cce8d 8b178b42108bcfffd0
+0x00574a10 8b4108668b484e8b442404668908c20400
+0x00579e40 8b4424088b5424045052e811f1ffff85c0741d
+0x004a2fe0 568bf18b06578b7c240c3bf8
+0x00551560 8b4c240433d28bc1f735d06e8a00a1d86e8a00
+0x007a59c0 8b4c24048b018b10ffe2
+0x005a9bae a1fcc9cd0083c40485c0750433c9eb038b4804
+0x004b1c10 568bf18b4e2085c97413807e1900
+# [Hints] NoFreeze: the call 0x78bb0a, its tail (test, in-game pause 0x5d4780(1)), the query 0x5a9b40 and its +0x234 test
+0x0078bb0a e831e0e1ff
+0x0078bb0f 84c07415803d43f1e70006741f6a01e85d8ce4ff
+0x005a9b40 8b153ccccd00568b35e0c9cd003bf257742b8b3dfcc9cd003bfa8b4e04
+0x005a9b6e 80b93402000000750b

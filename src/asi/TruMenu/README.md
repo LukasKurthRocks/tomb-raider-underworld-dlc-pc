@@ -2928,6 +2928,78 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.99 - GS7: unlock screen 23339, hints without stopping, PDA entry 6, give delay (2026-12-06)
+
+Built on 0.22.98 into the workspace folder `local_results/gs7_0612/build` (not installed). Offline work: nothing of this
+build has been played. Six new INI keys (`[Golden] GiveDelayMs=500`, `Screen=1`, `ScreenTitle=1`, `PdaEntry=1`,
+`[Hints] NoFreeze=0`), six new items (`golden.delay`, `golden.unlockscreen`, `golden.screen`, `golden.title`,
+`golden.pda`, `hints.nofreeze`), six new bar rows. Byte checks `work/gs7_0612/precheck_gs7.txt` (14 of 14 equal on the
+installed exe, = the source section), reference bytes `precheck_gs7_ref.txt` (12 of 12).
+
+- **How the game opens a script screen** (the hint popups of DLC 2: hall02 script 23101 f8 calls `uipopupmgr` f0 =
+  0x7a3f30 -> 0x4cdee0 -> **0x4ccdb0** with the text, the hint name and -1): FindResource 0x551560(popup class id =
+  manager +4, from `[[0xe7ee50]+0xec]`) -> section object; stamp `[bytes+0x4e]` (0x574a10) and the script name (bytes
+  +8 / +0xa) -> **0x579e40**(`[0xcc4f5c]`, &key, &key[2]) = a new script object (NsUIScreen 0x847724, +0x20 = the
+  native ScriptUIScreen), kept by a handle (0x4a2fe0), then its vf+0x10 (0x4b1c10 -> 0x4a3ba0: members, start) and a
+  named function with the text. The screen pushes itself: `uiscreen` f99 (0x4b20e0 -> 0x59bb70) sets ScriptUIScreen
+  **+0x234**, f90 (0x4b2030 -> 0x5aaaf0) = UI stack push **0x5a9ba0** (`[0xcdc9fc]`, nodes {next, screen}; with +0x234
+  also 0x482780 = mouse / UI input mode), f91 / f92 (0x5a9c50 / 0x5a9d40) take it off.
+- **What stops the world:** the UI update calls **0x5a9b40** at 0x78bb0a (a visible screen `[0xcdc9e0]` that is on the
+  UI stack and has +0x234) and then the in-game pause **0x5d4780(1)** (argument 1 = no pause menu); false while paused
+  -> `[0xe7f0b4] |= 0x40000000` -> the pause control 0x5d4870 resumes. So every screen with `uiscreen` f99 stops the
+  game while it is on the stack (popups, 23339, the pause menu ...).
+- **Unlock screen 23339** (`[Golden] Screen=1`, `golden.unlockscreen`; owner 16:31 / 16:34 / 16:46): the first unlock
+  no longer shows the toast but the game's own screen. TruMenu takes the popup manager's steps with id 23339
+  (`dlc_dungeon`, so only there), then calls its **vt 2** (Symbol 521, the native default `uiscreen` f16 = show)
+  through the exe's native-to-script call 0x575fb0 + 0x57b380 (as `puzzle.pull`): 23339 f1 pushes itself (f90), shows
+  itself (f6) and fades in (timeline m5); f0 (constructor) had set f99, so the game stops until accept; f3 (vt 14,
+  Symbol 517) waits for the accept action and calls f2 (vt 3: f92, hide). TruMenu holds the handle until the screen
+  has left the UI stack, then releases it. The toast stays the fallback (byte checks, script not resident, no running
+  level for 10 s, the screen never on the stack within 3 s), each with a `[Golden] unlock screen ...` line.
+  `golden.screen` opens it at once (test; ignores the switch).
+- **Heading** (`[Golden] ScreenTitle=1`, `golden.title`): 23339 f0 hides its heading m1 (text 5174, since GS4 the
+  weapon name) with `uitext` f4; with 1 TruMenu shows it after the open with the game's `uitext` f3 (0x7a59c0, member
+  object vf+0); 0 = as the original. The fixed developer sentence (m2 `uidebugtext`) stays.
+- **`[Hints] NoFreeze`** (`hints.nofreeze`, repo default 0 = original; owner 15:31: default on in his INI): the 5-byte
+  call at 0x78bb0a goes to `HnPauseQuery` = the same walk as 0x5a9b40, but a screen of the popup class (`[[0xa13f5c]+4]`)
+  does not count. The hint stays on screen, the world runs; the tutorial stages are untouched (they hang on the
+  notifications that close the hints). Other pausing screens stop the game as before. One `[Hints] NoFreeze: hint popup
+  screen ...` line per popup.
+- **PDA weapon page entry 6** (`[Golden] PdaEntry=1`, `golden.pda`; GS5 B3): once unlocked (bit 219 or
+  `[Golden] Unlocked`) TruMenu writes the sixth call into the 18 empty line markers of `g_pda` 3360 f8 (+0x1df4: op0f
+  +256, op0f 32, op65 uitext f39, op03 6, op68 f7 - the two operands copied from the fifth call), only while the PDA is
+  closed and only over the expected words (the fifth call and the markers 111 .. 128); off / not unlocked -> the
+  markers back. f7 then highlights it when the golden shotgun is in the hand (+356 = 6), f12 / f13 already know index 6.
+- **`reward.reset` removes the reward's saved instance blocks** (RR1 plan, workspace `Befund-RR1-0612.md` 4): a relic
+  is not killed at the pickup, `SAVE_SaveGame(0)` keeps its state in a block 4 ("no interaction": +0xc bit 1, payload
+  +0 bit 0x2000), and `cp.reload` built it from there - model there, no prompt. Now the blocks of types 2 / 5 (+8 =
+  intro) and 3 / 4 (+0x14 = intro) go, one `reward.reset <n>: <arena> arena, intro ... block type ...` line each before:
+  in the snapshot by memmove + `used -= size`, in the live arena by the game's own 0x5557b0 (3 byte checks
+  `kRrBlkChecks`, `work/gs7_0612/precheck_gs7_rr.txt`); then `cp.reload`. Checks failed -> only the block-4 bits (+0xc
+  bit 1, +8 bit 0x40000). Not live-tested.
+- **`golden.unlocked 1` ends "declined"** (live 18:05): after `weapon.take` the unlock switch gives the weapon back
+  after the usual wait.
+- **`[Golden] GiveDelayMs`** (`golden.delay`, 0 .. 5000, default 500; live 18:05 / 18:07: 3 s felt too long): the wait
+  after a pause (death, load, costume switch) or a new player; the next one-second read comes at its end. The pause
+  rules themselves are unchanged; `pause over ...` names the value.
+- **Not built:** the loading-screen weapon menu (GS5 B6) - its list is built once at the member's construction
+  (0x4ca180, only caller 0x7a1eae = the uimenu type's construct), so the init-data patch of GS5 works only before 8:6
+  is created; plan in the workspace finding.
+
+### TO TEST 0.22.99
+
+- `weapon.take wp_dlc_gold_shotgun`, `golden.unlocked 0`, `reward.reset 219`, pick the relic up in `dlc_dungeon`:
+  screen 23339 appears once (panel, the developer sentence, "Weiter" bottom, heading GOLDENE SCHROTFLINTE), the game
+  stands; accept closes it; lines `[Golden] unlock screen 23339 (pickup): object ...`, `... is on the UI stack`,
+  `... left the UI stack ...`. A second pickup shows nothing.
+- `golden.screen` in `dlc_dungeon`: the same screen; outside `dlc_dungeon`: `not resident`, toast.
+- DLC 2 hall02 with `hints.nofreeze 1`: hint_08 shows, enemies / Lara keep moving; `[Hints] NoFreeze: hint popup ...`.
+- PDA -> weapons after the unlock: 6 entries, the golden one highlighted while held.
+- After `weapon.take`: `golden.unlocked 1` -> `"declined" ... cleared`, the weapon back after `golden.delay` ms.
+- `reward.reset 219` in `dlc_dungeon`: block lines for intro 9475 (snapshot, live), then the reload; next to the relic
+  the pickup prompt is there again.
+- Death with the golden shotgun: `pause over (...) - the ownership check waits 500 ms`, the weapon back about 0.5 s later.
+
 ## 0.22.98 - GS6: weapon.take, reward.reset, (1, 1) gives, body follow, D-pad in DLC 2 (2026-12-06)
 
 Built on 0.22.97 into the workspace folder `local_results/gs6_0612/build` (not installed). Offline work: nothing of this

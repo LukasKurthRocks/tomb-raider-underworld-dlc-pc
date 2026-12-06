@@ -1,0 +1,6 @@
+# TruMenu 0.22.99 (GS7, RR1 plan): byte checks of reward.reset's block removal (kRrBlkChecks)
+# the game's block remove 0x5557b0 (head -> size, waiting buffer 0xc57258, memmove 0x8151b0, used -= size) and its caller
+# 0x555920 (the kill path 0x555a80 -> 0x555920 -> 0x5557b0)
+0x005557b0 8b54240453 8b1d6092c500 55 56 8b32 c1ee08
+0x005557fd 8b87f4571300 2bc5 03c7 50 55 52 e8a1f92b00 29b7f4571300
+0x00555920 53 8b99f4571300 03d9 3bcb 8bc1
