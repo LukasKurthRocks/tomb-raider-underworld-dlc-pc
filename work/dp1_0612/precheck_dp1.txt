@@ -1,0 +1,11 @@
+# DP1 (2026-12-06): byte checks for the planned [DLC2] DPad switch (built by GS6, not by DP1)
+# PlayerSM::DefaultMessageHandler 0x71f1d0, case of message 0x0200003d (action 61 = D-pad right pressed):
+# mov edx,[0xfadb58] / mov eax,[edx+0x500] / mov eax,[eax+0x134] / cmp eax,4 (TU 0x823eebb8 gates this case in
+# doppelganger mode; the PC has no gate)
+0x0071fa40 8b1558dbfa008b82000500008b803401000083f804
+# shared exit of the handler: pop edi / pop esi / xor eax,eax / pop ebx / mov esp,ebp / pop ebp / ret 4
+0x0071fcb9 5f5e33c05b8be55dc20400
+# input -> player message poster 0x6ee3a0: or eax,0x2000000 (pressed) / or eax,0x8000000 (released), loop end 0x1b30
+0x006ee440 8bc60d00000002
+0x006ee472 8bc60d00000008
+0x006ee499 81ff301b0000
