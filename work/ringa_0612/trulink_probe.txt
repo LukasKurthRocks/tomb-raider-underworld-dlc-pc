@@ -1,0 +1,88 @@
+# RING-A 2026-12-07 - live probe list for the ring-centre glow (memory only, nothing in files; gone at game end).
+# Run by the coordinator with Lukas only (NOT run by RING-A). Replaces P2 / P3 of work/cl1_0612/trulink_probe.txt:
+# no memory scan any more - the ring is reached by a fixed chain (workspace docs\Befund-RING-0612.md section 2).
+# All reads answer little-endian bytes; "<X>" = the dword read in an earlier step, written back as an address.
+# Exe md5 a077a515 (installed). Float bytes: work/cl1_0612/probe_helper.py argb / floats.
+#
+# ---- Before ----------------------------------------------------------------------------------------------------------
+# Top main menu (no dialog open), focus on the centre (SPIEL FORTSETZEN), save.contesc 1, RB until "DLC 2 FORTSETZEN".
+menu shot.save ui ringa_p0_before
+read e7ed60 4
+#   expect 0a000000 (main state 10)
+read fae8da 1
+#   expect 03 (top main menu)
+#
+# ---- P2: the chain to the ring (static: [[[0xa13f58]+4]+0xc]) ---------------------------------------------------------
+read a13f58 4
+#   -> <M> (heap address; created at program start, never 0 after start)
+read <M> 8
+#   expect 7c7c8400 <S>          vtable 0x847c7c, then the ring screen S (0 = no ring now -> stop, report)
+read <S> 16
+#   expect 24778400 <id> <sec> <D>     NsUIScreen vtable 0x847724 (for script 7 only expected, 🔶), +0xc = member block D
+read <D+324> 12
+#   expect f4778400 <B> xx..     glow handle: uibitmap handle vtable 0x8477f4, bitmap B
+read <D+6c0> 12
+read <D+6d8> 12
+#   expect f4778400 <..> each (disc, symbol)
+read <D+330> 24
+#   expect 0c7a8400 <w122> .. 0c7a8400 <w123> ..   (text handles; settles CL1's 🔶 on 0x847a0c)
+read <B> 4
+#   expect 1c218500 (UIBitmap vtable 0x85211c)
+read <B+34> 4
+#   -> <P34> (normal colour property)
+read <B+1f0> 4
+#   expect = <P34> (normal state; if not: note <B+3c> / <B+40> too - the glow then draws another state's colour)
+read <B+3c> 4
+read <B+40> 4
+#
+# ---- P2.4: where the glow's position is (needed for "ring only in the centre") ---------------------------------------
+read <B+24> 4
+read <B+28> 4
+read <B+2c> 4
+#   -> <P24> <P28> <P2c>
+read <P24+10> 12
+read <P28+10> 12
+read <P2c+10> 12
+#   one of them = position (x y z; centre: x / y near 0, z about 35 / 38), one = scale (about 4 .. 4.5, changes between
+#   two reads = the pulse); read each twice
+# move the focus with the stick / d-pad to slot 1 (top), then:
+read <P24+10> 12
+read <P2c+10> 12
+menu shot.save ui ringa_p24_slot1
+#   the position property changed to the slot's place, the glow sits around slot 1 (picture)
+# focus back to the centre.
+#
+# ---- P3: colour of the glow, pulse, the above-1.0 spill --------------------------------------------------------------
+read <P34+10> 16
+#   expect c1c0403f c1c0403f c1c0403f 0000803f (init ffc0c0c0; keep these 16 bytes = the way back)
+read <D+6d8> 12
+#   -> <B6d8>; then read <B6d8+34> 4 -> <Q34>; read <Q34+10> 16
+#   expect c9c8483e e7e6e63e bab9393f 0000803f = r g b a (init ff3273b9); reversed order would read bab9393f .. c9c8483e
+write <P34+10> 0000803f0000003f000000000000803f
+#   (1, 0.5, 0, 1): expected dark olive-brown glow (texture 24/86/143 x (1, 0.5, 0) = 24/43/0)
+menu shot.save ui ringa_p3_orange
+menu shot.save ui ringa_p3_orange_b
+#   two pictures a moment apart: the glow still pulses (size differs), colour stays
+write <P34+10> 0000c0400000c03fcdcc4c3e0000803f
+#   (6, 1.5, 0.2, 1) above 1.0: RING-A expects NO gold - the packer 0x474c40 does not clamp, the bits spill:
+#   ARGB ff fb 7e 33 -> on the texture 24/42/29 (dark grey-green). Gold here would refute the finding.
+menu shot.save ui ringa_p3_over
+write <P34+10> f8f7773fc1c0403f8180803e0000803f
+#   gold f7c040 as a normal tint: expected dark olive 23/65/36 (the blue texture limits it)
+menu shot.save ui ringa_p3_gold_on_blue
+write <Q34+10> f8f7773fc1c0403f8180803e0000803f
+#   the SYMBOL 0x6d8 (white texture) in gold: expected a real gold figure in the centre (alternative "ring" for Lukas)
+menu shot.save ui ringa_p3_symbol_gold
+write <Q34+10> c9c8483ee7e6e63ebab9393f0000803f
+write <P34+10> c1c0403fc1c0403fc1c0403f0000803f
+#   both back (the bytes read above)
+#
+# ---- P2.5: lifetime of the chain ------------------------------------------------------------------------------------
+# open Options (slot 2), close it again (back to the top main menu):
+read a13f58 4
+read <M> 8
+#   same <S>? (expected: yes - the ring screen lives until a level start / quit / new game destroys it, 0x4be560)
+read <P34+10> 16
+#   colour still the game's? (checks RC1 🔶 "a return from a dialog resets widgets to init values")
+#
+# Way back for every step: the bytes read before the write; at game end everything is gone anyway.
