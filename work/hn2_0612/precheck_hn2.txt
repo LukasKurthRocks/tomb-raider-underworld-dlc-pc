@@ -1,0 +1,9 @@
+# HN2 (draft, 2026-12-06 night): byte checks of work/hn2_0612/TruMenu_Hints.cpp kHnChecks (the hook 0x78bb0a and what
+# the new class test relies on: NsUIScreen ctor screen +0x240, ScriptType vtable, ScriptType ctor root +0x14 = type)
+0x0078bb0a e831e0e1ff
+0x0078bb0f 84c07415803d43f1e70006741f6a01e85d8ce4ff
+0x005a9b40 8b153ccccd00568b35e0c9cd003bf257742b8b3dfcc9cd003bfa8b4e04
+0x005a9b6e 80b93402000000750b
+0x004be468 89b740020000c7079c7a8400897e20
+0x005784f0 c706d4e48400
+0x0057850c 894608897014
