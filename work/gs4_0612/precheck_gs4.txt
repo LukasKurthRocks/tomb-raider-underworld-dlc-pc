@@ -1,0 +1,3 @@
+# TruMenu 0.22.97 (GS4): byte checks of the HUD weapon-kind-5 patch ([Golden] HudName)
+# 0x77bd80 HUD weapon name: cmp eax,4 / ja 0x77bf35 / jmp [eax*4+0x77bfa4]
+0x0077be4a 83f8040f87e2000000ff2485a4bf7700

@@ -1,0 +1,2 @@
+# TruMenu 0.22.97 (GS4): the game's jump table of 0x77bd80 (5 cases 0..4), copied by WnTableRead (range check in code)
+0x0077bfa4 5abe770083be7700b6be7700edbe770011bf7700

@@ -21,6 +21,9 @@ Usage: python3 -I tools/locals.py survey      (compare all versions)
             "Press [Back]" prompts such as 5182 / 5201 / 1301; see pad_glyph_names()).
        python3 -I tools/locals.py padnames IN_DIR OUT_DIR  -> the same rule on existing tables (e.g. the installed
             ones, read only): OUT_DIR/locals.bin_<NNN> for the six languages, nothing else changed.
+            --test-weapon-name (GS4, 2026-12-06, opt-in): test_weapon_named() - the placeholder heading PC 5174
+            ('TEST WEAPON') of the golden-shotgun unlock screen takes the weapon's name PC 5172 per language.
+       python3 -I tools/locals.py testweapon IN_DIR OUT_DIR  -> that rule on existing tables (read only), as padnames.
 """
 import sys, os, re, struct, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -234,17 +237,44 @@ def pad_glyph_names(strings):
     return st
 
 
+# GS4 (2026-12-06, docs/ENGINE.md "Golden shotgun: trigger at the relic (GS4)"): the heading of the unlock screen
+# 8:23339 is the placeholder Xbox 1289 (PC 5174, 'TEST WEAPON', untranslated except Dutch); Xbox 1287 (PC 5172) is the
+# weapon's name in every language. PC = Xbox + 3885 for every DLC id (tools/dlc_text_ids.py).
+TEST_WEAPON_IDS = {1289: 5174}
+WEAPON_NAME_IDS = {1287: 5172}
+
+
+def test_weapon_named(strings, m=None):
+    """Rule (GS4, opt-in --test-weapon-name / subcommand testweapon): the placeholder heading PC 5174 (Xbox 1289) of
+    the golden-shotgun unlock screen takes the text of PC 5172 (Xbox 1287, the weapon's name) in the same language.
+    With a map m (build) the two ids are checked against it first. A table where 5172 is empty keeps 5174."""
+    st = collections.Counter()
+    for (xt, pt), (xn, pn) in zip(TEST_WEAPON_IDS.items(), WEAPON_NAME_IDS.items()):
+        if m is not None:
+            assert m.get(xt) == pt and m.get(xn) == pn, 'test weapon id map changed: %s / %s' % (m.get(xt), m.get(xn))
+        if max(pt, pn) >= len(strings) or not strings[pn]: st['test_weapon_name_missing'] += 1; continue
+        if strings[pt] == strings[pn]: st['test_weapon_named_already'] += 1; continue
+        strings[pt] = strings[pn]; st['test_weapon_named'] += 1
+    return st
+
+
 def pad_names_dir(src, dst):
     """padnames subcommand: pad_glyph_names() on the six tables in src (read only), written to dst. The source
     bytes stay as they are; each changed string is appended at the end and only its offset word is repointed
     (other ids that share the old string keep it). Checks: same count / language, only the rule's ids differ,
     every other offset and every source byte unchanged."""
+    return rule_dir(src, dst, pad_glyph_names, set(range(PAD_NAME_FIRST, PAD_NAME_FIRST + 16)), 'padnames')
+
+
+def rule_dir(src, dst, rule, allowed, title):
+    """One text rule on the six tables in src (read only), written to dst - see pad_names_dir() for the checks;
+    allowed = the ids the rule may change."""
     os.makedirs(dst, exist_ok=True)
     ok = True
     for sfx in ('001', '002', '004', '008', '016', '032'):
         raw = open(os.path.join(src, 'locals.bin_' + sfx), 'rb').read()
         lang, st, offs = parse(raw, 'le')
-        new = list(st); stat = pad_glyph_names(new)
+        new = list(st); stat = rule(new)
         b = bytearray(raw); offs2 = list(offs)
         for i in range(len(st)):
             if new[i] != st[i]:
@@ -257,10 +287,10 @@ def pad_names_dir(src, dst):
         words = {8 + 4 * i + k for i in diff for k in range(4)}   # the repointed offset words
         kept = all(b[k] == raw[k] for k in range(len(raw)) if k not in words)
         ok &= (lang2 == lang and len(back) == len(st) and diff == moved and kept
-               and all(PAD_NAME_FIRST <= i < PAD_NAME_FIRST + 16 for i in diff))
+               and all(i in allowed for i in diff))
         open(os.path.join(dst, 'locals.bin_' + sfx), 'wb').write(b)
         print('locals.bin_%s lang %d n %d changed %s source bytes kept %s %s' % (sfx, lang, len(st), diff, kept, dict(stat)))
-    print('padnames: %s' % ('ok' if ok else 'FAIL'))
+    print('%s: %s' % (title, 'ok' if ok else 'FAIL'))
     return ok
 
 
@@ -280,10 +310,15 @@ if __name__ == '__main__':
     import json
     if sys.argv[1:2] == ['padnames']:
         sys.exit(0 if pad_names_dir(sys.argv[2], sys.argv[3]) else 1)
+    if sys.argv[1:2] == ['testweapon']:
+        sys.exit(0 if rule_dir(sys.argv[2], sys.argv[3], test_weapon_named, set(TEST_WEAPON_IDS.values()),
+                               'testweapon') else 1)
     no_pack_fill = '--no-pack-fill' in sys.argv
     if no_pack_fill: sys.argv.remove('--no-pack-fill')
     pad_names = '--pad-glyph-names' in sys.argv
     if pad_names: sys.argv.remove('--pad-glyph-names')
+    test_weapon = '--test-weapon-name' in sys.argv
+    if test_weapon: sys.argv.remove('--test-weapon-name')
     srcs = BUILD_SRC if sys.argv[1:2] == ['build'] else SRC
     for k in srcs:
         f, e = files(k)
@@ -303,6 +338,7 @@ if __name__ == '__main__':
             if not no_pack_fill: st.update(unfilled_from_packs(V, m, spec, strings))
             st.update(unwrap_descriptions(m, strings))
             if pad_names: st.update(pad_glyph_names(strings))
+            if test_weapon: st.update(test_weapon_named(strings, m))
             offs_pc = parse(files_cache['pcpatch'][spec], 'le')[2]
             b = write_pc(lang, strings, offs_pc)
             back = parse(b, 'le')[1]

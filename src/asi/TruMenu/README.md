@@ -2928,6 +2928,51 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.97 - GS4: reward.goto and the golden shotgun at the DLC 1 relic (2026-12-06)
+
+Built on 0.22.96 into the workspace folder `local_results/gs4_0612/build` (not installed). Offline work: nothing of this
+build has been played; `tools/trumenu_quick_check.py` = `all ok`. Two new INI keys ([Golden] Enabled / HudName, both
+1), four new items, four new bar rows (page Level data, below the row Collectibles), one memory-only code patch (HUD) under a
+byte check.
+
+- **`reward.goto <index|intro>`** ("Port to Reward"): a number below 256 is a reward index (the bit in
+  `[0xc59264]+0x3ed90`), else an intro id; `reward.goto intro <id>` forces the intro reading, `reward.goto list
+  [dlc1|dlc2]` names the known spots. A placed instance of that reward that is loaded now -> `player.goto <intro>
+  force` (shortcut `Reward <i> (intro <n>)`); else, for the 52 DLC rewards of the built-in table `kRewardSpots`
+  (DLC 1: 88 / 89 and 206 - 234 with the relic 219 = intro 9475 in `dlc_dungeon`; DLC 2: 235 - 255 with the relic 235),
+  `cp.jump <unit> <intro> force` (with its save backup). The table comes from the unit DRMs
+  (`work/gs4_0612/gs4_reward_rows.py`: objects `_rw_` / `_pt_` with a reward index, 0 doubles). Base-game rewards work
+  only while their unit is loaded (their unit DRMs are not extracted in the repository); an index of no known spot
+  answers with that note. Bar rows: "Port to the DLC 1 relic (219)", "Port to the DLC 2 relic (235)".
+- **Golden shotgun at the DLC 1 relic** (`[Golden] Enabled=1`, `golden.enabled`, `golden.state`): neither the Xbox
+  title update nor the PC has a trigger - the relic's script holds only an empty pointer member for the unlock screen
+  23339, nobody opens it, no program gives the weapon. TruMenu builds it new instead of patching script byte code: once
+  a second on the game thread (main state 1, a player instance, 3 s after a new one), when reward bit 219 is set and
+  Lara has no `wp_dlc_gold_shotgun` in her 15 weapon slots, it calls the game's own `WM::GiveWeaponByName` 0x7161f0
+  (the call of `weapon.give`, which loads the object itself) - at most 3 tries per player instance, 5 s apart. The bit
+  going 0 -> 1 while TruMenu watches shows a toast (TruMenu cannot open the script screen). Idempotent: the ownership
+  test runs first, so a load, checkpoint, death or costume change never gives it twice, and a restore that loses the
+  weapon (ENGINE "Inventory restore") gets it back. 5 s after a give one log line counts the instances (`MORE THAN ONE`
+  if a double ever appears). The bit lives in the game data, so the weapon is also given in other levels once the relic
+  was picked up - but never while the doppelganger plays (DLC 2, flag `[[0xfadb58]+0x1244]`; a `weapon.give` there put
+  the weapon on her back).
+- **HUD name for weapon kind 5** (`[Golden] HudName=1`, `golden.hud`): PC 0x77bd80 compares the kind with 4 (0x77be4a)
+  and jumps through the 5-entry table 0x77bfa4; kind 5 (the golden shotgun) fell to the default case. Memory only,
+  after a 16-byte check (`work/gs4_0612/precheck_gs4.txt`, equal on the installed exe): `cmp eax,4` -> `cmp eax,5` and
+  the table operand -> a 6-entry copy whose entry 5 pushes `wp_dlc_gold_shotgun` and joins the other cases at
+  0x77bf6a. The table is written before the compare (and the compare undone first), so no kind 5 ever meets the old
+  table. `golden.hud 0` writes the original bytes back.
+
+### TO TEST 0.22.97
+
+- `reward.goto list dlc1`, then the bar row "Port to the DLC 1 relic (219)" from the DLC 1 start: `cp.jump
+  dlc_dungeon 9475 force` runs (save backup first), Lara stands at the relic.
+- Pick the relic up: toast "Golden shotgun", `[Golden] reward bit 219 0 -> 1` and `[Golden] pickup: ... done; has it
+  now: yes`, 5 s later `1 instance(s)`. The weapon is in the weapon ring, the HUD names it.
+- Save, load, die, change the costume: `golden.state` says `has wp_dlc_gold_shotgun: yes`, the log says `already has
+  ... - nothing given` or gives it once again after a lost restore - never a second instance.
+- `golden.hud 0` / `1`: the HUD name falls back / comes back, `[Golden] HUD name kind 5 off / on` lines.
+
 ## 0.22.96 - T0612: the eight points of the game test of 2026-12-05 (2026-12-06)
 
 Built on 0.22.95 into the workspace folder `local_results/t0612/build` (not installed). Offline work: nothing of this
