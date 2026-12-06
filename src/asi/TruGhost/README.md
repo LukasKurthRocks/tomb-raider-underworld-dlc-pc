@@ -104,6 +104,43 @@ firewall may ask about or block (Windows Firewall asks once per program for inco
 have its own rule or prompt). That is the user's decision. The plugin never changes firewall rules and has no way
 around a block: blocked means no ghost, the log shows `in ok 0`.
 
+## Friends, invites and connecting (research 2026-12-06, NW2; public vendor docs only, nothing built)
+
+The hard part between two homes is not finding a friend but the connection: without a forwarded port, a VPN or a
+relay, two machines behind home routers do not reach each other. A friend list alone does not solve that.
+
+| Way | What it gives | What it needs | State |
+|---|---|---|---|
+| Steam friends + invite | friend list with state (`GetFriendCount`, `GetFriendByIndex`, `GetFriendPersonaState` "Online, Offline, In-Game", `GetFriendGamePlayed`); `InviteUserToGame` sends a connect string that Steam adds to the friend's command line; the Rich Presence key `connect` enables "join game" in the friend list [1] | `SteamAPI_Init` must succeed ("A running Steam client is required"), Steam must know the app id (`steam_appid.txt` next to the exe) and the player must own it; ship `steam_api.dll` [2]. The game itself does not load Steam's library, so a plugin would bring it. Redistribution is allowed under the SDK agreement ("reproduce and distribute ... redistributable_bin", 1.1(b)) [3]; whether a mod may use another game's app id is not stated there | ✅ docs / ⬜ never tried, open legal question |
+| Steam Networking | packets "relay ... through the Valve network by default", "This prevents IP addresses from being revealed" [7]: no VPN, no open port | the Steam part above | ⬜ whether the relay works under another game's app id |
+| Steam Web API | `GetFriendList`, `GetPlayerSummaries` | an own key ("key (required)"); a private friend list gives "HTTP 401 Unauthorized"; meant "if your website needs to display information about a user" [4] | ✅ docs / 🔶 "is playing" not stated |
+| Discord Social SDK | "account linking, friends lists, game invites" [5]; lobbies with a secret (`CreateOrJoinLobby(lobbySecret)`) [8] | an own Discord application (app id), `discord_partner_sdk.dll`, a sign-in per player [8] | ✅ functions / 🔶 no data path for game packets described: it would make the invite easy, not the connection |
+| Join code (plan) | a short text (address + port) to send in any chat and paste into TruMenu; TruGhost takes the peer from it instead of the INI | nothing from third parties; over the internet together with a VPN | design only |
+| Private VPN | each machine gets a fixed address the other can reach; TruGhost only needs that address (see "Two PCs") | install once on both sides. Tailscale: "$0", "Up to 6 users", "only suitable for non-commercial use" [6]. Hamachi is still offered: "free for up to 5 computers in your network", paid from 49 $ a year; its page footer says 2003-2018 [9] | ✅ docs |
+| Port forwarding / UPnP | direct connection | router access (or a router that allows UPnP) | not recommended: an unauthenticated, unencrypted UDP port open to the internet (see "Security") |
+
+A VPN adapter often counts as a "public network" in Windows, so the Windows Firewall may refuse incoming UDP there; a
+firewall rule is the user's change (see "Firewall / antivirus").
+
+**Two game windows on one PC** (a test before two PCs): `tru.exe` references `CreateMutexW` once (🔶 possibly a
+"run once" lock; the call site is not read); both windows would read the same `TruGhost.ini` and both want port 47800
+(a later version could take 47801 when 47800 is busy, loopback only); TruLink listens on a fixed port, so the second
+window would have none. Until then the one-window test with `tools/ghost_net.py send` stands in for the friend.
+
+**Order proposed:** (1) one-window test with the sender script (TO TEST 0.2 row 5); (2) a join code page in TruMenu
+and the port pair for two windows; (3) two windows on one PC; (4) two PCs over a VPN; (5) a Steam or Discord part only
+after the questions above are decided.
+
+Sources (read 2026-12-06): [1] https://partner.steamgames.com/doc/api/ISteamFriends ·
+[2] https://partner.steamgames.com/doc/sdk/api ·
+[3] https://partner.steamgames.com/documentation/sdk_access_agreement/ ·
+[4] https://partner.steamgames.com/doc/webapi/ISteamUser ·
+[5] https://docs.discord.com/developers/discord-social-sdk/overview ·
+[6] https://tailscale.com/pricing ·
+[7] https://partner.steamgames.com/doc/features/multiplayer/networking ·
+[8] https://docs.discord.com/developers/discord-social-sdk/getting-started/using-c++ ·
+[9] https://vpn.net/
+
 ## What the figure changes in the game (`Figure=1`)
 
 Stage L and the planned stage 0 change nothing. The figure is a real instance, so:

@@ -1542,6 +1542,80 @@ goes to camera manager +0x58 (camera mode; 22 -> 61). (7) Candidates without evi
 predicate, 0x82451de0, 0x823a3d20, 0x824a28c0, 0x8240a430, 0x8225de30, 0x8233b580, receiver list 7 -> 10): JSON
 `candidates`, `EXE_PATCHES.md` "Candidates".
 
+**(3c) Upstream's 16 crash guards: what triggered them, where the cause sits, what we have instead (2026-12-06,
+VG3, upstream `origin/main` 4be8902, read only).** The header comments of upstream's stage scripts (read with
+`git show origin/main:<file>`) name the trigger of almost every guard. **Cause known ✅ 7:** `up.fmodinit` and
+`up.fmodempty` (base game / environment: FMOD fails to start, the game ignores the error; AV 0x7b92fb / 0x7c4984 at
+boot; the guard is the fix); `up.reticle` (base game, per upstream's `work/ws/giro10/out_b117/exe/reticle_guard.py`:
+Lara falls below z -100000, the cleanup loop 0x5b6dc0 frees the reticle target, 0x71e710 then uses it, AV 0x6e6fa6;
+⬜ whether the TU changes 0x71e710 is not read); `up.nullret` (converted UI path words plus a base-game lookup that
+returns a helper address instead of 0; in our data fixed since 2026-11-14, `gpda_port.u16_paths`, gates 6 / 7, so the
+guard would only be a second net); `up.s8.nullkey` (TU actions missing from the PC action table; 0x785dbf .. 0x785dc6
+uses the result of the key lookup 0x783d00 unchecked; our plugins add the TU actions, ⬜ not counted that every DLC 2
+chart action is present); `up.dtpg` (section id 25114 written as two 16-bit halves in the player's model list; fixed on
+both sides, gates `dtpid_range_scan.py` / `scan_aidata_tree.py`; our TruDataGuard is the same net); `up.chunk` (TU
+logic missing: TU 0x82305ba0 leaves the chunk doll to the death state, plus the impulse gate TU 0x823e1870; upstream's
+guard is a workaround, our port is TruShadowCombat `[Chunk] Translate=1` + `[Hit] TranslateImpulseGate=1`, ⬜ not yet
+in our exe). **Likely 🔶 4:** `up.soundplex` (converted sound nodes; our own crash at the same site on 2026-11-28, DLC 1
+pillar, was an indirect node pointer 0x000a2000 that the guard's 0x10000 threshold does not catch; rules `D.indirect`,
+`D.waveid`, `D.plexswitch`, `D.seqrepeat`, `D.dspkind`); `up.g0` (script native 0 gets an animation index outside its
+table, AV 0x448198; upstream notes the Xbox does not check either, so a mis-converted word on PC, ⬜ which one);
+`up.fx.null` and `up.fx2` (corrupted DLC 2 thrall instance list, head "next" minus 1, AV 0x625ff5 / 0x5976a3: very
+likely the clash of base script 12433, which frees field +4 as a sensor although it holds the instance pointer; fixed
+by our `script_clash_fix.py` since 2026-11-04 and upstream's B276; ⬜ not measured that the guard never fires
+afterwards). **Unknown ⬜ 5:** `up.laa` (no reason given; two guards rely on "pointer below 0x10000 = invalid");
+`up.lighttex` (light +0x418 is written only by the light setup 0x50afb0, so something overwrites it at run time);
+`up.cs` / `up.cs2` (the base game does not check that the camera shake table is loaded, 0x5ee94d / 0x5ee9bf; why it is
+missing in DLC 2 is open, DLC 2 brings its own shake file with 21 instead of 20 entries 🔶); `up.s8n` (an empty entry in
+the player's jump filter list: 0x7295a0 fetches `[ebx+ebp*4]`, 0x723335 reads its +0x14 unchecked).
+Measurements that would show the open causes: `laa` peak virtual size of `tru.exe` in a DLC 2 unit with and without
+the flag; `lighttex` / `soundplex` the guards' own counters (light block 0x83de20 `LTG1`, sound 0x83df08 / 0x83df0c /
+0x83df10, shown by TruMenu `guard.on`) after one pass each of base game / DLC 1 / DLC 2; `cs` / `cs2` TruMenu
+`cam.shakelist` right after the DLC 2 start plus a log at 0x5ee94d / 0x5ee9bc when the data field is 0; `s8.nullkey` a
+log hook at 0x785dc4; `s8n` the filter lists of the player chart (DTP 20212) offline, live `log.ledge` (0x7295a9);
+`g0` a log at 0x448100 (index against `word [set+0x38]`); `fx.null` / `fx2` the guard counters on an upstream tree from
+B276 (`.tufx` +0x30 / +0x34 / +0x44).
+**TU entries (24):** every one has a counterpart on our side: exe 7 (`k13a`, `k13b`, B274 ledge floor, `ours.*`),
+data only 1 (button map, K8), **plugin 16**. Only ours: camera mode 61 for vein type 22 (`ours.tu5e7db0`). Both but
+different: wall run z offset (3a) and `up.hairdt` (upstream only in doppelganger mode, the TU has no such condition;
+our plugin part never divided until TruShadowPower 0.27.3). Built differently, same effect: `tuload`, `s4.tm10`,
+`s4.slot7` (3b), `btnmap`, `splash` (ours also excludes the main target, as the TU does). ⬜ Upstream's eight
+`s1.tables` actions registered as no-ops ("movement not ported") are not compared with our plugins; ⬜ no TU address is
+recorded for `s1.tables`, `s2.frame`, `att608`, `keep`, `gp7` and the B274 reader.
+**Missing in our exe** (no counterpart in exe or plugin, 9 guards): `up.fmodempty` (6 B + 23 B cave 0x83de40, cave
+empty in our exe, no requires: the one to take over), `up.nullret` (1 byte, second net only), `up.cs` / `up.cs2` (caves
+0x83df90 / 0x83dfa8 empty; measure first; upstream's `cs2` script expects `cs` before it, not recorded as requires),
+`up.s8.nullkey`, `up.s8n`, `up.fx.null`, `up.g0` (all need upstream's new sections; fix the cause instead), `up.fx2`
+(cause very likely fixed; needs the new sections).
+**Missing upstream:** camera mode 61 (catalogue row present, not in its chain), the z offset 474.075 and slots 8 / 9
+(3a / 3b, not reported yet), the chunk port, the loading-screen port (in progress on its branch
+`tu-uiloading-analysis`, its question in PR #46), the continue stage `tucf` (our draft), the gates `script_count_gate`,
+`script_sfi_members`, `scan_aidata_tree`, `cine_call_gate` (only in the mirror branch we pushed, not in its main) and
+`dtpid_range_scan`; of the 41 tools in `docs/DATA_FIXES.md` 10 are in its main, 27 only in the mirror branch, 4
+nowhere (`markup2_item_fix`, `script_symbol_rules`, `soundplex_indirect_fix`, `unit_light_fix`). A missing tool does
+not mean the fault is open there: upstream rebuilt several itself (B276 - B282).
+**Our own workarounds** (beyond `CINE_NOWAIT` and the list in the upstream comparison): on: TruShadowCombat
+`[Splash] Fallback=1` (hard-coded Xbox splash values when the loaded table differs; port = data rule `D.exttuning`,
+check the log for "FALLBACK", then switch off), TruShadowPower `[Meter] Fallback=1` (copy of the file values when the
+player's extension object is not loaded), TruDataGuard (`SectionLookup`, `SectionExists`: same as `up.dtpg`), TruMenu
+`AutosavePerPart`, `AutosaveSkipEndScene`, `AutosaveSkipEndSceneDlc1`, `ContinuePicksFile` (port = stage `tucf`; the
+end-scene lock is a PC fix and should be named so), TruMenu `SubtitleFallback=1` (PC addition, the Xbox lacks the
+lines too). Off: TruMenu `guard.on` (three known crash sites), TruShadowPower `[Camera] DoppelgangerSettings` stand-in
+(the TU camera records 21237 / 21238 are not in our generalbank, so that TU behaviour is missing 🔶). Tools:
+`tools/fade_slots_translate.py` branch `WORKAROUND` (odd slot = even entry when a shader library does not match),
+`tools/web_occluder_patch.py` (hides cobweb triangles; legacy, not wired into the pipeline), `tools/dlc_patch.py`
+(legacy, carries `cine_nowait`), PC substitute shaders in the assemble path. ⬜ `force` / `skip` / `fallback` in the
+sources were narrowed by switch names, not read line by line.
+**Ranking towards "all port, no workaround":** (1) replace `CINE_NOWAIT` (measure who restarts the DLC 1 start script,
+PU1); (2) catalogue `requires` fix (done in b8559cc) plus the guard triggers in `needed_for_evidence`; (3) chunk port
+from plugin into the exe; (4) check and switch off the two `Fallback` switches; (5) report 474.075 and slots 8 / 9
+upstream; (6) measure the camera shake table (`cs` / `cs2`); (7) read the counters of the two B138 guards (light,
+sound); (8) small TU entries from plugin into the exe (K11, K14, K1, K2, predicates 1046 / 1047); (9) ask upstream to
+read the `up.fx2` counters on a tree from B276; (10) play `tucf` and retire the TruMenu autosave switches. Behind:
+deliver the TU camera records, count empty filter entries offline, log native 0's index, move the large plugin parts
+(tables, target list, wall run) into the exe. ✅ static (scripts, catalogue, plugin sources, installed exe check) / ⬜
+nothing measured live.
+
 ---
 
 ## 15. Navmesh (NavPower / BabelFlux)
