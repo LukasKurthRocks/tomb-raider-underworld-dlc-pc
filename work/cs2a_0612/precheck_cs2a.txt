@@ -1,0 +1,23 @@
+# CS2-A (2026-12-07) byte checks of the module draft work/cs2a_0612/TruMenu_Costume.cpp
+# usage (repo root): ../bin/pyt -t 120 tools/pe_bytes_check.py <exe> --file work/cs2a_0612/precheck_cs2a.txt
+# IntroReset (fix 4.1)
+0x5d40f3 8b35c4f1e700
+0x5d4138 3b35c8f1e700
+0x5d41b7 c744240438518500
+0x5d41c7 0fb705c8f1e700
+0x5d41d1 6689443e50
+0x5d41d8 c74658ffffffff
+0x5c1860 0fb777de 6685f6 7639 0fb7de 3b1dc4f1e700
+0x5c1930 0fb739 6685ff 7630 0fb7cf 3b0dc4f1e700
+# costume reference
+0x5c1760 8b442404 6a01 50 e8e4fdffff
+0x54f020 56 8b742408 8b0e 33c0 85c9 740b e81efaffff
+0x54ea50 56 8bf1 837e1801 7515
+0x54f010 8b442404 8b00 85c0 7404 83401801
+# Repair (way a)
+0x57b179 83e00f 83f80b 740a 83f808 7405 83f807
+0x57b191 8b4104 84c3 7575 8b15704fcc00 d1e8
+0x57622b a3704fcc00
+0x576217 c74608001c0000
+0x57aac7 810cc100000200
+0x85ffe4 c0847700 a0b05700
