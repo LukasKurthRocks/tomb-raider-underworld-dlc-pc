@@ -1,0 +1,25 @@
+# TruMenu 0.22.98 (GS6): byte checks of weapon.take (kWtChecks), reward.reset (kRrChecks) and the [DLC2] DPad gate
+# weapon.take: slot clear 0x6f5a10, its clip / destroy / +0x50c steps, the reserve write of 0x6e7a80, WM::Add's b != 0 call,
+# 0x716130's WM::Add(inst, b), the selector 0x704930 and its usable check
+0x006f5a10 83ec08535556 8b742418 83fe0e
+0x006f5a5d 83fe01750955e81820ffff
+0x006f5a6b 55e80ffdebff83c404c74708ffffffff
+0x006f5ae3 c6810c050000ff
+0x006e7ac7 8d844a1c050000
+0x0070e5ee 807c24180074108b8fd0000000518bcbe80d74feff
+0x007161a1 8b54241452568bcfe88283ffff
+0x00704930 a194f0e70083ec08
+0x007049db 53e81f13ffff
+# reward.reset: the pickup 0x5db6a0 (bit, table, entry, counters, chapter sums, chain tables, record count, relic sum)
+0x005db6c1 8b0d6492c50083c40c85948190ed03000f85a301000009948190ed0300
+0x005db6df 8b3d38f3e700
+0x005db712 8b57048d04f28b70040fb700c1e604037714
+0x005db730 8b0e8b156492c500c1e10403c883848a90ee030001
+0x005db74c 8b0d6492c50083848150ef03000183f80e7720
+0x005db75f 0fb6808cb85d00ff248580b85d00
+0x005db77f 83460401
+0x005db7e8 83fe02d95c24147514a16492c500d9476cd88090ef0300d99890ef0300
+0x005db880 78b75d006db75d0071b75d00000101010101010102020202020200
+# [DLC2] DPad=0: the gate target 0x71fa40 and the case end 0x71fcb9 (as work/dp1_0612/precheck_dp1.txt)
+0x0071fa40 8b1558dbfa008b82000500008b803401000083f804
+0x0071fcb9 5f5e33c05b8be55dc20400

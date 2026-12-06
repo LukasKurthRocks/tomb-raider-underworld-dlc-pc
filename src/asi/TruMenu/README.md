@@ -2928,6 +2928,66 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.98 - GS6: weapon.take, reward.reset, (1, 1) gives, body follow, D-pad in DLC 2 (2026-12-06)
+
+Built on 0.22.97 into the workspace folder `local_results/gs6_0612/build` (not installed). Offline work: nothing of this
+build has been played. Three new INI keys (`[Cheat] BodyFollow=1`, `[DLC2] DPad=1`, `[Golden] Unlocked=0`), five new
+items, five new bar rows,
+one optional code patch (`DPad=0` only) and one memory word in a script (HUD), both under byte / word checks
+(`work/gs6_0612/precheck_gs6.txt`, 20 of 20 equal on the installed exe).
+
+- **`weapon.take <name> [<give after>] [keepammo]`**: the give undone. `WM::GiveWeaponByName` 0x7161f0 creates one child
+  instance (0x716130), `WM::Add` 0x70e530 puts it into slot `[gear+0xd0]` (a second instance for hand 1 when the
+  tuning has bit 0x20), sets `P+0x50c` and HUD value 0x2b for slot 1 and the flags `[P+0x960]`; with `a = 1` the
+  instance gets the ammo message 0x71. The game's own reverse is the slot clear 0x6f5a10 (the PDA choice's path):
+  both hands, clip back into the reserve (slot 1), instance destroyed (0x5b5780), handle id -1, `P+0x50c = 0xff`.
+  `weapon.take` calls it, then puts the reserve back to its value before the take (the clip came with the give;
+  `keepammo` keeps the game's credit), runs the game's selector 0x704930(-1, 0) when the slot was the selected one,
+  and gives `<give after>` with (1, 1). The save inventory (game block +0x34c) is written only at `SAVE_SaveGame(0)`
+  (player query 0x17) - nothing to undo there. Not undone: the `[P+0x960]` flags and HUD value 0x2b (the game never
+  clears either). Refused: the only land weapon of slots 0 .. 2 (the selector would loop for ever) and a held slot
+  above 2. `weapon.take wp_dlc_gold_shotgun` also tells [Golden] not to give it back.
+- **`reward.reset <index> [<intro>] [noreload]`**: the pickup 0x5db6a0 undone. Reward bit `+0x3ed90`, the counters it
+  raised (`+0x3ee90 + (kind * 16 + c) * 4` and `+0x3ef50 + c * 4` for the reward's chapter c and its sums: c 1 .. 7 ->
+  0 -> 15, c 8 .. 13 -> 14 -> 15), the relic float `+0x3ef90` (kind 2, minus `[R+0x6c]`), each in the live block and
+  the snapshot where the bit was set, the record count of the reward table `[0xe7f338]`, and the dead bit of the
+  intro in both arenas (`+0x1357f8`); then `cp.reload`, so the reward is born again. DLC indices know their intro
+  (`kRewardSpots`), others take it as the second word.
+- **(1, 1) gives:** `weapon.give` and the [Golden] give call `GiveWeaponByName(name, 1, 1)` like the PDA choice - the
+  weapon of the slot goes through 0x6f5a10 instead of 0x6e7c10 (which dropped only hand 0: the floating uzi / pump
+  shotgun). `weapon.give <name> keep` keeps the old (1, 0).
+- **[Golden] pause and choice:** no give and no ownership check while there is no level, the main state is not 1, or a
+  costume switch runs (K1 watch, weapons message 35, the checkpoint reload after it) - the give in the middle of a
+  costume switch on 2026-12-06 16:52 ended in "Couldn't find a player object."; after the pause 3 s wait, one log
+  line each way. When the golden shotgun leaves the slots while the same Lara stays (PDA choice, `weapon.take`) it is
+  not given back until the relic is picked up again or `weapon.give` gives it (`golden.state` says `declined`).
+- **Unlock across saves** (`[Golden] Unlocked`, `golden.unlocked`; owner 2026-12-06 17:16): the game keeps its own
+  unlocks (costumes, music; IsUnlocked 0x5db8a0) only in the game block of a save, no profile store is known - so
+  TruMenu writes `[Golden] Unlocked=1` into TruMenu.ini at the first pickup. With it the weapon comes in every save and
+  game part, and a later pickup (new game, `reward.reset 219`) shows no second message; `golden.unlocked 0` forgets it.
+- **Golden shotgun in DLC 2** follows `[DLC2] DPad`: 1 = the doppelganger gets it too (once per player instance a
+  shotgun reserve of 0 gets MaxAmmo(1), since the selector skips a weapon without ammo), 0 = none, as before.
+- **`[Cheat] BodyFollow=1`** (`body.follow`): every TruMenu teleport (`player.goto`, `pos.go`, `pos.portal`,
+  `player.teleport`, `player.recall`, `bike.laratobike`, so also `cp.jump`, `reward.goto` and the ring targets) puts the
+  collision body `[[[player]+0x288]+0x718]+0x80` at Lara + the offset of the last flight on (else 0 / 0 / 316.9), one
+  `[Body]` line each. `cp.jump` ends with `cheat.flight 0 ifon`, which does nothing while flight is off.
+- **`[DLC2] DPad=1`** (`dlc2.dpad`): the PC has no D-pad gate in DLC 2 (the Xbox title update has one at TU
+  0x823eebc0), so nothing is patched; while the doppelganger plays the HUD script word generalbank 8:37 +0x5908
+  `06000070` -> `03000000` lets the weapon display loop run (5 neighbouring words checked first). `DPad=0` ports the
+  title update's gate: a 6-byte jump at 0x71fa40 to a stub that ends the case (0x71fcb9) while `+0x1244` is set.
+
+### TO TEST 0.22.98
+
+- DLC 1 with the golden shotgun: `weapon.take wp_dlc_gold_shotgun` - nothing floats, `weapon.slots` shows slot 1 empty,
+  `golden.state` says `declined`, no give after 10 s.
+- `reward.reset 219`: one `reward.reset 219 (intro 9475)` line with bit 1 / 1, counters and dead bits, then the
+  checkpoint reload; the relic is there again, the pickup gives the golden shotgun once.
+- Costume switch with the golden shotgun: `[Golden] paused: costume switch ...`, `pause over ... waits 3 s`, at most one
+  give after the reload.
+- `reward.goto 219` from the DLC 1 start: `[Body] player.goto: ...` line, no pull, the camera behind Lara.
+- DLC 2: HUD bottom left before / after (`[DLC2] D-pad HUD word ...` line); `dlc2.dpad 0`: right on the D-pad does
+  nothing (`[DLC2] D-pad gate ... on`).
+
 ## 0.22.97 - GS4: reward.goto and the golden shotgun at the DLC 1 relic (2026-12-06)
 
 Built on 0.22.96 into the workspace folder `local_results/gs4_0612/build` (not installed). Offline work: nothing of this
@@ -8565,7 +8625,7 @@ our own disassembly with `tools/pe_dis.py` / `pe_callers.py` on 2026-10-31.
 | `log.script` | the 8 NsCoreBase print / log natives (registered as natives 0..7 at 0x7b3920 .. 0x7b399e, cdecl `(instance, numArgs, DataValue *args)`, 4 bytes per argument): 0x795d30 print int, 0x795d50 bool, 0x795d80 float, 0x795db0 string (args: value, float time, bool newline) and 0x795dd0 / 0x795df0 / 0x795e10 / 0x795e30 log int / bool / float / string (value, newline). In retail they end in empty functions (0x574be0 `ret 0xc`, 0x7987b0 `ret 8`) or in sprintf into a dropped stack buffer (0x4a3200 .. 0x4a32c0). TruMenu writes a 5-byte `jmp` to its handlers over their first bytes while `log.script` is on (restored when off); a string argument is read as `char*` or pointer to one (not verified) | registration bytes at 0x7b3990 + the first bytes of all 8 |
 | `media.video.*` | player 0x4a12b0 cdecl (name, bool loop) (catalog 11.1), only when main state `[0xe7ed60]` = 10 (TRLAU: main menu); menu background name pointer `[0x8abf20]` = "medsea_loop" 0x8552a8, read at 0x5daf35 | prologue, 0x5d56e0 reader, 0x5daf35 bytes + `[0x8abf20]` == 0x8552a8 |
 | `draw.markup` / `draw.ledges` | MarkupManager `[0xdb94cc]` (vtable object); the walk 0x5c3ce0 (called with `ecx = [0xdb94cc]` at 0x5d3349): box = `[mgr+0x14]`, next `[box+4]`, `+0x20` MarkUp, `+0x28` flags; MarkUp `+0x34` position, `+0x58` poly line `{int count; points at +0x10 + 16*i}` (all moved by the world shift there = world space). Projection as TRANS_RotTransPersVectorf 0x49f630: `view = M * p`, M = 4 columns of 16 bytes at 0xa038f0; `x' = x / z * f + 256`, `y' = y / z * f + 224`, f = float `[0x8906d0]` (512.0 in the file), centre doubles 0x843a00 / 0x8454c8; drawn when z > 16 (TRLAU). The **512 x 448 screen space** is our reading of those constants and is scaled to the back buffer (`draw.scale`) - to verify live. Colour per flag bit with the catalog's (TRLAU) names, not verified for box +0x28 | 0x5c3ce8, 0x5c3d1e, 0x5c3d54, 0x5c3da2, 0x5d3349, 0x49f64e / 67f / 6f8 / 702 / 713 |
-| `weapon.give` | WM::GiveWeaponByName 0x7161f0 thiscall `ecx = [[0xfadb58]+0x500]`, `(name, 1, 0)` (catalog 17.1: the default loadout's call; blocks while the object streams in) - only when main state = 1 | prologue |
+| `weapon.give` | WM::GiveWeaponByName 0x7161f0 thiscall `ecx = [[0xfadb58]+0x500]`, `(name, 1, 1)` since 0.22.98 (the PDA choice's call; `keep` = the default loadout's `(1, 0)`; blocks while the object streams in) - only when main state = 1 | prologue |
 | `ammo.*` | reserve u16 `playerstate+0x51c+2*type`, 6 types (catalog 17.2) | HUD reader `movzx eax, word [ecx+edx*2+0x51c]` 0x6e8475 |
 | `player.health` / `player.invincible` | float `playerstate+0x628` (GetHealth 0x6e7860); MaxHealth 0x6e7990 `() -> float`; invincible = variant A of catalog 17.5 (health = MaxHealth once per game frame in PadHook; state deaths such as falls still kill) | 0x6e7860 and 0x6e7990 prologues |
 | Debug / Log | `Tru*.log` in the `.asi` folder and the `tru.exe` folder, read with `FILE_SHARE_READ \| WRITE \| DELETE`, only the new bytes (at most the last ~6 KB per second, 2 KB at first sight); ring of 512 lines; per frame only a copy of the shown lines | - |

@@ -1587,7 +1587,7 @@ def check_0211(ini_path, radial_path, rows):
         problems.append('TruMenu.cpp: StFind must only read (ReadDword / ReadWord / ReadByte)')
     mg = re.search(r'\nbool RunGoto\([^;{]*\) \{.*?\n\}', src, re.S)
     gbody = mg.group(0) if mg else ''
-    i_rk, i_set = gbody.find('RkCheck('), gbody.find('SetPosition(')
+    i_rk, i_set = gbody.find('RkCheck('), gbody.find('SetPlayerPosition(')   # 0.22.98 (GS6): with body follow
     if not (0 <= i_rk < i_set) or 'force' not in gbody:
         problems.append('TruMenu.cpp: player.goto must run the room check (RkCheck, "force") before SetPosition')
     mm = re.search(r'\nvoid M20Draw\([^;{]*\) \{.*?\n\}', src, re.S)
@@ -7309,8 +7309,8 @@ def check_02255():
         problems.append('TruMenu.cpp: RunLevelStart must check the unit and end the flight before MissionCall (%s)' % seq)
     cj = re.sub(r'//[^\n]*', '', fn_body(src, 'bool RunCpJump('))
     if 'cheat.flight 1' in cj or 'dbg.cpgo %ld' in cj: problems.append('TruMenu.cpp: cp.jump must not turn flight on')
-    if 'const char *off = flying ? "" : ";cheat.flight 0";' not in cj:
-        problems.append('TruMenu.cpp: cp.jump must end with cheat.flight 0 when flight was off')
+    if 'const char *off = flying ? "" : ";cheat.flight 0 ifon";' not in cj:   # 0.22.98 (GS6): "ifon" form
+        problems.append('TruMenu.cpp: cp.jump must end with cheat.flight 0 ifon when flight was off')
     # ---- (4) costume 857
     cb = fn_body(src, 'bool CosBlocked(')
     for want in ('"doppelganger_casual"', 'ReadDword(0x00fadb58, &tracker)', 'ReadByte(tracker + 0x1244, &dg) && dg) return false;'):
@@ -8813,7 +8813,8 @@ def check_02284():
     tick = tick[:tick.find('\n}')]
     if tick.count('ShortcutCleanupLocked(') != 2:
         problems.append('CJ1: both err stops of ShortcutTick must call ShortcutCleanupLocked')
-    for need in ('void ShortcutCleanupLocked(const char *answer)', 'if (_stricmp(g_scSteps[j], "cheat.flight 0")) continue;',
+    for need in ('void ShortcutCleanupLocked(const char *answer)',
+                 'if (_stricmp(g_scSteps[j], "cheat.flight 0") && _stricmp(g_scSteps[j], "cheat.flight 0 ifon")) continue;',
                  'strstr(answer, "no instance")'):
         if need not in src:
             problems.append('CJ1: missing %r' % need)
@@ -10129,8 +10130,9 @@ def check_02295():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.22.95 (build F8b' not in ver or '; 0.22.94 LL1b: ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.95 (build F8b" and keep "; 0.22.94 LL1b: "')
+    # 0.22.98 (GS6): later builds keep 0.22.95 as a part ("; 0.22.95 F8b ")
+    if ('"TruMenu 0.22.95 (build F8b' not in ver and '; 0.22.95 F8b ' not in ver) or '; 0.22.94 LL1b: ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.22.95 F8b part and keep "; 0.22.94 LL1b: "')
     readable = fn_body(src, 'bool W7Readable(')
     wrap, cache, loop = readable.find('if (hi <= lo) return false;'), readable.find('t_w7RdAt && now - t_w7RdAt'), \
         readable.find('for (DWORD at = lo; at < hi;)')
@@ -10159,6 +10161,30 @@ def check_02295():
             problems.append('README.md: section 0.22.95 lacks %r' % need)
     return problems, 'F8b (W7Readable refuses a wrapping range before cache and loop; lamp.solo ends after %d ms ' \
                      'without the lamp\'s light)' % 2000
+
+
+def check_02298():
+    """0.22.98 (GS6): kVersion starts with 0.22.98 and keeps the 0.22.97 part; weapon.take / reward.reset / [DLC2] DPad /
+    [Cheat] BodyFollow are in the item table and in kOpts; GoldenGive and RunWeaponGive give with (1, 1); GoldenTick
+    pauses before its one-second read (costume switch, load)."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.22.98 (build GS6' not in ver or '; 0.22.97 GS4 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.98 (build GS6" and keep "; 0.22.97 GS4 "')
+    for need in ('{"weapon.take", "action"', '{"reward.reset", "action"', '{"body.follow", "bool"', '{"dlc2.dpad", "bool"',
+                 '{"Cheat", "BodyFollow", "1"', '{"DLC2", "DPad", "1"', '{"Golden", "Unlocked", "0"',
+                 '{"golden.unlocked", "bool"', 'if (doppel && !g_dpad) return;'):
+        if need not in src:
+            problems.append('TruMenu.cpp: %r missing' % need)
+    give = fn_body(src, 'bool GoldenGive(')
+    if '(reinterpret_cast<void *>(wm), 0, name, 1, 1)' not in give:
+        problems.append('TruMenu.cpp: GoldenGive must call GiveWeaponByName with (1, 1)')
+    tick = fn_body(src, 'void GoldenTick(')
+    i_pause, i_sec = tick.find('GoldenPauseWhy('), tick.find('g_gd.nextTick = now + 1000;')
+    if not 0 <= i_pause < i_sec:
+        problems.append('TruMenu.cpp: GoldenTick must check GoldenPauseWhy every frame, before the one-second read')
+    return problems, 'GS6 (weapon.take, reward.reset, body.follow, dlc2.dpad, (1, 1) gives, [Golden] pause)'
 
 
 def check_02283():
@@ -12131,6 +12157,10 @@ def main(argv):
     for p in cproblems95: print('Q02295 %s' % p)
     if not cproblems95: print('ok: 0.22.95 %s' % csummary95)
     problems += cproblems95
+    cproblems98, csummary98 = check_02298()   # 0.22.98 (GS6)
+    for p in cproblems98: print('Q02298 %s' % p)
+    if not cproblems98: print('ok: 0.22.98 %s' % csummary98)
+    problems += cproblems98
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
