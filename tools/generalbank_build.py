@@ -53,6 +53,10 @@ Usage (from the repository root; steps 2 and 8 load the generic store, ~16 GB RA
   --base: default work/rebuild/b138_pristine/mods/generalbank.drm (pipeline step Repair, tools/b138_snapshot.py)
   --from N: resume at step N with the step files of an earlier run in OUT_DIR/steps
   --no-script104: stop after step 22 (the file before the S104 decision, EXPECT22 5c6c468d...)
+  --port-fixes: the golden-shotgun data fixes of 2026-12-06 in script 6 (PF1): step 6 with script_init_from_pc
+                --sym-fields (label path +0x10cfc 16417 -> 16897, binding count +0xeda4 0 -> 1) and step 12 also
+                +0xc7e0 1287 -> 5172 (GS4); checked against EXPECT21_PF / EXPECT22_PF / EXPECT_PF (the default files +
+                exactly these 3 words of 8:6; replayed with work/pf1_0612/pf1_replay.py, not played)
   -> OUT_DIR/mods/generalbank.drm (install with Install-TruTree.ps1 -Source OUT_DIR/mods), OUT_DIR/build_log.txt
 """
 import sys, os, shutil, subprocess, hashlib, time
@@ -62,6 +66,11 @@ import build_util as BU
 EXPECT21 = '57f5226610903c8b58a1d911d53fc65a'    # step 21 = test 38 (played 2026-10-30 21:19): titles, hint box, menu style
 EXPECT22 = '5c6c468dd16327a275b2001e6a30da4e'    # step 22 = EXPECT21 + the 6 TU input bindings (2026-11-04, not played)
 EXPECT = '66efd71d19aed26ec458cbb3f8f25421'      # step 23 = EXPECT22 + script 104 = dlc_test50l_input (played packages)
+# --port-fixes (PF1, 2026-12-06): the same steps + 3 words of script 6 (+0x10cfc 16417 -> 16897 and +0xeda4 0 -> 1 by
+# script_init_from_pc --sym-fields, +0xc7e0 1287 -> 5172 in step 12); built, not played
+EXPECT21_PF = '6896b3a60279c257e1c924200a8bc2bf'
+EXPECT22_PF = 'a6d80f7e9379997b449bff04587b7ff3'
+EXPECT_PF = 'fe7e7fa037691066af79e268ea5c066d'
 SYM = 'work/rebuild/sym_base_evidence.json'     # base evidence symbol names (finding 42, sym_calibration_check.py)
 LOCMAP = 'work/rebuild/stage1/locmap_xbox_to_pc.json'      # Xbox -> PC locals string ids (pipeline step Media)
 
@@ -73,9 +82,11 @@ def md5(p):
     return h.hexdigest()
 
 
-def steps(base, st, out, s104=True):
+def steps(base, st, out, s104=True, port_fixes=False):
     """[(number, title, [tool, args...], output file, extra environment)]"""
     S = lambda n: os.path.join(st, n)
+    pf6 = ('--sym-fields',) if port_fixes else ()               # PF1: label path 16417 -> 16897, binding count 1
+    pf12 = ',c7e0=00000507:00001434' if port_fixes else ''      # GS4: golden label text Xbox 1287 -> PC 5172
     out22 = S('22_input.drm') if s104 else out
     s104_steps = [
         (23, 'script 104: DLC 2 without costume selection', ('dlc2_player_fix.py', 'gb', out22, out), out, None),
@@ -97,7 +108,7 @@ def steps(base, st, out, s104=True):
         (5, 'script 6: vtable slot 31', ('script_vtable_insert.py', S('04_put.drm'), B, S('05_vtable.drm'), '6', '31'),
          S('05_vtable.drm'), None),
         (6, 'script 6: init values', ('script_init_from_pc.py', S('05_vtable.drm'), B, S('06_init.drm'), '6',
-                                      '--xbox', 'generalbank.drm', '--locmap', LOCMAP), S('06_init.drm'), None),
+                                      '--xbox', 'generalbank.drm', '--locmap', LOCMAP) + pf6, S('06_init.drm'), None),
         (7, 'script 6: text record ids', ('script_uitext_fix.py', '--ported', S('06_init.drm'), S('07_uitext.drm'), '6',
                                           '--locmap', LOCMAP), S('07_uitext.drm'), None),
         (8, 'convert TU scripts 6 + 10', ('generalbank_dlc.py', S('08_s6_10'), '--scripts', '6,10'),
@@ -113,7 +124,7 @@ def steps(base, st, out, s104=True):
                                         S('07_uitext.drm'), '9', S('09_put.drm'), '9', S('11_records.drm'),
                                         '--locmap', LOCMAP), S('11_records.drm'), None),
         (12, 'script 6: title records', ('script_word_set.py', S('11_records.drm'), S('12_titles.drm'), '6',
-                                         'e948=00000000:00010000,ea50=0000019a:000001b0,ea58=00000000:00010000'),
+                                         'e948=00000000:00010000,ea50=0000019a:000001b0,ea58=00000000:00010000' + pf12),
          S('12_titles.drm'), None),
         (13, 'script 9: prototype count', ('script_word_set.py', S('12_titles.drm'), S('13_count.drm'), '9',
                                            '1020=000b0000:0000000b'), S('13_count.drm'), None),
@@ -147,8 +158,10 @@ def steps(base, st, out, s104=True):
 def main(argv):
     base = 'work/rebuild/b138_pristine/mods/generalbank.drm'; start = 1
     s104 = '--no-script104' not in argv
-    argv = [a for a in argv if a != '--no-script104']
-    expect = EXPECT if s104 else EXPECT22
+    pf = '--port-fixes' in argv
+    argv = [a for a in argv if a not in ('--no-script104', '--port-fixes')]
+    e21, e22, e23 = (EXPECT21_PF, EXPECT22_PF, EXPECT_PF) if pf else (EXPECT21, EXPECT22, EXPECT)
+    expect = e23 if s104 else e22
     if '--base' in argv: k = argv.index('--base'); base = argv[k + 1]; del argv[k:k + 2]
     if '--expect' in argv: k = argv.index('--expect'); expect = argv[k + 1]; del argv[k:k + 2]
     if '--from' in argv: k = argv.index('--from'); start = int(argv[k + 1]); del argv[k:k + 2]
@@ -165,7 +178,7 @@ def main(argv):
     log = open(os.path.join(outdir, 'build_log.txt'), 'a', encoding='utf-8')
     log.write('=== generalbank_build %s base %s (md5 %s) from step %d\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), base,
                                                                          md5(base), start))
-    plan = steps(base, st, out, s104)
+    plan = steps(base, st, out, s104, pf)
     for n, title, cmd, made, env in plan:
         if n < start:
             if not os.path.isfile(made): sys.exit('--from %d: output of step %d missing: %s' % (start, n, made))
@@ -184,17 +197,17 @@ def main(argv):
             sys.exit('step %d failed (exit %d, output %s)' % (n, r.returncode, 'present' if os.path.isfile(made) else 'missing'))
         msg = '        -> %s md5 %s (%.0f s)' % (os.path.relpath(made), md5(made), time.time() - t0)
         print(msg, flush=True); log.write(msg + '\n')
-        if n == 21:     # the played test 38 file - every later step builds on it
-            ok21 = md5(made) == EXPECT21
-            msg = '        step 21 %s the played test 38 file %s' % ('identical to' if ok21 else 'DIFFERS from', EXPECT21)
+        if n == 21:     # the played test 38 file (--port-fixes: + the 3 words) - every later step builds on it
+            ok21 = md5(made) == e21
+            msg = '        step 21 %s the %s %s' % ('identical to' if ok21 else 'DIFFERS from',
+                                                  'port-fixes step 21 file' if pf else 'played test 38 file', e21)
             print(msg, flush=True); log.write(msg + '\n')
-            if not ok21 and expect.lower() != 'none': log.close(); sys.exit('step 21 differs from the played test 38 file')
+            if not ok21 and expect.lower() != 'none': log.close(); sys.exit('step 21 differs from %s' % e21)
         if n == 22 and s104:    # the input bindings file of 2026-11-04 - step 23 builds on it
-            ok22 = md5(made) == EXPECT22
-            msg = '        step 22 %s the step 22 file of 2026-11-04 %s' % ('identical to' if ok22 else 'DIFFERS from',
-                                                                            EXPECT22)
+            ok22 = md5(made) == e22
+            msg = '        step 22 %s the step 22 file %s' % ('identical to' if ok22 else 'DIFFERS from', e22)
             print(msg, flush=True); log.write(msg + '\n')
-            if not ok22 and expect.lower() != 'none': log.close(); sys.exit('step 22 differs from %s' % EXPECT22)
+            if not ok22 and expect.lower() != 'none': log.close(); sys.exit('step 22 differs from %s' % e22)
     got = md5(out)
     if expect.lower() == 'none':
         res = 'result %s md5 %s (not compared)' % (out, got)

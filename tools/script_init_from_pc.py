@@ -26,9 +26,15 @@ played) a learned u16 value map that IS the locals id map (is_loc_map) maps ever
 generalbank script 6 two such fields are learned, and the TU-only golden-shotgun label +0xc7e0 becomes Xbox 1287 ->
 PC 5172 (without it the Xbox value stays: PC 1287 = 'Rewards'); the same run also yields +0xe940 1284 -> 5169 and
 +0xea50 410 -> 432, the values steps 7 / 12 of generalbank_build set later.
+With --sym-fields (PF1, 2026-12-06, opt-in for the same reason; generalbank_build --port-fixes) a learned u16 value
+map that IS the Symbol map (is_sym_map: every pair = dlc_generic.DlcIds.sym) maps every TU-only value through
+DlcIds.sym: the 'glyph' words of userType 361 are label-binding paths [member name, field name] (Xbox 360 / 361 ->
+PC 362 / 363), and the golden-shotgun entry's path +0x10cfc names the TU-only label Xbox 16417 = PC 16897 (the member
+the converter renamed). Its value is then known, so that entry's binding count (+0xeda4) is no longer zeroed: 1 as on
+the Xbox (the 'unknown glyph 0x4021' of DLC 2 test 10 was this unmapped Symbol).
 
 Usage (from the repository root):
-  ..\\bin\\venv\\Scripts\\python.exe -I -X utf8 tools/script_init_from_pc.py IN_DRM REF_DRM OUT_DRM SCRIPT_ID [--xbox NAME [--retail] [--xbox-id N]] [--locmap FILE [--loc-fields]]
+  ..\\bin\\venv\\Scripts\\python.exe -I -X utf8 tools/script_init_from_pc.py IN_DRM REF_DRM OUT_DRM SCRIPT_ID [--xbox NAME [--retail] [--xbox-id N]] [--locmap FILE [--loc-fields]] [--sym-fields]
   --xbox-id N: the Xbox script id when it differs from SCRIPT_ID (the hint box: title update script 10 = PC script 9;
   the port keeps the Xbox offsets, so the Xbox words are read at the same offsets)
 """
@@ -98,10 +104,21 @@ def is_loc_map(vmap, locmap):
     return bool(locmap) and bool(pairs) and all(locmap.get(str(xv)) == pv for xv, pv in pairs)
 
 
-def learn_rules(wa, ita, xd, pd, wb, itb, pairs, locmap=None):
+def is_sym_map(vmap, ids):
+    """PF1 (2026-12-06): a learned u16 value map whose every pair (0 / 0xffff aside) is Xbox Symbol -> the PC Symbol
+    the converter gives it (dlc_generic.DlcIds.sym) is a Symbol field: the label-binding paths of the loading-screen
+    menu entries (userType 361: [member name, field name], Xbox 360 / 361 -> PC 362 / 363 - read as 'button glyphs + 2'
+    since DLC 2 test 10). Values it has not seen are then mapped with ids.sym (the golden entry's path names the
+    TU-only label 16417, the converter renamed that member to 16897)"""
+    pairs = [(xv, pv) for xv, pv in vmap.items() if xv not in (0, 0xffff)]
+    return ids is not None and bool(pairs) and all(ids.sym(xv) == pv for xv, pv in pairs)
+
+
+def learn_rules(wa, ita, xd, pd, wb, itb, pairs, locmap=None, ids=None):
     """per (type tag, userType, path): byte orders that turn the Xbox word into the PC word in EVERY informative
     observation, and u16 value maps (after a per-half swap) for fields whose values differ (button glyph codes);
-    a value map that is the locals id map (is_loc_map) becomes a 'locmap' rule"""
+    a value map that is the locals id map (is_loc_map) becomes a 'locmap' rule, one that is the Symbol map
+    (is_sym_map, with ids) a 'symmap' rule"""
     obs = collections.defaultdict(list)
     for (tag, ut), ia, ib in pairs:
         la, lb = list(leaves(wa, ita, ia)), list(leaves(wb, itb, ib))
@@ -119,8 +136,25 @@ def learn_rules(wa, ita, xd, pd, wb, itb, pairs, locmap=None):
             for h in (0, 2):
                 xv = struct.unpack_from('>H', x, h)[0]; pv = struct.unpack_from('<H', p, h)[0]
                 if vmap.setdefault(xv, pv) != pv: good = False
-        if good: rules[key] = ('locmap' if is_loc_map(vmap, locmap) else 'u16map', vmap)
+        if not good: continue
+        if is_loc_map(vmap, locmap): rules[key] = ('locmap', vmap)
+        elif is_sym_map(vmap, ids): rules[key] = ('symmap', vmap)
+        else: rules[key] = ('u16map', vmap)
     return rules
+
+
+def sym_word(x, vmap, ids, st, o, log):
+    """the PC word of a 'symmap' field: each u16 half through the learned pairs, else through ids.sym (0 / 0xffff kept)"""
+    out = []
+    for h in (0, 2):
+        v = struct.unpack_from('>H', x, h)[0]
+        if v in (0, 0xffff): pv = v
+        elif v in vmap: pv = vmap[v]
+        else:
+            pv = ids.sym(v); st['TU-only Symbols mapped by a learned Symbol field'] += 1
+            log.append('+%#x half %d: Xbox Symbol %d -> PC %d' % (o, h // 2, v, pv))
+        out.append(struct.pack('<H', pv))
+    return b''.join(out)
 
 
 def loc_word(x, vmap, locmap, st):
@@ -135,7 +169,7 @@ def loc_word(x, vmap, locmap, st):
     return b''.join(out)
 
 
-def apply_rules(d, w, it, xd, ia, tag, ut, rules, st, locmap=None):
+def apply_rules(d, w, it, xd, ia, tag, ut, rules, st, locmap=None, ids=None, log=None):
     """re-derive the words of one TU-only member; True when a glyph value is not in the learned map"""
     unknown = False
     for path, o in leaves(w, it, ia):
@@ -144,10 +178,14 @@ def apply_rules(d, w, it, xd, ia, tag, ut, rules, st, locmap=None):
         x = bytes(xd[o:o + 4])
         if r[0] == 'perm': new = perm(x, r[1])
         elif r[0] == 'locmap': new = loc_word(x, r[1], locmap, st)
+        elif r[0] == 'symmap': new = sym_word(x, r[1], ids, st, o, log if log is not None else [])
         else:
             hv = [struct.unpack_from('>H', x, h)[0] for h in (0, 2)]
             if any(v not in r[1] for v in hv if v):       # byte order still per 16-bit half; unknown value kept
                 st['TU-only glyph values not in the learned map (Xbox value kept)'] += 1; unknown = True
+                if log is not None:
+                    log.append('+%#x userType %d path %s: u16 values %s kept, learned map %s' % (
+                        o, ut, path, hv, sorted(r[1].items())[:8]))
             new = b''.join(struct.pack('<H', r[1].get(v, v)) for v in hv)
         if bytes(d[o:o + 4]) != new: d[o:o + 4] = new; st['TU-only init words changed by rule'] += 1
         else: st['TU-only init words already right'] += 1
@@ -217,6 +255,7 @@ def pair_entries(wa, sd, wb, pd, prl, x, st, by_name=False):
 def main(argv):
     by_name = '--by-name' in argv; argv = [a for a in argv if a != '--by-name']
     loc_fields = '--loc-fields' in argv; argv = [a for a in argv if a != '--loc-fields']   # GS4, see is_loc_map()
+    sym_fields = '--sym-fields' in argv; argv = [a for a in argv if a != '--sym-fields']   # PF1, see is_sym_map()
     xname = None; retail = '--retail' in argv; argv = [a for a in argv if a != '--retail']
     if '--xbox' in argv: k = argv.index('--xbox'); xname = argv[k + 1]; del argv[k:k + 2]
     xid = None      # Xbox script id when it differs from the PC one (title update script 10 = PC script 9)
@@ -232,7 +271,7 @@ def main(argv):
     wa = SC.Walk(s.data, ra, 'le'); wa.run(); wb = SC.Walk(p.data, rb, 'le'); wb.run()
     ita, itb = dict(ra.internal), dict(rb.internal)
     ita0 = dict(ita)        # relocations before any re-layout: field rules are learned in the Xbox layout
-    d = bytearray(s.data); st = collections.Counter(); seen = set(); shapes = []; pairs = []
+    d = bytearray(s.data); st = collections.Counter(); seen = set(); shapes = []; pairs = []; sym_log = []
     x = None
     if xname:
         import dtp_word_classes as C
@@ -248,14 +287,19 @@ def main(argv):
         copy_tree(d, wa, ita, p.data, wb, itb, ia, ib, st, seen, shapes)
     only = list(collections.OrderedDict.fromkeys(k for k, _ in only_e))
     if xname:       # members without a PC counterpart: byte order per field learned from the paired members
-        rules = learn_rules(wa, ita0, x['data'], p.data, wb, itb, pairs, locmap if loc_fields else None)
+        ids = None
+        if sym_fields:
+            import dlc_generic as DG
+            ids = DG.DlcIds()
+        rules = learn_rules(wa, ita0, x['data'], p.data, wb, itb, pairs, locmap if loc_fields else None, ids)
         st['field rules learned'] = len(rules)
         st['of them string id fields (locmap)'] = sum(1 for r in rules.values() if r[0] == 'locmap')
+        if sym_fields: st['of them Symbol fields (symmap)'] = sum(1 for r in rules.values() if r[0] == 'symmap')
         for key, a in only_e:
             if True:
                 ia = ita.get(a + 16)
                 if ia is None: continue
-                if apply_rules(d, wa, ita, x['data'], ia, key[2], key[3], rules, st, locmap) and key[3] == GLYPH_UT:
+                if apply_rules(d, wa, ita, x['data'], ia, key[2], key[3], rules, st, locmap, ids, sym_log) and key[3] == GLYPH_UT:
                     # a glyph the PC font map does not know (title update: 0x4021) crashed the engine's menu-entry
                     # text code (DLC 2 test 10) - empty the glyph list: count (word 0 of the struct) = 0. Only for the
                     # glyph-list struct: in the loading-screen title texts (userType 301) word 0 is a flag the DLC
@@ -277,6 +321,7 @@ def main(argv):
     os.makedirs(os.path.dirname(os.path.abspath(out)), exist_ok=True)
     open(out, 'wb').write(DW.cdrm_encode(raw, 'le'))
     print('script %d: %s' % (sid, dict(st)))
+    for line in sym_log: print('value map:', line)
     if shapes: print('nodes of another shape (ours offset, words, PC offset, words):', ', '.join('0x%x %d / 0x%x %d' % x for x in shapes[:12]))
     with_init = list(collections.OrderedDict.fromkeys(k for k, a in only_e if ita.get(a + 16) is not None))
     print('data members without a PC counterpart: %d (%d with init, kept as converted): %s' % (

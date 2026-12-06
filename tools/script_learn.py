@@ -150,19 +150,49 @@ def path_words(xd, W, e='be'):
     return out
 
 
+UIDEBUG_UT = 329           # Xbox userType Symbol of uidebugtext (native type script 8:91; PC 331)
+
+
+def uidebug_words(xd, W, e='be'):
+    """PF1 (2026-12-06): init leaves of uidebugtext members / args / locals -> class by their path in the init tree.
+    The learned table has no informative words for this userType, so its labels fell back to the generic prefix
+    ('init', 10, 1[, 0]) = id16a:100 (a Symbol in the first u16): counts, floats and colours became u16 halves with the
+    first one Symbol-mapped (dlc_dungeon 23339 m2, the unlock screen's developer sentence: size 9.0 -> 2.4e-41, -1.0 ->
+    6.9e-41, flag 1 -> 0x10000; 45 more members named 1613 in 24 unit DRMs: flag + two 0.1 floats). The layout is the
+    PC's own pair, PC generalbank 9 m1 / Xbox retail generalbank 10 m1 (work/pf1_0612/pf1_init_pair.py): every word
+    u32 / float / colour (s32), the text node (0, 92, *) a string (raw), (0, 108) a byte field (raw). -> {offset:
+    class}. TRUDLC_SCRIPT_UIDEBUG=off restores the learned classes (A/B runs)."""
+    import script_init_from_pc as SIP
+    E = '>' if e == 'be' else '<'
+    out = {}
+    for nm, t, n, sz in W.arrays:
+        if nm not in ('members', 'args', 'locals') or sz != 20: continue
+        for k in range(n):
+            a = t + 20 * k
+            if a + 20 > len(xd) or struct.unpack_from(E + 'H', xd, a + 4)[0] != UIDEBUG_UT: continue
+            ia = W.it.get(a + 16)
+            if ia is None: continue
+            for path, o in SIP.leaves(W, W.it, ia):
+                if o + 4 <= len(xd): out[o] = 'raw' if path[:2] == (0, 92) or path == (0, 108) else 's32'
+    return out
+
+
 def convert(xd, rel, ids, T, fallback=None, W=None):
     """xd: Xbox section data, rel: parsed BE reloc. fallback(w, xw) -> class for words the walker did not label.
-    Symbol path words (path_words) are converted as two Symbols (id16ab:100) whatever the label table says."""
+    Symbol path words (path_words) are converted as two Symbols (id16ab:100) whatever the label table says;
+    uidebugtext init words (uidebug_words) by their path in the PC layout."""
     W = W or S.walk(xd, rel)
     out = bytearray(xd)
     skip = set(rel.pointer_offsets()) | set(rel.id_offsets())
     paths = path_words(xd, W) if os.environ.get('TRUDLC_SCRIPT_PATHS', '').lower() != 'off' else set()
     iref = os.environ.get('TRUDLC_SCRIPT_INSTREF', '').lower() != 'off'      # P4.8 (2026-11-14), see INSTREF_UT
+    udbg = uidebug_words(xd, W) if os.environ.get('TRUDLC_SCRIPT_UIDEBUG', '').lower() != 'off' else {}
     for w in range(0, len(xd) // 4 * 4, 4):
         if w in skip: continue
         xw = xd[w:w + 4]
         lab = W.lab.get(w)
-        if w in paths: c = 'id16ab:100'
+        if w in udbg: c = udbg[w]
+        elif w in paths: c = 'id16ab:100'
         elif iref and instref(lab, xw): c = INSTREF_CLASS
         elif lab is not None: c = T.best(lab + ('~' + _shape(xw),))
         elif fallback is not None: c = fallback(w, xw)
