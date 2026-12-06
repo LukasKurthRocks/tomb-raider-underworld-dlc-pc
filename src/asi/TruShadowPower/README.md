@@ -43,6 +43,27 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.3: `[Cloth] ClothTuTimeStep` divides at last (2026-12-06)
+
+Built 2026-12-06 into the workspace folder `local_results\t0612\build_sp`, not installed, not played. Read while
+comparing with the original port's `up.hairdt` (same site 0x5bbec2): since 0.15 the switch never did anything. The
+stub took the instance from `[esp+4]`, but the PC function 0x5bbe70 reuses its argument's stack slot as the key of the
+component lookup (0x5bbe92 `mov dword [esp+0x10],0xe`, then `call 0x5c33c0`, which only reads it and ends with
+`ret 4`) - at the site that slot holds 0xe, the compare with the player was never true. 0.27.3 takes the TU's r26
+from the component: `[component+0]` = its owner instance (the update 0x45d680 reads `[comp+0]` +0x14 = the instance
+flags, +0x90, +0xa3; the original port's `up.hairdt` uses the same word). Still exactly the TU's rule: no doppelganger
+condition, no scale test (the original port adds both). Two proof lines, so the owner word is shown in the first
+session: `cloth time step: first cloth update through tru+0x1bbec2 - owner [component+0] 0x... , player [0xe7f094]
+0x...` and, if 256 updates pass without one of the player, `cloth time step: <n> cloth updates, none of the player
+... - [component+0] may not be the owner`. Default stays off. With the original port's exe (`up.hairdt` at the same
+site) the plugin's byte check refuses as before (`code does not match (site tru+0x1bbec2) - off`).
+
+| # | TO TEST 0.27.3 (`[Cloth] ClothTuTimeStep=1`, DLC 2) | expected |
+|---|---|---|
+| 1 | load a DLC 2 level | `[Cloth] ClothTuTimeStep=1 - tru+0x1bbec2 runs ...`, then `first cloth update ... owner 0x<a>, player 0x<b>` and `first player cloth update with the TU division` |
+| 2 | shadow power on (world 0.3), strike, watch the ponytail | normal length, moves at normal speed; log `world time scaled - player cloth dt ... / world scale 0.3..` |
+| 3 | the same with the switch off | the ponytail stretches / lags (the old picture) |
+
 ## 0.27.2: the meter init's HUD store (W7, 2026-11-14)
 
 Built 2026-11-14 into `work\asi\w7_1411` (0 warnings), not installed, not played. Live 13.11. 20:49 (DLC 2 after

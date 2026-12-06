@@ -185,6 +185,15 @@ cave) are kept as md5 only; they come from `--upstream-exe` (the B270 exe) and a
 required entries (`requires`, e.g. every hook into a new section needs `up.sections`) and refuses alternatives chosen
 together (`conflicts`).
 
+Fixed 2026-12-06: five entries lacked `requires up.sections` although their sites are jumps into the new sections
+(`up.s2.frame` 0x7228af -> 0x123e03f, `up.s2.pred` 0x7655c0 -> 0x123e049, `up.fx.cm` 0x7227db / 0x722866 ->
+0x1241356 / 0x124137d, `up.fx2` 0x5bc70e -> 0x1241482, `up.keep` 0x5de3b6 -> 0x1241600). Each site is only the
+4-byte rel32 of a call / jmp whose opcode byte did not change, and the generator's rule looked for the opcode inside
+the site. `refs_new_sections` in `work/exe_0112/make_catalog.py` now also reads every e8 / e9 of the patched exe that
+overlaps a site; with it all 39 upstream entries agree with their `requires` (0 differ). `--only up.keep` alone
+therefore adds `up.sections` now; before, it wrote a jump into a section the exe did not have. TruMenu's table
+`TruExePatches.h` was generated again (page "Exe patches": these five show "needs sections").
+
 ## Plugin overlaps
 
 Our plugins check the bytes of every site they write (they refuse on a mismatch). With an exe that holds upstream

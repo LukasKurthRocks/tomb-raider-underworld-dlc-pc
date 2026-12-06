@@ -2,7 +2,7 @@
 // Change the catalogue (or TOGGLE in the generator), then `../bin/pyt tools/exe_patches_header.py write`;
 // `... check` compares this file with the catalogue (exit 0 = equal). TruMenu 0.22.74 page "Exe patches"
 // (0.22.78: + the short names "short" / "short_de" of the page column).
-// catalogue md5 036c4d0aafa07e563c5b8a765bc15fb3: 45 entries, 117 sites; A/B switches: B274, ours.k13a, ours.tu5e7db0, ours.tu6fe790
+// catalogue md5 13ab0c59f157429c1f8c42ac0bc25e52: 45 entries, 117 sites; A/B switches: B274, ours.k13a, ours.tu5e7db0, ours.tu6fe790
 #pragma once
 
 struct ExpSite {
@@ -21,7 +21,7 @@ struct ExpEntry {
     const char *whyShort;                    // "A/B", or why it is display only (page column)
     const char *why;                         // the long reason (help line, exe.list)
 };
-const char kExpCatalogMd5[] = "036c4d0aafa07e563c5b8a765bc15fb3";
+const char kExpCatalogMd5[] = "13ab0c59f157429c1f8c42ac0bc25e52";
 const ExpSite kExpSites[] = {
     {0x00400116, 1, false, false, "03", nullptr, "23", nullptr},
     {0x00582200, 6, false, false, "83ec0c568bf1", nullptr, "e9fbbb2b0090", nullptr},
@@ -206,14 +206,14 @@ const ExpEntry kExpEntries[] = {
      "per-frame player hook (shadow module, hook_lara chain)",
      "Per-frame player hook", "Spieler-Haken je Bild",
      "", 37, 1, false,
-     "not analysed",
-     "upstream in-place site - not checked for a live switch (plugins port parts at run time)"},
+     "needs sections",
+     "code / data in the sections added by up.sections (.tuload / .tuext / .tufx / .tufin)"},
     {"up.s2.pred", "TU (upstream translation)", "DLC 2",
      "predicates 1046 / 1047: doppelganger meter bit 0 / bit 6",
      "Predicates 1046 / 1047", "Pr\303\244dikate 1046 / 1047",
      "", 38, 2, false,
-     "hook + cave",
-     "jump / call into a cave - not checked for a live switch (plugin hooks, caves)"},
+     "needs sections",
+     "code / data in the sections added by up.sections (.tuload / .tuext / .tufx / .tufin)"},
     {"up.s4.tm10", "TU (upstream translation)", "DLC 2",
      "targeting list 7 -> 10, mask 0x71 -> 0x3f1, array 0x1c -> 0x28 (10 sites)",
      "Targeting list 7 -> 10", "Zielliste 7 -> 10",
@@ -308,8 +308,8 @@ const ExpEntry kExpEntries[] = {
      "K11 CombatManager::Update: skip adrenaline tick + bar in doppelganger mode (TU 0x823dca00)",
      "No adrenaline tick (doppelganger)", "Kein Adrenalin-Takt (Doppelg\303\244ngerin)",
      "", 87, 2, false,
-     "not analysed",
-     "upstream in-place site - not checked for a live switch (plugins port parts at run time)"},
+     "needs sections",
+     "code / data in the sections added by up.sections (.tuload / .tuext / .tufx / .tufin)"},
     {"up.fx.null", "guard", "DLC 2",
      "null pointer guard edi = 0 in 0x625f60",
      "Null pointer guard 0x625f60", "Nullzeiger-Schutz 0x625f60",
@@ -320,14 +320,14 @@ const ExpEntry kExpEntries[] = {
      "instance pointer guard before 0x597690 (RemoveInstance)",
      "RemoveInstance guard", "RemoveInstance-Schutz",
      "", 90, 1, false,
-     "not analysed",
-     "upstream in-place site - not checked for a live switch (plugins port parts at run time)"},
+     "needs sections",
+     "code / data in the sections added by up.sections (.tuload / .tuext / .tufx / .tufin)"},
     {"up.keep", "TU (upstream translation)", "DLC 2",
      "K12 player keep list: current player object into GlobalInfo +4 list",
      "Player keep list", "Spieler-Behalteliste",
      "", 91, 1, false,
-     "not analysed",
-     "upstream in-place site - not checked for a live switch (plugins port parts at run time)"},
+     "needs sections",
+     "code / data in the sections added by up.sections (.tuload / .tuext / .tufx / .tufin)"},
     {"up.gp7", "TU (upstream translation)", "DLC 2",
      "GlobalParams[7] TU + shadow sounds / meter HUD",
      "GlobalParams[7] + meter HUD", "GlobalParams[7] + Leisten-HUD",

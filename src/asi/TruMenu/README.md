@@ -2928,6 +2928,59 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## 0.22.96 - T0612: the eight points of the game test of 2026-12-05 (2026-12-06)
+
+Built on 0.22.95 into the workspace folder `local_results/t0612/build` (not installed). Offline work: nothing of this
+build has been played; `tools/trumenu_quick_check.py` = `all ok`. No new INI key, no new hook, no code patch; one new
+game-memory read on the render thread (the DLC marker beside its row).
+
+- **Crash fix (W-0612-2).** Ten rows have no value function (`toast.test`, the toast with text, `toast.hide`,
+  `toast.save`, `toast.reset`, `exe.set`, the two motorbike rows, `live.reset`, `live.xbox`). Five places called
+  `item->value(...)` without a test, so asking such a row for its value jumped to address 0 - the crash of 2026-12-05
+  23:56 with the command line open (dump: return address in `ItemValueText` / `CmdValue`, table row `toast.save`).
+  Every reader goes through `ItemValue` now; a row without a value function has an empty value.
+- **Sounds in the main menu (W-0612-1).** `toast.sound ui:<id>` / `ui:last`, `snd.loaded`, `snd.play` and `snd.stop`
+  no longer need a level: the play calls 0x5954b0 / 0x593c90 take no player (the game plays its own menu clicks
+  through 0x593c90 in the main menu), the list only reads the DTP table, and the section stop 0x58b3b0 walks the sound
+  manager's own list. `dtp:<id>` keeps its level lock - it plays at Lara's position. The other checks stay (byte
+  checks, "a ready SoundPlex section").
+- **Command line: the newest answer wraps** at the window's width instead of being cut at 130 characters (older
+  answers stay one cut line); the kept answer text is 400 characters (was 200).
+- **Quick bar: a queued row shows its real answer.** A row that runs on the game thread answered `queued` in the
+  footer and stayed that way even when the game thread refused it two lines later. The bar now waits for that request
+  (up to 5 s) and shows its answer, red when it starts with `err`.
+- **Flight off with the collision body far away.** In the test `cp.jump` ended with `cheat.flight 0` after a
+  `player.goto` in flight (the flight had been switched on by hand during the row): the body was 34757 units from its
+  place, flight off dragged Lara there at 316.05 units a frame, she fell out of the world. The same log shows that the
+  flight itself carries the body (1 - 17 units from its place after 13987 - 29669 units flown, five flights, no pull)
+  and that the position write in flight left it behind. One long flight without a teleport ended 9179 units apart and
+  showed no pull in the 24 frames before a unit change, so the limit is a warning, not a proof. No setter for the body is known, so
+  `cheat.flight 0` is now refused once while the body is more than 150 units from its place - the answer names the
+  distance - and the same request again within 5 s switches the flight off anyway. A level load's own flight off does
+  not ask. `cp.jump` is unchanged; its last step can now end with that answer, Lara stays in flight at the checkpoint.
+- **DLC marker row**: the live value (`0x00000200 DLC 1` ...) stands beside the row all the time, not only after
+  pressing right.
+- **Label log**: the list of already named instances has 1024 places (was 64). DLC 2 has more unlabelled instances
+  than 64, so each one was noted again every frame (30000 - 51000 dropped notes per 10 s in the log).
+- **Frame time**: one log line a minute that had frames, `[Frame] 60 s: <n> frame(s), mean <ms> (<fps>), longest <ms>,
+  <n> over 33.4 ms, <n> over 100 ms, <n> pause(s) of 1 s or more, unit '<unit>'` (wall clock between two Present
+  calls; a gap of 1 s or more counts as a pause), and the info row `frame.now` (this minute and the last finished one).
+
+### TO TEST 0.22.96
+
+- Crash: open the command line (L3 on the bar), type `get toast.save` and `list toast` - an answer, no crash.
+- Sound in the main menu (command line): `snd.loaded`, then `snd.play <id>` with two ids of the list, `snd.stop`;
+  after a menu click `snd.play last`. Expected: the sounds play, no "only in a level" answer.
+- Command line: `get toast.status` (a long answer) - the green answer line wraps, nothing is cut.
+- Quick bar: in the main menu run a row that needs a level (a queued one) - the footer turns red with the reason
+  instead of staying at `queued`.
+- Flight: flight on, `player.goto <instance far away>`, flight off. Expected: red answer "flight stays on: Lara's
+  collision body is <n> units away ...", Lara keeps flying. Fly back near the start or press again within 5 s
+  (then the old pull happens). A normal flight (no teleport) switches off at the first press as before.
+- Saves -> Autosaves -> DLC marker: the value stands beside the row in the main game, DLC 1 and DLC 2.
+- Frame time: play two minutes in DLC 2, then `frame.now` (row "Frame time (last minute)" below "Debug state") and the
+  `[Frame]` lines in `TruMenu.log`.
+
 ## 0.22.95 - F8b: fixes of the second code review (2026-12-05)
 
 Built on 0.22.94 into the workspace folder `local_results/f8b_0512/build` (not installed). Offline work: nothing of

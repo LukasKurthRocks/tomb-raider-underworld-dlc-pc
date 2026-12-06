@@ -283,13 +283,24 @@ def put(rec, key, data, limit):
         rec[key + '_md5'] = X.md5(data)
 
 
-def refs_new_sections(va, data):
+def refs_new_sections(va, data, new_pe=None):
     for index in range(len(data) - 3):
         word = struct.unpack_from('<I', data, index)[0]
         if NEW_LO <= word < NEW_HI:
             return True
         if data[index] in (0xe8, 0xe9) and index + 5 <= len(data):
             target = (va + index + 5 + struct.unpack_from('<i', data, index + 1)[0]) & 0xffffffff
+            if NEW_LO <= target < NEW_HI:
+                return True
+    # 2026-12-06: a site may be only a part of a call / jmp - the opcode byte (and sometimes rel32 bytes) did not
+    # change, so they are outside the site (up.s2.frame, up.s2.pred, up.fx.cm, up.fx2, up.keep had no requires).
+    # Read every e8 / e9 of the patched exe whose five bytes overlap the site.
+    if new_pe is not None:
+        for at in range(va - 4, va + len(data)):
+            ins = new_pe.read(at, 5)
+            if ins[0] not in (0xe8, 0xe9):
+                continue
+            target = (at + 5 + struct.unpack_from('<i', ins, 1)[0]) & 0xffffffff
             if NEW_LO <= target < NEW_HI:
                 return True
     return False
@@ -315,7 +326,8 @@ def upstream_entries(old, new):
                       for _, sva, _, _, rsize in new_pe.sections if NEW_LO <= sva < NEW_HI]
         if not sites:
             raise SystemExit('entry %s has no changed byte' % ident)
-        needs = ident != 'up.sections' and any(refs_new_sections(int(s['va'], 16), data) for s, data in sites)
+        needs = ident != 'up.sections' and any(refs_new_sections(int(s['va'], 16), data, new_pe)
+                                                for s, data in sites)
         out.append(upstream_meta(ident, order, stage, build, title, note, [s for s, _ in sites], needs))
     return out, len(changed)
 

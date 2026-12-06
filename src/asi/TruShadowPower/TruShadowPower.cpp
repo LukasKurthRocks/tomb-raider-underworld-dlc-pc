@@ -138,6 +138,10 @@
 // HUD value [0xfae8d4] every frame - over this plugin's meter. The TU calls both only while gameTracker+0x1244 is 0.
 // [Adrenaline] Translate=1 (default) does the same at the PC call sites; [Adrenaline] Log=1. Section "0.18" below.
 //
+// 0.27.3 (2026-12-06, project doc Befund-VG3-0612.md section 11): [Cloth] ClothTuTimeStep fixed - the stub read the
+// instance from [esp+4], where the site already holds the lookup key 0xe, so it never divided; it takes the owner from
+// [component+0] now, plus two proof lines (owner of the first update, "none of the player" after 256). Section "0.15".
+//
 // 0.27.2 (2026-11-14, project doc Befund-W7-DLC2-1411.md): the meter init's HUD store (TU 0x823d77cc..0x823d77e0,
 // [0x829ca6cc] = value / max) - after the switch to DLC 2 the bar shows the full meter at once instead of the last
 // adrenaline fraction until the first use. InitHudTail, under [Meter] HudBar.
@@ -3561,8 +3565,14 @@ void PatchStrikeLook() {
 //     bl 0x82102e70         component update (component, f1)          PC tru+0x5d680
 // There is no other test in the TU (no gameTracker+0x1244, no scale > 0): the player's cloth runs on the unscaled
 // frame time wherever the world is slowed (shadow power 0.3, base-game slow motion). Site tru+0x1bbec2 (6 bytes
-// fld dword [0xe7f188]): esi / edi are already restored, so the instance is the argument [esp+4]; eax = the component
-// (kept), ecx and the flags are dead there (push ecx only makes room for the fstp).
+// fld dword [0xe7f188]): eax = the component (kept), ecx and the flags are dead there (push ecx only makes room for the
+// fstp). 0.27.3 (2026-12-06, project doc Befund-VG3-0612.md section 11): the instance is NOT [esp+4] - 0x5bbe92
+// (mov dword [esp+0x10],0xe) reuses the argument's stack slot as the lookup key of 0x5c33c0 (which only reads it,
+// ret 4), so up to 0.27.2 the stub compared 0xe with the player and never divided. The TU's r26 is taken from the
+// component instead: [component+0] = its owner instance (the update 0x45d680 reads [comp+0] +0x14 = the instance
+// flags, +0x90, +0xa3; the original port's up.hairdt uses the same word). 🔶 until a log shows "first player cloth
+// update" - ReportClothTimeStep also names the owner of the first update and says when 256 updates had none of the
+// player.
 const DWORD kClothFunc = 0x005bbe70;                           // TU 0x82278120 / retail 0x8227b220
 const char *const kClothFuncHex = "56 8b742408 f6461c01 57 7409 56 e8fe23eaff 83c404 8b7e70 83c668";
 const DWORD kClothSite = 0x005bbeb5;                           // component lookup end .. call tru+0x5d680 .. ret
@@ -3577,11 +3587,15 @@ bool g_clothOk = false;
 volatile LONG g_clothHits = 0;                                 // player cloth updates divided (log only)
 volatile LONG g_clothZero = 0;                                 // of them with world scale +-0.0 (the TU divides anyway)
 volatile DWORD g_clothDtBits = 0, g_clothScaleBits = 0;        // last scaled dt / world scale (log only)
+volatile LONG g_clothCalls = 0;                                // 0.27.3: every cloth update through the site (log only)
+volatile DWORD g_clothOwnerBits = 0;                           // 0.27.3: [component+0] of the last one (log only)
 
 __declspec(naked) void ClothDtStub() {
     __asm {
         fld dword ptr ds:[0x00e7f188]           // TU 0x822781e8 lfs f1,0x100(r11)
-        mov ecx, dword ptr [esp + 4]            // the instance (TU r26)
+        mov ecx, dword ptr [eax]                // 0.27.3: the component's owner instance (TU r26), not [esp+4]
+        inc dword ptr [g_clothCalls]            // log only: every cloth update through the site
+        mov dword ptr [g_clothOwnerBits], ecx   // log only: the last owner
         cmp ecx, dword ptr ds:[0x00e7f094]      // TU 0x822781e4 / 0x822781ec cmplw cr6,r26,r10 (r10 = [gt+0xc])
         jne done                                // TU 0x822781f0 bne cr6,0x822781fc
         fdiv dword ptr ds:[0x00e7f1a0]          // TU 0x822781f4 lfs f0,0x118(r11) / 0x822781f8 fdivs f1,f1,f0
@@ -3600,10 +3614,29 @@ __declspec(naked) void ClothDtStub() {
 
 LONG g_clothReported = 0, g_clothZeroReported = 0;
 bool g_clothSlowLogged = false;
+bool g_clothFirstCallLogged = false, g_clothNoneLogged = false;
+
+// 0.27.3: proof lines for the owner word [component+0] (log only)
+void ReportClothOwner() {
+    const LONG calls = g_clothCalls;
+    if (!calls) return;
+    const DWORD player = *reinterpret_cast<const volatile DWORD *>(0x00e7f094);   // exe data, always mapped
+    if (!g_clothFirstCallLogged) {
+        g_clothFirstCallLogged = true;
+        Log(1, "cloth time step: first cloth update through tru+0x1bbec2 - owner [component+0] 0x%08lx, player "
+               "[0xe7f094] 0x%08lx", g_clothOwnerBits, player);
+    }
+    if (!g_clothNoneLogged && !g_clothHits && calls >= 256) {
+        g_clothNoneLogged = true;
+        Log(0, "cloth time step: %ld cloth updates, none of the player (last owner 0x%08lx, player 0x%08lx) - "
+               "[component+0] may not be the owner, nothing divided", calls, g_clothOwnerBits, player);
+    }
+}
 
 // called once per game frame from MeterTick (game thread, like the cloth update)
 void ReportClothTimeStep() {
     if (!g_clothOk) return;
+    ReportClothOwner();                                 // 0.27.3
     LONG n = g_clothHits, last = g_clothReported;
     if (n == last) return;
     g_clothReported = n;
@@ -5531,7 +5564,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.2 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.3 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
@@ -5688,7 +5721,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.2 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.3 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "

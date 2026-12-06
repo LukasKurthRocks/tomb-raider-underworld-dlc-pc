@@ -505,7 +505,9 @@
    "in_game": "upstream played B270 (VM); here not in game",
    "status": "offline / to test (exe)",
    "stage_evidence": "VA named in CATENA.md / chain.py stage",
-   "requires": [],
+   "requires": [
+    "up.sections"
+   ],
    "conflicts": [],
    "sites": [
     {
@@ -534,7 +536,9 @@
    "in_game": "upstream played B270 (VM); here not in game",
    "status": "offline / to test (exe)",
    "stage_evidence": "VA named in CATENA.md / chain.py stage",
-   "requires": [],
+   "requires": [
+    "up.sections"
+   ],
    "conflicts": [],
    "sites": [
     {
@@ -1257,7 +1261,9 @@
    "in_game": "upstream played B270 (VM); here not in game",
    "status": "offline / to test (exe)",
    "stage_evidence": "inferred from the target section / CATENA stage text",
-   "requires": [],
+   "requires": [
+    "up.sections"
+   ],
    "conflicts": [],
    "sites": [
     {
@@ -1324,7 +1330,9 @@
    "in_game": "upstream played B270 (VM); here not in game",
    "status": "offline / to test (exe)",
    "stage_evidence": "VA named in CATENA.md / chain.py stage",
-   "requires": [],
+   "requires": [
+    "up.sections"
+   ],
    "conflicts": [],
    "sites": [
     {
@@ -1353,7 +1361,9 @@
    "in_game": "upstream played B270 (VM); here not in game",
    "status": "offline / to test (exe)",
    "stage_evidence": "VA named in CATENA.md / chain.py stage",
-   "requires": [],
+   "requires": [
+    "up.sections"
+   ],
    "conflicts": [],
    "sites": [
     {

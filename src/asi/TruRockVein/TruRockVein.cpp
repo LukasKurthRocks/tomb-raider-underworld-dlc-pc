@@ -1309,8 +1309,10 @@ const DWORD kCorner2At = 0x00709894, kCorner2Next = 0x0070989f, kCorner2Skip = 0
 const char *const kCorner2Hex = "8b4728 a900004000 0f85b4000000 8b4c2430";              // at 0x709891
 const DWORD kFacingFn = 0x006fe7e0;       // cdecl(out, box, segment, position) = TU 0x824006a8 (0.6 adds its type-22 case)
 const char *const kFacingFnHex = "55 8bec 83e4f0 81ec24010000";
-// TU constants (read from the TU image; the PC exe has neither value): 0x82051bc0 = 47.4075 (lfs -0xa38(r7) /
-// 0x1bc0(0x82050000)), 0x8207e5ac = 474.075 (lfs -0x1a54(0x82080000))
+// TU constants (read from the TU image): 0x82051bc0 = 47.4075 (lfs -0xa38(r7) / 0x1bc0(0x82050000)), 0x8207e5ac =
+// 474.075 (lfs -0x1a54(0x82080000)). 2026-12-06 (project doc Befund-VG2-0612.md): the PC exe holds the same words
+// too - 474.075 at 0x85e640, 47.4075 at 0x85a134 / 0x85e57c (the earlier "the PC exe has neither value" was wrong);
+// the PC functions lack the type-22 case, the plugin keeps its own copies (comment only, no code change).
 const DWORD kTuOffsetBits = 0x423da148, kTuDropBits = 0x43ed099a;
 DWORD g_segNext = kSegRangeNext, g_tnodeNext = kTNodeNext, g_tnodeEnd = kTNodeEnd, g_boneNext = kBoneNext,
       g_boneEnd = kBoneEnd, g_c1Next = kCorner1Next, g_c1Skip = kCorner1Skip, g_c2Next = kCorner2Next,
