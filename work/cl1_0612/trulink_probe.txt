@@ -1,0 +1,50 @@
+# CL1 2026-12-06 - live probe list (memory only, nothing in files; gone at game end). Run by the coordinator only.
+# Bytes: work/cl1_0612/probe_helper.py (imm / floats / argb / cands). Exe md5 a077a515 (installed, 0.22.99 era).
+#
+# ---- P1: label colour per DLC target (A7) - no build needed -------------------------------------------------------
+# Before: top main menu, save.contesc 1 (DLC n is light blue today), RB until the centre reads "DLC 2 ...".
+menu save.continue
+read 47760a 8
+#   expect c1e0180df7d16300  (shl eax,0x18 ; or eax,0x63d1f7) - only if equal go on
+menu shot.save ui cl1_p1_before
+write 47760e 40c0f700 force
+#   gold f7c040; the answer names the old bytes f7d16300
+read 47760a 8
+#   expect c1e0180d40c0f700
+menu shot.save ui cl1_p1_gold
+# look: "DLC 2" gold? the prompt line at the bottom (keyboard word such as LEER / SPACE, or the pad glyph) - gold too?
+# RB / LB once each: the colour stays gold for DLC 1 as well (nothing switches without the build) - expected
+write 47760e 60e06000 force
+#   green 60e060 (second colour, readability on the dark ring)
+menu shot.save ui cl1_p1_green
+write 47760e f7d16300 force
+read 47760a 8
+#   back: c1e0180df7d16300
+#
+# ---- P2: find the ring instance (A8) - TruLink only, before a TruMenu build -------------------------------------------
+# Top main menu. The scan can take up to a second (TruLink server thread).
+scan u32 eq 0x8477f4
+scan list 500
+#   save the answer as a text file outside the repository (scan_list_1.txt), then:
+#   ../bin/pyt -t 110 work/cl1_0612/probe_helper.py cands <path of scan_list_1.txt>
+#   more than 500 candidates: narrow with "scan u32 eq 0x8477f4 at <addr> <len>" around the heap regions, list again
+# With the candidate inst (example values below are placeholders):
+#   read <inst+0x324> 12   -> f4778400 <bmp324> 00..   (handle: vtable, bitmap, byte)
+#   read <inst+0x6d8> 12   -> f4778400 <bmp6d8> ..
+#   read <inst+0x330> 24   -> 0c7a8400 <w122> .. 0c7a8400 <w123> ..   (uitext handles; 0x847a0c is static only)
+#   read <w122> 4          -> ac338500 (UIText vtable 0x8533ac)
+#   read <w122+0x210> 4    -> <p> ; read <p+4> 4 -> 7a000000 (text id 122)
+#
+# ---- P3: the colour vector of the glow 0x324 and the symbol 0x6d8 -----------------------------------------------------
+#   read <bmp324> 4        -> 1c218500 (UIBitmap vtable 0x85211c)
+#   read <bmp324+0x34> 4   -> <bmp324+0x160> (the colour property, vtable 0x851e2c)
+#   read <bmp324+0x170> 16 -> expect c1c0403f c1c0403f c1c0403f 0000803f (init ffc0c0c0 = 0.7529 x3, 1.0)
+#   read <bmp6d8+0x170> 16 -> expect c9c8483e e7e6e63e bab9393f 0000803f if the order is r g b a (init ff3273b9);
+#                             reversed (b g r a) would read bab9393f e7e6e63e c9c8483e 0000803f
+# Direct float write (no notify call vf+0x10 - if nothing changes on screen, the TruMenu build with ring.tint is needed):
+#   write <bmp324+0x170> 0000803f0000003f000000000000803f        orange tint (1, 0.5, 0, 1)
+#   menu shot.save ui cl1_p3_orange      -> does the PULSING glow change colour? (the owner's question)
+#   write <bmp324+0x170> 0000c0400000c03fcdcc4c3e0000803f        (6, 1.5, 0.2, 1): above 1.0 - gold if unclamped
+#   menu shot.save ui cl1_p3_over
+#   write <bmp324+0x170> c1c0403fc1c0403fc1c0403f0000803f        back to the bytes read before
+#   leave the menu (Options) and come back: read <inst+0x324> 12 again - same instance / same bitmap?
