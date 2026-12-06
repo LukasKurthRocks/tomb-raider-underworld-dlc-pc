@@ -1480,6 +1480,51 @@ upstream code runs; targeting slot numbering (upstream 6 -> 7 vs TruShadowCombat
 K13b in place + TU 0x5e7db0 (touches only TruMenu's B274 check row 0) and `ours` md5 `6f795ed4...` = B274 state with
 K13 in place + TU 0x5e7db0.
 
+2026-12-06 (VG2, static, read only; `work/vg2_0612/`): the two differences of finding (3) measured.
+**(3a) TNode z offset: the TU value is 474.075, upstream's 2.02423 is an address slip.** TU 0x823fd890 (PC 0x707c60,
+attach point of the player's TNode at a markup box), type-22 block 0x823fdd9c..0x823fde10: `out = position +
+normalize(facing) x [0x82051bc0]` (47.4075), then `out.z -= f0` (`fsubs` 0x823fde04) with f0 from 0x823fddc4
+`lis r9, -0x7df8` (r9 = 0x82080000) / 0x823fddc8 `lfs f0, -0x1a54(r9)` = `[0x8207e5ac]` = 0x43ed099a = 474.075.
+Upstream `up.s7.wallrun` site 0x707fc8 jumps to `.tuext` 0x123f5cb: the same formula on the same facing
+(`[esp+0x40]`), `subss xmm2, [0x123d9b4]` at 0x123f62d, `[0x123d9b4]` = 0x40018d08 = 2.02423 (its only reader). That
+word is in the TU image exactly once, at 0x8208e5ac = 0x82080000 + 0xe5ac: the 16-bit displacement read unsigned,
+0x10000 above the real address (upstream's `stage7_src.py` names "TU @0x8208e5ac"). 0x8208e5ac lies in a table of
+{code pointer, float} pairs and no `lis` + displacement pair of the TU addresses it (`lis_disp_refs.py`: 0x8207e5ac
+3 sites, 0x8208e5ac 0). Of the 33 float constants that upstream's four sections read by absolute address, 24 sit
+at an address the TU code loads, 6 are run-time zeros, 2 are not in the TU (410.87, 1896.33) and only this one sits
+0x10000 above a loaded address (`float_addr_check.py`, exit 0). The horizontal constant is the same on both sides
+(`[0x123d9b0]` = 0x423da148). Example (`tnode_example.py`): position (1000, 2000, 3000), facing (0, -3, 0) -> TU /
+TruRockVein (1000, 1952.5925, 2525.925), upstream (1000, 1952.5925, 2997.976), 472.05 units higher. The PC exe holds
+both TU values already: 474.075 at 0x85e640 (readers 0x7399ef / 0x739c09 / 0x73a2fc; retail 0x8207dd3c), 47.4075 at
+0x85a134 / 0x85e57c - the TruRockVein source comment "the PC exe has neither value" is wrong. ✅ static / ⬜ live
+(upstream's exe never ran here).
+**(3b) Targeting slots: the same TU table on both sides, laid out differently; the real difference is slots 8 / 9.**
+TU parameter helper 0x82402208: first the table of the DLC 2 tuning (object 858: +0x90 entries {s8 index, pointer},
+count +0x94; entries for 8 and 9), then the jump table 0x824022a8 (8 entries): 0..5 -> `[0x82988ebc]` +0x460 + 4 i,
+6 -> +0x468 (the block of 2), 7 -> +0x478 (retail's 6), above 7 -> 0. PC 0x6ecc10, jump table 0x6ecc7c (7 entries):
+0..6 -> `[0xfad764]` +0x460..+0x478. Literal users, TU (`ppc_list_index_users.py`, `ppc_call_li.py`): index 6 =
+conditions 2005 / 2006 / 2013 (calls 0x8246e980, 0x8246ebbc, 0x8246e960; reads 0x8246e9a8, 0x8246ea84, 0x8246ebe4),
+index 7 = 0x8246f280 (0x8246f2a0, 0x8246f2c8), 0x8245fde8 (0x8245fe0c) and state 1008's 0x8245f7b0 (0x8245f7f8),
+index 9 = condition 2011 0x8246f140 and 0x823e0a88, index 8 only through data (activity parameter 0x40f). PC: a
+literal 6 at exactly four pushes (0x71d8c1, 0x765a0c, 0x765a28, 0x76d9b5) and no direct read of slot 6
+(`list_slot_reads.py` on `[0xfadfac]`: slot 0 x25, slot 4 x2, 4 variable, 26 passed on). Upstream keeps slot = TU
+index: `up.s4.slot7` turns the four pushes into 7, its parameter function 0x123e421 answers 6 -> +0x468 and 7 ->
++0x478, its new predicates use 6 (0x123e12c, 0x123e14c, 0x123e51a, 0x123e52d, 0x123e5cf) and 9 (0x1242285).
+TruShadowCombat keeps PC slots 0..6, `SlotOf()` swaps 6 and 7 for every TU index and `ParamHook` answers slot 7 with
++0x468, slot 6 with +0x478. Every TU targeter therefore exists once on either side with the TU's parameters and the
+TU's users - both are ports, and the layouts are permutations of each other, which is why they cannot be mixed
+(upstream's bytes make retail code ask slot 7 for the old 6, the plugin expects TU 6 there). Not the TU on our side:
+the order of 6 and 7 in the per-frame loop and the index / bit a targeter stores (+0 / +4) are swapped 🔶 (readers of
+a literal bit 0x40 / 0x80 not searched). Parameters of 8 / 9: upstream consults an override table only for 8 / 9,
+through its own pair `[0x123d900]` / `[0x123d904]`, which no instruction writes (`pe_abs_uses.py`: two reads; its
+source: normally empty) - slot 8 gets no parameters (its helpers 0x123e88f / 0x123e8c6 return "no target" on
+`[targeter+0x34]` = 0) and slot 9 gets the static block 0x1242040 of `up.fin` through the wrapper 0x124221f (a copy
+of the Xbox bytes: flags 0xac000000, one group, distance <= 640, angle <= 45). TruShadowCombat reads the tuning
+table for every index as the TU does; live 2026-11-30 22:30 the log shows slot 6 "default (retail table)", slot 7
+"default +0x468", slots 8 / 9 "DLC 2 tuning table (object 858 +0x90)" with non-null pointers, so the tuning object
+is reachable on PC when the list is built. ✅ static (+ our log) / ⬜ what slot 8 (state 1020) shows in game, ⬜ our
+converted tuning block of targeters 8 / 9 against the Xbox bytes.
+
 2026-12-01 (T2d): (4) **Needed for** per entry (`needed_for` + evidence in the JSON, column in `EXE_PATCHES.md`): 45
 entries = base game 2 (`fmodinit`, `fmodempty`: boot crashes), DLC 1 1 (`soundplex`: AV 0x592218 in upstream's B89
 user test), DLC 2 37, tool 2 (`log`, `logf`), unknown 3 (`laa`, `lighttex`, `reticle`). Upstream crash guards added
