@@ -170,8 +170,16 @@ UMLAUT_ESCAPES = {r'\303\244': 'ae', r'\303\266': 'oe', r'\303\274': 'ue', r'\30
                   r'\303\234': 'Ue', r'\303\237': 'ss'}
 
 
+def read_raw():
+    """TruMenu 0.23.1 (MOD1): the core TruMenu.cpp with its modules spliced in (tools/trumenu_sources.py) - the module
+    tables in place of their marker rows, then TruMenu_Module.h and the module files; octal escapes as written."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    return trumenu_sources.read_sources(CPP)
+
+
 def read_cpp():
-    src = open(CPP, 'r', encoding='utf-8').read()
+    src = read_raw()
     for esc, ascii_text in UMLAUT_ESCAPES.items():
         src = src.replace(esc, ascii_text)
     return src
@@ -4233,7 +4241,7 @@ def check_02234(ini_path, switches_path):
         problems.append('TruMenu.cpp: the child warning must not refuse the spawn')
     if 'QlWalk(id, 0, &total, &ready, &animMissing, stuck, sizeof(stuck));' not in fn_body(src, 'void QlChildWarn('):
         problems.append('TruMenu.cpp: QlChildWarn must use the ready walk QlWalk')
-    raw = open(CPP, encoding='utf-8').read()  # the octal escapes as written (read_cpp replaces the umlaut escapes)
+    raw = read_raw()  # the octal escapes as written (read_cpp replaces the umlaut escapes)
     order = raw[raw.index('const ChapOrder kChapOrder[] = {'):]
     order = order[:order.index('\n};')]
     have = re.findall(r'\{"(Base game l\d)", "(\w+)", false, "([0-9 ]*)",\s*((?:"[^"]*"\s*)+|nullptr)\}', order)
@@ -4287,7 +4295,7 @@ def check_02235():
     src = read_cpp()
     if '0.22.35 (level chain, Q113' not in src[:src.find('\n', src.find('kVersion = '))]:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.35 part "0.22.35 (level chain, Q113"')
-    raw = open(CPP, encoding='utf-8').read()
+    raw = read_raw()
     order = raw[raw.index('const ChapOrder kChapOrder[] = {'):]
     order = order[:order.index('\n};')]
     have = re.findall(r'\{"(Base game l\d)", "(\w+)", false, "([0-9 ]*)",\s*((?:"[^"]*"\s*)+|nullptr)\}', order)
@@ -4458,7 +4466,7 @@ def check_02237(ini_path, switches_path):
     if 'g_p5Ok = g_dvBaseOk && g_coOk && DvChecks(kP5Checks,' not in src:
         problems.append('TruMenu.cpp: g_p5Ok must be g_dvBaseOk && g_coOk && DvChecks(kP5Checks, ...)')
     # kChapOrder: every base row (first visits and return visits) = the generator output
-    raw = open(CPP, encoding='utf-8').read()
+    raw = read_raw()
     order = raw[raw.index('const ChapOrder kChapOrder[] = {'):]
     order = order[:order.index('\n};')]
     pat = r'\{"(Base game l\d)", "(\w+)", false, "([0-9 ]*)",\s*((?:"[^"]*"\s*)+|nullptr)(?:,\s*(\d+))?\}'
@@ -4975,7 +4983,7 @@ def check_02241(ini_path, switches_path):
     hash"""
     problems = []
     src = read_cpp()
-    raw = open(CPP, 'r', encoding='utf-8').read()
+    raw = read_raw()
     if '0.22.41 (Q126c compact attract styles' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.42: a part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.41 part "0.22.41 (Q126c compact attract styles"')
     if 'const int kAtStyleN = 17, kAtStyleDefault = %s;' % AT_DEFAULT not in src:   # 0.22.48: AT_DEFAULT
@@ -10215,9 +10223,13 @@ def check_02299():
     if 'UsAnnounce("pickup", false);' not in pick or 'GoldenToast();' in pick:
         problems.append('TruMenu.cpp: GoldenPickup must announce through UsAnnounce (the toast only as its fallback)')
     tick = fn_body(src, 'void GoldenTick(')
-    order = [tick.find(x) for x in ('UsTick();', 'HnTick();', 'Wp6Tick();', 'if (!g_goldenOn ||')]
-    if min(order) < 0 or order != sorted(order):
-        problems.append('TruMenu.cpp: GoldenTick must call UsTick, HnTick, Wp6Tick before its enabled test')
+    # 0.23.1 (MOD1): GoldenTick is the module Golden's tick (TruMenu_Golden.cpp); HnTick ([Hints]) is a core tick in
+    # GsFrameTick, run before the modules' ticks
+    order = [tick.find(x) for x in ('UsTick();', 'Wp6Tick();', 'if (!g_goldenOn ||')]
+    frame = fn_body(src, 'void GsFrameTick(')
+    if min(order) < 0 or order != sorted(order) or not 0 <= frame.find('HnTick();') < frame.find('ModulesGameTick();'):
+        problems.append('TruMenu.cpp: GoldenTick must call UsTick, Wp6Tick before its enabled test, GsFrameTick HnTick '
+                        'before the module ticks')
     unl = fn_body(src, 'bool RunGoldenUnlocked(')
     if 'if (on && InterlockedExchange(&g_goldenDeclined, 0))' not in unl:
         problems.append('TruMenu.cpp: golden.unlocked 1 must clear "declined"')
@@ -10256,8 +10268,9 @@ def check_02300():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.23.0 (build GI1' not in ver or '; 0.22.99 GS7 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.0 (build GI1" and keep "; 0.22.99 GS7 "')
+    # 0.23.1 (MOD1): later builds keep 0.23.0 as a part ("; 0.23.0 GI1 ")
+    if ('"TruMenu 0.23.0 (build GI1' not in ver and '; 0.23.0 GI1 ' not in ver) or '; 0.22.99 GS7 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.0 GI1 part and keep "; 0.22.99 GS7 "')
     for need in ('{"Hints", "NoFreeze", "1"', '{"Hints", "AutoHideMs", "6000"', '{"Hints", "UnlockScreen", "0"',
                  '{"Golden", "ScreenSentence", "1"', '{"hints.autohide", "int"', '{"hints.unlockscreen", "bool"',
                  '{"golden.sentence", "bool"', '{"weapon.values", "action"', '"hints.autohide", "", kQbValue',
@@ -10285,6 +10298,60 @@ def check_02300():
     if 'WriteBytes' in fn_body(src, 'bool RunWeaponValues(') or 'WriteBytes' in fn_body(src, 'bool WvRead('):
         problems.append('TruMenu.cpp: weapon.values must read only')
     return problems, 'GI1 (hints.autohide, hints.unlockscreen, golden.sentence, weapon.values, give lists)'
+
+
+def check_02301():
+    """0.23.1 (MOD1): kVersion starts with 0.23.1 and keeps the 0.23.0 part; TruMenu_Module.h and TruMenu_Golden.cpp
+    exist; the core is namespace trumenu and has the four marker rows of Golden, each with its module table; the Golden
+    tables hold 8 keys / 10 items / 10 rows / 6 help rows and no golden.* row is left in the core tables; [Modules]
+    HideOff / Golden in kOpts and in TruMenu.ini; menu.modules; kTmKnown lists Golden; GsFrameTick = DpadTick, HnTick,
+    WvDrmTick, then ModulesGameTick; weapon.give / weapon.take note the modules (no direct Golden call in the core);
+    Build-TruAsi.ps1 takes the build lock and compiles every TruMenu_*.cpp."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if '"TruMenu 0.23.1 (build MOD1' not in ver or '; 0.23.0 GI1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.1 (build MOD1" and keep "; 0.23.0 GI1 "')
+    folder = os.path.dirname(CPP)
+    for name in ('TruMenu_Module.h', 'TruMenu_Golden.cpp'):
+        if not os.path.isfile(os.path.join(folder, name)) and not os.path.isfile(os.path.join(trumenu_sources.DIR, name)):
+            problems.append('%s missing' % name)
+    core = open(CPP, encoding='utf-8').read()
+    if 'namespace trumenu {' not in core or '\nnamespace {' in core:
+        problems.append('TruMenu.cpp: the core must be namespace trumenu (no unnamed namespace)')
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 8), ('ITEMS', 10), ('ROWS', 10), ('HELP', 6)):
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    core_tables = trumenu_sources.MARKER.sub('', core)
+    for golden in ('{"golden.', '{"Golden", "Enabled", ', '"golden.enabled", "", kQbBool'):
+        if golden in core_tables:
+            problems.append('TruMenu.cpp: %r left in the core tables (belongs to TruMenu_Golden.cpp)' % golden)
+    for need in ('{"Modules", "HideOff", "0"', '{"Modules", "Golden", "1"', '{"menu.modules", "info"',
+                 '{"Golden", "golden.", "TruMenu_Golden.cpp"}', 'TmRegistrar g_goldenRegistrar(kGoldenModule);'):
+        if need not in src:
+            problems.append('TruMenu: %r missing' % need)
+    ini = open(INI, encoding='utf-8').read()
+    if '\n[Modules]\n' not in ini.replace('\r\n', '\n') or 'HideOff=0' not in ini or '\nGolden=1' not in ini.replace('\r\n', '\n'):
+        problems.append('TruMenu.ini: [Modules] HideOff=0 / Golden=1 missing')
+    frame = fn_body(src, 'void GsFrameTick(')
+    order = [frame.find(x) for x in ('DpadTick();', 'HnTick();', 'WvDrmTick();', 'ModulesGameTick();')]
+    if min(order) < 0 or order != sorted(order):
+        problems.append('TruMenu.cpp: GsFrameTick must run DpadTick, HnTick, WvDrmTick, then ModulesGameTick')
+    for call in ('GoldenTick();', 'GoldenNoteGiven(', 'GoldenNoteTaken('):
+        if call in core:
+            problems.append('TruMenu.cpp: %s in the core (the module is reached through the registry only)' % call)
+    if core.count('ModulesWeaponNote(') < 4:
+        problems.append('TruMenu.cpp: weapon.give / WtGiveAfter / weapon.take must call ModulesWeaponNote')
+    build = open(os.path.join(ROOT, 'scripts', 'windows', 'Build-TruAsi.ps1'), encoding='utf-8-sig').read()
+    for need in ('Enter-TruBuildLock -Path $lockFile', 'Exit-TruBuildLock -Path $lockFile', '[System.IO.FileMode]::CreateNew',
+                 '"$Name`_*.cpp"', 'Move-TruBuildLockAside'):
+        if need not in build:
+            problems.append('Build-TruAsi.ps1: %r missing' % need)
+    return problems, 'MOD1 (modules: core namespace trumenu, Golden 8 keys / 10 items / 10 rows / 6 help rows in place of ' \
+                     'the markers, [Modules], menu.modules, GsFrameTick, build lock)'
 
 
 def check_02283():
@@ -11469,7 +11536,8 @@ def check_02227(ini_path, switches_path):
     if '"0.22.27 (save probe, Q79' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.28: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.27 part "0.22.27 (save probe, Q79"')
     inc = '#include "TruSaveProbe.h"'
-    if src.count(inc) != 1 or not 0 < src.find(inc) < src.find('struct Item {') or src.find(inc) < src.find('namespace {'):
+    # 0.23.1 (MOD1): the namespace is named (namespace trumenu), struct Item lives in TruMenu_Module.h (after the core)
+    if src.count(inc) != 1 or not 0 < src.find(inc) < src.find('struct Item {') or src.find(inc) < src.find('namespace trumenu {'):
         problems.append('TruMenu.cpp: TruSaveProbe.h must be included once inside the namespace, before struct Item')
     if not os.path.exists(SV_HEADER): return problems + ['TruSaveProbe.h missing'], 'save probe: header missing'
     hdr = open(SV_HEADER, encoding='utf-8').read()
@@ -12269,6 +12337,10 @@ def main(argv):
     for p in cproblems99: print('Q02299 %s' % p)
     if not cproblems99: print('ok: 0.22.99 %s' % csummary99)
     problems += cproblems99
+    cproblems301, csummary301 = check_02301()   # 0.23.1 (MOD1)
+    for p in cproblems301: print('Q02301 %s' % p)
+    if not cproblems301: print('ok: 0.23.1 %s' % csummary301)
+    problems += cproblems301
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

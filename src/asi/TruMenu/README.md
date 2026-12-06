@@ -2928,6 +2928,89 @@ Reihenfolge fest (Flacker-Test)".
   combos as set now (e.g. `LB + View = weiter . RB + View = 1 Bild . LB + RB + View = Foto`), built from the INI values,
   so it follows any change.
 
+## Modules
+
+Since 0.23.1 (MOD1) TruMenu is a **core** plus **modules by topic**: several people can work on it at the same time,
+one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMenu.asi`; installing is unchanged.
+
+| File | What |
+|---|---|
+| `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
+| `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
+| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0 |
+
+**A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
+tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
+line with `TRUMENU_MODULE_TABLE(<Name>, OPTS | ITEMS | ROWS | HELP)`; one `TmModule` with the callbacks
+`readOptions(ini)` (every ReadOptions), `start()` (end of Start, after the core's byte checks), `gameTick()` (game
+thread, once per game frame from PadHook), `shutdown()` (unload), `weaponNote(name, given)` (weapon.give / weapon.take),
+`itemWhy(id, why, n)` (a sub-module without a state, e.g. failed byte checks: the reason) and `state(o, n)` (its line in
+`menu.modules`); registered by `TmRegistrar g_<x>Registrar(k<X>Module);` before DllMain.
+
+**In the core** a module has one row in `kTmKnown` (name, item prefix, file - the fixed order of every call) and one
+**marker row** where its rows belong: `TRUMENU_MODULE_OPTS("<Name>")` in `kOpts`, `TRUMENU_MODULE_ITEMS` in `kItems`,
+`TRUMENU_MODULE_ROWS` on a quick-bar page, `TRUMENU_MODULE_HELP` in `kQbHelp`. At the start the core puts the module's
+tables there (`TmBuild` before ReadOptions, `QbPagesBuild` after it), so `menu list`, the bar pages, `settings.reset`
+and the shipped `TruMenu.ini` are as before the move. A registered module without marker rows: its keys / items at the
+end of the lists (a start line says so), its bar rows nowhere.
+
+**Switches depend on the module.** A module is off when it is not built in (its file was not part of the build), when
+`[Modules] <Name>=0`, or - per item - when its `itemWhy` names a reason (Golden: Port = foreign bytes at 0x77be4a;
+Unlock = byte checks of the weapon give / slots / debug view P5 failed). Then its quick-bar rows are greyed with the
+reason (`[Modules] HideOff=0`, default) or hidden (`HideOff=1`, read at the start), its commands answer
+`err module <Name> off: <reason>` (info items keep showing their value), a known module that is not built in answers
+`err module <Name> off: not built in (<file> was not part of the build)` and shows one note row in its place. A module
+that is off gets no `gameTick`, `start`, `weaponNote` or `shutdown` call. `menu.modules` (TruLink `menu modules`) lists
+every module with its state, counts and sub-modules. `[Modules]` keys are read at every ReadOptions (on / off from then
+on); hiding needs a restart.
+
+**Checkers** read the core with the module tables spliced in: `tools/trumenu_sources.py` (`read_sources()`, used by
+`trumenu_ini_check.py`, `trumenu_quick_check.py`, `trumenu_precheck_match.py`); `../bin/pyt -t 60
+tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scripts/windows/Build-TruAsi.ps1 -Owner
+<who>` holds `<workspace>\logs\Build-TruAsi.lock` (owner, start, plugin, pid, computer; atomic create) while it builds;
+a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
+(default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
+The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.1 - MOD1: core + modules, build lock, module Golden (2026-12-06)
+
+Built on 0.23.0 into the workspace folder `local_results/mod1_0612/build` (not installed; md5 of `TruMenu.asi`
+`9b07cfabded4d6af78080678c13ff490`, 3 353 600 bytes; 0.23.0 rebuilt from the same tree before the change: 3 346 432
+bytes). Offline work: nothing of this build has been played. Behaviour unchanged (section "Modules" above):
+
+- The unnamed namespace of TruMenu.cpp is `namespace trumenu` (the modules need the core's names with external
+  linkage); the exports and the TruLink glue after it use `using namespace trumenu`.
+- `TruMenu_Module.h` and `TruMenu_Golden.cpp` (sections "0.22.97 (GS4) golden shotgun", "0.22.98 (GS6) pause", the
+  unlock screen 23339 of "0.22.99 (GS7)", `UsAutoHide`, "[Golden] PdaEntry", the eight `[Golden]` keys, the ten
+  `golden.*` items, the ten Golden rows of page Level data, six help rows) - the code moved unchanged; new in it only the
+  module glue (`GoldenReadOptions` = the eight former ReadOptions lines, `GoldenWeaponNote`, `GoldenItemWhy`,
+  `GoldenModuleState`, a refused flag of the HUD patch for the Port state). Two core helpers do the walks the module
+  cannot call as templates: `WeaponSlotsHave(name)` (was GoldenHas), `InstanceCountOf(objectId)` (was
+  GoldenInstanceCount). `g_dpad` and `UiStackHas` stay in the core (DLC 2 / [Hints] use them too).
+- `GoldenTick` (PadHook) is now `GsFrameTick`: the core ticks `DpadTick`, `HnTick`, `WvDrmTick`, then the modules
+  (Golden: `WnTick`, `UsTick`, `Wp6Tick`, the relic). Before 0.23.1 the order inside GoldenTick was `WnTick, DpadTick,
+  UsTick, HnTick, Wp6Tick, WvDrmTick` - only `UsAutoHide` reads a value `HnTick` sets (`g_hnOn`); after a change of
+  `hints.unlockscreen` it now sees it in the same frame instead of the next (not live checked).
+- `reward.reset`'s value comes from `ValRewardReset` (= the value of `golden.state` through the item; was
+  `ValGoldenState` itself). The bar row "Golden shotgun: wait after a pause (ms)" reads its step from the value of
+  `golden.delay` (was `g_gdDelay` directly). `struct QbPage` has `rows` / `n` mutable (the pages with a marker row).
+- New: `[Modules] HideOff=0`, `[Modules] Golden=1` (TruMenu.ini 428 -> 430 keys), item `menu.modules` (alias `modules`),
+  one start line `0.23.1 modules: ...` and one `module Golden: on (...)` line after the `code checks` line.
+- Item list: 652 -> 653 items (`menu.modules`); `golden.sentence` now right after `golden.pda` (it was after
+  `hints.nofreeze`). Bar pages: every row the same and in the same place (`work/mod1_0612/menu_tables.py`). Byte checks:
+  1318 table rows + 214 `HexBytesAt` calls the same (`work/mod1_0612/checks_compare.py`).
+- `scripts/windows/Build-TruAsi.ps1`: build lock (`-Owner`, `-LockWaitSeconds`, `-LockStaleMinutes`) and every
+  `src\asi\TruMenu\TruMenu_*.cpp` in the sources (logged with its size).
+
+What to test (workspace `docs\Testanleitung-MOD1-0612.md`):
+
+- Start: TruMenu.log has the lines of 0.23.0 plus `0.23.1 modules: 1 built in, [Modules] HideOff 0; 430 keys, 653
+  items with the modules' tables` and `module Golden: on (8 keys, 10 items, 10 rows, 6 help rows, 2 sub-modules) - ...`.
+- Quick bar, page Level data: the golden shotgun rows as before (same place, same texts, same values).
+- `menu modules` over TruLink: `Golden: on (...)`.
+- `[Modules] Golden=0` (restart): rows greyed "module Golden off: [Modules] Golden=0", `menu golden.hud 1` answers
+  `err module Golden off: ...`, no `[Golden]` lines; with `HideOff=1` the rows are gone.
+
 ## 0.23.0 - GI1: hints hide after a time, unlock-screen sentence, weapon values, give lists (2026-12-06)
 
 Built on 0.22.99 into the workspace folder `local_results/gi1_0612/build` (not installed). Offline work: nothing of this

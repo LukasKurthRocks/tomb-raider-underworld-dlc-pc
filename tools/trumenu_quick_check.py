@@ -133,6 +133,15 @@ import itertools, math, random, sys
 NEAR = 16.5
 
 
+def trumenu_core_and_modules():
+    """TruMenu 0.23.1 (MOD1): TruMenu.cpp with its modules spliced in (tools/trumenu_sources.py) - the text the
+    source checks below read (was TruMenu.cpp alone)."""
+    import os
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    return trumenu_sources.read_sources()
+
+
 # ---------------------------------------------------------------------------------------------------------------- depth
 def cam_z(m, p):                       # the 0.14 camera: z' = m2 p0 + m6 p1 + m10 p2 + m14 (DvToCam)
     return m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]
@@ -2464,7 +2473,7 @@ def check_ringparity():
     import os
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import trumenu_ini_check as c
-    src = open(c.CPP, encoding='utf-8').read()
+    src = c.read_raw()   # TruMenu 0.23.1 (MOD1): core + modules (tools/trumenu_sources.py)
     miss = c.ring_parity(src, c.RADIAL)
     n = len(c.ring_entries(c.RADIAL))
     rows = c.qb_rows(src)
@@ -2534,7 +2543,7 @@ def check_cosbar():
     # 8 positions + 4 + N - over 64 from N = 38 on (TruDlc2Player's 37th record is already close)
     good &= all(len(cos_rows(list(range(n)), 0, True, True)) == min(4 + n, 64) for n in range(0, 129))
     lara_first_over = min(n for n in range(200) if 15 + 8 + 4 + n > 64)
-    src = open(c.CPP, encoding='utf-8').read()
+    src = c.read_raw()   # TruMenu 0.23.1 (MOD1): core + modules (tools/trumenu_sources.py)
     block = src[src.index('const QbPage kQbPages[] = {'):]
     body = block[:block.index('\n};')]
     pages = body.count('\n    QB_PAGE(') + body.count('\n    {"')   # 0.22.16: comment lines in the table do not count
@@ -2712,7 +2721,7 @@ def check_quickcmd():
     for k in range(6):                        # QcRun: the last 4 answers, newest first
         outs = ([k] + outs)[:4]
     good &= outs == [5, 4, 3, 2]
-    src = open(c.CPP, encoding='utf-8').read()
+    src = c.read_raw()   # TruMenu 0.23.1 (MOD1): core + modules (tools/trumenu_sources.py)
     sec = src[src.find('// ---- 0.21.6 quick command line'):src.find('// ---- end of 0.21.6 quick command line')]
     good &= sec.count('CmdRunLine(') == 1 and not any(t in sec for t in c.Q216_EXEC)
     print('quickcmd: L3 alone opens / closes, L3 + R3 (either order) never, menu / bar close it, A runs once per press, '
@@ -2751,7 +2760,7 @@ def check_togglerows():
     good &= nav_note(0, True, True, 0x3, 0x2) == '' and nav_note(0, True, True, 0x1, 0) == ''   # no graph: no claim
     good &= nav_note(1, True, False, 0x3, 0x2) == '(nur mit Flaechen)' and nav_note(2, True, True, 0, 0x2) == ''
     good &= nav_note(0, False, True, 0, 0x2) == ''                             # off: nothing to say
-    src = open(c.CPP, encoding='utf-8').read()
+    src = c.read_raw()   # TruMenu 0.23.1 (MOD1): core + modules (tools/trumenu_sources.py)
     rows = [r for r in c.qb_rows(src) if r[2] in c.Q216_TOGGLE_ITEMS and r[3] and ' ' not in r[3]]
     nav = [r for r in rows if r[2] in ('nav.draw', 'dbg.flatpass')]
     good &= len(nav) == 14 and all(r[4] == 'kQbBool' for r in rows)
@@ -2927,8 +2936,7 @@ def check_chapters():
     """page Kapitel: the groups of the level list kUnits (TruMenu.cpp) in order, one open at a time; with any one group
     open the page stays within 64 rows; DLC 2 units other than dlc_level2_start carry the note"""
     import os, re
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'asi', 'TruMenu',
-                            'TruMenu.cpp'), encoding='utf-8').read()
+    src = trumenu_core_and_modules()
     block = src[src.index('const UnitRow kUnits[] = {'):]
     units = re.findall(r'\{"([^"]+)", "([^"]+)", "[^"]+"\}', block[:block.index('\n};')])
     groups = []
@@ -2989,7 +2997,7 @@ def q218_src():
     import os, re
     sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
     import trumenu_ini_check as c
-    src = open(c.CPP, encoding='utf-8').read()
+    src = c.read_raw()   # TruMenu 0.23.1 (MOD1): core + modules (tools/trumenu_sources.py)
     m = re.search(r'const CmdDanger kCmdDanger\[\] = \{(.*?)\n\};', src, re.S)
     return src, c.item_types(src), re.findall(r'\{"([a-z0-9_.]+)", "', m.group(1)) if m else []
 
@@ -3900,8 +3908,7 @@ def check_subalign():
 # MpBuild / MenuPage) ----
 def qb_page_names():
     import os, re
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'asi', 'TruMenu',
-                            'TruMenu.cpp'), encoding='utf-8').read()
+    src = trumenu_core_and_modules()
     block = src[src.index('const QbPage kQbPages[] = {'):src.index('#undef QB_PAGE')]
     pages = re.findall(r'(?:QB_PAGE\(|\{)"((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)", (?:kQb\w+|nullptr)', block)
     mp = re.findall(r'"([a-z0-9]+)"', re.search(r'const char \*const kMpPages\[\] = \{(.*?)\};', src, re.S).group(1))
@@ -4103,8 +4110,7 @@ NA_CLOCK_VT = 0x845860
 
 def na_source():
     import os, re
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'asi', 'TruMenu',
-                            'TruMenu.cpp'), encoding='utf-8').read()
+    src = trumenu_core_and_modules()
     fe = re.search(r'\nbool NaFrontEnd\(\) \{.*?\n\}', src, re.S).group(0)
     states = tuple(int(x) for x in re.findall(r'state == (\d+)', fe))
     vt = int(re.search(r'kNaClockVt = 0x([0-9a-f]+);', src).group(1), 16)
@@ -4250,8 +4256,7 @@ def check_noattract():
 # passes the alarm 40 / 80 / ... (repeat) while held, flashes on the real event while not held; RunNt ----
 def nt_source():
     import os, re
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'asi', 'TruMenu',
-                            'TruMenu.cpp'), encoding='utf-8').read()
+    src = trumenu_core_and_modules()
     post = re.search(r'\nvoid NtPost\(.*?\n\}', src, re.S).group(0)
     pre = re.search(r'\nvoid NtPre\(.*?\n\}', src, re.S).group(0)
     pos = re.findall(r'"(\w+)"', re.search(r'const char \*const kSnPosNames\[4\] = \{([^}]*)\};', src).group(1))
@@ -4462,8 +4467,7 @@ def nt_c_literal(seq):                           # adjacent C string literals ->
 def nt_texts():
     """DrawNt (TruMenu.cpp): the language flag and the de / en pairs of the head (held), clock line, marker lines"""
     import os, re
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'asi', 'TruMenu',
-                            'TruMenu.cpp'), encoding='utf-8').read().replace('\r\n', '\n')
+    src = trumenu_core_and_modules().replace('\r\n', '\n')
     draw = re.search(r'\nvoid DrawNt\(.*?\n\}', src, re.S).group(0)
     half = re.search(r'\nint NtPauseHalf\(.*?\n\}', src, re.S).group(0)
     seq = r'("(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*)'
@@ -4549,8 +4553,7 @@ def check_ntclock():
 def fn_source():
     """0.22.24: constants and rule lines of the fall watch / fall net in TruMenu.cpp"""
     import os, re
-    src = open(os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'src', 'asi', 'TruMenu',
-                            'TruMenu.cpp'), encoding='utf-8').read()
+    src = trumenu_core_and_modules()
     def num(name):
         m = re.search(r'\b%s = (\d+(?:\.\d+)?)f?\b' % name, src)
         return float(m.group(1)) if m else None

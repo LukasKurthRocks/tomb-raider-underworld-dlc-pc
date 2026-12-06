@@ -7,6 +7,8 @@ Source checks found in the section: `HexBytesAt(0xADDR, "hex")`, `HexBytesAt(kNa
 defined anywhere in the file, and table rows `{0xADDR, "hex"}`. Hex is compared without spaces, lower case.
 Since 2026-11-06 (TruMenu 0.14 triggers) a hex literal continued on the next line ("..ab"\n  "cd..", C++ string
 concatenation) counts as one literal.
+Since TruMenu 0.23.1 (MOD1) the text is the core with its modules (tools/trumenu_sources.py): a section header of a
+module (e.g. "---- 0.22.99 (GS7" in TruMenu_Golden.cpp) is found after the core text.
 
 Usage (from the repository root):
   ../bin/pyt -t 60 tools/trumenu_precheck_match.py PRECHECK.txt [--from TEXT] [--to TEXT] [--cpp FILE]
@@ -46,7 +48,10 @@ def main(argv):
         if not line: continue
         a, _, h = line.partition(' ')
         pinned.append((int(a, 16), norm(h)))
-    src = open(cpp, encoding='utf-8').read()
+    # TruMenu 0.23.1 (MOD1): the core + its modules (TruMenu_<Topic>.cpp) as one text, tools/trumenu_sources.py
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    src = trumenu_sources.read_sources(cpp)
     consts = {}
     for m in re.finditer(r'\b(k[A-Za-z0-9_]+)\s*=\s*(0x[0-9a-fA-F]+)', src):
         consts.setdefault(m.group(1), int(m.group(2), 16))

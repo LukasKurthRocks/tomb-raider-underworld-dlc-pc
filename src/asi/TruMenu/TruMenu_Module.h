@@ -1,0 +1,158 @@
+// TruMenu module interface (MOD1, TruMenu 0.23.1; README "Modules").
+//
+// TruMenu = the core TruMenu.cpp (menu frame, quick bar, command line, INI, log, game thread, module registry) plus
+// one TruMenu_<Topic>.cpp per module. Build-TruAsi.ps1 compiles every src\asi\TruMenu\TruMenu_*.cpp into the same
+// TruMenu.asi. A module:
+//   1. includes this header and puts its code into namespace trumenu (its own helpers into an unnamed namespace inside),
+//   2. lists its INI keys, command items, quick-bar rows and help rows in four tables, each opened by a line with
+//      TRUMENU_MODULE_TABLE(<Name>, OPTS | ITEMS | ROWS | HELP) (tools/trumenu_sources.py splices them for the checkers),
+//   3. fills one TmModule and registers it with a TmRegistrar object (static, before DllMain).
+// The core puts the module's tables where its marker rows TRUMENU_MODULE_OPTS / _ITEMS / _ROWS / _HELP("<Name>") stand
+// (kOpts, kItems, a bar page, kQbHelp), calls readOptions / start / gameTick / shutdown / weaponNote in the order of
+// kTmKnown (TruMenu.cpp), and greys or hides the rows of a module that is off: not built in, [Modules] <Name>=0, or a
+// sub-module whose itemWhy names a reason (e.g. failed byte checks). Commands of such a module answer
+// "module <Name> off: <reason>"; menu.modules lists every module with its state.
+// Everything a module may use from the core is declared below - nothing else of TruMenu.cpp is visible to it.
+#pragma once
+#include <windows.h>
+#include "imgui.h"
+
+namespace trumenu {
+
+// ---- tables shared by the core and the modules (moved here from TruMenu.cpp) ----
+// options (TruMenu.ini): every key with its default and comment ('\n' in a comment starts a new "; " line)
+struct OptDef { const char *section, *key, *def, *comment; };
+// command items: stable id, callable from the menu, the bar, the ring and TruLink ("menu <id> [arg]")
+struct Item {
+    const char *id, *type, *label;
+    bool gameThread;                         // runner must run on the game thread (queued)
+    void (*value)(char *, size_t);
+    bool (*run)(const char *, char *, size_t);
+};
+// quick-bar rows (section "0.17 quick toggles" of TruMenu.cpp)
+enum QbKind { kQbBool = 0, kQbValue, kQbAction, kQbInfo, kQbChoice, kQbLabel, kQbPlanned,
+              kQbGroup,                    // 0.21.1: a collapsible group heading (arg = its key in [Quick] Closed)
+              // 0.22.28 (Q90 test packages, section "0.22.28 test packages"; only on kQfTp rows so far):
+              kQbCheck,                    // a TO TEST check (id "test.mark", arg = the check id): right = OK, left =
+                                           // Fehler, X = skip, the same press again = open; created with test.add
+              kQbSwitch,                   // a switch of TruMenu.switches.txt (id "sw.set", arg "<Plugin>:<Section>:<Key>"):
+                                           // the page Fixes row itself (QbSwView / QbSwAct), no own state
+              kQbNote,                     // a hint line (id "-", text = de / en), not selectable, runs nothing
+              kQbSndMon };                 // 0.22.47: the sound monitor's live rows in its place (id snd.monitor, arg
+                                           // "voices" / "history" / "rules"; section "0.22.47 bar")
+enum QbFlag { kQfConfirm = 1, kQfBackup = 2,
+              kQfLine = 4,                 // 0.21.11 (page Rettung): right / X puts "<id> <arg> " into the quick command
+                                           // line (long menu: the command bar) - for items that need a typed argument
+              kQfSub = 8,                  // 0.22.18: a kQbGroup inside the group before it (nesting level 1)
+              kQfTp = 16,                  // 0.22.28: test-package content (Q90, docs\Testpakete-1111.md) - after the tests
+                                           // each such row becomes a real row of its page or is deleted (owner 2026-11-11)
+                                           // 0.22.44 (W2): the Q90 packages are archived (group Archiv / Alt)
+              kQfTg = 32,                  // 0.22.44 (W2): content of a test guide package (docs\Testanleitung-1411.md,
+                                           // packages A - F; block "TG 1411" of kQbTests) - rows of existing items only
+              kQfLv2 = 64, kQfLv3 = 128,   // 0.22.53 W11: a kQbGroup / kQbLabel at nesting level 2 / 3 (the sound log trees)
+              kQfTake = 256,               // 0.23.0 (GI1): a give-list weapon row - left = weapon.take <arg>
+              kQfNoTake = 512 };           // 0.23.0 (GI1): a give-list gear row - left = why there is no take
+enum QbCount { kQcNone = 0, kQcLayer, kQcTriggers, kQcTrgLabels, kQcLaraIn, kQcEncl, kQcLabels, kQcMarkup, kQcFlat, kQcOn,
+               kQcCine, kQcAi,            // 0.19 kQcAi: enemies in the ai.dumb scope (last frame)
+               kQcPhys,                   // 0.21.1: physics bodies used / capacity
+               kQcDlcMark };              // 0.22.96: the live DLC marker beside its row (page Saves)
+enum QbVal { kQvNone = 0, kQvDepth, kQvAlpha, kQvBright, kQvEncl, kQvSpeed, kQvPass, kQvLang, kQvTime, kQvMark, kQvWeapon,
+             kQvAssist, kQvAiMode,       // 0.19 kQvAiMode: ai.mode purge / gate
+             kQvSndPos, kQvSndLines, kQvSndSort,     // 0.20.1 sound list: corner, lines, order
+             kQvShake, kQvRumble,                    // 0.21 camera shake / rumble 0 / 50 / 100 %
+             kQvSpawnKind, kQvSpawnCount, kQvSpawnAt,     // 0.21.1 enemy spawn: kind (choice), count 1 .. 5, place
+             kQvSndGroup,                                 // 0.21.8 sound group slider 0 .. 100 % (the row's item)
+             kQvSubLang, kQvSubSize, kQvSubAlpha, kQvSubColour, kQvSubPos,   // 0.22.16 settings page: subtitles
+             kQvVol, kQvMouse, kQvGfx3,                   // 0.22.16 volume 0 .. 128 / 8, mouse 1 .. 20, gfx 0 .. 2 (item)
+             kQvStepRate,                                 // 0.22.18 cine.steprate 5 / 10 / 15
+             kQvSubAlignV, kQvSubAlignH, kQvSubMargin,    // 0.22.18 subtitle alignment
+             kQvVoiceLang,                                // 0.22.18 voice.lang
+             kQvAtStyle,                                  // 0.22.40 menu.attracticon 0 .. 7 (Q126b); 0.22.41 0 .. 16
+             kQvSoFade, kQvSoArea,                        // 0.22.51 sonar.fade (8 steps) / sonar.area (alle + the list)
+             kQvSoTint,                                   // 0.22.52 sonar.tint aus / ein Farbton / je Bereich
+             kQvHear,                                     // 0.22.53 W11 snd.hear <row arg> normal / stumm / solo
+             kQvChapKeep,                                 // 0.22.56 chapter.keep: the chapter (choice row)
+             kQvScrollStep,                               // 0.22.73 (M1a M2c) quick.step 1 .. 30 rows
+             kQvToast,                                    // 0.22.80 (M-0312 ER0) toast.<key>: the key's own steps (QbRowArg)
+             kQvGiveDelay,                                // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
+             kQvHintHide };                               // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
+// colour 0 = the layer's; flags = QbFlag
+struct QbRow { const char *de, *en, *id, *arg; int kind, layer, count, val; ImU32 colour; int flags; };
+extern const ImU32 kQbWhite, kQbCheat;        // row colours (section "0.17 quick toggles")
+// short help of a bar row: item + argument ("*" = any), "DE|EN"
+struct QbHelp { const char *id, *arg, *text; };
+
+// ---- the module interface ----
+struct TmSub { const char *name, *de, *en; };   // a sub-module: name for menu.modules, title DE / EN
+struct TmModule {
+    const char *name;                         // [Modules] <name>, marker rows TRUMENU_MODULE_*("<name>")
+    const char *de, *en;                      // title (menu.modules, the bar note of a module that is off)
+    const TmSub *subs;
+    int subN;
+    const OptDef *opts;                       // INI keys (in place of TRUMENU_MODULE_OPTS("<name>") in kOpts)
+    int optN;
+    const Item *items;                        // command items (in place of TRUMENU_MODULE_ITEMS("<name>") in kItems)
+    int itemN;
+    const QbRow *rows;                        // bar rows (in place of TRUMENU_MODULE_ROWS("<name>") on a bar page)
+    int rowN;
+    const QbHelp *help;                       // bar help rows (searched after kQbHelp)
+    int helpN;
+    void (*readOptions)(const char *ini);     // every ReadOptions (start, settings.reset) - on or off
+    void (*start)();                          // end of Start, after the core's byte checks (module on)
+    void (*gameTick)();                       // game thread, once per game frame from PadHook (module on)
+    void (*shutdown)();                       // DLL unload (module on); nullptr = nothing to put back
+    void (*weaponNote)(const char *name, bool given);   // weapon.give / weapon.take (game thread, module on)
+    bool (*itemWhy)(const char *id, char *why, size_t n);   // true + reason = the item's sub-module has no state now
+    void (*state)(char *o, size_t n);         // one line of menu.modules (sub-modules and their state)
+};
+bool ModuleRegister(const TmModule *module);   // TruMenu.cpp; false = registry full (logged at the start)
+struct TmRegistrar {
+    explicit TmRegistrar(const TmModule &module) { ModuleRegister(&module); }
+};
+// marker rows in the core tables: the module's table takes their place (nothing when it is not built in / hidden)
+#define TRUMENU_MODULE_OPTS(name) {"@module", name, "", ""}
+#define TRUMENU_MODULE_ITEMS(name) {"@module", "module", name, false, nullptr, nullptr}
+#define TRUMENU_MODULE_ROWS(name) {name, name, "@module", name, kQbNote, -1, kQcNone, 0, 0, 0}
+#define TRUMENU_MODULE_HELP(name) {"@module", name, ""}
+// the line in front of a module table (a comment for the compiler, the anchor for tools/trumenu_sources.py)
+#define TRUMENU_MODULE_TABLE(name, kind)
+
+// ---- what a module may use from the core ----
+// log, answers, arguments, INI
+void Log(int level, _Printf_format_string_ const char *fmt, ...);
+void Out(char *out, size_t size, _Printf_format_string_ const char *fmt, ...);
+bool BoolArg(const char *arg, bool current);  // "" toggles, "0" / "1" / on / true set
+int OptInt(const char *ini, const char *section, const char *key);   // default from the tables (kOpts + modules)
+void IniKeepInt(const char *section, const char *key, long value);   // writes one key of TruMenu.ini now
+extern int g_qbLang;                          // bar language: 0 de, 1 en
+// game memory (every read / write guarded; false = not readable / not written)
+bool ReadDword(DWORD address, DWORD *out);
+bool ReadWord(DWORD address, WORD *out);
+bool ReadByte(DWORD address, BYTE *out);
+bool WriteBytes(DWORD address, const void *data, size_t size);
+bool HexBytesAt(DWORD address, const char *hex);   // byte check: hex pairs, spaces ignored
+extern volatile LONG g_ownExceptions;         // exceptions caught in TruMenu's own game calls
+extern const DWORD kPlayerPtr, kMainState, kStreamFlags;   // GameTracker player, main state (1 = in play), stream flags
+// player, weapons, objects
+bool InLevel();
+DWORD PlayerState();
+int ObjectId(const char *name);               // object list id of an object name, 0 = none
+bool WeaponSlotsHave(const char *name);       // the weapon object in one of the 15 slots (either hand)
+int InstanceCountOf(int objectId);            // instances of an object id in the instance list
+extern const DWORD kGiveWeapon, kMaxAmmo;     // WM::GiveWeaponByName 0x7161f0, MaxAmmo 0x6eeae0
+extern bool g_weaponOk, g_ammoOk, g_slotsOk, g_maxAmmoOk, g_p5Ok;   // the core's byte checks (Start)
+bool CosDoppelFlag();                         // the doppelganger plays (DLC 2)
+bool GoldenCostumeBusy(char *why, size_t n);  // a costume switch until the new Lara after its reload
+extern volatile LONG g_dpad;                  // [DLC2] DPad (also: the golden shotgun for the doppelganger)
+int RewardBit(int index);                     // the game's reward table bit (0 / 1, -1 = not readable)
+bool ToastEnqueue(const char *header, const char *title, const char *text, const char *score, char *o, size_t n);
+// scripts, UI screens, PDA
+bool PullOk();                                // native-to-script call 0x575fb0 + 0x57b380 checked (puzzle.pull)
+int SpVtEntries(DWORD so, WORD vt, DWORD *out, int max);   // the chain's functions of a script vt
+DWORD S5ScriptObject(DWORD id);               // a resident script object by section id, 0 = not resident
+bool S5PdaSafe(char *why, size_t n);          // the PDA cannot be open now (writes to its script are safe)
+bool UiStackHas(DWORD screen);                // a ScriptUIScreen is on the UI stack [0xcdc9fc]
+const DWORD kUsScript = 23339;                // the golden shotgun's unlock screen (also [Hints] UnlockScreen)
+extern volatile LONG g_haMs, g_hnOn, g_hnUsWant;   // [Hints] AutoHideMs, the 0x78bb0a hook in, [Hints] UnlockScreen
+
+}  // namespace trumenu
