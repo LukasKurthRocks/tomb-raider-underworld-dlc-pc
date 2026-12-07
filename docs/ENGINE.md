@@ -2375,7 +2375,10 @@ ERROR_ALREADY_EXISTS -> EnumWindows 0x4787d0 or a box with locals 5000 / 5006 ->
 again at 0x479f25 and the handle kept in a local); CRT: `__crtExitProcess` 0x816a00, /GS failure 0x81d734 (SetUnhandledExceptionFilter(0),
 UnhandledExceptionFilter, `TerminateProcess(self, 0xc0000409)`), invalid parameter 0x81e3bb (0xc000000d), abort
 0x8146b2 (0x40000015, then `_exit(3)`); the C++ terminate filter 0x8281b5 is installed at 0x8281f2. Imports:
-ExitProcess slot 0x83e054, TerminateProcess 0x83e058. **Group DSP failure path:** 0x587620 zeroes its DSP out-local
+ExitProcess slot 0x83e054, TerminateProcess 0x83e058; **no Steam API import** (no steam_api DLL in the import table of the
+installed Steamless exe, `tools/pe_imports.py`, 2026-12-07) - tru.exe starts without Steam, so a plugin can restart it
+directly (RS2 draft `work/rs2_0712/TruMenu_Restart.cpp`: the new process waits for the old one before the
+single-instance test above). ✅ static **Group DSP failure path:** 0x587620 zeroes its DSP out-local
 before createDSPByType 0x7b98ea, 0x582ec0 returns at once for DSP 0, ChannelGroupI::addDSP 0x7c493d returns 0x25 for
 DSP 0 (0x7c4955) - a failed DSP creation leaves the group without DSP and does not crash. The group DSPs are created in
 the sound update 0x5954d0 -> 0x58dd80 (loop 0x58de50, once per group: wrapper +0x5c = DSP count after 0x58dad0), which
