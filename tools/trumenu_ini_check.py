@@ -985,9 +985,10 @@ def check_quick(ini_path, radial_path):
         elif kind == 'kQbAction' and items[item] != 'action' and not (item == 'player.health' and not arg) and \
                 not (item == 'game.vol.music' and arg == '128') and \
                 not (item in ('puzzle.thorgap', 'puzzle.thorstep', 'puzzle.thorfoot') and not arg) and \
-                not (item in ('golden.style.titley', 'golden.style.sentencey', 'golden.style.hintsec') and not arg):
+                not (item in ('golden.style.titley', 'golden.style.sentencey', 'golden.style.hintsec') and not arg) and \
+                not (item == 'pad.logreal' and not arg):
             # 0.22.18: music volume warning; 0.22.62 / 0.22.68: typed Thor values (kQfLine, int items);
-            # 0.23.3 (UX2): typed unlock-style values (kQfLine, int items of module Golden)
+            # 0.23.3 (UX2): typed unlock-style values (kQfLine, int items of module Golden); 0.23.5 (PAD1): pad.logreal
             problems.append(where + ': an action row needs an action item (or player.health without argument)')
         elif kind == 'kQbInfo' and items[item] != 'info': problems.append(where + ': an info row needs an info item')
         elif kind == 'kQbChoice' and items[item] != 'action': problems.append(where + ': a choice row needs an action item')
@@ -5519,10 +5520,10 @@ def check_02244(switches_path):
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
     # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers, 0.22.88 SK1_KEYS,
-    # 0.22.90 M44E4_KEYS
+    # 0.22.90 M44E4_KEYS, 0.23.5 (PAD1) [Pad] LogReal (module Pad)
     if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
             len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS) + len(M44E4_KEYS):
+            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS) + len(M44E4_KEYS) + 1:
         problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
                         '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
                         '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
@@ -10600,6 +10601,62 @@ def check_02304():
                      '20 rows / 14 help rows)'
 
 
+def check_02305():
+    """0.23.5 (PAD1): kVersion starts with 0.23.5 (or keeps it as a part) and keeps the 0.23.4 part; module Pad
+    (TruMenu_Pad.cpp, kTmKnown row) has 1 key / 6 items / 5 rows / 4 help rows; PadHook calls g_padMix right after the
+    real XInputGetState and before OnPad; the mixer raises the packet number (PadPacket) and the press is refused while
+    the bar / menu / ring is open ("not now - TruMenu bar open") and on the loading screen; game.mainmenu runs on the game
+    thread, checks its bytes (dialog case 4, uigamedata f39, level exit case 2) and refuses in the front end / a
+    cinematic / with a pending level change; PadState lives in TruMenu_Module.h only."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if ('"TruMenu 0.23.5 (build PAD1' not in ver and '; 0.23.5 PAD1 ' not in ver) or '; 0.23.4 GR2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.5 PAD1 part and keep "; 0.23.4 GR2 "')
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 1), ('ITEMS', 6), ('ROWS', 5), ('HELP', 4)):
+        if '  %s Pad: %d rows' % (kind, rows) not in report:
+            problems.append('module Pad: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    core = open(CPP, encoding='utf-8').read()
+    if '{"Pad", "pad.", "TruMenu_Pad.cpp"}' not in core:
+        problems.append('TruMenu.cpp: kTmKnown must list module Pad')
+    hook = fn_body(core, 'DWORD WINAPI PadHook(')
+    i_real, i_mix, i_pad = hook.find('original(index, state)'), hook.find('g_padMix('), hook.find('OnPad(index')
+    if not 0 <= i_real < i_mix < i_pad:
+        problems.append('TruMenu.cpp: PadHook must call g_padMix after the real XInputGetState and before OnPad')
+    if 'struct PadState {' in core:
+        problems.append('TruMenu.cpp: PadState belongs to TruMenu_Module.h (one definition)')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    for need in ('{"Pad", "LogReal", "0", ', '{"pad.press", "action", ', '{"pad.seq", "action", ', '{"pad.state", "info", ',
+                 '{"pad.stop", "action", ', '{"pad.logreal", "int", ', '{"game.mainmenu", "action", ',
+                 '"not now - TruMenu bar open"', '"not now - loading screen (main state 2)"', 'g_padMix = PadMix;',
+                 'g_padMix = nullptr;', '[Pad] simulated %s', '[Pad] real %s', '[MainMenu] game.mainmenu: %s'):
+        if need not in pad:
+            problems.append('TruMenu_Pad.cpp: %r missing' % need)
+    if 'state->dwPacketNumber += g_pktAdd[index];' not in fn_body(pad, 'void PadPacket('):
+        problems.append('TruMenu_Pad.cpp: PadPacket must raise the packet number')
+    mm = pad[pad.find('{"game.mainmenu", "action", '):]
+    if ', true, ValMainMenu, RunMainMenu}' not in mm[:mm.find('RunMainMenu}') + len('RunMainMenu}')]:
+        problems.append('TruMenu_Pad.cpp: game.mainmenu must run on the game thread')
+    for at in ('0x0077e7eb', '0x0077e460', '0x007a0eb0', '0x00483810', '0x005e0055', '0x005dac93'):
+        if '{%s, "' % at not in pad:
+            problems.append('TruMenu_Pad.cpp: byte check %s missing (kMmChecks)' % at)
+    ref = fn_body(pad, 'bool MmRefused(')
+    for need in ('state == 6 || state == 10', 'CinematicNow()', 'kDoneType', 'state == 2'):
+        if need not in ref:
+            problems.append('TruMenu_Pad.cpp: MmRefused must test %r' % need)
+    header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('struct PadState {', 'extern void (*g_padMix)(DWORD index, PadState *state, DWORD result, bool byGame);',
+                 'extern volatile LONG g_menuOpen, g_qbOpen, g_radOpen;', 'extern volatile LONG g_dpFrame;'):
+        if need not in header:
+            problems.append('TruMenu_Module.h: %r missing' % need)
+    return problems, 'PAD1 (module Pad: pad.press / pad.seq / pad.stop / pad.state / pad.logreal, mixer in PadHook ' \
+                     'before OnPad with the packet number raised, bar / loading guards, [Pad] real lines; game.mainmenu ' \
+                     'on the game thread with 12 byte checks and its guards; Pad 1 key / 6 items / 5 rows / 4 help rows)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -12599,6 +12656,10 @@ def main(argv):
     for p in cproblems304: print('Q02304 %s' % p)
     if not cproblems304: print('ok: 0.23.4 %s' % csummary304)
     problems += cproblems304
+    cproblems305, csummary305 = check_02305()   # 0.23.5 (PAD1)
+    for p in cproblems305: print('Q02305 %s' % p)
+    if not cproblems305: print('ok: 0.23.5 %s' % csummary305)
+    problems += cproblems305
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

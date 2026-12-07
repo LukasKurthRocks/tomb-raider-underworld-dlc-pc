@@ -2938,6 +2938,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 | `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
 | `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes |
+| `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2971,6 +2972,62 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.5 - PAD1: simulated pad presses over TruLink, real-press log, game.mainmenu (2026-12-08)
+
+Built on 0.23.4 into the workspace folder `local_results/pad1_0812/build` (not installed; md5 of `TruMenu.asi`
+`71c1da66aaab4a0c6fbec9668e051311`, 3 396 608 bytes). Offline work: nothing of this build has been played. The owner
+asked for it (2026-12-07 23:31 / 23:33 / 23:45): Claude has to confirm a message with a real press, not by setting
+values, and needs a way back to the main menu from anywhere. New module **Pad** (`TruMenu_Pad.cpp`, `[Modules] Pad`).
+
+- **`pad.press <button>[+<button>..] [ms]`** (TruLink `menu pad.press A`, `menu pad.press LB+RB 300`): buttons A B X Y
+  LB RB LT RT Back (View) Start L3 R3 DpadUp DpadDown DpadLeft DpadRight (also Up / Down / Left / Right), default 100 ms,
+  1 .. 2000 ms. **Same path as the owner's pad:** PadHook calls the module's mixer `g_padMix` right after the real
+  XInputGetState and before TruMenu's own pad code (`OnPad`: menu combo, quick bar with its Start / View chord window,
+  `As3PadTick` = LB / RB in the top main menu) - so TruMenu and the game see the press exactly as a real one, the real
+  input stays (bits OR-ed, triggers raised to 255). The press is held until its time is over **and** the pad index was
+  polled at least once, then released. **Packet number:** the game's pad poll 0x484b70 drops a state whose
+  `dwPacketNumber` equals the last one it took (0x484b95 `cmp [ebp+0x890], eax` / `jne` / `cmp byte [esp+0x20], 0` /
+  `je` -> return 0), so every change of the added buttons raises an offset that is added to the packet number of every
+  later poll of that index (it never goes down, so the number stays rising). Index: the lowest XInput index whose last
+  poll succeeded within 2 s.
+- **`pad.seq <button>[+<button>][:ms] .. [gap=<ms>]`**: up to 16 presses one after the other, default 100 ms each and
+  250 ms apart (`gap=` 50 .. 2000), e.g. `menu pad.seq RB RB RB`. **`pad.stop`** ends a running press / sequence.
+  **`pad.state`** (info): idle / the running step, the last finished press, the polled indexes, `[Pad] LogReal`, the
+  last `game.mainmenu` result.
+- **Guards:** only on an explicit command (nothing from the INI, nothing held for good); refused while the TruMenu
+  quick bar is open (answer `not now - TruMenu bar open`), while the menu or the ring is open, on the loading screen
+  (main state 2), when no pad index was polled in the last 2 s, and while another press runs (`busy`). A press whose
+  index is not polled within 3 s ends with a `[Pad] ... ended unseen` line; when the bar / menu / ring opens during a
+  press (e.g. a simulated L3 + R3) it stops. pad.press / pad.seq have no bar row on purpose (a row runs while the bar is
+  open - refused). The D-pad bits go in as raw pad bits, independent of the quick bar's D-pad.
+- **Evidence lines:** per press `[Pad] simulated <button>: <held> ms (asked <ms>), frames <first> - <last>, game clock
+  <first> - <last>, polls <n> (game <m>), index <i>, packet +<k> (press 1/1)` - frames = TruMenu's Present counter,
+  polls = polls of that index while held, game = polls whose return address is in tru.exe (0 = PadHook was called
+  through another pad hook; the game still reads the state). **`[Pad] LogReal`** / **`pad.logreal 0 | 1 | 2`** (default
+  0): 1 = one `[Pad] real A: ...` line per real press of A, 2 = per real press of every button, same fields - to compare
+  a real press with `pad.press` on the same screen.
+- **`game.mainmenu`** (game thread; bar: page Time / Test -> group "Pad simulation (Claude)" -> "Back to the main menu",
+  DE "Zurück ins Hauptmenü", with a confirm step; help DE "Wie Pause > Spiel beenden > Ja: ins Hauptmenü", EN "As pause >
+  quit game > yes: to the main menu"): the game's own way from the pause menu - the yes/no dialog's accept switches on
+  `[0xfae918] - 1` (0x77e7c2, table 0x77e97c); action 4 (from script 7 = UIPause f8) is case 0x77e7eb: `call 0x483810`,
+  `[0xfae8dc] = 1`, `[0xfae8da] = 3`, `call 0x77e460`. 0x77e460 is `uigamedata` f39 (binder 0x7af2ef `push 0x7a0eb0` /
+  `push 0x27`, thunk 0x7a0eb0 `jmp 0x77e460`): stops (0x4be580, 0x4be560, vcall `[0xfae920]` +0x10, 0x4d03a0), writes
+  GameTracker+0xb8 = 2 (0x77e48a) and, when the pause byte 0xe7f143 is 6, the unpause request bit 0x40000000. Main state
+  1 serves +0xb8 through the level exit 0x5dab40 (0x5e0055); doneType 2 (table 0x5dadec entry 0 = 0x5dac93) sets the
+  front-end state 3 and main state 10. `game.mainmenu` calls exactly these steps (12 byte checks, the call at 0x77e7fe
+  itself is not checked because TruDlc2Player `[Mission] DialogHoldClear` may redirect it). Refused on the loading screen,
+  in the front end (main state 6 / 10), outside main state 1 / without a player, in a cinematic, while a level change is
+  pending (GameTracker+0xb8 / +0xb9 not 0) and while the last request is still watched. The answer names main state,
+  front-end byte and pause byte before and right after the call; one `[MainMenu] game.mainmenu: main menu reached after
+  <ms> ms: main state [0xe7ed60] = 10, front end [0xfae8da] = 3, pause bits [0xe7f0b4] = ...` line follows (or NOT
+  reached after 30 s); `menu get game.mainmenu` shows it. Not live-tested: from a running level (not paused) the game
+  itself never takes this path - a level change request from running play (doneType 4) does go through the same level
+  exit.
+- Core: `PadState` moved to `TruMenu_Module.h`; the header exports `g_padMix`, `g_menuOpen`, `g_qbOpen`, `g_radOpen`,
+  `g_dpFrame`. `kCmdDanger` row for `game.mainmenu` (the command bar asks first). Checks: `check_02305` (new).
+- `[Pad] LogReal=0` is a new key of the shipped `TruMenu.ini` (section `[Pad]` after `BlockInput`); the file itself was
+  not changed in this build.
 
 ## 0.23.4 - GR2: golden.hold, the D-pad lock, the group "Golden shotgun", menu get (2026-12-07)
 

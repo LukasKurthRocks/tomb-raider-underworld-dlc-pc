@@ -179,5 +179,20 @@ extern volatile LONG g_hnUnlockWant;
 // 0.23.4 (GR2): the state text of a module's bar row - a bool row shows "on (<text>)", an info row "<label>: <text>";
 // false = none. Set by module Golden (nullptr = no module).
 extern bool (*g_qbRowNote)(const char *id, bool de, char *o, size_t n);
+// 0.23.5 (PAD1): module Pad - a simulated press over TruLink on the same path as the owner's pad
+struct PadState {                             // XINPUT_STATE without including xinput.h (moved here from TruMenu.cpp)
+    DWORD dwPacketNumber;
+    WORD wButtons;
+    BYTE bLeftTrigger, bRightTrigger;
+    SHORT sThumbLX, sThumbLY, sThumbRX, sThumbRY;
+};
+// PadHook calls it right after the real XInputGetState, before TruMenu's own pad code (menu combo, quick bar, the
+// main-menu LB / RB step) and before the game reads the state: the module may add buttons / triggers and must then
+// raise dwPacketNumber (the game's poll 0x484b70 drops a state whose packet number equals the last one, 0x484b99).
+// result = the real call's return value, byGame = the game itself called PadHook (return address in tru.exe).
+// Set by module Pad (nullptr = no module).
+extern void (*g_padMix)(DWORD index, PadState *state, DWORD result, bool byGame);
+extern volatile LONG g_menuOpen, g_qbOpen, g_radOpen;   // TruMenu's big menu / quick bar / ring is open (owns the pad)
+extern volatile LONG g_dpFrame;               // Present counter (frame number, DpTick)
 
 }  // namespace trumenu

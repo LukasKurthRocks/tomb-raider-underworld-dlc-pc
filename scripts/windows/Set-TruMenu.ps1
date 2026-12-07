@@ -182,7 +182,8 @@ $earlierBuilds = @{
                       'a10350e2fcb700cb188c45305c8a3a77fee0afcaba44092826448fb6a9daa4bb',   # 0.23.0 GI1 hints hide, weapon values (GI1 build, 2026-12-06)
                       '052bdff924ab07fae535f5c53b441afb9b91cfbca0ce3f184cefd7db2df71580',   # 0.23.1 MOD1 core + modules, module Golden (MOD1 build, 2026-12-06)
                       '09b6333d6e1c32a1db8d71f51328a500620ac64a440086a60d40c6a2b376ccf3',   # 0.23.2 GR1 golden.reset (GR1 build, 2026-12-07)
-                      '58b912eff86edd77618939801f2204617cff29bd73d6678a266b3db9fb23df45')   # 0.23.3 UX2 unlock message styles (UX2 build, 2026-12-07)
+                      '58b912eff86edd77618939801f2204617cff29bd73d6678a266b3db9fb23df45',   # 0.23.3 UX2 unlock message styles (UX2 build, 2026-12-07)
+                      '1ed8a9421760082cc5f2e2ea42d89fd6d9c74e1c54fa769662951773b670c50d')   # 0.23.4 GR2 golden.hold, D-pad lock (GR2 build, 2026-12-07)
     'TruMenu.ini' = @('9a82044330189540488a98f2d53224d60e7eadb53a9b3246582eb1109912896a',
                       'dea74bda46400d0f743494d85536c1d11011d347fdea16f3fc5978491e5bd9c1',
                       '91bde312e5a0c2e5bbcaab6d217328f7d63846c2a24ef714bd839177e19393da',
