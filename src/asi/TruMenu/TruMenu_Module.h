@@ -154,5 +154,12 @@ bool S5PdaSafe(char *why, size_t n);          // the PDA cannot be open now (wri
 bool UiStackHas(DWORD screen);                // a ScriptUIScreen is on the UI stack [0xcdc9fc]
 const DWORD kUsScript = 23339;                // the golden shotgun's unlock screen (also [Hints] UnlockScreen)
 extern volatile LONG g_haMs, g_hnOn, g_hnUsWant;   // [Hints] AutoHideMs, the 0x78bb0a hook in, [Hints] UnlockScreen
+// 0.23.2 (GR1): a module item that chains core items calls them, never copies them
+bool ItemRunNow(const char *id, const char *arg, char *o, size_t n);   // game thread: the item's runner now (module check
+                                                                       // included); false + o = unknown / refused / failed
+extern int g_experimental;                    // [Cheat] Experimental (the game-thread cheats refuse without it)
+bool CinematicNow();                          // an in-game cinematic plays (tru+0x53f00; false when its check failed)
+void CurrentUnit(char *out, size_t size);     // the current unit name ("" = none)
+const char *UnitGroupOf(const char *unit);    // its unit-list group ("DLC 1", "DLC 2", "Base game l7", ...), nullptr = none
 
 }  // namespace trumenu

@@ -10312,8 +10312,9 @@ def check_02301():
     problems = []
     src = read_cpp()
     ver = src[:src.find('\n', src.find('kVersion = '))]
-    if '"TruMenu 0.23.1 (build MOD1' not in ver or '; 0.23.0 GI1 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.1 (build MOD1" and keep "; 0.23.0 GI1 "')
+    # 0.23.2 (GR1): later builds keep 0.23.1 as a part ("; 0.23.1 MOD1 ")
+    if ('"TruMenu 0.23.1 (build MOD1' not in ver and '; 0.23.1 MOD1 ' not in ver) or '; 0.23.0 GI1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.1 MOD1 part and keep "; 0.23.0 GI1 "')
     folder = os.path.dirname(CPP)
     for name in ('TruMenu_Module.h', 'TruMenu_Golden.cpp'):
         if not os.path.isfile(os.path.join(folder, name)) and not os.path.isfile(os.path.join(trumenu_sources.DIR, name)):
@@ -10323,8 +10324,10 @@ def check_02301():
         problems.append('TruMenu.cpp: the core must be namespace trumenu (no unnamed namespace)')
     report = '\n'.join(trumenu_sources.report(CPP))
     for kind, rows in (('OPTS', 8), ('ITEMS', 10), ('ROWS', 10), ('HELP', 6)):
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+        # 0.23.2 (GR1): MOD1's counts as the floor - later builds add rows (check_02302 counts them exactly)
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
     core_tables = trumenu_sources.MARKER.sub('', core)
     for golden in ('{"golden.', '{"Golden", "Enabled", ', '"golden.enabled", "", kQbBool'):
         if golden in core_tables:
@@ -10352,6 +10355,74 @@ def check_02301():
             problems.append('Build-TruAsi.ps1: %r missing' % need)
     return problems, 'MOD1 (modules: core namespace trumenu, Golden 8 keys / 10 items / 10 rows / 6 help rows in place of ' \
                      'the markers, [Modules], menu.modules, GsFrameTick, build lock)'
+
+
+def check_02302():
+    """0.23.2 (GR1): kVersion starts with 0.23.2 (or keeps it as a part) and keeps the 0.23.1 part; module Golden has
+    8 keys / 11 items / 11 rows / 7 help rows; golden.reset is a game-thread action with a confirm row on page Level data
+    and a help row that names the relic and the unlock message; RunGoldenReset checks GrBlocked first, takes the weapon
+    before it forgets the unlock and resets the relic, calls the core items through ItemRunNow (weapon.take,
+    reward.reset 219 - not copied), runs reward.reset only in DLC 1, and keeps "declined" while bit 219 is set;
+    GoldenTick notes the reload pause and runs GrAfterReload before the bit test; ItemRunNow (core) runs the item's
+    runner with the module check."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if ('"TruMenu 0.23.2 (build GR1' not in ver and '; 0.23.2 GR1 ' not in ver) or '; 0.23.1 MOD1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.2 GR1 part and keep "; 0.23.1 MOD1 "')
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 8), ('ITEMS', 11), ('ROWS', 11), ('HELP', 7)):
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    for need in ('{"golden.reset", "action", ', '"Reset the golden shotgun", "golden.reset", "", kQbAction',
+                 'RunGoldenReset},', 'kQbCheat, kQfConfirm},'):
+        if need not in src:
+            problems.append('TruMenu_Golden.cpp: %r missing' % need)
+    item = src[src.find('{"golden.reset", "action", '):]
+    item = item[:item.find('},')]
+    if ', true, ValGoldenReset' not in item:
+        problems.append('TruMenu_Golden.cpp: golden.reset must run on the game thread (gameThread true)')
+    help_row = src[src.find('{"golden.reset", "", "'):]
+    help_row = help_row[:help_row.find('},')]
+    if 'Artefakt' not in help_row or 'Freischalt-Meldung' not in help_row or 'relic' not in help_row or \
+            'unlock message' not in help_row or 'Checkpoint' not in help_row:
+        problems.append('TruMenu_Golden.cpp: the golden.reset help row must name the relic, the unlock message and the '
+                        'checkpoint (DE / EN)')
+    run = fn_body(src, 'bool RunGoldenReset(')
+    order = [run.find(x) for x in ('GrBlocked(', 'GrTake(', 'GrForget(', 'GrRelic(', 'InterlockedExchange(&g_goldenDeclined, 1)')]
+    if min(order) < 0 or order != sorted(order):
+        problems.append('TruMenu_Golden.cpp: RunGoldenReset must run GrBlocked, GrTake, GrForget, GrRelic, then keep '
+                        '"declined" while bit 219 is set')
+    if 'ItemRunNow("weapon.take", kGoldenWeapon' not in fn_body(src, 'int GrTake('):
+        problems.append('TruMenu_Golden.cpp: GrTake must call weapon.take through ItemRunNow')
+    relic = fn_body(src, 'bool GrRelic(')
+    i_dlc, i_rr = relic.find('"DLC 1"'), relic.find('ItemRunNow("reward.reset", "219"')
+    if not 0 <= i_dlc < i_rr:
+        problems.append('TruMenu_Golden.cpp: GrRelic must test DLC 1 before reward.reset 219 (through ItemRunNow)')
+    for copied in ('RrBitClear', 'RrSavedBlocks', 'WtClear(', 'RunCpReload'):
+        if copied in fn_body(src, 'bool RunGoldenReset(') + relic:
+            problems.append('TruMenu_Golden.cpp: golden.reset must call the items, not %s' % copied)
+    forget = fn_body(src, 'void GrForget(')
+    if 'IniKeepInt("Golden", "Unlocked", 0)' not in forget or 'InterlockedExchange(&g_goldenDeclined, 0)' not in forget:
+        problems.append('TruMenu_Golden.cpp: GrForget must write [Golden] Unlocked=0 and clear "declined"')
+    tick = fn_body(src, 'void GoldenTick(')
+    i_note, i_after, i_bit = tick.find('GrNotePause();'), tick.find('GrAfterReload(now);'), tick.find('RewardBit(kGoldenIndex)')
+    if i_note < 0 or not 0 <= i_after < i_bit:
+        problems.append('TruMenu_Golden.cpp: GoldenTick must note the pause and run GrAfterReload before the bit test')
+    core = open(CPP, encoding='utf-8').read()
+    runner = fn_body(core, 'bool ItemRunNow(')
+    if 'ModuleRefuses(item, o, n)' not in runner or 'item->run(' not in runner:
+        problems.append('TruMenu.cpp: ItemRunNow must check the module and call the item\'s runner')
+    header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('bool ItemRunNow(const char *id, const char *arg, char *o, size_t n);', 'extern int g_experimental;',
+                 'bool CinematicNow();', 'void CurrentUnit(char *out, size_t size);',
+                 'const char *UnitGroupOf(const char *unit);'):
+        if need not in header:
+            problems.append('TruMenu_Module.h: %r missing' % need)
+    return problems, 'GR1 (golden.reset: guard, take, forget, relic in DLC 1 through ItemRunNow, check after the reload; ' \
+                     'Golden 8 keys / 11 items / 11 rows / 7 help rows)'
 
 
 def check_02283():
@@ -12341,6 +12412,10 @@ def main(argv):
     for p in cproblems301: print('Q02301 %s' % p)
     if not cproblems301: print('ok: 0.23.1 %s' % csummary301)
     problems += cproblems301
+    cproblems302, csummary302 = check_02302()   # 0.23.2 (GR1)
+    for p in cproblems302: print('Q02302 %s' % p)
+    if not cproblems302: print('ok: 0.23.2 %s' % csummary302)
+    problems += cproblems302
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

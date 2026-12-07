@@ -4,6 +4,7 @@
 //   Port   - what the title update has itself: the HUD name of weapon kind 5 (section "HUD name of weapon kind 5").
 //   Unlock - our new build: the trigger at the DLC 1 relic (reward bit 219), the unlock screen 23339 (or the toast),
 //            the give and give-back (pause, the player's choice, [Golden] GiveDelayMs), the PDA weapon page entry 6.
+//            0.23.2 (GR1): golden.reset - take it, forget the unlock, reset the relic (the core items, called).
 // Not here: reward.reset / reward.goto (module plan: Rewards / Flight & movement), weapon.take / weapon.give (Weapons),
 // [DLC2] DPad (DLC 2; the golden shotgun only reads g_dpad), [Hints] NoFreeze / AutoHideMs / UnlockScreen (UI screens &
 // hints; UsAutoHide below acts on our screen 23339 with the hints' switches). The core calls GoldenTick once per game
@@ -261,6 +262,8 @@ void GoldenNoteTaken(const char *name) {     // weapon.take (game thread)
 void UsAnnounce(const char *why, bool force);
 void UsTick();
 void Wp6Tick();
+void GrNotePause();                          // 0.23.2 (GR1), section "golden.reset" below
+void GrAfterReload(DWORD now);
 // the relic bit 0 -> 1: the message only at the first unlock (owner 17:16: a pickup in a new game shows none)
 void GoldenPickup() {
     InterlockedExchange(&g_goldenDeclined, 0);
@@ -310,6 +313,7 @@ void GoldenTick() {
     if (pause != kGdRun) {
         if (!player && g_gd.player) GoldenReset(0);
         GoldenPause(why, pause == kGdPauseForget);
+        GrNotePause();                       // 0.23.2 (GR1): golden.reset's reload pause
         return;
     }
     if (static_cast<LONG>(now - g_gd.nextTick) < 0) return;
@@ -320,6 +324,7 @@ void GoldenTick() {
         GoldenSettle(now);                   // 0.22.99 (GS7): [Golden] GiveDelayMs (was 3 s)
     }
     GoldenCountTick(now);
+    GrAfterReload(now);                      // 0.23.2 (GR1): before the bit test (bit 0 + not unlocked returns there)
     const int bit = RewardBit(kGoldenIndex);
     if (bit < 0) return;
     const bool pickup = g_gd.lastBit == 0 && bit == 1;
@@ -787,6 +792,130 @@ bool RunGoldenPda(const char *arg, char *o, size_t n) {
     return true;
 }
 
+// ---- 0.23.2 (GR1, owner 2026-12-07 19:47): golden.reset - the reset in one button ----
+// Before it took three commands (weapon.take wp_dlc_gold_shotgun, golden.unlocked 0, reward.reset 219; owner live
+// 2026-12-06: the relic prompts again, screen 23339 comes once at the pickup - the owner's workspace status page 6).
+// golden.reset (game thread) calls the core items through ItemRunNow, it does not copy them (weapon.take = module plan
+// Weapons, reward.reset = Rewards):
+//   guard  a level with Lara, main state 1, no costume switch (GoldenPauseWhy), no world pause (stream flags 0x1000),
+//          no in-game pause (pause byte 6), no cinematic, [Cheat] Experimental=1 - else nothing is changed
+//   1. the golden shotgun in a slot -> weapon.take (the game's slot clear 0x6f5a10); refused / failed -> stop here
+//   2. [Golden] Unlocked = 0 (TruMenu.ini) and "declined" = 0, as golden.unlocked 0
+//   3. only in DLC 1 (unit-list group of the current unit): reward.reset 219 (bit, counters, the dead bit and the saved
+//      blocks of intro 9475, then cp.reload). Outside DLC 1 skipped: the bit and counters are the DLC 1 relic's, and
+//      reward.reset finds the dead bit / saved blocks by the intro id alone (no unit test) - in another game part's
+//      save 9475 is not the relic, and the reload would throw away the progress since the checkpoint for nothing.
+//   end  reward bit 219 still set (step 3 skipped or failed) -> "declined" = 1, so the module does not give it back.
+// After the reload one check: the checkpoint's snapshot can hold the weapon (inventory +0x34c, workspace
+// docs\Befund-GS8A-0612.md 4.3) - back in a slot -> weapon.take once more; each case one [Golden] line.
+struct GrState {
+    bool armed, sawPause;                    // armed by step 3; the reload's pause seen (GoldenTick)
+    DWORD since;
+    char last[200];
+};
+GrState g_gr = {};
+const DWORD kGrReloadWaitMs = 15000;         // no reload pause within this time -> the check after it is dropped
+bool GrBlocked(char *why, size_t n) {
+    DWORD player = 0, flags = 0;
+    BYTE pause = 0;
+    if (!g_experimental) { Out(why, n, "experimental off ([Cheat] Experimental=0)"); return true; }
+    if (GoldenPauseWhy(&player, why, n) != kGdRun) return true;
+    if (ReadDword(kStreamFlags, &flags) && (flags & 0x1000)) { Out(why, n, "world paused (stream flags 0x1000)"); return true; }
+    if (ReadByte(kPauseStateByte, &pause) && pause == 6) { Out(why, n, "in-game pause (byte 0x%08lx = 6)", kPauseStateByte); return true; }
+    if (CinematicNow()) { Out(why, n, "a cinematic plays"); return true; }
+    return false;
+}
+// step 1 and the check after the reload: 1 = taken, 0 = none in a slot, -1 = refused / failed (o = weapon.take's answer)
+int GrTake(char *o, size_t n) {
+    if (!GoldenHas()) { Out(o, n, "skipped (no %s in a slot)", kGoldenWeapon); return 0; }
+    char r[240];
+    const bool ok = ItemRunNow("weapon.take", kGoldenWeapon, r, sizeof(r));
+    Out(o, n, "%s (weapon.take: %s)", ok ? "ok" : "FAILED", r);
+    return ok ? 1 : -1;
+}
+// step 2: as golden.unlocked 0, and the choice "declined" forgotten
+void GrForget(char *o, size_t n) {
+    const LONG unlocked = InterlockedExchange(&g_goldenUnlocked, 0);
+    const LONG declined = InterlockedExchange(&g_goldenDeclined, 0);
+    IniKeepInt("Golden", "Unlocked", 0);
+    g_gd.gives = 0;
+    Out(o, n, "ok ([Golden] Unlocked %ld -> 0 written, declined %ld -> 0)", unlocked, declined);
+}
+// step 3: true = ran (o = reward.reset's answer), false = skipped / failed (o = why)
+bool GrRelic(const char *unit, bool *ran, char *o, size_t n) {
+    const char *group = UnitGroupOf(unit);
+    *ran = false;
+    if (!group || strcmp(group, "DLC 1")) {
+        Out(o, n, "skipped (unit %s is %s, not DLC 1: the relic 219 is DLC 1's - no reward.reset, no reload)",
+            unit[0] ? unit : "?", group ? group : "not in the unit list");
+        return true;
+    }
+    char r[300];
+    g_gr.armed = true;                       // before the call: cp.reload may pause the next frame already
+    g_gr.sawPause = false;
+    g_gr.since = GetTickCount();
+    *ran = ItemRunNow("reward.reset", "219", r, sizeof(r));
+    if (!*ran) g_gr.armed = false;
+    Out(o, n, "%s (reward.reset 219: %s)", *ran ? "ok" : "FAILED", r);
+    return *ran;
+}
+void ValGoldenReset(char *o, size_t n) {
+    Out(o, n, "%s%s", g_gr.armed ? "check after the reload pending; " : "", g_gr.last[0] ? g_gr.last : "not run yet");
+}
+bool RunGoldenReset(const char *, char *o, size_t n) {
+    char why[120], unit[64];
+    if (GrBlocked(why, sizeof(why))) {
+        Out(o, n, "golden.reset: not now - %s; nothing changed", why);
+        Log(1, "[Golden] golden.reset refused: %s - nothing changed", why);
+        return false;
+    }
+    CurrentUnit(unit, sizeof(unit));
+    char s1[300], s2[120], s3[400];
+    if (GrTake(s1, sizeof(s1)) < 0) {
+        Out(o, n, "golden.reset: 1 take %s - stopped, steps 2 / 3 not run", s1);
+        Log(0, "[Golden] golden.reset in %s: 1 take %s - stopped, unlock and relic unchanged", unit, s1);
+        Out(g_gr.last, sizeof(g_gr.last), "stopped at step 1 (take failed)");
+        return false;
+    }
+    GrForget(s2, sizeof(s2));
+    bool ran = false;
+    const bool ok3 = GrRelic(unit, &ran, s3, sizeof(s3));
+    const bool keep = RewardBit(kGoldenIndex) == 1;
+    if (keep) InterlockedExchange(&g_goldenDeclined, 1);
+    Log(ok3 ? 1 : 0, "[Golden] golden.reset in %s: 1 take %s; 2 unlock %s; 3 relic %s%s", unit, s1, s2, s3,
+        keep ? "; reward bit 219 still set -> declined = 1 (not given back)" : "");
+    Out(o, n, "golden.reset: 1 take %s; 2 unlock %s; 3 relic %s%s", s1, s2, s3,
+        keep ? "; reward bit 219 still set: declined (not given back)" : "");
+    Out(g_gr.last, sizeof(g_gr.last), "%s in %s, relic %s", ok3 ? "done" : "step 3 failed", unit[0] ? unit : "?",
+        ran ? "reset + reload" : (ok3 ? "skipped (not DLC 1)" : "NOT reset"));
+    return ok3;
+}
+// GoldenTick: the reload's pause (no level / loading / costume)
+void GrNotePause() {
+    if (g_gr.armed) g_gr.sawPause = true;
+}
+// GoldenTick, after the pause and the usual wait ([Golden] GiveDelayMs): the weapon back from the snapshot?
+void GrAfterReload(DWORD now) {
+    if (!g_gr.armed) return;
+    if (!g_gr.sawPause) {
+        if (now - g_gr.since < kGrReloadWaitMs) return;
+        g_gr.armed = false;
+        Log(0, "[Golden] golden.reset: no loading pause within %lu ms after reward.reset's cp.reload - no check after "
+               "the reload (golden.state shows the slot)", kGrReloadWaitMs);
+        return;
+    }
+    if (static_cast<LONG>(now - g_gd.settleTick) < 0) return;
+    g_gr.armed = false;
+    char r[300];
+    const int took = GrTake(r, sizeof(r));
+    if (RewardBit(kGoldenIndex) == 0) InterlockedExchange(&g_goldenDeclined, 0);   // step 2's state again
+    Log(took < 0 ? 0 : 1, "[Golden] golden.reset after the reload: %s - %s", took == 0 ? "the checkpoint brought no "
+        "golden shotgun back" : (took > 0 ? "the checkpoint's snapshot brought it back, taken again" : "it came back "
+        "from the checkpoint and was NOT taken"), r);
+    Out(g_gr.last, sizeof(g_gr.last), "done; after the reload %s", took == 0 ? "no weapon back" : (took > 0 ?
+        "back from the snapshot, taken again" : "back from the snapshot, NOT taken"));
+}
+
 // ---- MOD1: the module's interface to the core ----
 // ReadOptions (start, settings.reset): the [Golden] keys (0.22.97 .. 0.23.0, moved unchanged from the core's ReadOptions)
 void GoldenReadOptions(const char *ini) {
@@ -892,6 +1021,10 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.sentence", "bool", "0.23.0 [Golden] ScreenSentence: 1 = the developer sentence of screen 23339 shows - the 10 "
                                 "init words of m2 (uidebugtext) as on the Xbox before the screen is created (memory only, "
                                 "checked); 0 = the installed words", false, ValGoldenSentence, RunGoldenSentence},
+    {"golden.reset", "action", "0.23.2: reset the golden shotgun - weapon.take of it, [Golden] Unlocked 0, in DLC 1 "
+                               "reward.reset 219 (the relic prompts again, its pickup shows screen 23339 again; reloads "
+                               "the last checkpoint); outside DLC 1 step 3 is skipped", true, ValGoldenReset,
+     RunGoldenReset},
 };
 const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     {"Goldene Schrotflinte am Relikt", "Golden shotgun at the relic", "golden.enabled", "", kQbBool, -1, kQcNone, 0,
@@ -902,6 +1035,9 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      kQcNone, 0, kQbCheat, 0},
     {"Goldene freigeschaltet (alle Spielst\303\244nde)", "Golden shotgun unlocked (all saves)", "golden.unlocked", "",
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.2 (GR1, owner 2026-12-07 19:47): the three steps above in one button
+    {"Goldene Schrotflinte zur\303\274cksetzen", "Reset the golden shotgun", "golden.reset", "", kQbAction, -1, kQcNone, 0,
+     kQbCheat, kQfConfirm},
     // 0.22.99 (GS7, plan 5.1b A14 / GS5 B3): the game's own unlock screen 23339, its heading, the PDA entry 6
     {"Goldene: Wartezeit nach Pause (ms)", "Golden shotgun: wait after a pause (ms)", "golden.delay", "", kQbValue, -1,
      kQcNone, kQvGiveDelay, kQbWhite, 0},
@@ -928,6 +1064,10 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
                        "weapon page"},
     {"golden.delay", "", "Wartezeit, bis die Goldene nach Tod / Laden zur\303\274ckkommt|Wait until the golden shotgun "
                          "returns after a death / load"},
+    // 0.23.2 (GR1; owner 19:47: the artefact message belongs to it)
+    // (help rows hold at most 60 characters - the long form is the item label and README 0.23.2)
+    {"golden.reset", "", "Weg, l\303\244dt Checkpoint; Artefakt + Freischalt-Meldung neu|Gone, reloads checkpoint; relic + "
+                         "unlock message again"},
 };
 const TmSub kGoldenSubs[] = {
     {"Port", "Port: HUD-Name Waffenart 5", "Port: HUD name weapon kind 5"},

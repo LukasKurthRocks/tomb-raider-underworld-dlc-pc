@@ -2937,7 +2937,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 |---|---|
 | `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
-| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0 |
+| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset` |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2971,6 +2971,53 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.2 - GR1: reset the golden shotgun in one button (2026-12-07)
+
+Built on 0.23.1 into the workspace folder `local_results/gr1_0712/build` (not installed; md5 of `TruMenu.asi`
+`1a4c77970f16924c610f2533acd28b16`, 3 357 696 bytes). Offline work: nothing of this build has been played. The owner
+asked for it (2026-12-07): until now a reset took three commands - `weapon.take wp_dlc_gold_shotgun`,
+`golden.unlocked 0`, `reward.reset 219` (played 2026-12-06: the relic prompts again, the unlock screen 23339 comes
+once at the pickup).
+
+- **`golden.reset`** (action, game thread, module Golden, sub-module Unlock): quick bar page **Level data**, row
+  "Reset the golden shotgun" (DE "Goldene Schrotflinte zurücksetzen") right below "Golden shotgun unlocked (all saves)",
+  with a confirmation (right twice). Help row: DE "Weg, lädt Checkpoint; Artefakt + Freischalt-Meldung neu", EN "Gone,
+  reloads checkpoint; relic + unlock message again". The steps, each in the answer and in one `[Golden] golden.reset`
+  line (ok / skipped / FAILED):
+  - guard first (nothing changed when it refuses): a level with Lara, main state 1, no costume switch, no world pause
+    (stream flags 0x1000), no in-game pause (byte 0xe7f143 = 6), no cinematic, `[Cheat] Experimental=1`;
+  1. the golden shotgun in a slot -> `weapon.take wp_dlc_gold_shotgun` (the game's slot clear); refused or failed (its
+     own rules: the only land weapon in slots 0 .. 2, or held in a slot above 2) -> stop, steps 2 / 3 are not run;
+  2. `[Golden] Unlocked=0` written to TruMenu.ini and "declined" cleared (as `golden.unlocked 0`);
+  3. **only in DLC 1** (the unit-list group of the current unit): `reward.reset 219` - bit, counters, dead bit and the
+     saved blocks of intro 9475, then the last checkpoint is reloaded. Outside DLC 1 the step is skipped with a reason:
+     the bit and counters are the DLC 1 relic's, and `reward.reset` finds the dead bit and the saved blocks by the
+     intro id alone (no unit test) - in a save of another game part 9475 is not the relic, and the reload would throw
+     away the progress since the checkpoint for nothing;
+  - reward bit 219 still set at the end (step 3 skipped or failed) -> "declined" stays 1, so the module does not give
+    the weapon back.
+  After the reload one check: the checkpoint's snapshot can hold the weapon (it holds the inventory of the last
+  checkpoint); back in a slot -> `weapon.take` once more. One `[Golden] golden.reset after the reload: ...` line says
+  which case it was (none back / back and taken / back and not taken); no loading pause within 15 s -> one line, no
+  check. Afterwards the relic in `dlc_dungeon` prompts again; picking it up shows the unlock message (screen 23339) once
+  more and gives the weapon (the module's normal pickup path).
+- Core: `ItemRunNow(id, arg, o, n)` (game thread: the item's runner now, with the module check - the same call the
+  queue makes) so a module chains core items instead of copying them; `TruMenu_Module.h` exports it and
+  `g_experimental`, `CinematicNow`, `CurrentUnit`, `UnitGroupOf`.
+- Item list 653 -> 654, Golden rows 10 -> 11, Golden help rows 6 -> 7; no new INI key, no new byte check, no new
+  game address (the guard reads the pause byte 0xe7f143 the unlock screen already reads).
+- Checkers: `tools/trumenu_ini_check.py` check_02302 (new) and check_02301 (MOD1's counts as a floor, the version as a
+  part); `scripts/windows/Set-TruMenu.ps1` knows 0.23.1.
+
+What to test (workspace `docs\Testanleitung-GR1-0712.md`):
+
+- DLC 1 `dlc_dungeon` with the golden shotgun: `menu golden.state`, then the row (or `menu golden.reset`) - the weapon
+  is gone, the last checkpoint loads, `golden.state` shows bit 219 = 0, has no, unlocked 0; the relic prompts again;
+  picking it up shows screen 23339 once and the weapon comes back.
+- TruMenu.log: one `[Golden] golden.reset in dlc_dungeon: 1 take ok ...; 2 unlock ok ...; 3 relic ok ...` line and one
+  `[Golden] golden.reset after the reload: ...` line.
+- Base game and DLC 2: the answer says step 3 "skipped (unit ... is ..., not DLC 1 ...)", no reload, no crash.
 
 ## 0.23.1 - MOD1: core + modules, build lock, module Golden (2026-12-06)
 
