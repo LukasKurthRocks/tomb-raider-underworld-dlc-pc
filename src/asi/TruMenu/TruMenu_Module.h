@@ -76,7 +76,7 @@ enum QbVal { kQvNone = 0, kQvDepth, kQvAlpha, kQvBright, kQvEncl, kQvSpeed, kQvP
              kQvToast,                                    // 0.22.80 (M-0312 ER0) toast.<key>: the key's own steps (QbRowArg)
              kQvGiveDelay,                                // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
              kQvHintHide,                                 // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
-             kQvUnlockStyle, kQvUnlockPause };            // 0.23.3 (UX2) golden.style 0 .. 3, golden.style.pause 0 .. 2
+             kQvUnlockStyle };                            // 0.23.3 (UX2) golden.style 0 .. 3 (0.23.4 GR2: .pause gone)
 // colour 0 = the layer's; flags = QbFlag
 struct QbRow { const char *de, *en, *id, *arg; int kind, layer, count, val; ImU32 colour; int flags; };
 extern const ImU32 kQbWhite, kQbCheat;        // row colours (section "0.17 quick toggles")
@@ -173,5 +173,11 @@ void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);   // a popup node's t
 // original); -1 = not ours (the core's [Hints] rules apply). screen = ScriptUIScreen (0 = unknown), scriptObj = its
 // script object (popup node +0x18 / ScriptUIScreen +0x240), cls = its script id (0 = unknown). Set by module Golden.
 extern int (*g_unlockOwner)(DWORD screen, DWORD scriptObj, DWORD cls);
+// 0.23.4 (GR2): 1 = module Golden needs the 0x78bb0a hook (golden.hold 0: its unlock message runs) even with
+// [Hints] NoFreeze / UnlockScreen off; the core's HnTick puts the hook in while any of the three is set
+extern volatile LONG g_hnUnlockWant;
+// 0.23.4 (GR2): the state text of a module's bar row - a bool row shows "on (<text>)", an info row "<label>: <text>";
+// false = none. Set by module Golden (nullptr = no module).
+extern bool (*g_qbRowNote)(const char *id, bool de, char *o, size_t n);
 
 }  // namespace trumenu

@@ -283,7 +283,10 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
                   'snd.hear',                                                    # 0.22.53 W11 (kQvHear, arg = key)
                   'quick.step',                                                  # 0.22.73 (M1a M2c) scroll step
                   'golden.delay',                                                # 0.22.99 (GS7) [Golden] GiveDelayMs
-                  'golden.style', 'golden.style.pause') + tuple(                 # 0.23.3 (UX2) UnlockStyle / UnlockPauseBy
+                  'golden.style',                                                # 0.23.3 (UX2) UnlockStyle
+                  # 0.23.4 (GR2): golden.style.pause gone; a value row without an ItemValueShort branch shows the item's
+                  # value (QbViewOf fallback ItemValueText) - hints.autohide (0.23.0 GI1) is a value row that way
+                  'hints.autohide') + tuple(
     # 0.22.80 (M-0312 ER0): the toast's non-bool keys (kQvToast, steps from kToastKeys)
     'toast.' + k for k in ('sound', 'volume', 'streammode', 'duration', 'anchor', 'margin', 'pos', 'scale', 'width',
                            'iconsize', 'headersize', 'titlesize', 'textsize', 'bg', 'bg2', 'rounding', 'bordercol',
@@ -4942,7 +4945,7 @@ def check_02240(ini_path, switches_path):
     if not re.search(r'kQvAtStyle,[^\n]*\n\s*kQvSoFade, kQvSoArea(,[^\n]*\n\s*kQvSoTint(,[^\n]*\n\s*kQvHear'
                      r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep(,[^\n]*\n\s*kQvToast'
                      r'(,[^\n]*\n\s*kQvGiveDelay(,[^\n]*\n\s*kQvHintHide'
-                     r'(,[^\n]*\n\s*kQvUnlockStyle, kQvUnlockPause)?)?)?)?)?)?)?)? \};', src):
+                     r'(,[^\n]*\n\s*kQvUnlockStyle(, kQvUnlockPause)?)?)?)?)?)?)?)?)? \};', src):
         # 0.22.80: kQvToast after kQvScrollStep; 0.22.99 (GS7): kQvGiveDelay after kQvToast; 0.23.0 (GI1): kQvHintHide;
         # 0.23.3 (UX2): kQvUnlockStyle, kQvUnlockPause after kQvHintHide
         problems.append('TruMenu.cpp: kQvAtStyle must be in the QbVal enum (0.22.51: before kQvSoFade, kQvSoArea)')
@@ -10189,7 +10192,8 @@ def check_02298():
     if ('"TruMenu 0.22.98 (build GS6' not in ver and '; 0.22.98 GS6 ' not in ver) or '; 0.22.97 GS4 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.98 GS6 part and keep "; 0.22.97 GS4 "')
     for need in ('{"weapon.take", "action"', '{"reward.reset", "action"', '{"body.follow", "bool"', '{"dlc2.dpad", "bool"',
-                 '{"Cheat", "BodyFollow", "1"', '{"DLC2", "DPad", "1"', '{"Golden", "Unlocked", "0"',
+                 # 0.23.4 (GR2): [DLC2] DPad became DPadLock (inverted, default 0 = the same PC way)
+                 '{"Cheat", "BodyFollow", "1"', '{"DLC2", "DPadLock", "0"', '{"Golden", "Unlocked", "0"',
                  '{"golden.unlocked", "bool"', 'if (doppel && !g_dpad) return;'):
         if need not in src:
             problems.append('TruMenu.cpp: %r missing' % need)
@@ -10286,7 +10290,8 @@ def check_02300():
         if need not in src:
             problems.append('TruMenu.cpp: %r missing' % need)
     hn = fn_body(src, 'void HnTick(')
-    if 'HaPopupTick();' not in hn or 'const bool want = g_hnWant != 0 || g_hnUsWant != 0;' not in hn:
+    # 0.23.4 (GR2): "|| g_hnUnlockWant != 0" may follow (golden.hold 0 needs the hook too)
+    if 'HaPopupTick();' not in hn or 'const bool want = g_hnWant != 0 || g_hnUsWant != 0' not in hn:
         problems.append('TruMenu.cpp: HnTick must run HaPopupTick and hook for NoFreeze or UnlockScreen')
     ha = fn_body(src, 'void HaPopupTick(')
     # 0.23.3 (UX2): "if (time == kHaUntilClosed && !HaUnlockNode(node))" - the unlock popup times itself (module Golden)
@@ -10452,11 +10457,13 @@ def check_02303():
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.3 UX2 part and keep "; 0.23.2 GR1 "')
     report = '\n'.join(trumenu_sources.report(CPP))
     for kind, rows in (('OPTS', 14), ('ITEMS', 17), ('ROWS', 17), ('HELP', 12)):
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
-    for need in ('{"Golden", "UnlockStyle", "0", ', '{"Golden", "UnlockPauseBy", "0", ', '{"golden.style", "int", ',
-                 '{"golden.style.pause", "int", ', '"Unlock message style 0 - 3", "golden.style", "", kQbValue',
-                 'kQvUnlockStyle,', '"Unlock message stop follows", "golden.style.pause", "", kQbValue',
+        # 0.23.4 (GR2): UX2's counts as the floor (check_02304 counts GR2's exactly)
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
+    # 0.23.4 (GR2, decision E1): golden.style.pause / UnlockPauseBy / kQvUnlockPause replaced by golden.hold (check_02304)
+    for need in ('{"Golden", "UnlockStyle", "0", ', '{"golden.style", "int", ',
+                 '"Unlock message style 0 - 3", "golden.style", "", kQbValue', 'kQvUnlockStyle,',
                  '{"UnlockStyle", ', 'GoldenTick, GoldenShutdown, '):
         if need not in src:
             problems.append('TruMenu_Golden.cpp: %r missing' % need)
@@ -10490,14 +10497,14 @@ def check_02303():
         problems.append('TruMenu.cpp: HnSkipScreen must ask the unlock owner first')
     if 'HaUnlockNode(node)' not in fn_body(core, 'void HaPopupTick('):
         problems.append('TruMenu.cpp: HaPopupTick must leave the unlock popup node alone')
-    for val, need in (('kQvUnlockStyle', ' ? 4'), ('kQvUnlockPause', ' ? 3')):
+    for val, need in (('kQvUnlockStyle', ' ? 4'),):              # 0.23.4 (GR2): kQvUnlockPause gone
         if 'val == %s%s' % (val, need) not in fn_body(core, 'int QbValueCount('):
             problems.append('TruMenu.cpp: QbValueCount must count %s' % val)
         for fn in ('void QbValueArg(', 'int QbValueNow(', 'bool QbValueDefault('):
             if 'case %s' % val not in fn_body(core, fn):
                 problems.append('TruMenu.cpp: %s must know %s' % (fn, val))
     header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
-    for need in ('kQvUnlockStyle, kQvUnlockPause', 'bool ReadString(DWORD address, char *out, size_t size);',
+    for need in ('kQvUnlockStyle', 'bool ReadString(DWORD address, char *out, size_t size);',
                  'bool As3GameText(DWORD id, char *o, size_t n, DWORD *slot, DWORD *table);', 'extern volatile LONG g_hnWant;',
                  'bool HaOk();', 'unsigned __int64 HaNow();', 'void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);',
                  'extern int (*g_unlockOwner)(DWORD screen, DWORD scriptObj, DWORD cls);'):
@@ -10505,6 +10512,92 @@ def check_02303():
             problems.append('TruMenu_Module.h: %r missing' % need)
     return problems, 'UX2 (sub-module UnlockStyle: golden.style 0 .. 3, golden.style.pause 0 .. 2, layout of 23339, hint ' \
                      'popup 8:9, owner hook in HnSkipScreen / HaPopupTick; Golden 14 keys / 17 items / 17 rows / 12 help rows)'
+
+
+def check_02304():
+    """0.23.4 (GR2): kVersion starts with 0.23.4 (or keeps it as a part) and keeps the 0.23.3 part; module Golden has
+    14 keys / 18 items / 19 rows / 13 help rows; E1: [Golden] UnlockHold default 1 / golden.hold (bool) replaces
+    UnlockPauseBy / golden.style.pause, UstRuns asks only g_ustHold, style 2 never holds, the old keys are taken once
+    (UstHoldFromOld) and the module asks the core for the hook (g_hnUnlockWant, HnTick); E2: [DLC2] DPadLock default 0 /
+    dlc2.dpadlock (the old DPad taken inverted with a log line, dlc2.dpad kept); GR2: the group "Golden shotgun" is the
+    first module row and the module's rows are the last of kQbLevel, the status row golden.status, the row note hook
+    g_qbRowNote (QbViewOf), golden.pda / golden.hud show the switch; menu get <id> over TruLink (InvokeCore asks
+    InvokeGet before FindItem); value rows fall back to ItemValueText instead of "?"."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if ('"TruMenu 0.23.4 (build GR2' not in ver and '; 0.23.4 GR2 ' not in ver) or '; 0.23.3 UX2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.4 GR2 part and keep "; 0.23.3 UX2 "')
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 14), ('ITEMS', 19), ('ROWS', 20), ('HELP', 14)):
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    for gone in ('UnlockPauseBy", "0"', '{"golden.style.pause"', 'kQvUnlockPause', 'g_ustPauseBy', '{"DLC2", "DPad", "1"'):
+        if gone in src:
+            problems.append('TruMenu: %r must be gone (GR2)' % gone)
+    for need in ('{"Golden", "UnlockHold", "1", ', '{"golden.hold", "bool", ', '{"golden.status", "info", ',
+                 '"Golden shotgun: unlock message holds the game", "golden.hold", "", kQbBool',
+                 '{"Goldene Schrotflinte", "Golden shotgun", "-", "golden", kQbGroup', '"golden.status", "", kQbInfo',
+                 '{"DLC2", "DPadLock", "0", ', '{"dlc2.dpadlock", "bool", ', '{"dlc2.dpad", "bool", ',
+                 '"DLC 2: D-pad lock as on Xbox (no weapon switch, no golden shotgun)", "dlc2.dpadlock", "", kQbBool',
+                 'g_qbRowNote = GoldenRowNote;', '{"golden.close", "action", ',
+                 '"Close the unlock message (test)", "golden.close", "", kQbAction'):
+        if need not in src:
+            problems.append('TruMenu: %r missing' % need)
+    close = src[src.find('{"golden.close", "action", '):]
+    if ', true,' not in close[:close.find('RunGoldenClose}')]:
+        problems.append('TruMenu_Golden.cpp: golden.close must run on the game thread')
+    if 'UstWatch(now);' not in fn_body(src, 'void UstTick(') or 'Log(1, ' not in fn_body(src, 'void UstWatch('):
+        problems.append('TruMenu_Golden.cpp: UstTick must write the 10 s evidence line (UstWatch)')
+    golden = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    rows = golden[golden.find('const QbRow kGoldenRows[]'):]
+    first = rows[:rows.find('kQbGroup')]
+    if '{"Goldene Schrotflinte", "Golden shotgun"' not in first or first.count('{"') != 1:
+        problems.append('TruMenu_Golden.cpp: the group heading must be the first row of kGoldenRows')
+    core = open(CPP, encoding='utf-8').read()
+    level = core[core.find('const QbRow kQbLevel[] = {'):]
+    level = level[:level.find('\n};')]
+    if not level.rstrip().endswith('TRUMENU_MODULE_ROWS("Golden"),'):
+        problems.append('TruMenu.cpp: TRUMENU_MODULE_ROWS("Golden") must be the last row of kQbLevel (the group runs to '
+                        'the end of the page)')
+    if 'return g_ustHold == 0;' not in fn_body(src, 'bool UstRuns('):
+        problems.append('TruMenu_Golden.cpp: UstRuns must ask only g_ustHold')
+    if 'g_ust.style == 2 || UstRuns(true) ? 1 : 0' not in fn_body(src, 'int UstOwner('):
+        problems.append('TruMenu_Golden.cpp: UstOwner must let style 2 run (never holds)')
+    rd = fn_body(src, 'void UstReadOptions(')
+    if 'UstHoldFromOld(ini)' not in rd or 'UstHookWant();' not in rd:
+        problems.append('TruMenu_Golden.cpp: UstReadOptions must take the old keys and ask for the hook')
+    old = fn_body(src, 'LONG UstHoldFromOld(')
+    if '"UnlockPauseBy"' not in old or '"UnlockScreen"' not in old or 'Log(1, ' not in old:
+        problems.append('TruMenu_Golden.cpp: UstHoldFromOld must read UnlockPauseBy / [Hints] UnlockScreen and log')
+    if 'g_hnUnlockWant != 0' not in fn_body(core, 'void HnTick('):
+        problems.append('TruMenu.cpp: HnTick must put the hook in for g_hnUnlockWant')
+    dp = fn_body(core, 'bool DpLockRead(')
+    if '"DPadLock"' not in dp or '"DPad"' not in dp or 'return old == 0;' not in dp or 'Log(1, ' not in dp:
+        problems.append('TruMenu.cpp: DpLockRead must take DPadLock, else the old DPad inverted with a log line')
+    if 'DpLockRead(ini) ? 0 : 1' not in core:
+        problems.append('TruMenu.cpp: ReadOptions must set g_dpad from DpLockRead')
+    inv = fn_body(core, 'const char *InvokeCore(')
+    if not 0 <= inv.find('InvokeGet(arg)') < inv.find('FindItem(id)'):
+        problems.append('TruMenu.cpp: InvokeCore must answer "get" before it looks the item up')
+    if 'item->run' in fn_body(core, 'const char *InvokeGet('):
+        problems.append('TruMenu.cpp: InvokeGet must never run an item')
+    view = fn_body(core, 'void QbViewOf(')
+    if 'QbRowNoteApply(r, v, de, grey);' not in view or '!ItemValueText(r.id, val, sizeof(val))' not in view:
+        problems.append('TruMenu.cpp: QbViewOf must apply the row note and fall back to ItemValueText for value rows')
+    for fn, want in (('void ValGoldenPda(', 'g_wp6Want'), ('void ValGoldenHud(', 'g_wnWant')):
+        if want not in fn_body(src, fn):
+            problems.append('TruMenu_Golden.cpp: %s must show the switch (%s)' % (fn, want))
+    header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('extern volatile LONG g_hnUnlockWant;',
+                 'extern bool (*g_qbRowNote)(const char *id, bool de, char *o, size_t n);'):
+        if need not in header:
+            problems.append('TruMenu_Module.h: %r missing' % need)
+    return problems, 'GR2 (golden.hold, dlc2.dpadlock with the old keys taken, group Golden shotgun + status row, row ' \
+                     'notes, menu get, value-row fallback, golden.close + 10 s evidence line; Golden 14 keys / 19 items / ' \
+                     '20 rows / 14 help rows)'
 
 
 def check_02283():
@@ -12502,6 +12595,10 @@ def main(argv):
     for p in cproblems303: print('Q02303 %s' % p)
     if not cproblems303: print('ok: 0.23.3 %s' % csummary303)
     problems += cproblems303
+    cproblems304, csummary304 = check_02304()   # 0.23.4 (GR2)
+    for p in cproblems304: print('Q02304 %s' % p)
+    if not cproblems304: print('ok: 0.23.4 %s' % csummary304)
+    problems += cproblems304
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

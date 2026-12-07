@@ -2937,7 +2937,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 |---|---|
 | `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
-| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`) |
+| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2972,7 +2972,52 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
-## 0.23.3 - UX2: the unlock message in four styles, switched live (2026-12-07)
+## 0.23.4 - GR2: golden.hold, the D-pad lock, the group "Golden shotgun", menu get (2026-12-07)
+
+Built on 0.23.3 into the workspace folder `local_results/gr2_0712/build` (not installed; nothing of this build has been
+played). Three owner decisions of 2026-12-07 (E1 "separate", E2 "on = lock, default off", GR2 menu wishes) and one live
+finding.
+
+- **`golden.hold`** / `[Golden] UnlockHold` (default 1 = as the original): the golden shotgun's unlock message holds the
+  game until accept - only this weapon, for styles 0 / 1 / 3; style 2 (top right) never holds. Independent of
+  `hints.nofreeze` and `hints.unlockscreen` (with module Golden built in, `hints.unlockscreen` no longer acts on 23339).
+  0 = the world runs and `hints.autohide` closes it; the module then asks the core for the 0x78bb0a hook
+  (`g_hnUnlockWant`, HnTick) even with both hints switches off. Bar: page **Level data** -> group "Golden shotgun" ->
+  "Golden shotgun: unlock message holds the game" (DE "Goldene: Freischalt-Meldung hält das Spiel an"), help DE "An:
+  Meldung hält an bis Bestätigen; Stil 2 nie", EN "On: message holds until accept; style 2 never".
+  **`golden.style.pause`** / `[Golden] UnlockPauseBy` (0.23.3) are gone. Without `UnlockHold` in TruMenu.ini the old
+  keys count once per start, with one `[Golden] UnlockHold not in TruMenu.ini - taken from the old keys` line:
+  `UnlockPauseBy=1` -> hold = not `[Hints] NoFreeze`; `UnlockPauseBy` 0 / 2 or missing -> hold = not `[Hints]
+  UnlockScreen`; neither key -> 1. Nothing is written until `golden.hold` is switched.
+- **`dlc2.dpadlock`** / `[DLC2] DPadLock` (default 0): the switch is named after the Xbox lock - 1 = the title update's
+  gate ported to 0x71fa40 (no weapon switch while the doppelganger plays, no golden shotgun in DLC 2), 0 = the D-pad as
+  on the PC plus the HUD weapon display. Bar: page Lara, "DLC 2: D-pad lock as on Xbox (no weapon switch, no golden
+  shotgun)" (DE "DLC 2: Steuerkreuz-Sperre wie Xbox (keine Waffenwahl, keine Goldene)"), note row "off = D-pad as on PC
+  (weapon switch, light, medipack)". Without `DPadLock` the old `[DLC2] DPad` counts inverted (`DPad=1` -> 0, `DPad=0`
+  -> 1) with one `[DLC2] DPadLock not in TruMenu.ini` line. `dlc2.dpad` stays as the old name with the old sense (1 = as
+  on the PC); both write `DPadLock`.
+- **Group "Golden shotgun"** (DE "Goldene Schrotflinte"): every golden row in one collapsible group (`[Quick] Closed`
+  key `golden`), module Golden's rows moved to the end of page Level data so the group holds nothing else. First row
+  **State** (`golden.status`, read only): "unlocked yes / no · in slot yes / no · PDA entry on / waits / off" live in the
+  row. Switch rows show the switch and, in brackets, the state of the work behind it (core hook `g_qbRowNote`, set by
+  the module): `golden.pda` "on (waits for unlock)" / "(in the PDA)", `golden.hud` "(waits)" / "(refused)",
+  `golden.enabled` "(in slot)" / "(waits for the relic)", `golden.hold` "(style 2 never holds)". `golden.pda` and
+  `golden.hud` now return the switch as their value (0.23.3: the patch state - the row said "off" while it waited).
+- **`menu get <id>`** over TruLink (`TruMenuInvoke("get", "<id>")`): the item's value only, nothing runs - a bool item
+  without a value toggles, so reading one that way changed it. Same answer as the command line's `get`.
+- **Value rows of module items** showed "?" (owner live 2026-12-07 22:45: "Unlock message style 0 - 3", "Golden
+  shotgun: wait after a pause (ms)"): `QbViewOf` takes a value row's text from `ItemValueShort`, which has no branch for
+  `golden.style`, `golden.delay` or `hints.autohide`; it now falls back to the item's own value (`ItemValueText`, which
+  finds module items).
+- **`golden.close`** (group "Golden shotgun" -> "Close the unlock message (test)", DE "Freischalt-Meldung schließen
+  (Test)"; help DE "Schließt die Meldung jetzt (Pop-up / 23339)", EN "Closes the message now (popup / 23339)"): closes
+  the unlock message that is up through the game's own paths - our popup node's time -> now (the popup tick 0x4ccf20
+  calls its vt 3, as `hints.autohide` does), screen 23339 -> its vt 3 (what accept calls). Owner live 2026-12-07 22:43:
+  style 1 stayed after accept until `cp.reload`; the cause is **not known** (no log copy of that session), so nothing
+  else was changed: one `[Golden] unlock style 1: popup still up after 10 s` line records node time, modal flag, form
+  word, main state, how often the pause walk asked about the popup and its answer, hook and `golden.hold`.
+- Checks: `check_02304` (new); `check_02303` takes UX2's counts as the floor; the value-row list knows `hints.autohide`.
+
 
 Built on 0.23.2 into the workspace folder `local_results/ux2_0712/build` (not installed; md5 of `TruMenu.asi`
 `0aa68f8a6159496467aa374fb1a3d421`, 3 372 544 bytes). Offline work: nothing of this build has been played. The owner

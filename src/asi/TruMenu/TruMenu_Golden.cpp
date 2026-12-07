@@ -7,6 +7,8 @@
 //            0.23.2 (GR1): golden.reset - take it, forget the unlock, reset the relic (the core items, called).
 //   UnlockStyle - 0.23.3 (UX2): the look of the unlock message, four styles switched live (golden.style), and which
 //            hints switch stops it (golden.style.pause; section "sub-module UnlockStyle").
+//            0.23.4 (GR2): golden.hold alone decides whether the message stops the game (golden.style.pause and the
+//            hints switches no longer count); bar group "Golden shotgun" with a status row, switch rows with their state.
 // Not here: reward.reset / reward.goto (module plan: Rewards / Flight & movement), weapon.take / weapon.give (Weapons),
 // [DLC2] DPad (DLC 2; the golden shotgun only reads g_dpad), [Hints] NoFreeze / AutoHideMs / UnlockScreen (UI screens &
 // hints; UsAutoHide below acts on our screen 23339 with the hints' switches). The core calls GoldenTick once per game
@@ -188,7 +190,8 @@ void WnTick() {
     Log(1, "[Golden] HUD name kind 5 %s: 0x%08lx cmp eax,%d, jmp table %s (case 5 = WnCase5 0x%08lx)", want ? "on" : "off",
         kWnCmp, want ? 5 : 4, want ? "ours (6 entries)" : "0x77bfa4 (5 entries)", reinterpret_cast<DWORD>(&WnCase5));
 }
-void ValGoldenHud(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wnOn)); }
+// 0.23.4 (GR2): the value is the switch (g_wnWant), the patch state is the bar note (GoldenHudNote); was g_wnOn
+void ValGoldenHud(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wnWant)); }
 bool RunGoldenHud(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_wnWant != 0);
     InterlockedExchange(&g_wnWant, on ? 1 : 0);
@@ -716,7 +719,7 @@ bool RunGoldenTitle(const char *arg, char *o, size_t n) {
 // game thread (UsTick): screen 23339 open, on the stack, [Hints] UnlockScreen on - vt 3 after AutoHideMs (its accept path)
 void UsAutoHide(DWORD now) {
     const LONG ms = g_haMs;
-    // 0.23.3 (UX2): [Golden] UnlockPauseBy decides which hints switch counts (0 = UnlockScreen as before)
+    // 0.23.4 (GR2): [Golden] UnlockHold decides (0.23.3: UnlockPauseBy chose a hints switch)
     if (g_us.hid || !g_hnOn || !UstRuns(false) || ms <= 0 || now - g_us.since < static_cast<DWORD>(ms)) return;
     g_us.hid = true;
     char err[160] = "";
@@ -799,7 +802,9 @@ void Wp6Tick() {
         want ? "sixth entry written (label +256 = text 5240, index 6, operands of the fifth call)" :
                "back to five entries (line markers 111 .. 117)");
 }
-void ValGoldenPda(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wp6On)); }
+// 0.23.4 (GR2): the value is the switch (g_wp6Want; the row showed "off" while it waited for the unlock), the state is
+// the bar note (GoldenPdaNote) and golden.status; was g_wp6On
+void ValGoldenPda(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wp6Want)); }
 bool RunGoldenPda(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_wp6Want != 0);
     InterlockedExchange(&g_wp6Want, on ? 1 : 0);
@@ -940,12 +945,13 @@ void GrAfterReload(DWORD now) {
 //   2 = the same popup in its top-right form (main game / DLC 1: no f99, never stops, gone after UnlockHintSec)
 //   3 = screen 23339 exactly as 0.23.2 (heading under the sentence; for the photo comparison)
 // A switch takes effect at the next unlock message / golden.screen (every open builds a new instance).
-// Which switch stops it - [Golden] UnlockPauseBy / golden.style.pause (the core's HnSkipScreen asks UstOwner):
-//   0 = as 0.23.2: screen 23339 follows hints.unlockscreen, the popup follows hints.nofreeze (like every hint)
-//   1 = every style follows hints.nofreeze (decision E1 A, provisional)
-//   2 = every style follows hints.unlockscreen (UX1 F3 B)
-// "Follows" = the switch on: the world runs and hints.autohide closes it (23339: UsAutoHide calls vt 3; the style-1
-// popup: UstTick sets its node time, the core's HaPopupTick leaves our node alone); off: it stops until accept.
+// 0.23.4 (GR2, owner 2026-12-07 ~22:30, decision E1 "separate"): whether it stops the game is its own switch
+// [Golden] UnlockHold / golden.hold, default 1 = holds until accept (as the original), for styles 0 / 1 / 3; style 2
+// (top right) never holds. Independent of hints.nofreeze and hints.unlockscreen (the core's HnSkipScreen asks UstOwner
+// first; with UnlockHold=0 the module asks the core for the 0x78bb0a hook through g_hnUnlockWant). UnlockHold=0: the
+// world runs and hints.autohide closes it (23339: UsAutoHide calls vt 3; the style-1 popup: UstTick sets its node
+// time, the core's HaPopupTick leaves our node alone). 0.23.3's [Golden] UnlockPauseBy (golden.style.pause) is gone:
+// without an UnlockHold key ReadOptions takes the old keys once per start (UstHoldFromOld, one log line).
 // Data (Befund-UX1 2 / 3): an UI element's init block holds position +0x18 / +0x1c (x, y; 1 unit = 54 px at 1080p,
 // centre 0, y down). 23339 m1 sits at (0.5, 0.5): 27 px right of the middle and below the sentence m2, which starts
 // at y -2 and grows downwards. The popup 8:9 picks its form in f2: +0x434 jumps to the DLC 2 unit-name stub (test
@@ -991,8 +997,8 @@ const char kUstSentenceText[] = "YOU'VE UNLOCKED THE GOLDEN SHOTGUN!  DAMN YOU'R
 const DWORD kUstSentenceAt = 0x940;
 const DWORD kUstTitleTextId = 5172;          // GOLDEN SHOTGUN in six languages (5174 = the same since GS4 only)
 volatile LONG g_ustStyle = 0, g_ustTitleY10 = -16, g_ustSentenceY10 = -10, g_ustHintSec = 8, g_ustHintMark = 1;
-volatile LONG g_ustPauseBy = 0;
-int g_ustChecked = 0;                        // 0 = not yet, 1 = ok, -1 = failed
+volatile LONG g_ustHold = 1;                // 0.23.4 (GR2): [Golden] UnlockHold (0.23.3 had UnlockPauseBy)
+int g_ustChecked = 0;                       // 0 = not yet, 1 = ok, -1 = failed
 struct UstState {
     DWORD section9;                          // 8:9 bytes whose form word TruMenu wrote (0 = none)
     DWORD wroteAt;                           // tick of that write
@@ -1000,6 +1006,10 @@ struct UstState {
     DWORD since;                             // tick of the add
     LONG style;                              // the style of the popup that is up (1 / 2), 0 = none
     bool timed;                              // style 1: its node time was set for hints.autohide
+    // 0.23.4 (GR2): evidence for "style 1 does not close on accept" (coordinator live 2026-12-07 22:43 - 22:48)
+    DWORD asked;                             // how often the core's pause walk asked UstOwner about our popup
+    int answer;                              // its last answer (1 runs, 0 stops)
+    bool watched;                            // the 10 s line was written
 };
 UstState g_ust = {};
 DWORD g_ust23339Logged = 0;                  // section whose style-0 / 3 write was logged last
@@ -1012,17 +1022,13 @@ const char *UstStyleName(LONG s) {
     if (s == 3) return "screen 23339 as 0.23.2";
     return "screen 23339 corrected (heading above, centred)";
 }
-const char *UstPauseName(LONG s) {
-    if (s == 1) return "every style follows hints.nofreeze";
-    if (s == 2) return "every style follows hints.unlockscreen";
-    return "23339 follows hints.unlockscreen, the popup hints.nofreeze";
+const char *UstHoldName(LONG hold) {
+    return hold ? "holds the game until accept (style 2 never)" : "the world runs, hints.autohide closes it";
 }
-// the message runs (does not stop the game) by the switch golden.style.pause names; the hook itself is g_hnOn
-bool UstRuns(bool popup) {
-    const LONG by = g_ustPauseBy;
-    const bool noFreeze = by == 1 || (by == 0 && popup);
-    return noFreeze ? g_hnWant != 0 : g_hnUsWant != 0;
-}
+// 0.23.4 (GR2): the message runs (does not stop the game) = golden.hold 0, for 23339 and the popup alike; the hook
+// itself is g_hnOn (the core puts it in while g_hnUnlockWant is set)
+bool UstRuns(bool) { return g_ustHold == 0; }
+void UstHookWant() { InterlockedExchange(&g_hnUnlockWant, g_ustHold ? 0 : 1); }
 bool UstWordsHold(DWORD bytes, const UstWord *w, int n) {
     for (int i = 0; i < n; ++i) {
         DWORD v = 0;
@@ -1175,7 +1181,10 @@ int UstOwner(DWORD screen, DWORD scriptObj, DWORD cls) {
     if (!g_ust.style) return -1;
     UstNoteNode();
     if (!g_ust.screen || (scriptObj != g_ust.screen && screen != g_ust.screen)) return -1;
-    return UstRuns(true) ? 1 : 0;
+    const int answer = g_ust.style == 2 || UstRuns(true) ? 1 : 0;   // 0.23.4 (GR2): the top-right form never holds
+    ++g_ust.asked;
+    g_ust.answer = answer;
+    return answer;
 }
 // UsOpen (game thread, level ready): styles 1 / 2 add our hint popup; false = screen 23339 (styles 0 / 3 or a failure)
 bool UstOpen(const char *why) {
@@ -1210,7 +1219,7 @@ bool UstOpen(const char *why) {
            "world: %s", style, why, kUstPopupName, style == 1 ? "time -1 = until accept" : "time [Golden] UnlockHintSec",
         style == 1 ? "op04 1 (modal, like DLC 2)" : "op04 0 (top right, like the main game)", text,
         style == 2 ? "runs (the top-right form never stops it)"
-                   : (runs ? "runs (golden.style.pause; hints.autohide closes it)" : "stops until accept"));
+                   : (runs ? "runs (golden.hold 0; hints.autohide closes it)" : "stops until accept (golden.hold)"));
     return true;
 }
 // style 1, the message runs and hints.autohide > 0: our node's time -1 -> shown + AutoHideMs (as HaPopupTick does)
@@ -1223,6 +1232,59 @@ void UstAutoHide() {
     if (!now) return;
     g_ust.timed = true;
     HaNodeSet(g_ust.node, now, ms);
+}
+// 0.23.4 (GR2): coordinator live 2026-12-07 22:43 - 22:48 - style 1 (`golden.screen`) stayed after accept until
+// cp.reload. The cause is NOT known (no log copy of that session); this one line 10 s after the add records what the
+// next test needs: the node time (-1 = waits for accept; a number = hints.autohide set it), the modal flag f8 wrote,
+// the form word now, the main state (1 = the game runs), whether the core's pause walk saw our popup at all (asked = 0:
+// it is no pausing screen on the visible list) and its last answer, the hook and golden.hold. golden.close closes it.
+void UstWatch(DWORD now) {
+    if (g_ust.watched || g_ust.style != 1 || !g_ust.node || now - g_ust.since < 10000) return;
+    g_ust.watched = true;
+    DWORD time = 0, state = 0, form = 0;
+    char err[160] = "";
+    const DWORD bytes = UstPopupSection(err, sizeof(err));
+    ReadDword(g_ust.node + 0x10, &time);
+    ReadDword(kMainState, &state);
+    if (bytes) ReadDword(bytes + kUstModeAt, &form);
+    Log(1, "[Golden] unlock style 1: popup still up after 10 s - node 0x%08lx time 0x%08lx (%s), modal flag %d, form word "
+           "8:9 +0x444 0x%08lx, main state %lu, pause walk asked %lu x (last answer %d = %s), hook 0x78bb0a %ld, "
+           "golden.hold %ld, hints.autohide %ld ms; golden.close closes it", g_ust.node, time,
+        time == kUstUntilAccept ? "-1 = waits for accept" : "a time (auto-hide set it)", UstModalRan(g_ust.screen) ? 1 : 0,
+        form, state, g_ust.asked, g_ust.answer, g_ust.answer ? "runs" : "stops", static_cast<LONG>(g_hnOn),
+        static_cast<LONG>(g_ustHold), static_cast<LONG>(g_haMs));
+}
+// 0.23.4 (GR2): golden.close (game thread) - closes the unlock message that is up through the game's own close paths:
+// our popup node -> time = now (the popup tick 0x4ccf20 calls its vt 3 next frame, as hints.autohide does), screen
+// 23339 -> its vt 3 (what accept calls, as UsAutoHide does). A tool for the test, not the fix of the accept fault.
+bool UstCloseNode(char *o, size_t n) {
+    if (!HaOk()) { Out(o, n, "golden.close: popup tick byte checks failed ([Hints] AutoHideMs) - not closed"); return true; }
+    const unsigned __int64 now = HaNow();
+    if (!now) { Out(o, n, "golden.close: the popup clock 0x597f70 did not answer - not closed"); return true; }
+    g_ust.timed = true;
+    HaNodeSet(g_ust.node, now, 0);
+    Log(1, "[Golden] golden.close: our popup node 0x%08lx (style %ld) time -> now; the popup tick closes it", g_ust.node,
+        g_ust.style);
+    Out(o, n, "golden.close: our popup (style %ld) closes on the next frame (TruMenu.log [Golden])", g_ust.style);
+    return true;
+}
+bool UstClose23339(char *o, size_t n) {
+    char err[160] = "";
+    DWORD sid = 0;
+    if (!UsCallVt(g_us.obj, 3, &sid, err, sizeof(err))) { Out(o, n, "golden.close: 23339 vt 3 failed - %s", err); return true; }
+    g_us.hid = true;
+    Log(1, "[Golden] golden.close: screen 23339 (object 0x%08lx) vt 3 of script %lu called (what accept calls)", g_us.obj, sid);
+    Out(o, n, "golden.close: screen 23339 closed (vt 3)");
+    return true;
+}
+void ValGoldenClose(char *o, size_t n) {
+    Out(o, n, "%s", g_ust.style ? "popup up" : (g_us.slot ? "screen 23339 up" : "nothing up"));
+}
+bool RunGoldenClose(const char *, char *o, size_t n) {
+    if (g_ust.style && g_ust.node) return UstCloseNode(o, n);
+    if (g_us.slot && g_us.obj) return UstClose23339(o, n);
+    Out(o, n, "golden.close: no unlock message is up (golden.style.state)");
+    return true;
 }
 // game thread, every frame: put the form word back as soon as our popup took its form; follow the popup until it is gone
 void UstTick() {
@@ -1238,17 +1300,41 @@ void UstTick() {
         else if (g_ust.style == 2 && g_ust.node && now - g_ust.wroteAt > 500) UstModeRestore("top right, 500 ms after the add");
         else if (now - g_ust.wroteAt > 1000) UstModeRestore("timeout 1000 ms - check the photo / form");
     }
-    if (node) { UstAutoHide(); return; }
+    if (node) {
+        UstAutoHide();
+        UstWatch(now);                       // 0.23.4 (GR2): evidence line after 10 s
+        return;
+    }
     if (now - g_ust.since < 2000) return;
     Log(1, "[Golden] unlock style %ld: our popup is gone (%lu ms after the add)", g_ust.style, now - g_ust.since);
     UstModeRestore("popup gone");
     g_ust = UstState{};
 }
+// 0.23.4 (GR2): no [Golden] UnlockHold in TruMenu.ini - the 0.23.3 keys say what the owner had: UnlockPauseBy 1 =
+// the message ran with [Hints] NoFreeze, 0 / 2 (or none) = with [Hints] UnlockScreen (23339, the default style).
+// Neither key = the default 1. One log line; nothing is written (golden.hold writes UnlockHold).
+const int kUstAbsent = 987654;              // "no such key" (positive: GetPrivateProfileInt and negative values)
+LONG UstHoldFromOld(const char *ini) {
+    const int by = static_cast<int>(GetPrivateProfileIntA("Golden", "UnlockPauseBy", kUstAbsent, ini));
+    const int screen = static_cast<int>(GetPrivateProfileIntA("Hints", "UnlockScreen", kUstAbsent, ini));
+    if (by == kUstAbsent && screen == kUstAbsent) return 1;
+    const bool byNoFreeze = by == 1;
+    const int runs = byNoFreeze ? OptInt(ini, "Hints", "NoFreeze") : (screen == kUstAbsent ? 0 : screen);
+    const LONG hold = runs ? 0 : 1;
+    Log(1, "[Golden] UnlockHold not in TruMenu.ini - taken from the old keys: UnlockPauseBy %s, [Hints] %s = %d -> "
+           "UnlockHold %ld (%s); golden.hold writes the new key, the old ones are no longer read",
+        by == kUstAbsent ? "none" : (byNoFreeze ? "1" : "0 / 2"), byNoFreeze ? "NoFreeze" : "UnlockScreen", runs, hold,
+        UstHoldName(hold));
+    return hold;
+}
 void UstReadOptions(const char *ini) {
-    LONG style = OptInt(ini, "Golden", "UnlockStyle"), by = OptInt(ini, "Golden", "UnlockPauseBy");
+    LONG style = OptInt(ini, "Golden", "UnlockStyle");
     LONG sec = OptInt(ini, "Golden", "UnlockHintSec");
+    LONG hold = static_cast<LONG>(GetPrivateProfileIntA("Golden", "UnlockHold", kUstAbsent, ini));
+    if (hold == kUstAbsent) hold = UstHoldFromOld(ini);
     InterlockedExchange(&g_ustStyle, style < 0 || style > 3 ? 0 : style);
-    InterlockedExchange(&g_ustPauseBy, by < 0 || by > 2 ? 0 : by);
+    InterlockedExchange(&g_ustHold, hold != 0 ? 1 : 0);
+    UstHookWant();
     InterlockedExchange(&g_ustHintSec, sec < 2 || sec > 60 ? 8 : sec);
     InterlockedExchange(&g_ustTitleY10, OptInt(ini, "Golden", "UnlockTitleY10"));
     InterlockedExchange(&g_ustSentenceY10, OptInt(ini, "Golden", "UnlockSentenceY10"));
@@ -1275,17 +1361,17 @@ bool RunUstStyle(const char *arg, char *o, size_t n) {
     Out(o, n, "golden.style %ld = %s (next golden.screen / unlock)", v, UstStyleName(v));
     return true;
 }
-void ValUstPause(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ustPauseBy)); }
-bool RunUstPause(const char *arg, char *o, size_t n) {
-    const LONG v = arg && arg[0] ? atol(arg) : g_ustPauseBy;
-    if (v < 0 || v > 2) { Out(o, n, "golden.style.pause <0 | 1 | 2>"); return true; }
-    InterlockedExchange(&g_ustPauseBy, v);
-    if (arg && arg[0]) {
-        IniKeepInt("Golden", "UnlockPauseBy", v);
-        Log(1, "[Golden] unlock message stop -> %ld (%s)", v, UstPauseName(v));
-    }
-    Out(o, n, "golden.style.pause %ld = %s; now: 23339 %s, popup %s", static_cast<LONG>(g_ustPauseBy),
-        UstPauseName(g_ustPauseBy), g_hnOn && UstRuns(false) ? "runs" : "stops", g_hnOn && UstRuns(true) ? "runs" : "stops");
+// 0.23.4 (GR2): golden.hold - a bool (no argument toggles, as every bool; menu get golden.hold reads it)
+void ValUstHold(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ustHold)); }
+bool RunUstHold(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_ustHold != 0);
+    InterlockedExchange(&g_ustHold, on ? 1 : 0);
+    UstHookWant();
+    IniKeepInt("Golden", "UnlockHold", on ? 1 : 0);
+    Log(1, "[Golden] golden.hold %d: the unlock message %s (style %ld)", on ? 1 : 0, UstHoldName(on ? 1 : 0),
+        static_cast<LONG>(g_ustStyle));
+    Out(o, n, "golden.hold %d = %s; [Golden] UnlockHold written; style %ld%s", on ? 1 : 0, UstHoldName(on ? 1 : 0),
+        static_cast<LONG>(g_ustStyle), g_ustStyle == 2 ? " (top right: never holds)" : "");
     return true;
 }
 void ValUstTitleY(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ustTitleY10)); }
@@ -1297,9 +1383,10 @@ bool RunUstSentenceY(const char *a, char *o, size_t n) {
 void ValUstHintSec(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ustHintSec)); }
 bool RunUstHintSec(const char *a, char *o, size_t n) { return UstRunInt(&g_ustHintSec, "UnlockHintSec", 2, 60, a, o, n); }
 void ValUstState(char *o, size_t n) {
-    Out(o, n, "style %ld (%s); stop: %s - now 23339 %s, popup %s; popup %s (node 0x%08lx, screen 0x%08lx), form word %s; "
-        "checks %s", static_cast<LONG>(g_ustStyle), UstStyleName(g_ustStyle), UstPauseName(g_ustPauseBy),
-        g_hnOn && UstRuns(false) ? "runs" : "stops", g_hnOn && UstRuns(true) ? "runs" : "stops",
+    Out(o, n, "style %ld (%s); golden.hold %ld: %s - now 23339 %s, popup %s; popup %s (node 0x%08lx, screen 0x%08lx), "
+        "form word %s; checks %s", static_cast<LONG>(g_ustStyle), UstStyleName(g_ustStyle), static_cast<LONG>(g_ustHold),
+        UstHoldName(g_ustHold), g_hnOn && UstRuns(false) ? "runs" : "stops",
+        g_ustStyle == 2 || (g_hnOn && UstRuns(true)) ? "runs" : "stops",
         g_ust.style ? "up" : "none", g_ust.node, g_ust.screen, g_ust.section9 ? "ours" : "original",
         g_ustChecked > 0 ? "ok" : (g_ustChecked < 0 ? "FAILED" : "not run yet"));
 }
@@ -1310,8 +1397,65 @@ bool UstItemWhy(const char *id, char *why, size_t n) {
     if (!_stricmp(id, "golden.style.hintsec") && g_ustStyle != 2) { Out(why, n, "UnlockStyle: only style 2 (top right)"); return true; }
     return false;
 }
-bool UstIsItem(const char *id) { return !_strnicmp(id, "golden.style", 12); }
+bool UstIsItem(const char *id) { return !_strnicmp(id, "golden.style", 12) || !_stricmp(id, "golden.hold"); }
 void GoldenShutdown() { UstModeRestore("shutdown"); }
+
+// ---- 0.23.4 (GR2, owner 2026-12-07 20:53 - 21:00): status row, switch rows with their state ----
+// The bar shows a switch row's value = the switch (what golden.pda / golden.hud write); the state of the work behind it
+// comes from GoldenRowNote in brackets ("on (waits for unlock)"); the status row golden.status shows its text in the
+// row itself. Reads only flags and the 15 weapon slots / reward bit 219 (guarded reads, any thread).
+bool GoldenUnlockedNow() { return g_goldenUnlocked != 0 || RewardBit(kGoldenIndex) == 1; }
+const char *GoldenPdaWord(bool de) {
+    if (!g_wp6Want) return de ? "aus" : "off";
+    if (g_wp6On == 1) return de ? "an" : "on";
+    return de ? "wartet" : "waits";
+}
+void GoldenStatusText(bool de, char *o, size_t n) {
+    const bool unlocked = GoldenUnlockedNow(), has = GoldenHas();
+    if (de) {
+        Out(o, n, "freigeschaltet %s \302\267 im Platz %s \302\267 PDA-Eintrag %s", unlocked ? "ja" : "nein",
+            has ? "ja" : "nein", GoldenPdaWord(true));
+        return;
+    }
+    Out(o, n, "unlocked %s \302\267 in slot %s \302\267 PDA entry %s", unlocked ? "yes" : "no", has ? "yes" : "no",
+        GoldenPdaWord(false));
+}
+void ValGoldenStatus(char *o, size_t n) { GoldenStatusText(false, o, n); }
+bool GoldenPdaNote(bool de, char *o, size_t n) {
+    if (!g_wp6Want) return false;
+    if (g_wp6On == 1) Out(o, n, "%s", de ? "im PDA" : "in the PDA");
+    else if (!GoldenUnlockedNow()) Out(o, n, "%s", de ? "wartet auf Freischaltung" : "waits for unlock");
+    else Out(o, n, "%s", de ? "wartet: PDA zu / geladen" : "waits: PDA closed / loaded");
+    return true;
+}
+bool GoldenHudNote(bool de, char *o, size_t n) {
+    if (g_wnRefused) { Out(o, n, "%s", de ? "abgelehnt" : "refused"); return true; }
+    if (g_wnWant == g_wnOn) return false;
+    Out(o, n, "%s", g_wnWant ? (de ? "wartet" : "waits") : (de ? "noch aktiv" : "still on"));
+    return true;
+}
+bool GoldenEnabledNote(bool de, char *o, size_t n) {
+    if (!g_goldenOn) return false;
+    if (GoldenHas()) Out(o, n, "%s", de ? "im Platz" : "in slot");
+    else if (GoldenUnlockedNow()) Out(o, n, "%s", de ? "wartet auf Geben" : "waits to give");
+    else Out(o, n, "%s", de ? "wartet auf Relikt" : "waits for the relic");
+    return true;
+}
+bool GoldenHoldNote(bool de, char *o, size_t n) {
+    if (g_ustStyle == 2) { Out(o, n, "%s", de ? "Stil 2 h\303\244lt nie" : "style 2 never holds"); return true; }
+    if (g_ustHold || g_hnOn) return false;
+    Out(o, n, "%s", de ? "Haken 0x78bb0a fehlt" : "hook 0x78bb0a not in");
+    return true;
+}
+// TruMenu_Module.h g_qbRowNote: the state text of a module row, false = none
+bool GoldenRowNote(const char *id, bool de, char *o, size_t n) {
+    if (!_stricmp(id, "golden.status")) { GoldenStatusText(de, o, n); return true; }
+    if (!_stricmp(id, "golden.pda")) return GoldenPdaNote(de, o, n);
+    if (!_stricmp(id, "golden.hud")) return GoldenHudNote(de, o, n);
+    if (!_stricmp(id, "golden.enabled")) return GoldenEnabledNote(de, o, n);
+    if (!_stricmp(id, "golden.hold")) return GoldenHoldNote(de, o, n);
+    return false;
+}
 
 // ---- MOD1: the module's interface to the core ----
 // ReadOptions (start, settings.reset): the [Golden] keys (0.22.97 .. 0.23.0, moved unchanged from the core's ReadOptions)
@@ -1329,6 +1473,7 @@ void GoldenReadOptions(const char *ini) {
     InterlockedExchange(&g_wp6Want, OptInt(ini, "Golden", "PdaEntry") != 0 ? 1 : 0);          // 0.22.99 (GS7, B3)
     UstReadOptions(ini);                                                                       // 0.23.3 (UX2)
     g_unlockOwner = UstOwner;                // the core's [Hints] pause / auto-hide walk asks the sub-module
+    g_qbRowNote = GoldenRowNote;             // 0.23.4 (GR2): the state beside the switch rows, the status row
 }
 // weapon.give (given) / weapon.take (taken), game thread
 void GoldenWeaponNote(const char *name, bool given) {
@@ -1359,11 +1504,11 @@ bool GoldenItemWhy(const char *id, char *why, size_t n) {
 void GoldenModuleState(char *o, size_t n) {
     const char *unlock = GoldenUnlockWhy();
     Out(o, n, "Port (HUD name kind 5) %s, patched %ld; Unlock (relic %d) %s, screen 23339 checks %s, PDA entry 6 %ld; "
-        "UnlockStyle %ld, stop %ld, popup checks %s",
+        "UnlockStyle %ld, hold %ld, popup checks %s",
         g_wnRefused ? "refused (foreign bytes)" : (g_wnWant ? "wanted" : "off"), static_cast<LONG>(g_wnOn), kGoldenIndex,
         unlock[0] ? unlock : (g_goldenOn ? "on" : "off"),
         g_usChecked > 0 ? "ok" : (g_usChecked < 0 ? "FAILED (toast)" : "not run yet"), static_cast<LONG>(g_wp6On),
-        static_cast<LONG>(g_ustStyle), static_cast<LONG>(g_ustPauseBy),
+        static_cast<LONG>(g_ustStyle), static_cast<LONG>(g_ustHold),
         g_ustChecked > 0 ? "ok" : (g_ustChecked < 0 ? "FAILED (23339)" : "not run yet"));
 }
 
@@ -1400,9 +1545,10 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
                                    "(weapon name above the sentence, both\ncentred), 1 = like the DLC 2 hint (the game's "
                                    "hint popup, modal box), 2 = like the main-game hint (the same popup top\nright, never "
                                    "stops, gone after UnlockHintSec), 3 = screen 23339 as 0.23.2; golden.screen shows it"},
-    {"Golden", "UnlockPauseBy", "0", "0.23.3 (UX2, golden.style.pause): which switch lets the unlock message run instead of "
-                                     "stopping the game - 0 = screen\n23339 hints.unlockscreen, the popup hints.nofreeze "
-                                     "(as 0.23.2), 1 = every style hints.nofreeze, 2 = every style\nhints.unlockscreen"},
+    {"Golden", "UnlockHold", "1", "0.23.4 (GR2, golden.hold): 1 = the golden shotgun's unlock message holds the game until "
+                                  "accept (as the original; styles 0 / 1 / 3,\nstyle 2 never holds); 0 = the world runs and "
+                                  "hints.autohide closes it. Only this weapon, independent of\nhints.nofreeze / "
+                                  "hints.unlockscreen. Missing = taken once from 0.23.3's UnlockPauseBy / [Hints] UnlockScreen"},
     {"Golden", "UnlockTitleY10", "-16", "0.23.3 (UX2, golden.style.titley): style 0 - height of the weapon name in 1/10 UI "
                                         "unit (1 unit = 54 px at 1080p, 0 = middle,\nminus = up); the original is +5"},
     {"Golden", "UnlockSentenceY10", "-10", "0.23.3 (UX2, golden.style.sentencey): style 0 - top of the sentence in 1/10 UI "
@@ -1447,9 +1593,15 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.style", "int", "0.23.3 [Golden] UnlockStyle <0 | 1 | 2 | 3>: 0 = 23339 corrected, 1 = like the DLC 2 hint, 2 = "
                             "like the main-game hint, 3 = 23339 as 0.23.2 (no argument = next); golden.screen shows it",
      false, ValUstStyle, RunUstStyle},
-    {"golden.style.pause", "int", "0.23.3 [Golden] UnlockPauseBy <0 | 1 | 2>: which switch lets the unlock message run - 0 = "
-                                  "23339 hints.unlockscreen / popup hints.nofreeze, 1 = all hints.nofreeze, 2 = all "
-                                  "hints.unlockscreen", false, ValUstPause, RunUstPause},
+    {"golden.hold", "bool", "0.23.4 [Golden] UnlockHold: 1 = the golden shotgun's unlock message holds the game until accept "
+                            "(styles 0 / 1 / 3; style 2 never); 0 = the world runs, hints.autohide closes it; independent of "
+                            "the hints switches (replaces golden.style.pause)", false, ValUstHold, RunUstHold},
+    {"golden.close", "action", "0.23.4: close the unlock message that is up - our hint popup (node time -> now, the game's "
+                               "popup tick closes it) or screen 23339 (its vt 3, what accept calls); a test tool", true,
+     ValGoldenClose, RunGoldenClose},
+    // 0.23.4 (GR2): the status row (read only)
+    {"golden.status", "info", "0.23.4: unlocked yes / no (bit 219 or [Golden] Unlocked), in a weapon slot yes / no, "
+                              "PDA entry 6 on / waits / off", false, ValGoldenStatus, nullptr},
     {"golden.style.titley", "int", "0.23.3 [Golden] UnlockTitleY10 <-80 .. 80>: style 0 weapon-name height (1/10 unit)", false,
      ValUstTitleY, RunUstTitleY},
     {"golden.style.sentencey", "int", "0.23.3 [Golden] UnlockSentenceY10 <-80 .. 80>: style 0 sentence top (1/10 unit)", false,
@@ -1460,6 +1612,10 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
                                    "+0x444, byte checks", false, ValUstState, nullptr},
 };
 const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
+    // 0.23.4 (GR2): every golden row in one collapsible group ([Quick] Closed key "golden"), the status row on top; the
+    // core puts the module's rows at the end of page Level data so the group holds nothing else
+    {"Goldene Schrotflinte", "Golden shotgun", "-", "golden", kQbGroup, -1, kQcNone, 0, 0, 0},
+    {"Stand", "State", "golden.status", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"Goldene Schrotflinte am Relikt", "Golden shotgun at the relic", "golden.enabled", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
     {"HUD-Name Goldene Schrotflinte", "HUD name golden shotgun", "golden.hud", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
@@ -1478,15 +1634,19 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Bildschirm jetzt zeigen (Test)", "Show the unlock screen now (test)", "golden.screen", "", kQbAction, -1,
      kQcNone, 0, kQbWhite, 0},
+    // 0.23.4 (GR2, coordinator live 22:43 - 22:48: style 1 stayed after accept)
+    {"Freischalt-Meldung schlie\303\237en (Test)", "Close the unlock message (test)", "golden.close", "", kQbAction, -1,
+     kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Bildschirm: \303\234berschrift zeigen", "Unlock screen: show the heading", "golden.title", "", kQbBool, -1,
      kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Bildschirm: Entwickler-Satz zeigen", "Unlock screen: show the developer sentence", "golden.sentence", "",
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},                       // 0.23.0 (GI1)
-    // 0.23.3 (UX2): sub-module UnlockStyle - the style (left / right 0 .. 3), which switch stops it, the layout values
+    // 0.23.3 (UX2): sub-module UnlockStyle - the style (left / right 0 .. 3), the layout values; 0.23.4 (GR2): golden.hold
+    // in place of golden.style.pause
     {"Stil der Freischalt-Meldung", "Unlock message style 0 - 3", "golden.style", "", kQbValue, -1, kQcNone, kQvUnlockStyle,
      kQbWhite, 0},
-    {"Freischalt-Meldung h\303\244lt an nach", "Unlock message stop follows", "golden.style.pause", "", kQbValue, -1, kQcNone,
-     kQvUnlockPause, kQbWhite, 0},
+    {"Goldene: Freischalt-Meldung h\303\244lt das Spiel an",
+     "Golden shotgun: unlock message holds the game", "golden.hold", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Bildschirm: H\303\266he Name (1/10)", "Unlock screen: name height (1/10 unit)", "golden.style.titley", "",
      kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Freischalt-Bildschirm: H\303\266he Satz (1/10)", "Unlock screen: sentence height (1/10 unit)", "golden.style.sentencey",
@@ -1516,8 +1676,12 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     // 0.23.3 (UX2): sub-module UnlockStyle (at most 60 characters per language)
     {"golden.style", "", "0 korrigiert, 1 wie DLC 2, 2 oben rechts, 3 wie bisher|0 corrected, 1 like DLC 2, 2 top right, "
                          "3 as before"},
-    {"golden.style.pause", "", "0 wie 0.23.2, 1 alle wie NoFreeze, 2 alle wie UnlockScreen|0 as 0.23.2, 1 all NoFreeze, "
-                               "2 all UnlockScreen"},
+    // 0.23.4 (GR2)
+    {"golden.hold", "", "An: Meldung h\303\244lt an bis Best\303\244tigen; Stil 2 nie|On: message holds until accept; "
+                        "style 2 never"},
+    {"golden.status", "", "Nur lesen: freigeschaltet, im Waffenplatz, PDA-Eintrag|Read only: unlocked, in a weapon slot, "
+                          "PDA entry"},
+    {"golden.close", "", "Schlie\303\237t die Meldung jetzt (Pop-up / 23339)|Closes the message now (popup / 23339)"},
     {"golden.style.titley", "", "Nur Stil 0: H\303\266he des Waffennamens, minus = oben|Style 0 only: weapon-name height, "
                                 "minus = up"},
     {"golden.style.sentencey", "", "Nur Stil 0: Oberkante des Satzes|Style 0 only: top of the sentence"},
@@ -1527,8 +1691,8 @@ const TmSub kGoldenSubs[] = {
     {"Port", "Port: HUD-Name Waffenart 5", "Port: HUD name weapon kind 5"},
     {"Unlock", "Freischaltung: Relikt, Bildschirm 23339, Nachgabe, PDA-Eintrag 6",
      "Unlock: relic, screen 23339, give-back, PDA entry 6"},
-    {"UnlockStyle", "Freischalt-Meldung: Stil 0 - 3 (23339 / wie Hinweis), Anhalten",
-     "Unlock message: style 0 - 3 (23339 / like a hint), stop"},   // 0.23.3 (UX2)
+    {"UnlockStyle", "Freischalt-Meldung: Stil 0 - 3 (23339 / wie Hinweis), Anhalten (golden.hold)",
+     "Unlock message: style 0 - 3 (23339 / like a hint), hold (golden.hold)"},   // 0.23.3 (UX2), 0.23.4 (GR2)
 };
 const TmModule kGoldenModule = {
     "Golden", "Goldene Schrotflinte", "Golden shotgun",
