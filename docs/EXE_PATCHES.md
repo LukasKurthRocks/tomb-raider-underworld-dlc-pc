@@ -4,7 +4,8 @@ Every known change to the PC executable that the port needs, applies or consider
 guards, title-update (TU) code translated by upstream, upstream's own code), TU code we translate in place, and the
 state of each one. One entry per patch, one or more sites per entry. Machine-readable twin (the source of truth for
 the tool): `docs/data/exe_patches.json`. Tool: `tools/exe_patches.py` (`check` / `build` / `diff` / `list`,
-`--selftest`).
+`--selftest`). Which entries started as a TruMenu memory patch or a live patch, and what the menu does now:
+[MENU_TO_EXE.md](MENU_TO_EXE.md).
 
 Addresses are PC virtual addresses (image base 0x400000; header bytes = 0x400000 + file offset) of the
 Steamless-unpacked Steam `tru.exe` v1.1. TU / retail addresses are Xbox 360 (base 0x82000000). `tru+X` in older notes =
