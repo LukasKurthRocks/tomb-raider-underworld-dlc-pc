@@ -2937,7 +2937,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 |---|---|
 | `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
-| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset` |
+| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`) |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2971,6 +2971,61 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.3 - UX2: the unlock message in four styles, switched live (2026-12-07)
+
+Built on 0.23.2 into the workspace folder `local_results/ux2_0712/build` (not installed; md5 of `TruMenu.asi`
+`0aa68f8a6159496467aa374fb1a3d421`, 3 372 544 bytes). Offline work: nothing of this build has been played. The owner
+asked for it (2026-12-07): whether the unlock message should stop the game depends on how it looks, so the looks are
+to be compared live first. The draft UX1-A (an own module "GoldenStyle") is built as the sub-module **UnlockStyle** of
+module Golden (decision E3 = C): no getters, no hooks between modules.
+
+- **`golden.style`** / `[Golden] UnlockStyle` (default 0; no argument = the next style). Quick bar page **Level data**,
+  row "Unlock message style 0 - 3" (DE "Stil der Freischalt-Meldung"), a value row: left / right walk 0 .. 3, X = the
+  default. Help row: DE "0 korrigiert, 1 wie DLC 2, 2 oben rechts, 3 wie bisher", EN "0 corrected, 1 like DLC 2, 2 top
+  right, 3 as before". A change takes effect at the next unlock message or `golden.screen` (every open builds a new
+  instance); `golden.screen` ("Show the unlock screen now (test)") shows the chosen style.
+  - **0** screen 23339 corrected: right before the screen is created three init words of `dlc_dungeon` 23339 are
+    written in memory (the file stays): the weapon name m1 x 0.5 -> 0 (centred) and y 0.5 -> `UnlockTitleY10` / 10
+    (default -1.6, above the sentence), the sentence m2 y -2 -> `UnlockSentenceY10` / 10 (default -1.0). Without the
+    sentence (`golden.sentence 0`) the name takes y 0. Six context words are checked first; any other value -> nothing
+    written, one line.
+  - **1** like the DLC 2 hint: the game's hint popup (generalbank 8:9) through the popup manager (strings with
+    0x4a2a90, add 0x4cdee0 with time -1 = until accept), its form word 8:9 +0x444 for that one popup `op04 1` (modal:
+    box top middle, "Press A to continue"); the word goes back to `op06 1` as soon as f8 set its flag member (proof),
+    at the latest after 1 s. Text = the weapon name (text 5172, six languages; `UnlockHintMark` = ESC marks) + the
+    sentence (from 23339 +0x940 while `dlc_dungeon` is loaded, else the same English copy). Works in every level.
+  - **2** like the main-game hint: the same popup in its top-right form (`op04 0`), time `UnlockHintSec` (default 8 s);
+    the word goes back 500 ms after our node appeared (the top-right path leaves no mark). It never stops the game.
+  - **3** screen 23339 exactly as 0.23.2 (name under the sentence) - for the photo comparison.
+  - Styles 1 / 2 fall back to screen 23339 (style 0's layout) when their 4 byte checks (0x4cdee0, 0x4cdeff, 0x4a2a90,
+    0x4a2ab1) or the 6 context words of 8:9 do not match; each case one `[Golden] unlock style` line.
+- **`golden.style.pause`** / `[Golden] UnlockPauseBy` (default 0), row "Unlock message stop follows" (DE "Freischalt-
+  Meldung hält an nach"), value row 0 .. 2 - which hints switch lets the message run instead of stopping the game:
+  **0** = as 0.23.2: screen 23339 (styles 0 / 3) follows `hints.unlockscreen`, the popup (style 1) follows
+  `hints.nofreeze` like every hint; **1** = every style follows `hints.nofreeze` (decision E1 A, provisional);
+  **2** = every style follows `hints.unlockscreen`. The switch on = the world runs and `hints.autohide` closes it
+  (23339: vt 3 as before; style 1: the module sets its popup node's time like the core does for hints); off = it stops
+  until accept. Style 2 never stops. The core's `HnSkipScreen` asks the module first (`g_unlockOwner` in
+  `TruMenu_Module.h`), the core's auto-hide walk leaves our popup node to the module.
+- More rows (Level data): "Unlock screen: name height (1/10 unit)" (`golden.style.titley`, -80 .. 80, only style 0),
+  "Unlock screen: sentence height (1/10 unit)" (`golden.style.sentencey`, only style 0), "Unlock hint top right:
+  seconds" (`golden.style.hintsec`, 2 .. 60, only style 2) - greyed in the other styles; "Unlock message: state"
+  (`golden.style.state`: style, which switch stops it and what that means now, our popup node / screen, form word,
+  byte checks).
+- INI keys 436 (+6: `UnlockStyle`, `UnlockPauseBy`, `UnlockTitleY10`, `UnlockSentenceY10`, `UnlockHintSec`,
+  `UnlockHintMark`; the shipped `TruMenu.ini` does not list them yet - the defaults apply), items 660 (+6), Golden
+  17 items / 17 rows / 12 help rows, 4 new byte checks. The shutdown puts the form word back if it is still ours.
+- Core: value kinds `kQvUnlockStyle` / `kQvUnlockPause`; `TruMenu_Module.h` exports `ReadString`, `As3GameText`,
+  `g_hnWant`, `HaOk`, `HaNow`, `HaNodeSet` and the hook `g_unlockOwner`.
+- Checkers: `tools/trumenu_ini_check.py` check_02303 (new), check_02302 (GR1's counts as a floor), check_02300 /
+  check_02240 accept the new HaPopupTick condition and enum tail; `scripts/windows/Set-TruMenu.ps1` knows 0.23.2.
+
+What to test (workspace `docs\Testanleitung-UX2-0712.md`): in DLC 1 `dlc_dungeon` for each style `menu golden.style
+<n>` + `menu golden.screen` (photo), each with `hints.nofreeze 1` / `0` (stops or runs), then back to the defaults.
+TruMenu.log: `[Golden] unlock style ...` lines (style 0 / 3: `screen 23339 (section ...) corrected / as 0.23.2`;
+style 1 / 2: `hint popup 8:9 'golden_unlock' added ...`, `our popup node ...`, `form word 8:9 +0x444 back to op06 1
+(...)`, `our popup is gone`).
 
 ## 0.23.2 - GR1: reset the golden shotgun in one button (2026-12-07)
 

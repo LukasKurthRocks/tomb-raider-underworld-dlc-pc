@@ -75,7 +75,8 @@ enum QbVal { kQvNone = 0, kQvDepth, kQvAlpha, kQvBright, kQvEncl, kQvSpeed, kQvP
              kQvScrollStep,                               // 0.22.73 (M1a M2c) quick.step 1 .. 30 rows
              kQvToast,                                    // 0.22.80 (M-0312 ER0) toast.<key>: the key's own steps (QbRowArg)
              kQvGiveDelay,                                // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
-             kQvHintHide };                               // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
+             kQvHintHide,                                 // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
+             kQvUnlockStyle, kQvUnlockPause };            // 0.23.3 (UX2) golden.style 0 .. 3, golden.style.pause 0 .. 2
 // colour 0 = the layer's; flags = QbFlag
 struct QbRow { const char *de, *en, *id, *arg; int kind, layer, count, val; ImU32 colour; int flags; };
 extern const ImU32 kQbWhite, kQbCheat;        // row colours (section "0.17 quick toggles")
@@ -161,5 +162,16 @@ extern int g_experimental;                    // [Cheat] Experimental (the game-
 bool CinematicNow();                          // an in-game cinematic plays (tru+0x53f00; false when its check failed)
 void CurrentUnit(char *out, size_t size);     // the current unit name ("" = none)
 const char *UnitGroupOf(const char *unit);    // its unit-list group ("DLC 1", "DLC 2", "Base game l7", ...), nullptr = none
+// 0.23.3 (UX2): the unlock message styles (module Golden, sub-module UnlockStyle)
+bool ReadString(DWORD address, char *out, size_t size);                  // a zero-ended string, guarded
+bool As3GameText(DWORD id, char *o, size_t n, DWORD *slot, DWORD *table);   // a game text by id (as 0x49a7a0)
+extern volatile LONG g_hnWant;                // [Hints] NoFreeze (the popup class does not stop the game)
+bool HaOk();                                  // [Hints] AutoHideMs byte checks (popup tick 0x4ccf20)
+unsigned __int64 HaNow();                     // the popup manager's clock (0x597f70)
+void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);   // a popup node's time -1 -> shown + ms (the game closes it)
+// the unlock message's screens decide themselves whether they stop the game: 1 = ours, runs; 0 = ours, stops (as the
+// original); -1 = not ours (the core's [Hints] rules apply). screen = ScriptUIScreen (0 = unknown), scriptObj = its
+// script object (popup node +0x18 / ScriptUIScreen +0x240), cls = its script id (0 = unknown). Set by module Golden.
+extern int (*g_unlockOwner)(DWORD screen, DWORD scriptObj, DWORD cls);
 
 }  // namespace trumenu

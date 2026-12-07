@@ -180,7 +180,8 @@ $earlierBuilds = @{
                       '14678cc11ea14232aac6fdd558f5af1c1a31e772689a1ab5d3d283a9b6fd2453',   # 0.22.98 GS6 weapon.take, reward.reset, DPad (GS6 build, 2026-12-06)
                       'a6b5b85ab4efbb5619a246cc99c39739f28f0d9f0a55f883a8b81bb9e617e91e',   # 0.22.99 GS7 unlock screen 23339, hints (GS7 build, 2026-12-06)
                       'a10350e2fcb700cb188c45305c8a3a77fee0afcaba44092826448fb6a9daa4bb',   # 0.23.0 GI1 hints hide, weapon values (GI1 build, 2026-12-06)
-                      '052bdff924ab07fae535f5c53b441afb9b91cfbca0ce3f184cefd7db2df71580')   # 0.23.1 MOD1 core + modules, module Golden (MOD1 build, 2026-12-06)
+                      '052bdff924ab07fae535f5c53b441afb9b91cfbca0ce3f184cefd7db2df71580',   # 0.23.1 MOD1 core + modules, module Golden (MOD1 build, 2026-12-06)
+                      '09b6333d6e1c32a1db8d71f51328a500620ac64a440086a60d40c6a2b376ccf3')   # 0.23.2 GR1 golden.reset (GR1 build, 2026-12-07)
     'TruMenu.ini' = @('9a82044330189540488a98f2d53224d60e7eadb53a9b3246582eb1109912896a',
                       'dea74bda46400d0f743494d85536c1d11011d347fdea16f3fc5978491e5bd9c1',
                       '91bde312e5a0c2e5bbcaab6d217328f7d63846c2a24ef714bd839177e19393da',
