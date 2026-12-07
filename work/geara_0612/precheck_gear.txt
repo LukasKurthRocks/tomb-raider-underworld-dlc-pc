@@ -1,0 +1,30 @@
+# GEAR-A (2026-12-07 night): byte checks for the planned module Gear (DLC 2 doppelganger: flashlight / medipack,
+# [DLC2] DPadGear). Read only, nothing patched by this plan - the module only gives gear and writes one u16 count.
+# gear family table 0x8afc70 (13 x 0x14 B {name, f1, f2, f3, f4}): family 2 Healthpack f3 = 0x6cbb20, family 5
+# Personal Light f2 = 0x6b1810, f3 = 0x6cbdc0
+0x008afca4 20bb6c00
+0x008afcdc 10186b00c0bd6c00
+# healthpack message handler 0x6cbb20: case 0x0800003f (D-pad up released) or 0x19b (use)
+0x006cbb9d 3d3f00000875d0
+# ... the count E+0x78 (u16) must be > 0 unless the cheat bit [0xe7ed7c] & 0x10000
+0x006cbbcd 0fb747786685c07510
+# ... count - 1, then the HUD count 0x6e8a00
+0x006cbbfd 83c0ff66894778e8f7cd0100
+# ... heal: INSTANCE_Post 0x5b3750(player [0xe7f094], 5, data +0xf0)
+0x006cbc09 8b83f00000008b0d94f0e700506a0551e8327beeff
+# player message 5 -> 0x704870(amount) -> 0x6f4ef0: health [[0xfadb58]+0x628] += amount, clamp 0x6e7990, HUD 0x2c
+0x0071f28c db460451d91c24e8d855feff
+0x006f4ef0 a158dbfa00d9442404d88028060000
+# PlayerSM::DefaultMessageHandler: 0x0800003f (up released) -> item in WM slot 5 (WM+0x54 / +0x58)
+0x0071fc73 a158dbfa008bb800050000
+0x0071fc8a 8b57548b4758
+# 0x08000040 (left released) -> slot [WM+0x138] if the held weapon has component 0x36, else slot 6 (WM+0x64 / +0x68)
+0x0071fb98 8b1558dbfa008b9a000500008a8334010000
+0x0071fc31 8b4f648b5768
+# personal light process 0x6b1810: attach message 0x183 to the player at segment data +0xb4 (signed byte)
+0x006b192a 0fbe85b4000000
+0x006b194d 6883010000
+# ... timer word data +0xf4 (0xffff = none)
+0x006b186b 0fb785f4000000
+# medipack HUD count 0x6e8a00 (HUD value 0x3e, then WM+0x13c)
+0x006e8a00 d9ee83ec086a0151d91c246a3ee8eec6eeff
