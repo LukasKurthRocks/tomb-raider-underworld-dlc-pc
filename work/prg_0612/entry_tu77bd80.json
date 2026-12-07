@@ -1,15 +1,15 @@
 {
  "id": "ours.tu77bd80",
  "order": 55,
- "title": "HUD weapon name 0x77bd80 (TU 0x8247dbc0): weapon kind 5 (golden shotgun) -> wp_dlc_gold_shotgun as in the TU; compare 4 -> 5, sixth jump-table entry in the int3 padding after the table, case code + name in the .text zero tail 0x83dc60 (no new section)",
+ "title": "HUD weapon icon 0x77bd80 (TU 0x8247dbc0): weapon kind 5 (golden shotgun) -> the name wp_dlc_gold_shotgun that picks the icon, as in the TU; compare 4 -> 5, sixth jump-table entry in the int3 padding after the table, case code + name in the .text zero tail 0x83dc60 (no new section)",
  "origin": "TU (own translation, in place + cave)",
  "stage": "-",
  "fixed_since": "-",
  "aliases": "",
  "known_since": "2026-12-06 (fork: golden shotgun port, run-time patch); exe bytes 2026-12-07",
- "where": "fork run-time patch since 2026-12-06 (own 6-entry table copy in plugin memory); this exe form is built offline only",
- "in_game": "run-time form in game 2026-12-06 (fork): golden shotgun in hand -> the HUD shows its name; without the patch kind 5 takes the default branch 0x77bf35 (pistol name wp_handgun). Exe form not played",
- "status": "offline / to test (exe)",
+ "where": "fork exe built from this catalogue (profile ours_b138 + this entry); before that a fork run-time patch (own 6-entry table copy in plugin memory, 2026-12-06)",
+ "in_game": "exe form in game 2026-12-07 (fork, DLC 1): golden shotgun, pistols and shotgun each show their own HUD icon; the fork's run-time patch refused the changed bytes, so the icon came from the exe alone. Without the entry kind 5 takes the default branch 0x77bf35 (wp_handgun = the pistols' icon)",
+ "status": "tested in game 2026-12-07",
  "stage_evidence": "-",
  "requires": [],
  "conflicts": [],
@@ -44,5 +44,5 @@
   }
  ],
  "needed_for": "DLC 1",
- "needed_for_evidence": "weapon kind 5 = the golden shotgun (wp_dlc_gold_shotgun, DLC 1 reward 219); the TU function 0x8247dbc0 compares with 5 and has a sixth case (0x8247dd10, the only code reference of that name in the TU image), retail 0x82478168 and PC 1.1 stop at 4; run-time patch in game 2026-12-06 (fork)"
+ "needed_for_evidence": "weapon kind 5 = the golden shotgun (wp_dlc_gold_shotgun, DLC 1 reward 219); the TU function 0x8247dbc0 compares with 5 and has a sixth case (0x8247dd10, the only code reference of that name in the TU image), retail 0x82478168 and PC 1.1 stop at 4; in game 2026-12-07 (fork, DLC 1): with the entry the golden shotgun shows its own HUD icon"
 }

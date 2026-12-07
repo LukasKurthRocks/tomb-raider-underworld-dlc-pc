@@ -1,5 +1,5 @@
 diff --git a/docs/EXE_PATCHES.md b/docs/EXE_PATCHES.md
-index 35e5d2b..0ffb355 100644
+index 35e5d2b..bcdce81 100644
 --- a/docs/EXE_PATCHES.md
 +++ b/docs/EXE_PATCHES.md
 @@ -20,18 +20,18 @@ the evidence column point to the fork's own notes; they are not in this reposito
@@ -29,20 +29,21 @@ index 35e5d2b..0ffb355 100644
  | ours.k13b | 0x759b01 120 (in place) | TU | DLC 2: markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, fork Knowledge 13) | - | K13b (TU 0x82452198): one type call, 16..20 / 1 / 6 / 4 / 9 / 15 / 22 / 23 -> `[P+0x214]` | JSON | played, not targeted (2026-12-01) |
  | ours.tu5e7db0 | 0x5e7e4a 16, 0x5e7e6a 3 | TU | DLC 2: type 22 -> camera mode 61, a TU climb mode of the doppelganger camera settings (DTP 21237, fork ENGINE 22); markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, fork Knowledge 13) | - | box class 0x5e7db0 (TU 0x822ac0c8): type 22 -> 0x3d (camera mode 61, caller 0x5e8295 -> camera manager +0x58); in game 2026-12-01 hanging on the vein: mode 61, without the patch 1 | JSON | tested in game 2026-12-01 (A/B) |
  | ours.tu6fe790 | 0x6fe798 8, cave 0x83dee8 22 | TU | DLC 2: type 22 vein boxes get no neighbour segment (TU 0x82400598); markup types 22 / 23 = DLC 2 rock veins (TU-new types; the TU changes no base-game data, fork Knowledge 13) | - | segment step 0x6fe790 (TU 0x82400598): -1 for flag 0x400000 **or type 22**; alternative to the segment-step part of `up.s7.wallrun` | `f7 c6 00 00 40 00 74 05` / `e8 4b f7 13 00 75 06 90` | played, not targeted (2026-12-01) |
-+| ours.tu77bd80 | 0x77be4c 1, 0x77bfb8 4, 0x83dc60 10, 0x83dc6c 20 | TU | DLC 1: weapon kind 5 = the golden shotgun (DLC 1 reward 219); the TU function 0x8247dbc0 has a sixth case, retail 0x82478168 and PC 1.1 stop at 4; the same logic as a fork run-time patch in game 2026-12-06 | - | HUD weapon name 0x77bd80 (TU 0x8247dbc0): kind 5 -> `wp_dlc_gold_shotgun` instead of the default `wp_handgun`; compare 4 -> 5, sixth table entry in the int3 padding after the table, case + name in the `.text` zero tail; bytes below | JSON | offline / to test (exe) |
++| ours.tu77bd80 | 0x77be4c 1, 0x77bfb8 4, 0x83dc60 10, 0x83dc6c 20 | TU | DLC 1: weapon kind 5 = the golden shotgun (DLC 1 reward 219); the TU function 0x8247dbc0 has a sixth case, retail 0x82478168 and PC 1.1 stop at 4; in game 2026-12-07 (fork, DLC 1) with the entry the golden shotgun shows its own HUD icon | - | HUD weapon icon 0x77bd80 (TU 0x8247dbc0): kind 5 -> `wp_dlc_gold_shotgun` instead of the default `wp_handgun` (the name picks the icon); compare 4 -> 5, sixth table entry in the int3 padding after the table, case + name in the `.text` zero tail; bytes below | JSON | tested in game 2026-12-07 |
  
  `ours.k13a` bytes (64 B at 0x5d5930; identical to the run-time patch the fork wrote on 2026-11-30; the catalogue
  builder checked both):
-@@ -186,6 +187,30 @@ handles at run time (type 22 skips the angle); they are not in this catalogue.
+@@ -186,6 +187,32 @@ handles at run time (type 22 skips the angle); they are not in this catalogue.
  = PC +0x58), read by offset match, not live. TU type 22 -> 0x3d = camera mode 61, one of the TU climb modes 60..63 of
  the doppelganger camera settings (TU DTP 21237; the PC settings DTP 20 has no entry for 58..63).
  
-+**HUD weapon name 0x77bd80 (`ours.tu77bd80`, 2026-12-07)**: the function that names the weapon in Lara's hand for
-+the HUD (`uigamedata`) switches on the weapon kind (byte +4 of the weapon data). PC 1.1 and the retail exe compare with
++**HUD weapon icon 0x77bd80 (`ours.tu77bd80`, 2026-12-07)**: the function that names the weapon in Lara's hand for
++the HUD (`uigamedata`; the HUD shows no text, the name picks the weapon icon) switches on the weapon kind (byte +4 of
++the weapon data). PC 1.1 and the retail exe compare with
 +4 (`cmp eax,4; ja 0x77bf35; jmp [eax*4+0x77bfa4]`, five cases `wp_uzi`, `wp_shotgun`, `wp_assault_rifle`, `wp_tranq`,
 +`wp_speargun`); the TU compares with 5 (TU 0x8247dc94) and its sixth case (0x8247dd10) names `wp_dlc_gold_shotgun`, the
 +only code reference of that name in the TU image. On PC 1.1 kind 5 takes the default branch 0x77bf35, which returns
-+the preset `wp_handgun`: the HUD names the pistols while the golden shotgun is in hand. The entry needs no new section:
++the preset `wp_handgun`: the HUD shows the pistols' icon while the golden shotgun is in hand. The entry needs no new section:
 +
 +- 0x77be4c: the compare's immediate 4 -> 5 (`83 f8 04` -> `83 f8 05`).
 +- 0x77bfb8: the sixth table entry (`60 dc 83 00` = 0x83dc60) in the int3 padding right after the five-entry table
@@ -58,20 +59,21 @@ index 35e5d2b..0ffb355 100644
 +The first zero byte of that run (0x83dc5f) is left alone. Offline proof: `tools/exe_patches.py build` with this entry on
 +the `ours_b138` and the `b274` profile (md5 `ba0568fb46a6c9f9b6ef1f5bfb7b53a3` and `746e02d9da5cb2237d45f9ce26681fbd`);
 +`diff` against the profile exe = exactly the three ranges of this entry; the new case decoded and followed to the name
-+and to 0x77bf6a. Not played in this form; the fork ran the same logic as a run-time patch (a six-entry copy of the table
-+in plugin memory) on 2026-12-06, and the HUD named the golden shotgun.
++and to 0x77bf6a. In game 2026-12-07 (fork, DLC 1, the `ours_b138` exe with this entry): the golden shotgun, the
++pistols and the shotgun each show their own HUD icon. The fork's run-time form of the same logic (a six-entry copy of
++the table in plugin memory, 2026-12-06) refused the changed bytes in that run, so the icon came from the exe alone.
 +
  ## Profiles and the tool
  
  ```
-@@ -245,3 +270,5 @@ Settled on 2026-12-01: the "index 6 -> 7" of fork ENGINE 14.1 (TU 0x8245fde8 / 0
+@@ -245,3 +272,5 @@ Settled on 2026-12-01: the "index 6 -> 7" of fork ENGINE 14.1 (TU 0x8245fde8 / 0
    objects before trusting it.
  - Needed for `unknown` (`up.laa`, `up.lighttex`, `up.reticle`) and the single DLC 1 entry (`up.soundplex`, file of the
    null node not named): an exe without the entry and a play test of the matching DLC would decide.
-+- `ours.tu77bd80`: offline only in the exe form; a play test with the golden shotgun in hand would settle it. Tables
-+  that pick something by weapon kind without a compare (holster, model) were not searched for kind 5.
++- `ours.tu77bd80`: tables that pick something by weapon kind without a compare (holster, model) were not searched for
++  kind 5.
 diff --git a/docs/data/exe_patches.json b/docs/data/exe_patches.json
-index b165e71..df0cc94 100644
+index b165e71..8a0bfa3 100644
 --- a/docs/data/exe_patches.json
 +++ b/docs/data/exe_patches.json
 @@ -1777,6 +1777,54 @@
@@ -82,15 +84,15 @@ index b165e71..df0cc94 100644
 +  {
 +   "id": "ours.tu77bd80",
 +   "order": 55,
-+   "title": "HUD weapon name 0x77bd80 (TU 0x8247dbc0): weapon kind 5 (golden shotgun) -> wp_dlc_gold_shotgun as in the TU; compare 4 -> 5, sixth jump-table entry in the int3 padding after the table, case code + name in the .text zero tail 0x83dc60 (no new section)",
++   "title": "HUD weapon icon 0x77bd80 (TU 0x8247dbc0): weapon kind 5 (golden shotgun) -> the name wp_dlc_gold_shotgun that picks the icon, as in the TU; compare 4 -> 5, sixth jump-table entry in the int3 padding after the table, case code + name in the .text zero tail 0x83dc60 (no new section)",
 +   "origin": "TU (own translation, in place + cave)",
 +   "stage": "-",
 +   "fixed_since": "-",
 +   "aliases": "",
 +   "known_since": "2026-12-06 (fork: golden shotgun port, run-time patch); exe bytes 2026-12-07",
-+   "where": "fork run-time patch since 2026-12-06 (own 6-entry table copy in plugin memory); this exe form is built offline only",
-+   "in_game": "run-time form in game 2026-12-06 (fork): golden shotgun in hand -> the HUD shows its name; without the patch kind 5 takes the default branch 0x77bf35 (pistol name wp_handgun). Exe form not played",
-+   "status": "offline / to test (exe)",
++   "where": "fork exe built from this catalogue (profile ours_b138 + this entry); before that a fork run-time patch (own 6-entry table copy in plugin memory, 2026-12-06)",
++   "in_game": "exe form in game 2026-12-07 (fork, DLC 1): golden shotgun, pistols and shotgun each show their own HUD icon; the fork's run-time patch refused the changed bytes, so the icon came from the exe alone. Without the entry kind 5 takes the default branch 0x77bf35 (wp_handgun = the pistols' icon)",
++   "status": "tested in game 2026-12-07",
 +   "stage_evidence": "-",
 +   "requires": [],
 +   "conflicts": [],
@@ -125,7 +127,7 @@ index b165e71..df0cc94 100644
 +    }
 +   ],
 +   "needed_for": "DLC 1",
-+   "needed_for_evidence": "weapon kind 5 = the golden shotgun (wp_dlc_gold_shotgun, DLC 1 reward 219); the TU function 0x8247dbc0 compares with 5 and has a sixth case (0x8247dd10, the only code reference of that name in the TU image), retail 0x82478168 and PC 1.1 stop at 4; run-time patch in game 2026-12-06 (fork)"
++   "needed_for_evidence": "weapon kind 5 = the golden shotgun (wp_dlc_gold_shotgun, DLC 1 reward 219); the TU function 0x8247dbc0 compares with 5 and has a sixth case (0x8247dd10, the only code reference of that name in the TU image), retail 0x82478168 and PC 1.1 stop at 4; in game 2026-12-07 (fork, DLC 1): with the entry the golden shotgun shows its own HUD icon"
    }
   ],
   "profiles": {

@@ -1,5 +1,5 @@
 diff --git a/tools/script_learn.py b/tools/script_learn.py
-index f202fe6..262857b 100644
+index f202fe6..67da538 100644
 --- a/tools/script_learn.py
 +++ b/tools/script_learn.py
 @@ -20,6 +20,12 @@ CLASSES = ('s32', 's16', 'raw', 'b2s16', 's16b2', 'id16a:100', 'id16b:100', 'id1
@@ -15,7 +15,7 @@ index f202fe6..262857b 100644
  
  def apply_word(xw, c, ids):
      if c == 'syma_r':
-@@ -90,16 +96,58 @@ def train(pairs, ids, T=None):
+@@ -90,16 +96,65 @@ def train(pairs, ids, T=None):
              T.add(lab + ('~' + _shape(xw),), cs)        # most specific level: value shape (prefixes = plain label)
      return T
  
@@ -42,20 +42,27 @@ index f202fe6..262857b 100644
 +        if o in W.it: yield from _init_leaves(W, W.it[o], path + (o - a,), seen)
 +        else: yield path + (o - a,), o
 +
-+def uidebug_words(xd, W, e='be'):
-+    """init leaves of uidebugtext members / args / locals -> {offset: class} by their path in the PC layout
-+    (UIDEBUG_UT above). TRUDLC_SCRIPT_UIDEBUG=off in convert restores the learned classes (A/B runs)."""
++def uidebug_roots(xd, W, e='be'):
++    """[(entry offset, init root offset)] of every uidebugtext member / argument / local (20-byte entries, userType
++    at +4, init pointer at +16); also used by tools/uidebugtext_fix.py"""
 +    E = '>' if e == 'be' else '<'
-+    out = {}
++    out = []
 +    for nm, t, n, sz in W.arrays:
 +        if nm not in ('members', 'args', 'locals') or sz != 20: continue
 +        for k in range(n):
 +            a = t + 20 * k
 +            if a + 20 > len(xd) or struct.unpack_from(E + 'H', xd, a + 4)[0] != UIDEBUG_UT: continue
 +            ia = W.it.get(a + 16)
-+            if ia is None: continue
-+            for path, o in _init_leaves(W, ia):
-+                if o + 4 <= len(xd): out[o] = 'raw' if path[:2] == (0, 92) or path == (0, 108) else 's32'
++            if ia is not None: out.append((a, ia))
++    return out
++
++def uidebug_words(xd, W, e='be'):
++    """init leaves of uidebugtext members / args / locals -> {offset: class} by their path in the PC layout
++    (UIDEBUG_UT above). TRUDLC_SCRIPT_UIDEBUG=off in convert restores the learned classes (A/B runs)."""
++    out = {}
++    for a, ia in uidebug_roots(xd, W, e):
++        for path, o in _init_leaves(W, ia):
++            if o + 4 <= len(xd): out[o] = 'raw' if path[:2] == (0, 92) or path == (0, 108) else 's32'
 +    return out
 +
  def convert(xd, rel, ids, T, fallback=None, W=None):
