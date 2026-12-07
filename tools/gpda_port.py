@@ -49,7 +49,10 @@ file in the PC layout; every ported / new script decodes without walker problems
 original; every text id leaf of a ported / new script = the rule word of the Xbox word (Q48: a member copied from the
 PC gets its text ids by rule too - the PC re-authored some texts); every structural array count of a ported / new script = the Xbox count and every start-
 function entry names its member (crash 2026-11-16, PDA sonar: 3365 listed 13 member objects with count 12, so the map
-widget was never constructed); relocations in bounds; read back.
+widget was never constructed); relocations in bounds; read back. PD3 (2026-12-07, gate 14): the value leaves a member
+copied from its PC twin must take from the Xbox (XBOX_VALUES: input action ids 518, flag byte +80 of uitext /
+uibitmap, uitext positions, userType 331 +100) hold the word derived from the pack11 word; a watch list (WARN) names
+every other value leaf (base rule raw / s32) that is not the Xbox word.
 
 Usage (from the repository root):
   ../bin/pyt -t 1800 tools/gpda_port.py analyze CONVERTED_G_PDA [--report R.json]
@@ -58,6 +61,7 @@ Usage (from the repository root):
         developer (reads the Xbox base g_pda + generalbank): recipes with proofs, members the pack changed, init rules,
         md5s of the PC / pack sections -> docs/data/gpda_port.json (no game bytes)
   ../bin/pyt -t 1800 tools/gpda_port.py build CONVERTED_G_PDA OUT_DIR [--only-safe] [--knowledge JSON] [--dlc2-sonar MODE]
+        [--pc-values GROUP[,GROUP]]
         -> OUT_DIR/mods/g_pda.drm + OUT_DIR/build_report.json; CONVERTED_G_PDA = the pipeline's converted pack11 g_pda
         (stage 2b + fixes, e.g. work/rebuild/pipeline_check_1111b/dlc2/mods/g_pda.drm); reads the player's PC g_pda
         (patch.000, else bigfile.000), the PC generalbank (section 90), the pack11 g_pda (pack11.000) - each section
@@ -67,7 +71,9 @@ Usage (from the repository root):
         unreachable); the new scripts are still added
         --dlc2-sonar MODE (Q6, owner's opt-in, NOT Xbox-faithful; default none = the Xbox menu): entry = the DLC 2
         shadow PDA gets a fourth row SONAR MAP; basepda = DLC 2 shows the base PDA - tools/gpda_dlc2_sonar.py, gate 13
-  ../bin/pyt -t 1800 tools/gpda_port.py gate G_PDA [--dlc2-sonar MODE]
+        --pc-values GROUP[,GROUP] (PD3): keep the PC copy of these Xbox value groups (input / marker / textpos /
+        ut331) - a rollback per group; default = every group from the Xbox (gate 14)
+  ../bin/pyt -t 1800 tools/gpda_port.py gate G_PDA [--dlc2-sonar MODE] [--pc-values GROUP[,GROUP]]
         read-only: the static gates on any merged g_pda (finding 40's dlc2_merge fails 9 of them)
 """
 import sys, os, json, struct, hashlib, collections
@@ -887,6 +893,83 @@ def text_after_copy(d, xd, Wx, ia, ut, K, st, sid, label):
         st['init words changed'] += 1
 
 
+# PD3 (2026-12-07): value leaves a member copied from its PC twin must take from the Xbox (pack11) word. The PC
+# re-authored its PDA scripts for mouse / keyboard (finding PD2: 3347 f33, 3367 f12, 3368 f14), so a twin with the same
+# init shape can hold PC values with another meaning, while the ported code is the Xbox code. PD2 listed 29 such words
+# (docs Befund-PD2-0712.md table 3); each group below has its own reason. Struct 351 (re-laid out) and the vtable slot
+# 31 stay PC. Word = the learned base rule of the key applied to the Xbox word (raw / s32); no rule: Xbox 0 / -1 stay,
+# anything else keeps the PC copy and is listed as a risk. --pc-values GROUP[,GROUP] keeps the PC copy of a group
+# (rollback per group without a code change); gate 14 checks every key of the active groups.
+XBOX_VALUES = collections.OrderedDict([
+    ('input', dict(keys={(518, (0, 0))},
+                   why='input action id of a {beebbeeb, action} local (byte field, base rule raw): pack11 3227 f6 local '
+                       '250 = 14 (confirm), the PC twin 13 - live 2026-12-07 (#tpd1): A did not open the inventory lists; '
+                       '3226 f3 journal keys 2 / 6 / 1 / 5, PC 6 / 5 / 80 / 80')),
+    ('marker', dict(keys={(301, (0, 80)), (320, (0, 80))},
+                    why='flag byte +80 of the uitext / uibitmap element (base rule raw): Xbox 1, the PC twin 0 (one uitext '
+                        'Xbox 0, PC 1) - 3347 x8, 3367 x1, 3368 x5')),
+    ('textpos', dict(keys={(301, (0, 24)), (301, (0, 28)), (301, (0, 52)), (301, (0, 56))},
+                     why='position / size floats of the uitext element (base rule s32): the PC moved three inventory '
+                         'texts of 3368 for its own layout (e.g. -4.15 -> -7.25) - Xbox layout for the Xbox code')),
+    ('ut331', dict(keys={(331, (0, 100))},
+                   why='word +100 of a userType 331 element: Xbox byte +100 raw plus a PC-only byte +102 = 1 (base pairs '
+                       'generalbank: Xbox 0 -> PC 0x10000 in 33 of 35, Xbox 0x01000000 -> PC 0x10001 in 2; learn finds '
+                       'no class for it) - the PC copy 0x10000 in 3360 / 3384 IS this rule, so the word stays. Gate 14 '
+                       'only WARNs here: members built by rule (pack-changed / DLC-only) keep Xbox 0 without the PC '
+                       'byte (rule_member has no rule for the key) - an open question, not changed by PD3',
+                   gate='warn')),
+])
+# words whose PC form no learned class gives (gate 14 / values_after_copy): (userType, path) -> function of the Xbox word
+VALUE_SPECIAL = {(331, (0, 100)): lambda xw: struct.pack('<I', struct.unpack('<I', xw)[0] | 0x10000)}
+XVALUES = []        # build: words the Xbox value groups changed after a PC copy (listed in the build report)
+VALUE_GROUPS = {}   # build: {(userType, path): group} of the active groups (set by build from --pc-values)
+
+
+def xbox_value_groups(keep_pc=()):
+    """{(userType, path): group} of the active Xbox value groups (keep_pc: groups whose PC copy stays)"""
+    return {k: g for g, v in XBOX_VALUES.items() if g not in keep_pc for k in v['keys']}
+
+
+def pc_values_arg(argv):
+    """--pc-values GROUP[,GROUP] (removed from argv): the Xbox value groups whose PC copy stays"""
+    if '--pc-values' not in argv: return ()
+    k = argv.index('--pc-values'); keep = tuple(g for g in argv[k + 1].split(',') if g); del argv[k:k + 2]
+    bad = [g for g in keep if g not in XBOX_VALUES]
+    if bad: sys.exit('--pc-values %s: unknown group(s) %s, want %s' % (','.join(keep), bad, ' / '.join(XBOX_VALUES)))
+    return keep
+
+
+def xbox_value_word(K, ut, tag, pp, xw):
+    """the PC word of a value leaf from the Xbox word: learned base rule (raw / s32 ...), else Xbox 0 / -1; None = no
+    rule for another value"""
+    if (ut, pp) in VALUE_SPECIAL: return VALUE_SPECIAL[(ut, pp)](xw)
+    c = K['_rules'].get((ut, tag, pp))
+    if c is None: c = K['_rules'].get(fallback_key(ut, tag, pp))
+    if c is not None and c != 'id-mixed': return word_by_rule(xw, c, ids())
+    if xw in (b'\0\0\0\0', b'\xff\xff\xff\xff'): return xw
+    return None
+
+
+def values_after_copy(d, xd, Wx, ia, ut, tag, K, st, risk, sid, label, groups):
+    """PD3: after a member was copied from its PC twin, every leaf of an active Xbox value group gets the word derived
+    from the Xbox word (xbox_value_word); the other words stay the PC copy"""
+    import script_init_from_pc as SIP
+    for p, o in SIP.leaves(Wx, Wx.it, ia):
+        pp = relayout_path(ut, p)
+        g = groups.get((ut, pp)) if pp is not None else None
+        if g is None: continue
+        xw = bytes(xd[o:o + 4]); want = xbox_value_word(K, ut, tag, pp, xw)
+        if want is None:
+            risk.append('%d %s ut %d path %s +0x%x: Xbox value %s has no rule - PC copy %s kept (%s)' % (
+                sid, label, ut, list(pp), o, xw.hex(), bytes(d[o:o + 4]).hex(), g)); continue
+        if bytes(d[o:o + 4]) == want: st['Xbox value words already = the PC copy (%s)' % g] += 1; continue
+        XVALUES.append('%d %s ut %d path %s +0x%x: PC copy %s -> Xbox %s (Xbox bytes %s, %s)' % (
+            sid, label, ut, list(pp), o, bytes(d[o:o + 4]).hex(), want.hex(), xw.hex(), g))
+        d[o:o + 4] = want
+        st['Xbox value words instead of the PC copy (%s)' % g] += 1
+        st['init words changed'] += 1
+
+
 def L_apply(xw, cls):
     import script_learn as L
     return L.apply_word(xw, cls, ids())
@@ -1017,6 +1100,7 @@ def port_init2(d, ra, conv_data, pc_sec, xs, K, key, st, risk):
                         st['init words changed'] += st0['words changed']
                         st['structs re-laid out (PC copy)'] += st0['nodes re-laid out to the PC struct layout']
                         text_after_copy(d, xd, Wx, ia, mk[3], K, st, sid, label)
+                        values_after_copy(d, xd, Wx, ia, mk[3], mk[2], K, st, risk, sid, label, VALUE_GROUPS)
                         continue
                     risk.append('%d %s: copy found another node shape after the check (%s)' % (sid, label, shapes[:2]))
                 st['%s by rule (PC init has another shape)' % mk[0]] += 1
@@ -1279,6 +1363,8 @@ def build(argv):
     if '--dlc2-sonar' in argv: k = argv.index('--dlc2-sonar'); sonar = argv[k + 1]; del argv[k:k + 2]
     import gpda_dlc2_sonar as V
     if sonar not in ('none',) + V.MODES: sys.exit('--dlc2-sonar %s: want none / %s' % (sonar, ' / '.join(V.MODES)))
+    keep_pc = pc_values_arg(argv)
+    VALUE_GROUPS.clear(); VALUE_GROUPS.update(xbox_value_groups(keep_pc))
     conv, out = argv[0], argv[1]
     K = load_knowledge(know)
     I = ids()
@@ -1398,7 +1484,8 @@ def build(argv):
     infos = [dict(size=len(x.data)) for x in E2.sections]
     bad = sum(bool(R.check(R.parse(x.reloc, 'le'), len(x.data), infos)) for x in E2.sections)
     if bad: sys.exit('%d sections with relocations out of bounds - nothing written' % bad)
-    gates = gate_sections(E2.sections, pc, PCS, pk, inv, rec, targets, K, want_sonar=sonar)
+    gates = gate_sections(E2.sections, pc, PCS, pk, inv, rec, targets, K, want_sonar=sonar, keep_pc=keep_pc)
+    for x in XVALUES: L('Xbox value: ' + x)
     for g in gates: L('gate: %s' % g)
     if any(g.startswith('FAIL') for g in gates): sys.exit('gate failed - nothing written')
     os.makedirs(os.path.join(out, 'mods'), exist_ok=True)
@@ -1407,7 +1494,8 @@ def build(argv):
     open(fn, 'wb').write(blob)
     rep = dict(tool='tools/gpda_port.py build', knowledge=K['version'], converted=safe_rel(conv), only_safe=only_safe,
                dlc2_sonar=sonar, out=safe_rel(fn), md5=md5(blob), sections=len(E2.sections), per_script=per, gates=gates,
-               risks=risk, text_twins_refused=TWINS, locmap=locmap()[1:], log=log)
+               risks=risk, text_twins_refused=TWINS, xbox_values=XVALUES, pc_value_groups_kept=sorted(keep_pc),
+               locmap=locmap()[1:], log=log)
     json.dump(rep, open(os.path.join(out, 'build_report.json'), 'w'), indent=1)
     L('written %s: %d sections, md5 %s, relocations out of bounds 0, risks %d' % (fn, len(E2.sections), md5(blob), len(risk)))
 
@@ -1428,9 +1516,10 @@ def vt_sig(v, S, own):
     return out
 
 
-def gate_sections(S, pc, PCS, pk, inv, rec, targets, K=None, want_sonar=None):
+def gate_sections(S, pc, PCS, pk, inv, rec, targets, K=None, want_sonar=None, keep_pc=()):
     """static gates on the written sections (list of DW.Section, PC layout); returns lines, 'FAIL ...' on a failure.
-    want_sonar: the Q6 variant the file must hold (none / entry / basepda); None = any complete one (reported)"""
+    want_sonar: the Q6 variant the file must hold (none / entry / basepda); None = any complete one (reported);
+    keep_pc: Xbox value groups built with their PC copy (--pc-values, gate 14 lists them instead of failing)"""
     import script_init_from_pc as SIP
     import gpda_dlc2_sonar as V
     out = []
@@ -1763,6 +1852,61 @@ def gate_sections(S, pc, PCS, pk, inv, rec, targets, K=None, want_sonar=None):
     # the site's function), opcode 3-gram (occurs in 3347's own code) and the three row-4 init words
     out.append(('ok   ' if not sprobs else 'FAIL ') + 'DLC 2 sonar variant of %d:%d: %s %s, problems %d %s' % (
         8, V.SID, smode, sinfo, len(sprobs), sprobs[:8]))
+    out += gate_xbox_values(S, Sk, view, pk, inv, tset, K, keep_pc)
+    return out
+
+
+def gate_xbox_values(S, Sk, view, pk, inv, tset, K, keep_pc):
+    """(14) PD3, 2026-12-07 (A did not open the inventory lists: 3368 input action 13 copied from the PC twin instead
+    of the Xbox 14): every leaf of an Xbox value group (XBOX_VALUES) in a ported / new script holds the word derived
+    from the pack11 word (FAIL otherwise; a group kept by --pc-values is listed). Watch list (WARN, no failure): every
+    other init leaf of a ported / new script whose learned base rule is a value class (raw / s32) and whose built word
+    is not that rule's word of the Xbox word - a value the build took from somewhere else (PC copy), to be judged
+    instead of guessed"""
+    import script_init_from_pc as SIP
+    allg = xbox_value_groups(())
+    vst = collections.Counter(); vbad, kept, watch, vwarn = [], [], [], []
+    for key in sorted(tset):
+        v = view(key); xs = pk[inv[key]]
+        if v is None: continue
+        xd = xs['data']
+        paths = {o for o, _, _ in path_words(v.d, v.rel, xd, xs['reloc'])}     # Symbol path words (gate 5), not values
+        for mk, la in SIP.members(v.W, v.d, 'le').items():
+            ut, tag = mk[3], mk[2]
+            if ut in RELAYOUT: continue
+            for j, a in enumerate(la):
+                ia = v.W.it.get(a + 16)
+                if ia is None: continue
+                for p, o in SIP.leaves(v.W, v.W.it, ia):
+                    p = tuple(p)
+                    if o + 4 > len(xd) or o + 4 > len(v.d): continue
+                    xw, bw = bytes(xd[o:o + 4]), bytes(v.d[o:o + 4])
+                    where = '%d:%d %s %d #%d ut %d path %s +0x%x' % (key[0], key[1], mk[0], mk[1], j, ut, list(p), o)
+                    g = allg.get((ut, p))
+                    if g is not None:
+                        want = xbox_value_word(K, ut, tag, p, xw)
+                        if want is None: vst['no rule (%s)' % g] += 1; continue
+                        if bw == want: vst['= Xbox (%s)' % g] += 1; continue
+                        if g in keep_pc:
+                            vst['PC copy kept by --pc-values (%s)' % g] += 1
+                            kept.append('%s: built %s, Xbox %s (%s)' % (where, bw.hex(), want.hex(), g)); continue
+                        line = '%s: built %s, Xbox %s -> %s (%s)' % (where, bw.hex(), xw.hex(), want.hex(), g)
+                        if XBOX_VALUES[g].get('gate') == 'warn':
+                            vst['not = rule, WARN only (%s)' % g] += 1; vwarn.append(line); continue
+                        vbad.append(line); continue
+                    if (ut, p) in TEXT_KEYS or o in paths: continue
+                    c = K['_rules'].get((ut, tag, p))
+                    if c not in ('raw', 's32'): continue
+                    want = word_by_rule(xw, c, ids())
+                    if bw == want: vst['watch: value leaves = Xbox by their base rule'] += 1; continue
+                    vst['watch: value leaves not = Xbox'] += 1
+                    watch.append('%s rule %s: built %s, Xbox %s -> %s' % (where, c, bw.hex(), xw.hex(), want.hex()))
+    out = [('ok   ' if not vbad else 'FAIL ') + 'Xbox value groups (%s) of the ported / new scripts = the pack11 words: %s, other %d %s' % (
+        ' / '.join(XBOX_VALUES), dict(sorted(vst.items())), len(vbad), vbad[:8])]
+    out += ['info Xbox value group kept as the PC copy (--pc-values): ' + x for x in kept]
+    out += ['WARN Xbox value group (warn only) not = its rule: ' + x for x in vwarn]
+    out += ['WARN value leaf not = the Xbox word by its base rule (judge, do not guess): ' + x for x in watch[:24]]
+    if len(watch) > 24: out.append('WARN ... %d more value leaves not = the Xbox word' % (len(watch) - 24))
     return out
 
 
@@ -1817,6 +1961,7 @@ def gate_cli(argv):
     """read-only: the static gates on any merged g_pda (e.g. finding 40's dlc2_merge, which crashed a new base game)"""
     want = None
     if '--dlc2-sonar' in argv: k = argv.index('--dlc2-sonar'); want = argv[k + 1]; argv = argv[:k] + argv[k + 2:]
+    keep_pc = pc_values_arg(argv)
     fn = argv[0]
     K = load_knowledge()
     I = ids()
@@ -1825,7 +1970,7 @@ def gate_cli(argv):
     inv = {(t, I(t, x)): (t, x) for (t, x) in pk}
     S = DW.read(open(fn, 'rb').read(), 'le').sections
     targets = [k for k, r in K['recipes'].items() if r in ('port', 'new93', 'new')]
-    g = gate_sections(S, pc, PCS, pk, inv, K['recipes'], targets, K, want_sonar=want)
+    g = gate_sections(S, pc, PCS, pk, inv, K['recipes'], targets, K, want_sonar=want, keep_pc=keep_pc)
     for x in g: print('gate: %s' % x)
     sys.exit(1 if any(x.startswith('FAIL') for x in g) else 0)
 
