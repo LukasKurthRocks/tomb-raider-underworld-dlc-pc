@@ -1,0 +1,18 @@
+GL-A: guide lines module draft (goal + bike), visit chain rows, ground probe hit point live
+
+Draft only (offline, nothing built or installed): work/gla_0612/TruMenu_GuideLines.cpp,
+module GuideLines with sub-modules Goal (line on the ground from Lara to the next room
+exit of the Q113 visit chain, picked by Lara's stream unit and the active checkpoint, or
+to the level-change cinematic) and Bike (line to the loaded motorcycle, l4 / l5 only).
+Needs new core hooks (draw inside the debug view, ground probe, portal / checkpoint /
+bike readers), listed in the file head.
+
+work/gla_0612/gl_chain_rows.py generates the 101 chain rows from
+work/q113_chain_1211/q113_chain_table.md (gl_chain_rows.txt).
+
+Findings: no placed goals in the base game; no motorcycle object in any l2 (Thailand)
+unit (objlist_users.py); segment query 0x493330 res+0x10 = hit point confirmed by the
+0.22.60 live log lines for straight-down queries. ENGINE section 8.2 new row, ground
+probe row updated; TRU-Knowledge 2.1 new row; CHANGELOG.
+
+Co-Authored-By: Claude Opus 5.5 <noreply@anthropic.com>
