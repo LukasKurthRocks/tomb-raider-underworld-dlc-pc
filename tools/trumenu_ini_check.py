@@ -10616,7 +10616,7 @@ def check_02305():
     if ('"TruMenu 0.23.5 (build PAD1' not in ver and '; 0.23.5 PAD1 ' not in ver) or '; 0.23.4 GR2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.5 PAD1 part and keep "; 0.23.4 GR2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
-    for kind, rows in (('OPTS', 1), ('ITEMS', 6), ('ROWS', 5), ('HELP', 4)):
+    for kind, rows in (('OPTS', 1), ('ITEMS', 7), ('ROWS', 5), ('HELP', 4)):   # 0.23.6 (PAD2): + pad.stick
         if '  %s Pad: %d rows' % (kind, rows) not in report:
             problems.append('module Pad: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     core = open(CPP, encoding='utf-8').read()
@@ -10655,6 +10655,47 @@ def check_02305():
     return problems, 'PAD1 (module Pad: pad.press / pad.seq / pad.stop / pad.state / pad.logreal, mixer in PadHook ' \
                      'before OnPad with the packet number raised, bar / loading guards, [Pad] real lines; game.mainmenu ' \
                      'on the game thread with 12 byte checks and its guards; Pad 1 key / 6 items / 5 rows / 4 help rows)'
+
+
+def check_02306():
+    """0.23.6 (PAD2): kVersion starts with 0.23.6 (or keeps it as a part) and keeps the 0.23.5 part; module Pad has
+    pad.stick (own slot g_stk, mixed after the pad.press run, +button, packet number follows the stick), pad.seq stick
+    tokens (LS= / RS= / off, held through the following steps), the ring selection in pad.state (script 7 on the UI
+    stack, layout check m0xa70 = 14.0 / m0xa38 = 7.0), and game.mainmenu's B on the player-status screen through the
+    core's script-line hook g_scriptLine (called in both line ends of ScriptText); never A there."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if ('"TruMenu 0.23.6 (build PAD2' not in ver and '; 0.23.6 PAD2 ' not in ver) or '; 0.23.5 PAD1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.6 PAD2 part and keep "; 0.23.5 PAD1 "')
+    core = open(CPP, encoding='utf-8').read()
+    text = fn_body(core, 'void ScriptText(')
+    if text.count('if (g_scriptLine) g_scriptLine(g_scriptPartial);') != 2:
+        problems.append('TruMenu.cpp: ScriptText must call g_scriptLine at both line ends')
+    if 'void (*g_scriptLine)(const char *line) = nullptr;' not in core:
+        problems.append('TruMenu.cpp: g_scriptLine must be defined (nullptr)')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    for need in ('{"pad.stick", "action", ', 'g_scriptLine = PadScriptLine;', 'g_scriptLine = nullptr;',
+                 '[Pad] simulated stick %c', 'ring main menu reached (settings screen closed with B)',
+                 '"Opening Initial Settings screen..."', '"Closing UIInitialSettings Menu, NOT starting the game..."',
+                 'kFloat7 = 0x40e00000, kFloat14 = 0x41600000', 'IsStickToken(tok)'):
+        if need not in pad:
+            problems.append('TruMenu_Pad.cpp: %r missing' % need)
+    mix = fn_body(pad, 'void PadMix(')
+    i_run, i_stk = mix.find('PadMixRun(index'), mix.find('StickMixRun(index')
+    if not 0 <= i_run < i_stk:
+        problems.append('TruMenu_Pad.cpp: PadMix must run pad.stick after the pad.press / pad.seq run')
+    if 'g_pollStk != g_lastStk[index]' not in fn_body(pad, 'void PadPacket('):
+        problems.append('TruMenu_Pad.cpp: PadPacket must raise the packet number when a stick changes')
+    press = fn_body(pad, 'void MbPressB(')
+    if 'PadParseKeys("B", ' not in press or '"A"' in press:
+        problems.append('TruMenu_Pad.cpp: the player-status screen gets B only, never A')
+    header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('extern void (*g_scriptLine)(const char *line);', 'extern volatile LONG g_scriptLog;'):
+        if need not in header:
+            problems.append('TruMenu_Module.h: %r missing' % need)
+    return problems, 'PAD2 (pad.stick in its own slot with +button, pad.seq LS= / RS= held, packet number follows the ' \
+                     'stick, ring selection in pad.state, game.mainmenu B on the player-status screen via g_scriptLine)'
 
 
 def check_02283():
@@ -12660,6 +12701,10 @@ def main(argv):
     for p in cproblems305: print('Q02305 %s' % p)
     if not cproblems305: print('ok: 0.23.5 %s' % csummary305)
     problems += cproblems305
+    cproblems306, csummary306 = check_02306()   # 0.23.6 (PAD2)
+    for p in cproblems306: print('Q02306 %s' % p)
+    if not cproblems306: print('ok: 0.23.6 %s' % csummary306)
+    problems += cproblems306
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

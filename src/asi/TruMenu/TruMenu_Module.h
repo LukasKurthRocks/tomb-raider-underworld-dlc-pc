@@ -194,5 +194,9 @@ struct PadState {                             // XINPUT_STATE without including 
 extern void (*g_padMix)(DWORD index, PadState *state, DWORD result, bool byGame);
 extern volatile LONG g_menuOpen, g_qbOpen, g_radOpen;   // TruMenu's big menu / quick bar / ring is open (owns the pad)
 extern volatile LONG g_dpFrame;               // Present counter (frame number, DpTick)
+// 0.23.6 (PAD2): every script print line (game thread, the NsCoreBase print natives, only while log.script is on -
+// g_scriptLog = 1), after the core's own readers. Set by module Pad (game.mainmenu's player-status screen).
+extern void (*g_scriptLine)(const char *line);
+extern volatile LONG g_scriptLog;
 
 }  // namespace trumenu

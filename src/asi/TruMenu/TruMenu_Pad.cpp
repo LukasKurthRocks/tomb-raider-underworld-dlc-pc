@@ -7,6 +7,19 @@
 //              them exactly like a press of the owner's pad; the real input stays. dwPacketNumber is raised on every
 //              change because the game's poll 0x484b70 drops a state whose packet number equals the last one
 //              (0x484b95: cmp [ebp+0x890], eax / jne / cmp byte [esp+0x20], 0 / je -> return 0).
+//   Stick    - 0.23.6 (PAD2) pad.stick <L|R> <direction|degrees> [ms] [strength %] [+<button>]: a held thumbstick on the
+//              same path (sThumbLX / LY or RX / RY replaced while it runs, XInput sign: y > 0 = up), its own slot beside
+//              pad.press, so pad.press A works while the stick is held; "+A" presses A from half the hold time for 100 ms
+//              while the stick stays. pad.seq knows LS=<dir|deg>[@pct] / RS=.. / LS=off: the stick stays held through
+//              the following steps until the next LS= / RS= or the end of the sequence. Why held: the ring (generalbank
+//              script 7 "uipause", func 18 +0x397c) reads the left stick of pad 0 every frame (uiscreen f58(0, 1, 0.6, 0)
+//              = 0x4b2250: x^2 + y^2 >= 0.6^2 of the scaled stick), turns it into a slot with func 36 (angle
+//              atan2(-x, y) of the game's channels 8 / 9; the game negates y, 0x484c9f / 0x484cd1) and, when the stick is
+//              back inside 0.6 and no mouse / D-pad move is pending, puts the focus back to the centre (+0x3b14 ..
+//              +0x3bb4: m0xa80 = -1, func 23(-1)) - an A after the stick is released hits the centre. The game's D-pad
+//              events are ignored in the front end (func 15 +0x2700 "Ignoring default DPAD/Stick behaviour.").
+//              pad.state shows the ring's selection m0xa80 ("ring sel"), read from the script data of the screen of
+//              script 7 on the UI stack (checked by m0xa70 = 14.0 and m0xa38 = 7.0).
 //   RealLog  - [Pad] LogReal 1 / 2: one line per real press of A (1) or of every button (2) with the same fields as the
 //              simulated line (held ms, Present frames, game clock, polls / polls by the game, index) - to compare a
 //              real press with pad.press on the same screen.
@@ -18,12 +31,18 @@
 //              state 1 serves +0xb8 != 0 / 8 through the level exit 0x5dab40 (0x5e0055); its case 2 (table 0x5dadec
 //              entry 0 = 0x5dac93) sets the front-end state 3 (0x77bbc0(3)) and main state 10 (0x5dacb0). Action 4 comes
 //              from script 7 (UIPause) f8 (workspace docs\Befund-Hauptmenue-Schwierigkeit-1111.md section 2).
+//              0.23.6 (PAD2): the main menu first opens the player-status screen ("Opening Initial Settings screen...",
+//              as on the owner's own way); when that script line comes within 3 s of the request, TruMenu presses B once
+//              on the pad path (500 ms after the line, as the owner does) and waits for "Closing UIInitialSettings Menu,
+//              NOT starting the game..." - then the ring main menu is up. Never A (A on that screen starts a new game).
+//              Needs log.script (the script lines); without the line nothing is pressed.
 // Not here: game.quit (core, ends the process), the quick bar's own D-pad (it owns the pad while open - pad.press is
 // refused then), TruLink (only the "menu" command reaches these items).
 #include "TruMenu_Module.h"
 #include <string.h>
 #include <stdlib.h>
 #include <stdio.h>
+#include <math.h>
 
 namespace trumenu {
 namespace {
@@ -49,7 +68,20 @@ const int kStepMax = 16;
 const DWORD kGameClockAddr = 0x00e7f15c;     // the game clock (TruMenu.cpp kGameClock)
 const DWORD kErrSuccess = 0;                 // ERROR_SUCCESS of XInputGetState
 
-struct PadStep { WORD mask; BYTE lt, rt; DWORD ms; char name[40]; };
+// 0.23.6 (PAD2): a thumbstick held by pad.stick or by a pad.seq step LS= / RS=
+struct StickSet {
+    BYTE side;                                // 0 = no stick, 1 = left, 2 = right
+    BYTE off;                                 // pad.seq LS=off / RS=off: release that side
+    SHORT x, y;                               // the XInput values (y > 0 = up)
+    short deg, pct;                           // 0 = up, clockwise; 1 .. 100 %
+};
+struct StickDir { const char *name; int deg; };
+const StickDir kStickDirs[] = {{"up", 0},     {"upright", 45},   {"right", 90}, {"downright", 135},
+                               {"down", 180}, {"downleft", 225}, {"left", 270}, {"upleft", 315}};
+const DWORD kStickMsDefault = 300, kStickMsMax = 3000, kStickBtnMinMs = 250;
+const int kStickPctDefault = 100;
+
+struct PadStep { WORD mask; BYTE lt, rt; DWORD ms; char name[40]; StickSet stick; };
 enum PadPhase { kPhIdle = 0, kPhWait, kPhDown, kPhGap };
 struct PadRun {
     PadStep steps[kStepMax];
@@ -60,13 +92,31 @@ struct PadRun {
     DWORD clockFirst, clockLast;
     int polls, pollsGame;                     // the current step's polls (down phase)
     DWORD packetFirst;                        // the packet offset when the run began
+    StickSet latch[2];                        // 0.23.6: the sticks a pad.seq holds (left, right) until the run ends
+};
+// 0.23.6 (PAD2): pad.stick - its own slot, so pad.press can run while the stick is held
+enum StickBtn { kSbNone = 0, kSbWaits, kSbDown, kSbDone };
+struct StickRun {
+    StickSet set;
+    DWORD ms, index, published, phaseStart;
+    int phase;                                // kPhIdle / kPhWait / kPhDown
+    PadStep btn;                              // "+A": pressed from ms / 2 for kMsDefault while the stick stays
+    int btnState, btnPolls, btnRing;          // StickBtn, polls with the button, ring selection when it went down
+    DWORD btnDown, btnUp;                     // ms after the stick went down
+    LONG frameFirst, frameLast;
+    DWORD clockFirst, clockLast;
+    int polls, pollsGame, ringFirst, ringLast;   // ring selection at the first / last held poll (-2 = no ring)
 };
 SRWLOCK g_padLockSim = SRWLOCK_INIT;
 PadRun g_run = {};                            // guarded by g_padLockSim
 volatile LONG g_runActive = 0;                // 1 = g_run holds a run (cheap test in the mixer)
+StickRun g_stk = {};                          // 0.23.6: guarded by g_padLockSim
+volatile LONG g_stkActive = 0;                // 1 = g_stk holds a run
 DWORD g_pktAdd[4] = {};                       // game thread only: the packet offset per index (never goes down)
 WORD g_lastMix[4] = {};                       // game thread only: the buttons added in the last poll per index
 BYTE g_lastMixLt[4] = {}, g_lastMixRt[4] = {};
+ULONGLONG g_lastStk[4] = {};                  // game thread only: the sticks set in the last poll (left low, right high)
+ULONGLONG g_pollStk = 0;                      // game thread only: the sticks set in this poll
 volatile LONG g_pollOkTick[4] = {};           // GetTickCount of the last successful poll per index (0 = none)
 volatile LONG g_pollAnyTick = 0;              // the last poll of any index
 char g_padLast[400] = "none yet";             // the last finished simulation (guarded by g_padLockSim)
@@ -100,15 +150,171 @@ bool PadParseKeys(const char *text, PadStep *s, char *why, size_t n) {
     strncpy_s(s->name, sizeof(s->name), text, _TRUNCATE);
     return true;
 }
-// "100" -> ms (1 .. 2000); false + why = out of range
-bool PadParseMs(const char *text, DWORD *ms, char *why, size_t n) {
+// "100" -> ms (1 .. max: 2000 for buttons, 3000 for a stick); false + why = out of range
+bool PadParseMs(const char *text, DWORD max, DWORD *ms, char *why, size_t n) {
     const long v = atol(text);
-    if (v < 1 || v > static_cast<long>(kMsMax)) {
-        Out(why, n, "duration '%s' out of range (1 .. %lu ms)", text, kMsMax);
+    if (v < 1 || v > static_cast<long>(max)) {
+        Out(why, n, "duration '%s' out of range (1 .. %lu ms)", text, max);
         return false;
     }
     *ms = static_cast<DWORD>(v);
     return true;
+}
+
+// ---- sub-module Stick (0.23.6, PAD2) ----
+// "L" / "LS" -> 1, "R" / "RS" -> 2, else 0
+int StickSide(const char *text) {
+    if (!_stricmp(text, "L") || !_stricmp(text, "LS")) return 1;
+    if (!_stricmp(text, "R") || !_stricmp(text, "RS")) return 2;
+    return 0;
+}
+// "down" / "167" -> 0 .. 359 degrees (0 = up, clockwise); false + why
+bool StickParseDir(const char *text, int *deg, char *why, size_t n) {
+    for (const StickDir &d : kStickDirs) {
+        if (_stricmp(d.name, text)) continue;
+        *deg = d.deg;
+        return true;
+    }
+    char *end = nullptr;
+    const long v = strtol(text, &end, 10);
+    if (!text[0] || !end || *end || v < -360 || v > 360) {
+        Out(why, n, "unknown direction '%s' (up down left right upleft upright downleft downright, or degrees 0 .. 359: "
+                    "0 = up, clockwise)", text);
+        return false;
+    }
+    *deg = static_cast<int>((v % 360 + 360) % 360);
+    return true;
+}
+// "80" / "80%" -> 1 .. 100; false + why
+bool StickParsePct(const char *text, int *pct, char *why, size_t n) {
+    char *end = nullptr;
+    const long v = strtol(text, &end, 10);
+    if (!text[0] || !end || (*end && strcmp(end, "%")) || v < 1 || v > 100) {
+        Out(why, n, "strength '%s' out of range (1 .. 100 %%)", text);
+        return false;
+    }
+    *pct = static_cast<int>(v);
+    return true;
+}
+// degrees + strength -> the XInput values (x > 0 = right, y > 0 = up; never both 0 for 1 % or more)
+void StickValues(StickSet *s, int side, int deg, int pct) {
+    const double rad = deg * 3.14159265358979323846 / 180.0, r = 32767.0 * pct / 100.0;
+    s->side = static_cast<BYTE>(side);
+    s->off = 0;
+    s->deg = static_cast<short>(deg);
+    s->pct = static_cast<short>(pct);
+    s->x = static_cast<SHORT>(floor(sin(rad) * r + 0.5));
+    s->y = static_cast<SHORT>(floor(cos(rad) * r + 0.5));
+}
+// "LS=down" / "RS=167@80" / "LS=off" -> a pad.seq stick step (held until the next LS= / RS= or the end of the sequence)
+bool PadParseStickToken(char *tok, PadStep *s, char *why, size_t n) {
+    memset(s, 0, sizeof(*s));
+    const int side = StickSide(tok[0] == 'L' || tok[0] == 'l' ? "L" : "R");
+    char *value = tok + 3, *at = strchr(value, '@');
+    if (at) *at = 0;
+    if (!_stricmp(value, "off")) {
+        s->stick.side = static_cast<BYTE>(side);
+        s->stick.off = 1;
+        Out(s->name, sizeof(s->name), "%cS=off", side == 1 ? 'L' : 'R');
+        return true;
+    }
+    int deg = 0, pct = kStickPctDefault;
+    if (!StickParseDir(value, &deg, why, n)) return false;
+    if (at && !StickParsePct(at + 1, &pct, why, n)) return false;
+    StickValues(&s->stick, side, deg, pct);
+    Out(s->name, sizeof(s->name), "%cS=%d@%d", side == 1 ? 'L' : 'R', deg, pct);
+    return true;
+}
+bool IsStickToken(const char *tok) { return !_strnicmp(tok, "LS=", 3) || !_strnicmp(tok, "RS=", 3); }
+DWORD StickPack(const StickSet &s) {
+    return static_cast<DWORD>(static_cast<WORD>(s.x)) | (static_cast<DWORD>(static_cast<WORD>(s.y)) << 16);
+}
+// a held stick into the state (replaces the real stick of that side) and into this poll's packet signature
+void StickPut(PadState *state, const StickSet &s) {
+    if (!s.side || s.off) return;
+    const ULONGLONG pack = StickPack(s);
+    if (s.side == 1) {
+        state->sThumbLX = s.x;
+        state->sThumbLY = s.y;
+        g_pollStk = (g_pollStk & 0xffffffff00000000ull) | pack;
+        return;
+    }
+    state->sThumbRX = s.x;
+    state->sThumbRY = s.y;
+    g_pollStk = (g_pollStk & 0xffffffffull) | (pack << 32);
+}
+
+// ---- the ring's selection (generalbank script 7 "uipause", main menu and pause menu) ----
+const DWORD kUiStackHead = 0x00cdc9fc, kUiListEnd = 0x00cdcc3c;   // the UI stack (core UiStackHas, 0x5a9ba0)
+const WORD kRingScript = 7;
+const DWORD kRingSel = 0xa80, kRingSub = 0xa88;   // m0xa80 = the stick's / focus index (func 18), m0xa88 = sub-ring
+const DWORD kRingHalf = 0xa38, kRingAll = 0xa70;  // m0xa38 = 7.0 (slots), m0xa70 = 14.0 (positions), set by func 0
+const DWORD kFloat7 = 0x40e00000, kFloat14 = 0x41600000;
+// the script id of a ScriptUIScreen (as the core's HnScreenClass): +0x240 = its script object, [[so+8]+8] + 0x14 = id
+DWORD RingScreenObj(DWORD screen) {
+    DWORD so = 0, type = 0, root = 0;
+    WORD id = 0;
+    if (!ReadDword(screen + 0x240, &so) || !so || !ReadDword(so + 8, &type) || !type || !ReadDword(type + 8, &root) ||
+        !root || !ReadWord(root + 0x14, &id) || id != kRingScript)
+        return 0;
+    return so;
+}
+bool RingDataOk(DWORD data) {
+    DWORD all = 0, half = 0;
+    return data && ReadDword(data + kRingAll, &all) && all == kFloat14 && ReadDword(data + kRingHalf, &half) &&
+           half == kFloat7;
+}
+// the member data of the ring screen on the UI stack: [so+0xc] (the script data block), else so itself; 0 = none
+DWORD RingData(const char **base) {
+    DWORD node = 0, end = 0;
+    if (!ReadDword(kUiStackHead, &node) || !ReadDword(kUiListEnd, &end)) return 0;
+    for (int i = 0; node && node != end && i < 256; ++i) {
+        DWORD screen = 0, next = 0, data = 0;
+        if (!ReadDword(node + 4, &screen) || !ReadDword(node, &next)) return 0;
+        node = next;
+        const DWORD so = screen ? RingScreenObj(screen) : 0;
+        if (!so) continue;
+        if (ReadDword(so + 0xc, &data) && RingDataOk(data)) { *base = "[so+0xc]"; return data; }
+        if (RingDataOk(so)) { *base = "so"; return so; }
+        *base = "layout check failed (m0xa70 / m0xa38)";
+        return 0;
+    }
+    *base = "no screen of script 7 on the UI stack";
+    return 0;
+}
+// the selection m0xa80 (-1 = centre), -2 = no ring
+int RingSel() {
+    const char *base = "";
+    const DWORD data = RingData(&base);
+    DWORD sel = 0;
+    if (!data || !ReadDword(data + kRingSel, &sel)) return -2;
+    return static_cast<int>(sel);
+}
+const char *RingName(int sel) {
+    switch (sel) {
+    case -2: return "no ring";
+    case -1: return "centre";
+    case 1: return "slot 1 top (Lara)";
+    case 2: return "slot 2 (options)";
+    case 3: return "slot 3 (load)";
+    case 4: return "slot 4 (save)";
+    case 5: return "slot 5 (audio / video)";
+    case 6: return "slot 6 (extras)";
+    case 7: return "slot 7 (DLC)";
+    case 14: return "position 14 bottom (quit)";
+    default: return sel >= 8 && sel <= 13 ? "sub-ring position" : "?";
+    }
+}
+void RingText(char *o, size_t n) {
+    const char *base = "";
+    const DWORD data = RingData(&base);
+    DWORD sel = 0, sub = 0;
+    if (!data || !ReadDword(data + kRingSel, &sel) || !ReadDword(data + kRingSub, &sub)) {
+        Out(o, n, "ring sel - (%s)", base);
+        return;
+    }
+    Out(o, n, "ring sel %ld (%s), sub-ring %ld, data 0x%08lx %s", static_cast<LONG>(sel), RingName(static_cast<int>(sel)),
+        static_cast<LONG>(sub), data, base);
 }
 // the lowest index whose last poll succeeded within kRecentPollMs; -1 = none
 int PadPickIndex(DWORD now) {
@@ -162,6 +368,8 @@ void PadStepDown(DWORD now) {
     g_run.clockFirst = GameClock();
     g_run.polls = 0;
     g_run.pollsGame = 0;
+    const StickSet &stick = g_run.steps[g_run.step].stick;
+    if (stick.side) g_run.latch[stick.side - 1] = stick;   // 0.23.6: LS= / RS= holds from here on (LS=off releases)
 }
 // the step's buttons into the state, one poll counted
 void PadApply(PadState *state, bool byGame) {
@@ -181,6 +389,15 @@ void PadStepUp(DWORD now) {
     g_run.phase = kPhGap;
     g_run.phaseStart = now;
 }
+// the down phase of a step: held long enough and seen at least once -> release, else the buttons into the state
+void PadDownPoll(PadState *state, bool byGame, DWORD now) {
+    const PadStep &s = g_run.steps[g_run.step];
+    if (g_run.polls >= 1 && now - g_run.phaseStart >= s.ms) {
+        PadStepUp(now);
+        return;
+    }
+    PadApply(state, byGame);
+}
 // game thread, the chosen index, a successful poll: the state machine of the run
 void PadMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
     if (index != g_run.index) return;
@@ -189,18 +406,14 @@ void PadMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
         return;
     }
     if (g_run.phase == kPhWait) PadStepDown(now);
-    if (g_run.phase == kPhGap) {
-        if (now - g_run.phaseStart < g_run.gap) return;
+    if (g_run.phase == kPhGap && now - g_run.phaseStart >= g_run.gap) {
         ++g_run.step;
         PadStepDown(now);
     }
-    if (g_run.phase != kPhDown) return;
-    const PadStep &s = g_run.steps[g_run.step];
-    if (g_run.polls >= 1 && now - g_run.phaseStart >= s.ms) {   // held long enough and seen at least once: release
-        PadStepUp(now);
-        return;
-    }
-    PadApply(state, byGame);
+    if (g_run.phase == kPhDown) PadDownPoll(state, byGame, now);
+    if (!g_runActive) return;                 // the last step ended: buttons and sticks are released in this poll
+    StickPut(state, g_run.latch[0]);          // 0.23.6: a pad.seq stick stays held through gaps and later steps
+    StickPut(state, g_run.latch[1]);
 }
 // the packet offset: raised whenever the added buttons change (press and release), applied to every poll of the index
 void PadPacket(DWORD index, PadState *state, WORD before, BYTE ltBefore, BYTE rtBefore, WORD realButtons, BYTE realLt,
@@ -208,11 +421,94 @@ void PadPacket(DWORD index, PadState *state, WORD before, BYTE ltBefore, BYTE rt
     const WORD added = static_cast<WORD>(state->wButtons & ~realButtons);
     const BYTE lt = state->bLeftTrigger != realLt ? state->bLeftTrigger : 0;
     const BYTE rt = state->bRightTrigger != realRt ? state->bRightTrigger : 0;
-    if (added != before || lt != ltBefore || rt != rtBefore) ++g_pktAdd[index];
+    if (added != before || lt != ltBefore || rt != rtBefore || g_pollStk != g_lastStk[index]) ++g_pktAdd[index];
     g_lastMix[index] = added;
     g_lastMixLt[index] = lt;
     g_lastMixRt[index] = rt;
+    g_lastStk[index] = g_pollStk;             // 0.23.6: a stick set / changed / released raises it too
     state->dwPacketNumber += g_pktAdd[index];
+}
+
+// ---- pad.stick's run (0.23.6, PAD2; game thread under g_padLockSim) ----
+void StickFinishLocked(const char *how) {
+    if (!g_stkActive) return;
+    if (how) {
+        Log(1, "[Pad] stick %c %d\xc2\xb0 %s", g_stk.set.side == 1 ? 'L' : 'R', g_stk.set.deg, how);
+        Out(g_padLast, sizeof(g_padLast), "stick %c %d deg: %s", g_stk.set.side == 1 ? 'L' : 'R', g_stk.set.deg, how);
+    }
+    g_stk.phase = kPhIdle;
+    InterlockedExchange(&g_stkActive, 0);
+}
+void StickTimeoutLocked(DWORD now) {
+    if (!g_stkActive || g_stk.phase != kPhWait || now - g_stk.published < kNoPollMs) return;
+    StickFinishLocked("ended unseen: the game did not poll this pad index");
+}
+void StickDown(DWORD now) {
+    g_stk.phase = kPhDown;
+    g_stk.phaseStart = now;
+    g_stk.frameFirst = g_dpFrame;
+    g_stk.clockFirst = GameClock();
+    g_stk.ringFirst = RingSel();
+}
+// "+A": down from ms / 2 (the stick has been held for a while), up after kMsDefault and at least one poll
+void StickButton(PadState *state, DWORD held) {
+    if (g_stk.btnState == kSbNone || g_stk.btnState == kSbDone) return;
+    if (g_stk.btnState == kSbWaits && held < g_stk.ms / 2) return;
+    if (g_stk.btnState == kSbWaits) {
+        g_stk.btnState = kSbDown;
+        g_stk.btnDown = held;
+        g_stk.btnRing = RingSel();
+    }
+    if (g_stk.btnPolls >= 1 && held - g_stk.btnDown >= kMsDefault) {
+        g_stk.btnState = kSbDone;
+        g_stk.btnUp = held;
+        return;
+    }
+    const PadStep &b = g_stk.btn;
+    state->wButtons = static_cast<WORD>(state->wButtons | b.mask);
+    if (b.lt > state->bLeftTrigger) state->bLeftTrigger = b.lt;
+    if (b.rt > state->bRightTrigger) state->bRightTrigger = b.rt;
+    ++g_stk.btnPolls;
+}
+// the stick is released: one line with the same fields as [Pad] simulated, plus the values and the ring selection
+void StickUp(DWORD now) {
+    char btn[120] = "";
+    if (g_stk.btnState == kSbWaits)
+        Out(btn, sizeof(btn), ", +%s NOT pressed (no poll after half the hold time)", g_stk.btn.name);
+    if (g_stk.btnState == kSbDone)
+        Out(btn, sizeof(btn), ", +%s at %lu - %lu ms (ring sel %d when it went down), %d polls", g_stk.btn.name,
+            g_stk.btnDown, g_stk.btnUp, g_stk.btnRing, g_stk.btnPolls);
+    const LONG pkt = static_cast<LONG>(g_pktAdd[g_stk.index & 3]);
+    Log(1, "[Pad] simulated stick %c %d\xc2\xb0 %d%%: %lu ms (asked %lu), x %d y %d, frames %ld - %ld, game clock %lu - %lu, "
+        "polls %d (game %d), index %lu, packet +%ld (stick 1/1), ring sel %d -> %d%s", g_stk.set.side == 1 ? 'L' : 'R',
+        g_stk.set.deg, g_stk.set.pct, now - g_stk.phaseStart, g_stk.ms, g_stk.set.x, g_stk.set.y, g_stk.frameFirst,
+        g_stk.frameLast, g_stk.clockFirst, g_stk.clockLast, g_stk.polls, g_stk.pollsGame, g_stk.index, pkt, g_stk.ringFirst,
+        g_stk.ringLast, btn);
+    Out(g_padLast, sizeof(g_padLast), "stick %c %d deg %d%%: %lu ms (asked %lu), polls %d (game %d), index %lu, ring sel "
+        "%d -> %d%s", g_stk.set.side == 1 ? 'L' : 'R', g_stk.set.deg, g_stk.set.pct, now - g_stk.phaseStart, g_stk.ms,
+        g_stk.polls, g_stk.pollsGame, g_stk.index, g_stk.ringFirst, g_stk.ringLast, btn);
+    StickFinishLocked(nullptr);
+}
+// game thread, the chosen index, a successful poll: hold the stick (and the "+" button) for g_stk.ms
+void StickMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
+    if (index != g_stk.index) return;
+    if (g_stk.phase != kPhWait && (g_qbOpen || g_menuOpen || g_radOpen)) {
+        StickFinishLocked("stopped: TruMenu bar / menu / ring opened");
+        return;
+    }
+    if (g_stk.phase == kPhWait) StickDown(now);
+    const DWORD held = now - g_stk.phaseStart;
+    if (g_stk.polls >= 1 && held >= g_stk.ms && g_stk.btnState != kSbDown) {
+        StickUp(now);
+        return;
+    }
+    StickPut(state, g_stk.set);
+    StickButton(state, held);
+    ++g_stk.polls;
+    if (byGame) ++g_stk.pollsGame;
+    g_stk.frameLast = g_dpFrame;
+    g_stk.clockLast = GameClock();
+    g_stk.ringLast = RingSel();
 }
 
 // ---- sub-module RealLog ----
@@ -345,42 +641,116 @@ bool MmRefused(DWORD state, char *why, size_t n) {
     return false;
 }
 
+// 0.23.6 (PAD2): the player-status screen after game.mainmenu - B once, as the owner closes it (never A)
+enum MbPhase { kMbIdle = 0, kMbWaitOpen, kMbPressSoon, kMbWaitClose };
+struct MbWatch { volatile LONG phase; DWORD start; char result[200]; };
+MbWatch g_mb = {kMbIdle, 0, "not requested"};
+const DWORD kMbOpenMs = 3000;                 // the opening line must come this soon after game.mainmenu
+const DWORD kMbDelayMs = 500;                 // B this long after the opening line (the owner: ~900 ms)
+const DWORD kMbTryMs = 3000;                  // a refused B ("not now") is tried again this long
+const DWORD kMbCloseMs = 5000;                // the closing line must come this soon after B
+const char kMbOpenLine[] = "Opening Initial Settings screen...";
+const char kMbCloseLine[] = "Closing UIInitialSettings Menu, NOT starting the game...";
+bool PadPublish(const PadStep *steps, int n, DWORD gap, const char *what, int *picked, char *o, size_t size);
+// the watch is over: g_mb.result holds the outcome
+void MbEnd(int level) {
+    InterlockedExchange(&g_mb.phase, kMbIdle);
+    Log(level, "[MainMenu] game.mainmenu: %s", g_mb.result);
+}
+// B on the pad path; "not now" / "busy" are tried again until kMbTryMs after the delay
+void MbPressB(DWORD now) {
+    PadStep step;
+    char why[200];
+    PadParseKeys("B", &step, why, sizeof(why));
+    step.ms = kMsDefault;
+    int index = -1;
+    if (PadPublish(&step, 1, 0, "press", &index, why, sizeof(why))) {
+        g_mb.start = now;
+        InterlockedExchange(&g_mb.phase, kMbWaitClose);
+        Out(g_mb.result, sizeof(g_mb.result), "player-status screen open - B pressed on pad index %d, waiting for the "
+            "closing line", index);
+        Log(1, "[MainMenu] game.mainmenu: %s", g_mb.result);
+        return;
+    }
+    if (now - g_mb.start < kMbDelayMs + kMbTryMs) return;
+    Out(g_mb.result, sizeof(g_mb.result), "player-status screen open, but B was refused for 3 s (%s) - nothing pressed", why);
+    MbEnd(0);
+}
+// game thread (every poll and the module tick): the delay before B and the time limits
+void MbTick() {
+    const LONG phase = g_mb.phase;
+    if (phase == kMbIdle) return;
+    const DWORD now = GetTickCount(), since = now - g_mb.start;
+    if (phase == kMbWaitOpen && since >= kMbOpenMs) {
+        Out(g_mb.result, sizeof(g_mb.result), "no player-status screen: no line '%s' within 3 s%s - nothing pressed",
+            kMbOpenLine, g_scriptLog ? "" : " (log.script is off: script lines are not seen)");
+        MbEnd(1);
+    }
+    if (phase == kMbPressSoon && since >= kMbDelayMs) MbPressB(now);
+    if (phase == kMbWaitClose && since >= kMbCloseMs) {
+        Out(g_mb.result, sizeof(g_mb.result), "B pressed, but no line '%s' within 5 s", kMbCloseLine);
+        MbEnd(0);
+    }
+}
+// game thread (core g_scriptLine: every script print line while log.script is on)
+void PadScriptLine(const char *line) {
+    const LONG phase = g_mb.phase;
+    if (phase == kMbWaitOpen && strstr(line, kMbOpenLine)) {
+        g_mb.start = GetTickCount();
+        InterlockedExchange(&g_mb.phase, kMbPressSoon);
+        Log(1, "[MainMenu] game.mainmenu: player-status screen opened (script line) - B in %lu ms", kMbDelayMs);
+        return;
+    }
+    if (phase != kMbWaitClose || !strstr(line, kMbCloseLine)) return;
+    Out(g_mb.result, sizeof(g_mb.result), "ring main menu reached (settings screen closed with B) %lu ms after B",
+        GetTickCount() - g_mb.start);
+    MbEnd(1);
+}
+
 // ---- the mixer (PadHook, game thread) ----
 void PadMix(DWORD index, PadState *state, DWORD result, bool byGame) {
     if (index > 3) return;
     const DWORD now = GetTickCount();
     InterlockedExchange(&g_pollAnyTick, static_cast<LONG>(now ? now : 1));
     MmWatchTick();
+    MbTick();                                 // 0.23.6: game.mainmenu's B on the player-status screen
     if (result != kErrSuccess) return;
     InterlockedExchange(&g_pollOkTick[index], static_cast<LONG>(now ? now : 1));
     const WORD realButtons = state->wButtons;
     const BYTE realLt = state->bLeftTrigger, realRt = state->bRightTrigger;
     if (g_logReal) RealTrack(index, realButtons, byGame, now);
-    if (g_runActive) {
+    g_pollStk = 0;
+    if (g_runActive || g_stkActive) {
         AcquireSRWLockExclusive(&g_padLockSim);
         PadTimeoutLocked(now);
+        StickTimeoutLocked(now);
         if (g_runActive) PadMixRun(index, state, byGame, now);
+        if (g_stkActive) StickMixRun(index, state, byGame, now);   // after the run: pad.stick wins over a pad.seq stick
         ReleaseSRWLockExclusive(&g_padLockSim);
     }
-    if (!g_pktAdd[index] && !g_lastMix[index] && !g_lastMixLt[index] && !g_lastMixRt[index] &&
-        state->wButtons == realButtons && state->bLeftTrigger == realLt && state->bRightTrigger == realRt)
+    if (!g_pktAdd[index] && !g_lastMix[index] && !g_lastMixLt[index] && !g_lastMixRt[index] && !g_lastStk[index] &&
+        !g_pollStk && state->wButtons == realButtons && state->bLeftTrigger == realLt && state->bRightTrigger == realRt)
         return;                               // nothing simulated on this index yet: the state as it came
     PadPacket(index, state, g_lastMix[index], g_lastMixLt[index], g_lastMixRt[index], realButtons, realLt, realRt);
 }
 
 // ---- items ----
 // publish a run (TruLink thread); false + why = refused / busy
-bool PadPublish(const PadStep *steps, int n, DWORD gap, const char *what, int *picked, char *o, size_t size) {
-    if (PadRefused(o, size)) return false;
-    const DWORD now = GetTickCount();
+// the guards and the pad index of a new simulation; -1 + why = refused
+int PadIndexOrWhy(DWORD now, char *o, size_t size) {
+    if (PadRefused(o, size)) return -1;
     const int index = PadPickIndex(now);
+    if (index >= 0) return index;
+    const DWORD any = static_cast<DWORD>(g_pollAnyTick);
+    Out(o, size, "not now - no pad index polled successfully in the last %lu ms (%s)", kRecentPollMs,
+        any ? "the game polls, but XInput reports no pad" : "the game polls no pad (PadHook not called yet)");
+    return -1;
+}
+bool PadPublish(const PadStep *steps, int n, DWORD gap, const char *what, int *picked, char *o, size_t size) {
+    const DWORD now = GetTickCount();
+    const int index = PadIndexOrWhy(now, o, size);
     *picked = index;
-    if (index < 0) {
-        const DWORD any = static_cast<DWORD>(g_pollAnyTick);
-        Out(o, size, "not now - no pad index polled successfully in the last %lu ms (%s)", kRecentPollMs,
-            any ? "the game polls, but XInput reports no pad" : "the game polls no pad (PadHook not called yet)");
-        return false;
-    }
+    if (index < 0) return false;
     AcquireSRWLockExclusive(&g_padLockSim);
     PadTimeoutLocked(now);
     if (g_runActive) {
@@ -412,12 +782,76 @@ bool RunPadPress(const char *arg, char *o, size_t n) {
     PadStep step;
     if (!PadParseKeys(keys, &step, o, n)) return false;
     step.ms = kMsDefault;
-    if (ms[0] && !PadParseMs(ms, &step.ms, o, n)) return false;
+    if (ms[0] && !PadParseMs(ms, kMsMax, &step.ms, o, n)) return false;
     int index = -1;
     if (!PadPublish(&step, 1, 0, "press", &index, o, n)) return false;
     Log(1, "[Pad] pad.press %s %lu ms queued on index %d", step.name, step.ms, index);
     Out(o, n, "pressing %s for %lu ms on pad index %d (line [Pad] simulated in TruMenu.log; pad.state)", step.name,
         step.ms, index);
+    return true;
+}
+// 0.23.6 (PAD2): pad.stick <L|R> <direction|degrees> [ms] [strength] [+<button>] - parse into g_stk's shape
+bool StickParseArgs(const char *arg, StickRun *r, char *o, size_t n) {
+    char buf[128];
+    strncpy_s(buf, sizeof(buf), arg ? arg : "", _TRUNCATE);
+    const char *pos[4] = {};
+    int count = 0;
+    char *next = nullptr;
+    for (char *tok = strtok_s(buf, " \t", &next); tok; tok = strtok_s(nullptr, " \t", &next)) {
+        if (tok[0] == '+') {
+            if (!PadParseKeys(tok + 1, &r->btn, o, n)) return false;
+            r->btnState = kSbWaits;
+            continue;
+        }
+        if (count >= 4) { Out(o, n, "too many values ('%s')", tok); return false; }
+        pos[count++] = tok;
+    }
+    const int side = count >= 1 ? StickSide(pos[0]) : 0;
+    if (count < 2 || !side) {
+        Out(o, n, "usage: pad.stick <L|R> <up|down|left|right|upleft|upright|downleft|downright|degrees 0 = up, clockwise> "
+                  "[ms 1 .. %lu, default %lu] [strength 1 .. 100 %%, default %d] [+<button>]", kStickMsMax, kStickMsDefault,
+            kStickPctDefault);
+        return false;
+    }
+    int deg = 0, pct = kStickPctDefault;
+    r->ms = kStickMsDefault;
+    if (!StickParseDir(pos[1], &deg, o, n)) return false;
+    if (count >= 3 && !PadParseMs(pos[2], kStickMsMax, &r->ms, o, n)) return false;
+    if (count >= 4 && !StickParsePct(pos[3], &pct, o, n)) return false;
+    if (r->btnState && r->ms < kStickBtnMinMs) {
+        Out(o, n, "+%s needs at least %lu ms (the button comes at half the hold time, 100 ms, while the stick stays)",
+            r->btn.name, kStickBtnMinMs);
+        return false;
+    }
+    StickValues(&r->set, side, deg, pct);
+    return true;
+}
+bool RunPadStick(const char *arg, char *o, size_t n) {
+    StickRun r = {};
+    if (!StickParseArgs(arg, &r, o, n)) return false;
+    const DWORD now = GetTickCount();
+    const int index = PadIndexOrWhy(now, o, n);
+    if (index < 0) return false;
+    AcquireSRWLockExclusive(&g_padLockSim);
+    StickTimeoutLocked(now);
+    if (g_stkActive) {
+        Out(o, n, "busy - stick %c %d deg runs (pad.stop ends it)", g_stk.set.side == 1 ? 'L' : 'R', g_stk.set.deg);
+        ReleaseSRWLockExclusive(&g_padLockSim);
+        return false;
+    }
+    g_stk = r;
+    g_stk.index = static_cast<DWORD>(index);
+    g_stk.published = now;
+    g_stk.phase = kPhWait;
+    g_stk.ringFirst = g_stk.ringLast = g_stk.btnRing = -2;
+    ++g_padRuns;
+    InterlockedExchange(&g_stkActive, 1);
+    ReleaseSRWLockExclusive(&g_padLockSim);
+    Log(1, "[Pad] pad.stick %c %d\xc2\xb0 %d%% %lu ms%s%s queued on index %d (x %d y %d)", r.set.side == 1 ? 'L' : 'R',
+        r.set.deg, r.set.pct, r.ms, r.btnState ? " +" : "", r.btnState ? r.btn.name : "", index, r.set.x, r.set.y);
+    Out(o, n, "holding stick %c at %d deg (0 = up, clockwise) %d %% for %lu ms%s%s on pad index %d, x %d y %d (line [Pad] "
+        "simulated stick in TruMenu.log; pad.state shows the ring selection)", r.set.side == 1 ? 'L' : 'R', r.set.deg,
+        r.set.pct, r.ms, r.btnState ? ", + " : "", r.btnState ? r.btn.name : "", index, r.set.x, r.set.y);
     return true;
 }
 // "RB:150" -> one step; "gap=300" -> the gap
@@ -435,9 +869,10 @@ bool PadSeqToken(char *tok, PadStep *steps, int *count, DWORD *gap, char *o, siz
     char *colon = strchr(tok, ':');
     if (colon) *colon = 0;
     PadStep &s = steps[*count];
-    if (!PadParseKeys(tok, &s, o, n)) return false;
-    s.ms = kMsDefault;
-    if (colon && !PadParseMs(colon + 1, &s.ms, o, n)) return false;
+    const bool stick = IsStickToken(tok);     // 0.23.6: LS=<dir|deg>[@pct] / RS=.. / LS=off
+    if (stick ? !PadParseStickToken(tok, &s, o, n) : !PadParseKeys(tok, &s, o, n)) return false;
+    s.ms = stick ? kStickMsDefault : kMsDefault;
+    if (colon && !PadParseMs(colon + 1, stick ? kStickMsMax : kMsMax, &s.ms, o, n)) return false;
     ++*count;
     return true;
 }
@@ -451,7 +886,8 @@ bool RunPadSeq(const char *arg, char *o, size_t n) {
     for (char *tok = strtok_s(buf, " \t", &next); tok; tok = strtok_s(nullptr, " \t", &next))
         if (!PadSeqToken(tok, steps, &count, &gap, o, n)) return false;
     if (!count) {
-        Out(o, n, "usage: pad.seq <button>[+<button>][:ms] .. (at most %d) [gap=<ms> %lu .. %lu, default %lu]", kStepMax,
+        Out(o, n, "usage: pad.seq <button>[+<button>][:ms] | LS=<dir|deg>[@pct][:ms] | RS=.. | LS=off .. (at most %d) "
+                  "[gap=<ms> %lu .. %lu, default %lu]; a stick stays held until the next LS= / RS= or the end", kStepMax,
             kGapMin, kGapMax, kGapDefault);
         return false;
     }
@@ -464,10 +900,11 @@ bool RunPadSeq(const char *arg, char *o, size_t n) {
 }
 bool RunPadStop(const char *, char *o, size_t n) {
     AcquireSRWLockExclusive(&g_padLockSim);
-    const bool was = g_runActive != 0;
-    if (was) PadFinishLocked("stopped by pad.stop");
+    const bool was = g_runActive != 0 || g_stkActive != 0;
+    if (g_runActive) PadFinishLocked("stopped by pad.stop");
+    if (g_stkActive) StickFinishLocked("stopped by pad.stop");   // 0.23.6
     ReleaseSRWLockExclusive(&g_padLockSim);
-    Out(o, n, "%s", was ? "stopped (the buttons are released at the next poll)" : "nothing runs");
+    Out(o, n, "%s", was ? "stopped (buttons and sticks are released at the next poll)" : "nothing runs");
     return true;
 }
 void ValPadState(char *o, size_t n) {
@@ -481,9 +918,16 @@ void ValPadState(char *o, size_t n) {
     else if (g_runActive)
         Out(run, sizeof(run), "%s step %d/%d %s %s (%lu ms), index %lu", g_run.what, g_run.step + 1, g_run.n,
             g_run.steps[g_run.step].name, g_run.phase == kPhDown ? "down" : "gap", now - g_run.phaseStart, g_run.index);
+    char stick[120] = "stick idle", ring[160];
+    StickTimeoutLocked(now);
+    if (g_stkActive)
+        Out(stick, sizeof(stick), "stick %c %d deg %d %% %s (%lu ms of %lu), index %lu", g_stk.set.side == 1 ? 'L' : 'R',
+            g_stk.set.deg, g_stk.set.pct, g_stk.phase == kPhWait ? "waits for a poll" : "held",
+            now - (g_stk.phase == kPhWait ? g_stk.published : g_stk.phaseStart), g_stk.ms, g_stk.index);
     char last[400];
     strncpy_s(last, sizeof(last), g_padLast, _TRUNCATE);
     ReleaseSRWLockExclusive(&g_padLockSim);
+    RingText(ring, sizeof(ring));
     size_t used = 0;
     for (int i = 0; i < 4; ++i) {
         const DWORD t = static_cast<DWORD>(g_pollOkTick[i]);
@@ -491,8 +935,8 @@ void ValPadState(char *o, size_t n) {
         int w = _snprintf_s(polls + used, sizeof(polls) - used, _TRUNCATE, "%s%d %lu ms ago", used ? ", " : "", i, now - t);
         if (w > 0) used += static_cast<size_t>(w);
     }
-    Out(o, n, "%s; last: %s; pad polls ok: %s; LogReal %ld; runs %ld; game.mainmenu: %s", run, last,
-        used ? polls : "none yet", static_cast<LONG>(g_logReal), g_padRuns, g_mm.result);
+    Out(o, n, "%s; %s; %s; last: %s; pad polls ok: %s; LogReal %ld; runs %ld; game.mainmenu: %s; player-status screen: %s",
+        run, stick, ring, last, used ? polls : "none yet", static_cast<LONG>(g_logReal), g_padRuns, g_mm.result, g_mb.result);
 }
 void ValPadLast(char *o, size_t n) {
     AcquireSRWLockExclusive(&g_padLockSim);
@@ -511,7 +955,8 @@ bool RunPadLogReal(const char *arg, char *o, size_t n) {
     return true;
 }
 void ValMainMenu(char *o, size_t n) {
-    Out(o, n, "checks %s; last: %s%s", g_mmWhy, g_mm.result, g_mm.active ? " (watching)" : "");
+    Out(o, n, "checks %s; last: %s%s; player-status screen: %s%s", g_mmWhy, g_mm.result, g_mm.active ? " (watching)" : "",
+        g_mb.result, g_mb.phase != kMbIdle ? " (watching)" : "");
 }
 // game thread (queued item)
 bool RunMainMenu(const char *, char *o, size_t n) {
@@ -522,7 +967,12 @@ bool RunMainMenu(const char *, char *o, size_t n) {
     }
     g_mm.feBefore = ByteAt(kFeState);
     g_mm.pauseBefore = ByteAt(kPauseByte);
+    g_mb.start = GetTickCount();              // 0.23.6: watch for the player-status screen from now on (3 s)
+    Out(g_mb.result, sizeof(g_mb.result), "waiting up to 3 s for '%s'", kMbOpenLine);
+    InterlockedExchange(&g_mb.phase, kMbWaitOpen);
     if (!MmCall()) {
+        InterlockedExchange(&g_mb.phase, kMbIdle);
+        Out(g_mb.result, sizeof(g_mb.result), "not watched (game.mainmenu failed)");
         Out(o, n, "failed: exception in the game's back-to-menu path (caught)");
         Log(0, "[MainMenu] game.mainmenu: exception in 0x483810 / 0x77e460 (caught)");
         return false;
@@ -536,8 +986,9 @@ bool RunMainMenu(const char *, char *o, size_t n) {
         "[0xfae8da] = 3, uigamedata f39 0x77e460); before: main state %lu, front end %u, pause byte %u; now: main state "
         "%lu, front end %u, GameTracker+0xb8 = %u", state, g_mm.feBefore, g_mm.pauseBefore, stateNow, feNow, doneNow);
     Out(o, n, "back to the main menu requested (pause menu QUIT GAME -> yes path); before: main state %lu, front end %u, "
-        "pause byte %u; now: main state %lu, front end %u, GameTracker+0xb8 = %u - main state 10 follows (line [MainMenu], "
-        "menu get game.mainmenu)", state, g_mm.feBefore, g_mm.pauseBefore, stateNow, feNow, doneNow);
+        "pause byte %u; now: main state %lu, front end %u, GameTracker+0xb8 = %u - main state 10 follows, then B on the "
+        "player-status screen (lines [MainMenu], menu get game.mainmenu)", state, g_mm.feBefore, g_mm.pauseBefore, stateNow,
+        feNow, doneNow);
     return true;
 }
 
@@ -550,13 +1001,20 @@ void PadReadOptions(const char *ini) {
 void PadStart() {
     MmChecks();
     g_padMix = PadMix;
-    Log(1, "0.23.5 module Pad: pad.press / pad.seq mix into PadHook after the real XInputGetState; [Pad] LogReal %ld; "
-        "game.mainmenu %s", static_cast<LONG>(g_logReal), g_mmOk ? "ready" : "off (byte checks)");
+    g_scriptLine = PadScriptLine;             // 0.23.6: game.mainmenu's player-status screen
+    Log(1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; [Pad] "
+        "LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld)",
+        static_cast<LONG>(g_logReal), g_mmOk ? "ready" : "off (byte checks)", static_cast<LONG>(g_scriptLog));
 }
-void PadTick() { MmWatchTick(); }
+void PadTick() {
+    MmWatchTick();
+    MbTick();
+}
 void PadShutdown() {
     g_padMix = nullptr;
+    g_scriptLine = nullptr;
     InterlockedExchange(&g_runActive, 0);
+    InterlockedExchange(&g_stkActive, 0);
 }
 bool PadItemWhy(const char *id, char *why, size_t n) {
     if (_stricmp(id, "game.mainmenu") || g_mmOk) return false;
@@ -564,8 +1022,8 @@ bool PadItemWhy(const char *id, char *why, size_t n) {
     return true;
 }
 void PadModuleState(char *o, size_t n) {
-    Out(o, n, "Press %s, RealLog %ld, MainMenu %s", g_runActive ? "runs" : "idle", static_cast<LONG>(g_logReal),
-        g_mmOk ? "ok" : g_mmWhy);
+    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s", g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle",
+        static_cast<LONG>(g_logReal), g_mmOk ? "ok" : g_mmWhy);
 }
 
 }  // namespace
@@ -582,17 +1040,28 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
                             "PadHook (the game and TruMenu see it like the owner's pad); refused while the TruMenu bar / "
                             "menu / ring is open and on the loading screen", false, ValPadLast, RunPadPress},
     {"pad.seq", "action", "0.23.5 <button>[+<button>][:ms] .. [gap=<ms>]: up to 16 presses one after the other (default "
-                          "100 ms each, 250 ms apart), e.g. RB RB RB", false, ValPadLast, RunPadSeq},
-    {"pad.stop", "action", "0.23.5: ends pad.press / pad.seq (the buttons are released at the next poll)", false, ValPadLast,
-     RunPadStop},
+                          "100 ms each, 250 ms apart), e.g. RB RB RB; 0.23.6: LS=<dir|deg>[@pct][:ms] / RS=.. / LS=off "
+                          "hold a stick from that step until the next LS= / RS= or the end, e.g. LS=167 A (A comes "
+                          "while the stick is held)", false, ValPadLast, RunPadSeq},
+    {"pad.stick", "action", "0.23.6 <L|R> <up|down|left|right|upleft|upright|downleft|downright|degrees 0 = up, clockwise> "
+                            "[ms 1 .. 3000, default 300] [strength 1 .. 100 %, default 100] [+<button>]: a held thumbstick "
+                            "on the pad path (own slot: pad.press works while it is held); +A presses A from half the "
+                            "hold time for 100 ms while the stick stays (ms >= 250) - the ring takes A only while the "
+                            "stick is held", false, ValPadLast, RunPadStick},
+    {"pad.stop", "action", "0.23.5: ends pad.press / pad.seq (the buttons are released at the next poll); 0.23.6 also "
+                           "pad.stick", false, ValPadLast, RunPadStop},
     {"pad.state", "info", "0.23.5: simulation running / idle, the last simulated press (ms, frames, polls by the game), the "
-                          "polled pad indexes, [Pad] LogReal, the last game.mainmenu", false, ValPadState, nullptr},
+                          "polled pad indexes, [Pad] LogReal, the last game.mainmenu; 0.23.6: pad.stick, the ring's "
+                          "selection (ring sel, m0xa80 of script 7), the player-status screen", false, ValPadState,
+     nullptr},
     {"pad.logreal", "int", "0.23.5 [Pad] LogReal <0 | 1 | 2>: 1 = a line per real press of A, 2 = of every button (the same "
                            "fields as the simulated line); no argument = off <-> A", false, ValPadLogReal, RunPadLogReal},
     {"game.mainmenu", "action", "0.23.5: from a level back to the main menu the way the pause menu's QUIT GAME -> yes does "
                                 "it (dialog case 4: 0x483810, front end 1 / 3, uigamedata f39 0x77e460 -> GameTracker+0xb8 "
                                 "= 2); refused on the loading screen, in a cinematic, in the front end and while a level "
-                                "change is pending", true, ValMainMenu, RunMainMenu},
+                                "change is pending; 0.23.6: then B once on the player-status screen (script line "
+                                "'Opening Initial Settings screen...' within 3 s, needs log.script) up to the ring main "
+                                "menu, never A", true, ValMainMenu, RunMainMenu},
 };
 const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
     // pad.press / pad.seq have no row: the bar is open while a row runs, and an open bar refuses them (TruLink only)
@@ -606,14 +1075,16 @@ const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
 };
 const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
     // (help rows hold at most 60 characters per language)
-    {"pad.state", "", "Nur lesen: Simulation, letzter Druck, LogReal|Read only: simulation, last press, LogReal"},
-    {"pad.stop", "", "Bricht pad.press / pad.seq ab, Tasten los|Ends pad.press / pad.seq, buttons released"},
+    {"pad.state", "", "Nur lesen: Simulation, Stick, Ring-Auswahl, LogReal|Read only: simulation, stick, ring selection, "
+                      "LogReal"},
+    {"pad.stop", "", "Bricht pad.press / seq / stick ab, alles los|Ends pad.press / seq / stick, all released"},
     {"pad.logreal", "", "0 aus, 1 echtes A, 2 alle Tasten ins Log|0 off, 1 real A, 2 every button to the log"},
     {"game.mainmenu", "", "Wie Pause > Spiel beenden > Ja: ins Hauptmen\303\274|As pause > quit game > yes: to the main "
                           "menu"},
 };
 const TmSub kPadSubs[] = {
     {"Press", "Tastendruck simulieren (pad.press, pad.seq)", "Simulated press (pad.press, pad.seq)"},
+    {"Stick", "Stick halten (pad.stick, pad.seq LS=), Ring-Auswahl", "Held stick (pad.stick, pad.seq LS=), ring selection"},
     {"RealLog", "Echte Tasten ins Log ([Pad] LogReal)", "Real buttons to the log ([Pad] LogReal)"},
     {"MainMenu", "Zur\303\274ck ins Hauptmen\303\274 (game.mainmenu)", "Back to the main menu (game.mainmenu)"},
 };

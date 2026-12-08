@@ -2938,7 +2938,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 | `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
 | `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes |
-| `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it |
+| `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it (0.23.6: then B on the player-status screen up to the ring main menu); **Stick** (0.23.6, PAD2) = `pad.stick`, `pad.seq LS=` / `RS=`, the ring's selection in `pad.state` |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2972,6 +2972,59 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.6 - PAD2: pad.stick, the ring's stick, game.mainmenu up to the ring main menu (2026-12-08)
+
+Built on 0.23.5 into the workspace folder `local_results/pad2_0812/build` (not installed; md5 of `TruMenu.asi`
+`f89106195824f6eae182ea40fbb6cb1f`, 3 407 872 bytes). Offline work: nothing of this build has been played. Live with
+0.23.5: `pad.press A / B / RB` reach the game, but the ring (main and pause menu, generalbank script 7 `uipause`) does
+not move on the D-pad (the script prints "Ignoring default DPAD/Stick behaviour."); the owner picks ring slots with the
+**left stick**, and `game.mainmenu` stopped on the player-status screen (the owner's own way passes it too).
+
+- **`pad.stick <L|R> <direction|degrees> [ms] [strength] [+<button>]`** (TruLink `menu pad.stick L down`, `menu
+  pad.stick L 167 600`, `menu pad.stick L 167 400 100 +A`): direction `up down left right upleft upright downleft
+  downright` or degrees (0 = up, clockwise, -360 .. 360), default 300 ms (1 .. 3000), strength 1 .. 100 % (default 100)
+  of 32767, written into `sThumbLX / LY` or `RX / RY` with the XInput sign (y > 0 = up); the real stick of that side is
+  replaced while it runs, buttons and the other stick stay. Same mixer, guards and packet number as `pad.press` (the
+  packet offset also rises when a simulated stick is set, changes or ends). **Own slot:** `pad.press A` works while a
+  `pad.stick` is held (the two are OR-ed; a `pad.stick` wins over a `pad.seq` stick of the same side). **`+<button>`**
+  (one or more, `+A`, `+LB+RB`): pressed from half the hold time for 100 ms while the stick stays (needs ms >= 250; the
+  stick is not let go while the button is down). Line per run: `[Pad] simulated stick L 167° 100%: <held> ms (asked
+  <ms>), x <x> y <y>, frames .., game clock .., polls <n> (game <m>), index <i>, packet +<k> (stick 1/1), ring sel <first>
+  -> <last>[, +A at <a> - <b> ms (ring sel <s> when it went down), <p> polls]`.
+- **`pad.seq`** knows stick steps: `LS=<dir|deg>[@<pct>][:ms]`, `RS=..`, `LS=off` (default 300 ms, up to 3000). A stick
+  step holds the stick **from that step until the next `LS=` / `RS=` of the same side or the end of the sequence**, so
+  `menu pad.seq LS=167 A` presses A while the stick is still held (a released stick would put the ring's focus back on
+  the centre first, see below).
+- **The ring and the stick** (static, generalbank script 7, PC 197 664 B, `work/ring8_1011/s7_inst.fdis`): func 18
+  +0x397c reads the left stick of pad 0 every frame through `uiscreen` f58(0, 1, 0.6, 0.0) = 0x7a4c00 -> 0x4b2250
+  (true when x^2 + y^2 of the game's channels 8 / 9 reaches 0.6^2), f56 / f57 = 0x7a4bc0 / 0x7a4be0 -> 0x4b21d0 /
+  0x4b21f0 (binder 0x7b6d0e; channel 8 / 9 of
+  the input object `[0xa02b68 + 4 * pad]`, 0x480e50: `[[obj+0x14] + 48 * channel]`), then func 36(x, y) -> slot, stored
+  in m0xa80 and focused by func 23 unless locked (m0xa90). The game fills the channels in 0x484b70: x = sThumbLX * 1 /
+  32768 (0x844e38), y = sThumbLY * -1 / 32768 (0x844e30) after the radial dead zone 0x4849f0 (LX^2 + LY^2 < 0x6910000,
+  about 32 %, -> 0). func 36: angle = corebase f10(-x, y) = 0x4a2d20 = atan2 (`_CIatan2` 0x8133ca), pi = up, positive =
+  left; left half slot k (1 .. 7) for angle in (pi - k step + step / 2, pi - (k - 1) step + step / 2], angle 0 .. step /
+  2 = slot 7, right half 7 + k for angle in [-pi + (k - 1) step, -pi + k step), step = pi / 7. In stick degrees (0 = up,
+  clockwise): slot 1 (top) 347.1 .. 12.9, slot k = 360 - (k - 1) * 25.71 +- 12.86 (2 = 334.3, 3 = 308.6, 4 = 282.9, 5 =
+  257.1, 6 = 231.4), slot 7 = 180 .. 218.6 (straight down = 7), right positions 8 .. 13 = 12.9 .. 154.3 (locked in the
+  base ring), **position 14 (the door, ring P14) = 154.3 .. 180 -> `pad.stick L 167`**. When the stick is back inside 0.6
+  and neither the mouse pointer (uiscreen f59 = 0x482740) nor a D-pad move (m0xc84, set by func 14) holds the focus,
+  func 18 +0x3b14 .. +0x3bb4 sets m0xa80 = -1 and focuses the centre: **A has to come while the stick is held.** In the
+  front end func 15 +0x2700 drops ten input actions with "Ignoring default DPAD/Stick behaviour." (the D-pad).
+- **`pad.state`** adds the running `pad.stick` and **`ring sel <n> (<name>), sub-ring <m>, data <address> <base>`**: the
+  screen of script 7 on the UI stack (`[0xcdc9fc]`, script id as the core's `HnScreenClass`), its script data `[so+0xc]`
+  (else the script object itself) accepted only when m0xa70 = 14.0 and m0xa38 = 7.0; m0xa80 = -1 centre, 1 .. 7 slots,
+  14 = the door, m0xa88 = the open sub-ring. Which base matches is shown (not live-tested).
+- **`game.mainmenu` up to the ring main menu:** from the request on, TruMenu watches the script lines for 3 s; on
+  "Opening Initial Settings screen..." (the player-status screen that also the owner's own way opens) it presses **B**
+  once on the pad path 500 ms later (refused presses are tried again for 3 s), then waits up to 5 s for "Closing
+  UIInitialSettings Menu, NOT starting the game..." and reports `ring main menu reached (settings screen closed with B)`
+  in `menu get game.mainmenu` and `pad.state` (lines `[MainMenu] game.mainmenu: ...`). No line, nothing pressed (the
+  answer says when `log.script` is off). Never A: A on that screen picks a difficulty and starts a new game.
+- Core: `g_scriptLine` (TruMenu_Module.h; every script print line, game thread, while `log.script` is on), called at
+  both line ends of `ScriptText`; the header also exports `g_scriptLog`. Checks: `check_02306` (new), `check_02305` counts
+  7 Pad items. `Set-TruMenu.ps1` knows 0.23.5.
 
 ## 0.23.5 - PAD1: simulated pad presses over TruLink, real-press log, game.mainmenu (2026-12-08)
 
