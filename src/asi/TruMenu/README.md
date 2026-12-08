@@ -2973,6 +2973,46 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.11 - RG1: Continue cycle main -> DLC 1 -> DLC 2, the menu starts on the part Continue loads (2026-12-08)
+
+Built on 0.23.10 into the workspace folder `local_results/rg1_0812/build` (not installed; md5 of `TruMenu.asi`
+`eada13d8c48cea585d8da5cd135ef923`, 3 436 544 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. The owner (live test 2026-12-08):
+"MAIN -> DLC1 -> DLC2 we have not done yet either".
+
+**Before (0.22.90 .. 0.23.10, `TruMenu.log` 2026-12-08 14:40:15 - 14:41:18):** the top main menu opened with no pick
+("default", the centre shows the game's own "RESUME GAME"); the first RB stepped from the part the default rule would
+load (`As3DefaultPart`: stage tucf.b or `ContinueLastPlayed 0` = main game, else the newest of the three autosave files),
+so with DLC 2 newest the first RB showed "target=main (was default)" and the player saw RESUME GAME twice (default, then
+main) while "default" would have loaded DLC 2. After the first press the cycle was already main -> dlc1 -> dlc2 -> main
+(LB backwards), parts without a usable autosave skipped.
+
+- **New cycle (`[Saves] ContinueCycleDefault` 0, the default):** once per entry of the top main menu, while LB / RB are
+  live (`As3LiveWhy` empty: ContinueChoose 1, byte checks, two or more autosaves, Continue offered, TruMenu's menu / bar
+  closed) and nothing is picked, TruMenu sets the pick to the **start part** (`As3StartTick`, src `menu start`): the
+  default part when its autosave is usable, else the first of main / DLC 1 / DLC 2 that is (the order `As2Pick` falls
+  back in), else main. Stage tucf.b: main (the exe's own Continue). So the centre names what Continue loads ("RESUME
+  DLC 2" / "DLC 2 FORTSETZEN" when DLC 2 is the newest), the pick loads the same file as the default rule, and RB / LB step main -> DLC 1 ->
+  DLC 2 -> main without a "default" stop. A busy save system: the next poll tries again (no log line until it works).
+  An explicit `save.continue default` or a pick before the start stays as it is (once per entry).
+- **`[Saves] ContinueCycleDefault` 1** = exactly 0.23.10 (no start pick, the first RB / LB from the default part).
+- **Bar:** Saves -> Autosaves -> Continue: cycle with default (Fortsetzen: Kreis mit Standard), `save.contcycle [0|1]`,
+  help row DE / EN. `save.continue` / the info item end with `cycle main -> dlc1 -> dlc2, ...` or `cycle default first`.
+- **Log:** `[Saves] continue cycle start: dlc2 = the default rule (ContinueLastPlayed 1: the newest file) -
+  ContinueCycleDefault 0, ...` then `[Saves] continue target=dlc2 (src=menu start, was default)`.
+- No code patch, no new hook, no new byte check (core `TruMenu.cpp`, section "0.22.90 continue choice").
+
+TO TEST (Claude + the owner, workspace `docs\Befund-RG1-0812.md` section "Testanleitung"; main game, DLC 1 and DLC 2
+autosaves there):
+
+- [ ] Top main menu: line `continue menu (L3)` then `continue cycle start: <part> = the default rule ...` and `continue
+      target=<part> (src=menu start, was default)`; the centre names a DLC when the start part is one.
+- [ ] RB: main -> DLC 1 -> DLC 2 -> main (lines `continue target=... (src=pad 0 RB, was ...)`), LB backwards; no
+      "default" any more.
+- [ ] A part without a usable autosave is skipped (as before).
+- [ ] Continue on the start part loads the same part as the default rule did (`continue: read the ... file`).
+- [ ] `menu save.contcycle 1`, leave and enter the main menu: no `cycle start` line, the first RB from "default" (as
+      0.23.10); `menu save.contcycle 0` back.
+
 ## 0.23.10 - SND1: module Sound / Compare - a sound group's effect off / on live, A/B plays (2026-12-08)
 
 Built on 0.23.9 into the workspace folder `local_results/snd1_0812/build` (not installed; md5 of `TruMenu.asi`

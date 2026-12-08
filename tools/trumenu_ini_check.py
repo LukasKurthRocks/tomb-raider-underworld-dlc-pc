@@ -10874,6 +10874,50 @@ def check_02310():
                      '[SoundCompare] GapMs, %d byte checks; Sound 1 key / 5 items / 7 rows / 4 help rows)' % n_checks
 
 
+def check_02311():
+    """0.23.11 (RG1): kVersion starts with 0.23.11 (or keeps it as a part) and keeps the 0.23.10 part; [Saves]
+    ContinueCycleDefault (default 0) read at the start, item save.contcycle, bar row and help row; As3StartTick sets the
+    start pick once per menu entry only with ContinueCycleDefault 0, LB / RB live and no pick (As3StartPart = the default
+    rule's part, else the first usable of main / dlc1 / dlc2); As3EnterMenu re-arms it; As3Step starts from As3StartPart
+    without a pick in the new cycle; README section 0.23.11."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if ('TruMenu 0.23.11 (build RG1' not in ver and '0.23.11 RG1 ' not in ver) or '0.23.10 SND1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.11 RG1 part and keep the 0.23.10 SND1 part')
+    if '{"Saves", "ContinueCycleDefault", "0", ' not in src:
+        problems.append('TruMenu.cpp: kOpts row [Saves] ContinueCycleDefault (default 0) missing')
+    if 'OptInt(ini, "Saves", "ContinueCycleDefault")' not in fn_body(src, 'void ReadOptions('):
+        problems.append('TruMenu.cpp: ReadOptions must read [Saves] ContinueCycleDefault')
+    for need in ('{"save.contcycle", "bool", ', '"Continue: cycle with default", "save.contcycle"',
+                 '{"save.contcycle", "*", '):
+        if need not in src:
+            problems.append('TruMenu.cpp: %r missing' % need)
+    tick = fn_body(src, 'void As3StartTick(')
+    for need in ('if (g_as3StartDone || g_as3CycleDefault) return;', 'if (g_as2Pick >= 0)',
+                 'if (!As3ChoiceLive() || As2PickWhyNot(notNow, sizeof(notNow))[0]) return;',
+                 'As2SetPick(part, "menu start"'):
+        if need not in tick:
+            problems.append('TruMenu.cpp: As3StartTick must hold %r' % need)
+    start = fn_body(src, 'int As3StartPart(')
+    if 'As3DefaultPart()' not in start or 'g_as3There[want]' not in start:
+        problems.append('TruMenu.cpp: As3StartPart must start from As3DefaultPart and test g_as3There')
+    if 'g_as3StartDone = false;' not in fn_body(src, 'void As3EnterMenu('):
+        problems.append('TruMenu.cpp: As3EnterMenu must re-arm the start pick (g_as3StartDone = false)')
+    if 'As3StartTick();' not in fn_body(src, 'void As3Tick('):
+        problems.append('TruMenu.cpp: As3Tick must call As3StartTick')
+    if 'As3StartPart(why, sizeof(why))' not in fn_body(src, 'void As3Step('):
+        problems.append('TruMenu.cpp: As3Step must start from As3StartPart without a pick (new cycle)')
+    ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read()
+    if '\nContinueCycleDefault=0' not in ini.replace('\r\n', '\n'):
+        problems.append('TruMenu.ini: [Saves] ContinueCycleDefault=0 missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.11 - RG1' not in readme:
+        problems.append('README.md: section "## 0.23.11 - RG1 ..." missing')
+    return problems, 'RG1 (Continue cycle main -> dlc1 -> dlc2 from the default rule\'s part: [Saves] ' \
+                     'ContinueCycleDefault 0, save.contcycle, start pick once per menu entry)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -12897,6 +12941,10 @@ def main(argv):
     for p in cproblems310: print('Q02310 %s' % p)
     if not cproblems310: print('ok: 0.23.10 %s' % csummary310)
     problems += cproblems310
+    cproblems311, csummary311 = check_02311()   # 0.23.11 (RG1)
+    for p in cproblems311: print('Q02311 %s' % p)
+    if not cproblems311: print('ok: 0.23.11 %s' % csummary311)
+    problems += cproblems311
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
