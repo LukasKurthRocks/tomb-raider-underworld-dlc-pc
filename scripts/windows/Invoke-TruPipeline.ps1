@@ -116,6 +116,7 @@
                named unit's streamgroup table - the pillory reload hang, report <tree>\..\cellstream_check.json).
                -FixesOut DIR (relative to the repository) writes DIR\dlc1\mods and DIR\dlc2\mods instead of
                work\rebuild\asm_stage2b and dlc2_asm_stage2b (check runs that must not replace the usual outputs)
+               Last (2026-12-08, PRP1): the g_pda port of step Gpda on the DLC 2 tree (gpda_port build + gate)
       Shaders  (2026-11-11, plan A2 stage 1, after Fixes; minutes) the recorded shader decisions on the Fixes output:
                tools\shader_step.py apply reads docs\data\shader_step.tsv (made by shader_step.py plan from
                docs\data\shader_decisions.tsv) and the lib store work\shader_store (our recorded translations, not in
@@ -248,6 +249,20 @@
                60 files, each md5 = docs\data\lang_variants_md5.tsv (the installed variants)
                -> work\rebuild\lang\mods + lang_md5.tsv, lang_check.json (-FixesOut DIR: DIR\lang\...).
                The DLC 2 doppelganger variants stay in Fixes (vo_lang_variants). Not installed by anything yet
+      Gpda     (2026-12-08, PRP1; also the last two tools of Fixes, so a Fixes run builds it automatically;
+               minutes) the one g_pda.drm for every part of the game (base game, DLC 1, DLC 2), ported from the converted
+               pack11 g_pda (the Xbox loads pack11's g_pda whenever both DLCs are installed; the title update ships
+               none): tools\gpda_port.py build <Fixes dlc2>\mods\g_pda.drm (after uiinit, the last tool of Fixes that
+               writes it) <out> - every PC / pack11 section md5-checked against docs\data\gpda_port.json, ports
+               the replaced PC PDA scripts, gates 1 - 14; any FAIL = nothing written, exit 1, the step stops; then
+               gpda_port gate re-reads the written file (exit 1 on any FAIL) and the log gets a line with path and md5
+               -> work\rebuild\gpda\mods\g_pda.drm + build_report.json (-FixesOut DIR: input DIR\dlc2\mods\g_pda.drm,
+               output DIR\gpda\...). Defaults: no --pc-values (every value group from the Xbox), --dlc2-sonar none
+               (the Xbox menu). Not installed by anything yet; before this step it was built by hand
+               (workspace docs Befund-PD3-0712.md: input md5 131691be... -> 23b68257...)
+
+    -DryRun (2026-12-08) lists the tools of the step with their resolved arguments (and the -FromTool / -ToTool
+    selection) without starting any tool or creating an output folder; exit 0.
 
     Aborting: a step can be stopped between tools without loss (each tool writes its output when it finishes);
     a tool stopped midway has to run again. -FromTool N resumes a step at its N-th tool (numbers as shown in the
@@ -293,10 +308,12 @@
     .\Invoke-TruPipeline.ps1 -Step Exe -Verbose
 .EXAMPLE
     .\Invoke-TruPipeline.ps1 -Step DoppelCostume -FixesOut work/rebuild/pipeline_check_1111b -Verbose
+.EXAMPLE
+    .\Invoke-TruPipeline.ps1 -Step Gpda -FixesOut work/rebuild/pipeline_q94_1211 -DryRun -Verbose
 #>
 [CmdletBinding()]
 param(
-    [Parameter(Mandatory)][ValidateSet('Index', 'Cache', 'Ids', 'Learn', 'Tables', 'Prep', 'Convert', 'Names', 'Media', 'Audio', 'Assemble', 'Dlc2', 'Fixes', 'Shaders', 'Costumes', 'DoppelCostume', 'Repair', 'Generalbank', 'Exe', 'Globalsound', 'Lang')][string]$Step,
+    [Parameter(Mandatory)][ValidateSet('Index', 'Cache', 'Ids', 'Learn', 'Tables', 'Prep', 'Convert', 'Names', 'Media', 'Audio', 'Assemble', 'Dlc2', 'Fixes', 'Shaders', 'Costumes', 'DoppelCostume', 'Repair', 'Generalbank', 'Exe', 'Globalsound', 'Lang', 'Gpda')][string]$Step,
     [ValidateRange(1, 99)][int]$FromTool = 1,
     [ValidateRange(1, 99)][int]$ToTool = 99,
     [ValidateRange(0, 16)][int]$Jobs = 0,
@@ -316,6 +333,8 @@ param(
     # player-path access guard (plan Spielerweg P0): Off / Report (log only) / Enforce; -Player = Enforce
     [ValidateSet('Off', 'Report', 'Enforce')][string]$PlayerMode = 'Off',
     [switch]$Player,
+    # list the step's tools with their arguments, start nothing (2026-12-08)
+    [switch]$DryRun,
     [switch]$Trace
 )
 if ($Player) {
@@ -397,6 +416,15 @@ if (!$NoDlcPanel) { $gbPanel = ,@('tools\dlc_screen_panel.py', 'build', "$gbPcOu
 $gsOut = if ($FixesOut) { "$fixRoot/globalsound" } else { 'work/rebuild/globalsound' }
 # step Lang (2026-11-11, R10): the 60 language variants of the DLC cinematics / DLC 1 radio lines
 $langOut = if ($FixesOut) { "$fixRoot/lang" } else { 'work/rebuild/lang' }
+# step Gpda (2026-12-08, PRP1): the ported g_pda from the converted pack11 g_pda of the DLC 2 Fixes tree (after uiinit);
+# gpda_port build gates before writing (exit 1 = nothing written), gate re-reads the written file
+$gpdaIn = "$fix2/g_pda.drm"
+$gpdaOut = if ($FixesOut) { "$fixRoot/gpda" } else { 'work/rebuild/gpda' }
+$gpdaFile = "$gpdaOut/mods/g_pda.drm"
+$gpdaTools = @(
+    @('tools\gpda_port.py', 'build', $gpdaIn, $gpdaOut),
+    @('tools\gpda_port.py', 'gate', $gpdaFile)
+)
 # step Shaders (2026-11-11, A2 stage 1): recorded shader decisions as a layer over the Fixes trees, ring rule last
 $shOut = if ($FixesOut) { "$fixRoot/shaders" } else { 'work/rebuild/shaders' }
 $shRule = if ($FixesOut) { "$fixRoot/shaders_rule" } else { 'work/rebuild/shaders_rule' }
@@ -632,7 +660,9 @@ $steps = @{
         @('tools\endlevel_word_judge.py', 'check', $fix2, '--report', ((Split-Path -Parent $fix2) + '/endlevel_words_check.json')),
         @('tools\vo_lang_variants.py', 'check', $fix2, 'pack11', '--expect', $voMd5, '--report', $vo2),
         (@('tools\shader_form_gate.py', 'check', $fix2, '--list', '3', '--report', $sg2) + $sgEnforce)
-    )
+    ) + $gpdaTools
+    # Gpda (2026-12-08, PRP1): the same two tools alone, on an existing Fixes DLC 2 tree
+    Gpda = $gpdaTools
     # Shaders (2026-11-11, A2 stage 1): recorded decisions -> shaders layer, ring rule on top, then the gates
     Shaders = @(
         @('tools\shader_step.py', 'apply', '--layers', "$fix1,$fix2", '--out', "$shOut/mods", '--report', "$shOut/shader_step_apply.json"),
@@ -746,6 +776,7 @@ $outputDirs = @{
     Exe     = @(($exeOut -replace '/', '\'))
     Globalsound = @(($gsOut -replace '/', '\'))
     Lang    = @(($langOut -replace '/', '\'))
+    Gpda    = @(($gpdaOut -replace '/', '\'))
 }
 # steps whose progress can be measured by counting output files
 $progressHints = @{
@@ -767,6 +798,22 @@ function Get-ProgressCount {
     if (!(Test-Path -LiteralPath $dir)) { return 0 }
     return @(Get-ChildItem -LiteralPath $dir -Recurse -File -Filter $hint.Filter -ErrorAction SilentlyContinue |
         Where-Object { $_.LastWriteTime -ge $Since }).Count
+}
+
+function Test-GpdaBuildTool {
+    # true for the 'tools\gpda_port.py build' entry of steps Fixes / Gpda
+    param([string[]]$ToolArgs)
+    if ($ToolArgs.Count -lt 2) { return $false }
+    return ((Split-Path -Leaf $ToolArgs[0]) -eq 'gpda_port.py') -and ($ToolArgs[1] -eq 'build')
+}
+
+function Write-GpdaResultLine {
+    # log line of the g_pda port: path, size and md5 of the file the build just wrote (it writes nothing on a FAIL)
+    $path = Join-Path $clone ($gpdaFile -replace '/', '\')
+    if (!(Test-Path -LiteralPath $path)) { throw "gpda_port build reported success but wrote no file: $gpdaFile" }
+    $item = Get-Item -LiteralPath $path
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm MD5).Hash.ToLower()
+    Write-Log ('g_pda port: {0} {1} bytes md5 {2} (input {3})' -f $gpdaFile, $item.Length, $hash, $gpdaIn)
 }
 
 function Invoke-Tool {
@@ -881,7 +928,11 @@ try {
         Write-Log ('player guard: {0}, rules {1}, access log {2}' -f $PlayerMode, $playerRules.Version, $playerLog) -Level VERBOSE
     }
     Write-Log ('processes: heavy {0}, light {1} (free RAM {2} GB, {3} logical CPUs)' -f $Jobs, $LightJobs, $freeGb, $cpus) -Level VERBOSE
-    foreach ($dir in $outputDirs[$Step]) { New-Item -ItemType Directory -Force -Path (Join-Path $clone $dir) | Out-Null }
+    if ($DryRun) {
+        Write-Log ('dry run: the tools of step {0} are listed, nothing is started or created' -f $Step)
+    } else {
+        foreach ($dir in $outputDirs[$Step]) { New-Item -ItemType Directory -Force -Path (Join-Path $clone $dir) | Out-Null }
+    }
 
     $toolCount = @($steps[$Step]).Count
     $toolIndex = 0
@@ -893,6 +944,10 @@ try {
         }
         if ($toolIndex -gt $ToTool) {
             Write-Log ('== skipped (ToTool {0}): {1}' -f $ToTool, ($toolArgs -join ' ')) -Level VERBOSE
+            continue
+        }
+        if ($DryRun) {
+            Write-Log ('dry run, tool {0}/{1}: python -u -I -X utf8 {2}' -f $toolIndex, $toolCount, ($toolArgs -join ' '))
             continue
         }
         $t0 = Get-Date
@@ -908,6 +963,7 @@ try {
         $seconds = [int]((Get-Date) - $t0).TotalSeconds
         $results += [pscustomobject]@{ Tool = ($toolArgs -join ' '); ExitCode = $code; Seconds = $seconds }
         if ($code -ne 0) { throw "Tool failed (exit code $code): $($toolArgs -join ' ')" }
+        if (Test-GpdaBuildTool -ToolArgs $toolArgs) { Write-GpdaResultLine }
     }
 }
 catch {
