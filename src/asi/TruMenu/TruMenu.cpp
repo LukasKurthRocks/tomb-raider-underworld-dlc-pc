@@ -485,10 +485,12 @@ const OptDef kOpts[] = {
     {"Cheats", "Enabled", "1", "0.8: 1 = the Cheats page (god mode, one-hit kill, enemy health, infinite ammo, fill 'er up, "
                                "cheat codes) can switch;\n0 = the page only lists them (also needs [Cheat] "
                                "Experimental=1)"},
-    {"Cheats", "Persist", "0", "0.8: 0 = every cheat starts off at each game start; 1 = the cheats switched on are kept "
-                               "in State below and switched\non again in the first level of the next game start"},
-    {"Cheats", "State", "", "0.8: written by TruMenu when Persist=1 (comma list of cheat ids that are on); empty = none",
-     kTmMenuState},                               // 0.23.12: [Menu] KeepCheatsOnClose=1 sets Persist for the run
+    {"Cheats", "Persist", "0", "0.8 - 0.23.15 (old key, since 0.23.16 only read - one log line when 1): [Menu] "
+                               "KeepCheatsOnClose decides whether the\ncheats switched on are kept (State below) and on "
+                               "again in the first level of the next game start"},
+    {"Cheats", "State", "", "0.8: written by TruMenu with [Menu] KeepCheatsOnClose=1 (comma list of cheat ids that are "
+                            "on); empty = none",
+     kTmCheat},                                   // 0.23.16 (TMS2): a cheat key - TmIniWrite follows KeepCheatsOnClose
     {"Levels", "List", "dlc_level1_start,dlc_level2_start", "units offered as buttons on the Level select page (comma list)"},
     {"Levels", "OutfitRule", "1", "level.start: 1 = as the title update's mission menu: dlc_level2_start (and "
                                   "dlc_level4..6_start) start without the outfit /\nweapon selection, every other unit "
@@ -849,9 +851,9 @@ const OptDef kOpts[] = {
     {"Debug", "NameColour", "FFFFFF", "0.14: colour of the object names, RRGGBB (ring presets: white FFFFFF, yellow "
                                       "FFE040, cyan 40E8FF, magenta FF50FF)"},
     {"Debug", "NameIds", "1", "0.14: 1 = the intro id after each object name; 0 = the name only"},
-    {"Debug", "Persist", "0", "0.14: 1 = every debug view switch (layers, Labels, Markup, NavDraw) is written back into "
-                              "this file at once, so the\nchosen set comes back at the next start (Set-TruMenu.ps1 then "
-                              "keeps the file as owner-edited); 0 = switches\nlast until the game ends"},
+    {"Debug", "Persist", "0", "0.14 - 0.23.15 (old key, since 0.23.16 only read - one log line when 1): every debug "
+                              "view switch (layers, Labels,\nMarkup, NavDraw, names, ...) follows [Menu] "
+                              "KeepSettingsOnClose like every other setting"},
     {"Debug", "Slide", "0", "0.15: 1 = slide faces on from the start (dbg.slide): collision faces with clientFlags 0x04 of "
                             "the loaded units, red =\nsteeper than the tuning angle (Lara slides there), orange = flatter; "
                             "drawn on top (also through walls)"},
@@ -933,7 +935,7 @@ const OptDef kOpts[] = {
                                  "bar (green -> red, LP / max LP\nof the difficulty) instead of the LP number; 0 = the "
                                  "number as in 0.20.1"},
     {"Debug", "CheckpointHide", "", "0.17 (dbg.cp / dbg.cpall): intro ids of checkpoints whose marker is not drawn (comma "
-                                    "list; written back with Persist=1);\nempty = every checkpoint drawn"},
+                                    "list; written back like every setting);\nempty = every checkpoint drawn"},
     {"Quick", "Enabled", "1", "0.17 Schnellschalter (quick.open): 1 = OpenButtons open / close a small bar at the left "
                               "screen edge while the game\nkeeps running: D-pad up / down = row, left / right = off / on "
                               "(value rows: one step), LB / RB = page, X = run\nthe row, Y = pin / unpin it as a favourite "
@@ -1559,6 +1561,7 @@ bool g_pendingOk = false;                                                    // 
 bool g_feOk = false;                                                         // 0.22.46: front-end +0xb9 checks (kFeChecks)
 bool g_outfitRuleOk = false;                                                 // 0.7.2: f27 arg 2 = selection flag checks
 int g_cheatsEnabled = 1, g_cheatPersist = 0;                                 // 0.8 [Cheats] Enabled / Persist
+int g_cheatPersistOld = 0;                   // 0.23.16 (TMS2): the old [Cheats] Persist, only read (g_cheatPersist = Keep)
 char g_cheatState[256] = "";                                                 // 0.8 [Cheats] State (Persist=1)
 int g_debugEnabled = 0, g_navAutoMask = 0;                                   // 0.12 [Debug] Enabled / NavMask
 char g_navAuto[256] = "";                                                    // 0.12 [Debug] NavDraw (comma list)
@@ -1746,7 +1749,7 @@ char g_iniPath[MAX_PATH] = "";
 void Log(int level, _Printf_format_string_ const char *fmt, ...);
 void IniKeep(const char *section, const char *key, const char *value) {
     if (!g_iniPath[0]) return;
-    if (!WritePrivateProfileStringA(section, key, value, g_iniPath))
+    if (!TmIniWrite(section, key, value, g_iniPath))
         Log(0, "writing [%s] %s=%s to TruMenu.ini failed (%lu) - kept until the game ends", section, key, value,
             GetLastError());
 }
@@ -8158,8 +8161,10 @@ const RebuildRow kRebuildRows[] = {
      "unknown - not paired (0x616c20 of 0.8 is the EnemyProcess constructor, not ENEMY_UpdateBark)", nullptr},
 };
 
+// 0.23.16 (TMS2): [Cheats] State is a cheat key (class kTmCheat) - TmIniWrite writes it only with
+// [Menu] KeepCheatsOnClose=1, else it is a session value; the old [Cheats] Persist does not gate the write any more
 void CheatPersistSave() {
-    if (!g_cheatPersist || !g_iniPath[0]) return;
+    if (!g_iniPath[0]) return;
     char list[256] = "";
     size_t used = 0;
     for (const CheatRow &r : kCheatRows) {
@@ -8170,7 +8175,7 @@ void CheatPersistSave() {
         if (w > 0) used += static_cast<size_t>(w);
     }
     strncpy_s(g_cheatState, sizeof(g_cheatState), list, _TRUNCATE);
-    WritePrivateProfileStringA("Cheats", "State", list, g_iniPath);
+    TmIniWrite("Cheats", "State", list, g_iniPath);
 }
 
 // game thread, once per game frame (PadHook): [Cheats] Persist=1 restore in the first level; infinite ammo re-apply
@@ -8187,7 +8192,7 @@ void CheatsTick() {
                 if (!_stricmp(r.id, id)) {
                     char o[300];
                     bool ok = r.run("1", o, sizeof(o));
-                    Log(1, "cheats: [Cheats] Persist=1 - %s on again: %s%s", id, ok ? "" : "err ", o);
+                    Log(1, "cheats: [Menu] KeepCheatsOnClose=1 - %s on again: %s%s", id, ok ? "" : "err ", o);
                 }
     }
     if (g_infAmmo && ++frames >= 30) {
@@ -11371,12 +11376,15 @@ bool DvAnyTrigger() {
     return false;
 }
 
-// [Debug] Persist=1: a switch is written back to TruMenu.ini at once (read at the next start)
+// a display switch goes to TruMenu.ini through TmIniWrite (read at the next start). 0.23.16 (TMS2): it follows
+// [Menu] KeepSettingsOnClose like every other setting (1 = the file at once, 0 = the session); the old [Debug] Persist
+// gate is gone - the key is only read (the Debug page names it as old). Live 08.12. 22:44:08: dbg.collect 1 with Persist=0
+// (the default) did not reach the INI although KeepSettingsOnClose=1.
 void DvPersistKey(const char *key, bool on) {
-    if (g_dvPersist && g_iniPath[0]) WritePrivateProfileStringA("Debug", key, on ? "1" : "0", g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Debug", key, on ? "1" : "0", g_iniPath);
 }
 void DvPersistNav() {
-    if (!g_dvPersist || !g_iniPath[0]) return;
+    if (!g_iniPath[0]) return;
     char list[200] = "";
     size_t used = 0;
     for (int i = 0; i < kNavCount; ++i) {
@@ -11384,7 +11392,7 @@ void DvPersistNav() {
         int w = _snprintf_s(list + used, sizeof(list) - used, _TRUNCATE, "%s%s", used ? "," : "", kNavSwitches[i].name);
         if (w > 0) used += static_cast<size_t>(w);
     }
-    WritePrivateProfileStringA("Debug", "NavDraw", list, g_iniPath);
+    TmIniWrite("Debug", "NavDraw", list, g_iniPath);
 }
 
 // one layer on / off (check passed); src for the log line
@@ -13089,7 +13097,7 @@ bool RunDvNameFilter(const char *arg, char *o, size_t n) {
     }
     strncpy_s(g_dvNameMatch, sizeof(g_dvNameMatch), strcmp(v, "*") ? v : "", _TRUNCATE);
     memset(g_dvNameHit, 0, sizeof(g_dvNameHit));
-    if (g_dvPersist && g_iniPath[0]) WritePrivateProfileStringA("Debug", "NameMatch", g_dvNameMatch, g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Debug", "NameMatch", g_dvNameMatch, g_iniPath);   // 0.23.16: KeepSettingsOnClose
     Log(1, "dbg.namefilter '%s' (src=%s)", g_dvNameMatch[0] ? g_dvNameMatch : "*", ShotSource("dbg.namefilter"));
     Out(o, n, "dbg.namefilter %s", g_dvNameMatch[0] ? g_dvNameMatch : "*");
     return true;
@@ -13110,7 +13118,7 @@ bool RunDvNameColour(const char *arg, char *o, size_t n) {
     g_dvNameRgb = rgb;
     char text[8];
     Out(text, sizeof(text), "%06lX", rgb);
-    if (g_dvPersist && g_iniPath[0]) WritePrivateProfileStringA("Debug", "NameColour", text, g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Debug", "NameColour", text, g_iniPath);   // 0.23.16: KeepSettingsOnClose
     Log(1, "dbg.namecolour %s (src=%s)", text, ShotSource("dbg.namecolour"));
     Out(o, n, "dbg.namecolour %s", text);
     return true;
@@ -13122,7 +13130,7 @@ bool RunDvNameSize(const char *arg, char *o, size_t n) {
     g_dvNameScale = v;
     char text[16];
     Out(text, sizeof(text), "%.2f", v);
-    if (g_dvPersist && g_iniPath[0]) WritePrivateProfileStringA("Debug", "NameScale", text, g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Debug", "NameScale", text, g_iniPath);   // 0.23.16: KeepSettingsOnClose
     Log(1, "dbg.namesize %s (src=%s)", text, ShotSource("dbg.namesize"));
     Out(o, n, "dbg.namesize %s", text);
     return true;
@@ -13983,10 +13991,10 @@ bool RmGate(const char *item, int value, char *o, size_t n) {
     return true;
 }
 void RmPersistPasses() {
-    if (!g_dvPersist || !g_iniPath[0]) return;
+    if (!g_iniPath[0]) return;               // 0.23.16 (TMS2): follows KeepSettingsOnClose, not [Debug] Persist
     char v[16];
     Out(v, sizeof(v), "0x%03lX", static_cast<DWORD>(g_rmPassMask));
-    WritePrivateProfileStringA("Debug", "FlatPasses", v, g_iniPath);
+    TmIniWrite("Debug", "FlatPasses", v, g_iniPath);
 }
 void ValRmRender(char *o, size_t n) {
     char sug[48] = "none yet";
@@ -14091,7 +14099,7 @@ bool RunRmColour(const char *arg, char *o, size_t n) {
     if (mode < 0) { Out(o, n, "usage: dbg.flatcolour material|class; now %s", g_rmColourMode ? "class" : "material"); return false; }
     if (!RmGate("dbg.flatcolour", mode, o, n)) return false;
     InterlockedExchange(&g_rmColourMode, mode);
-    if (g_dvPersist && g_iniPath[0]) WritePrivateProfileStringA("Debug", "FlatColour", mode ? "class" : "material", g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Debug", "FlatColour", mode ? "class" : "material", g_iniPath);   // 0.23.16
     Log(1, "dbg.flatcolour %s (src=%s)", mode ? "class" : "material", ShotSource("dbg.flatcolour"));
     Out(o, n, "dbg.flatcolour %s", mode ? "class" : "material");
     return true;
@@ -15003,10 +15011,10 @@ void ReadabilityCheck() {
 
 // ---- 0.16 items ----
 void DvPersistInt(const char *key, int v) {
-    if (!g_dvPersist || !g_iniPath[0]) return;
+    if (!g_iniPath[0]) return;               // 0.23.16 (TMS2): follows KeepSettingsOnClose, not [Debug] Persist
     char text[16];
     Out(text, sizeof(text), "%d", v);
-    WritePrivateProfileStringA("Debug", key, text, g_iniPath);
+    TmIniWrite("Debug", key, text, g_iniPath);
 }
 bool DvGate(const char *item, char *o, size_t n) {
     if (!g_debugEnabled) { Out(o, n, "debug drawing off ([Debug] Enabled=0)"); return false; }
@@ -15230,9 +15238,9 @@ void PageDebugView() {
         bool v = g_dvOn[kDvLegend] != 0;
         if (TmCheckbox("legend / Legende  [dbg.legend]###dvleg", &v)) DvSet(kDvLegend, v, "menu", o, sizeof(o));
         ImGui::TextWrapped("dbg.view leaves off / Alles an l\303\244sst aus: '%s'  [Debug] ViewSkip", g_dvViewSkip);
-        ImGui::TextWrapped("[Debug] Persist %d: %s", g_dvPersist, g_dvPersist ? "every switch here is written to TruMenu.ini"
-                           " at once (Set-TruMenu.ps1 then keeps the INI as owner-edited)" : "switches last until the "
-                           "game ends; start values = the [Debug] keys");
+        ImGui::TextWrapped("[Menu] KeepSettingsOnClose %ld: %s (old key [Debug] Persist %d: only read since 0.23.16)",
+                           g_tmKeepSettings, g_tmKeepSettings ? "every switch here is written to TruMenu.ini at once"
+                           : "switches last until the game ends; start values = the [Debug] keys", g_dvPersist);
         ImGui::TreePop();
     }
     // 0.15 render mode (stages R0 / R1; not part of dbg.view - the flat view is its own big switch)
@@ -15469,7 +15477,7 @@ bool FavHasArg(const char *id, const char *arg) {
 }
 bool FavHas(const char *id) { return FavHasArg(id, ""); }
 void FavSave() {
-    if (g_iniPath[0] && !WritePrivateProfileStringA("Favorites", "Ids", g_favs, g_iniPath))
+    if (g_iniPath[0] && !TmIniWrite("Favorites", "Ids", g_favs, g_iniPath))
         Log(1, "favourites: writing %s failed (%lu)", g_iniPath, GetLastError());
 }
 bool FavSetArg(const char *id, const char *arg, bool add, char *o, size_t n) {
@@ -15542,7 +15550,7 @@ bool RunFavReset(const char *, char *o, size_t n) {
     strncpy_s(g_favs, sizeof(g_favs), kFavDefault, _TRUNCATE);
     LeaveCriticalSection(&g_favLock);
     // empty Ids = the default list (kOpts), so later changes of the default reach this file too
-    if (g_iniPath[0]) WritePrivateProfileStringA("Favorites", "Ids", "", g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Favorites", "Ids", "", g_iniPath);
     Out(o, n, "favourites back to the default list (%s)", kFavDefault);
     return true;
 }
@@ -15916,7 +15924,7 @@ bool TestToggleApply(const char *target, bool on, char *o, size_t n) {
     char path[MAX_PATH], section[64], key[64];
     if (TestIniTarget(target, path, sizeof(path), section, sizeof(section), key, sizeof(key))) {
         if (GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES) { Out(o, n, "%s not found - not created", path); return false; }
-        if (!WritePrivateProfileStringA(section, key, on ? "1" : "0", path)) {
+        if (!TmIniWrite(section, key, on ? "1" : "0", path)) {
             Out(o, n, "cannot write %s (%lu)", path, GetLastError());
             return false;
         }
@@ -21550,16 +21558,16 @@ void SuApply() {                             // game thread (GsTick)
 void SuSave() {
     if (!g_iniPath[0]) return;
     char v[32];
-    WritePrivateProfileStringA("Settings", "SubShow", g_suShow ? "1" : "0", g_iniPath);
+    TmIniWrite("Settings", "SubShow", g_suShow ? "1" : "0", g_iniPath);
     Out(v, sizeof(v), "%.2f", static_cast<double>(g_suSize));
-    WritePrivateProfileStringA("Settings", "SubSize", v, g_iniPath);
-    WritePrivateProfileStringA("Settings", "SubBox", g_suBox ? "1" : "0", g_iniPath);
+    TmIniWrite("Settings", "SubSize", v, g_iniPath);
+    TmIniWrite("Settings", "SubBox", g_suBox ? "1" : "0", g_iniPath);
     Out(v, sizeof(v), "%ld", g_suAlpha);
-    WritePrivateProfileStringA("Settings", "SubBoxAlpha", v, g_iniPath);
-    WritePrivateProfileStringA("Settings", "SubColour", kSuColours[g_suColour >= 0 && g_suColour < kSuColourN ? g_suColour : 0].word,
+    TmIniWrite("Settings", "SubBoxAlpha", v, g_iniPath);
+    TmIniWrite("Settings", "SubColour", kSuColours[g_suColour >= 0 && g_suColour < kSuColourN ? g_suColour : 0].word,
                                g_iniPath);
     Out(v, sizeof(v), "%ld", g_suPos);
-    WritePrivateProfileStringA("Settings", "SubPos", v, g_iniPath);
+    TmIniWrite("Settings", "SubPos", v, g_iniPath);
     IniKeepInt("Settings", "SubAlignV", g_suAlignV);   // 0.22.18
     IniKeepInt("Settings", "SubAlignH", g_suAlignH);
     IniKeepInt("Settings", "SubMargin", g_suMargin);
@@ -24393,7 +24401,7 @@ bool RunSgGroup(const char *arg, char *o, size_t n) {
     InterlockedExchange(&g_sgPct[i], p);
     char text[16];
     Out(text, sizeof(text), "%ld", p);
-    if (g_iniPath[0]) WritePrivateProfileStringA("SoundGroups", kSgSliders[i].key, text, g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("SoundGroups", kSgSliders[i].key, text, g_iniPath);
     char groups[48] = "";
     size_t used = 0;
     for (int k = 0; k < kSgSliders[i].n; ++k) LabelAdd(groups, sizeof(groups), &used, "%s%d", k ? " " : "", kSgSliders[i].groups[k]);
@@ -32234,7 +32242,7 @@ bool RunDvLabelStyle(const char *arg, char *o, size_t n) {
     for (const P5StyleKey &k : kP5StyleKeys) {
         if (s < 0 || (!all && _stricmp(layer, kDvLayers[k.layer].name))) continue;
         g_p5Style[k.layer] = s;
-        if (g_dvPersist && g_iniPath[0]) WritePrivateProfileStringA("Debug", k.key, kP5StyleNames[s], g_iniPath);
+        if (g_iniPath[0]) TmIniWrite("Debug", k.key, kP5StyleNames[s], g_iniPath);   // 0.23.16: KeepSettingsOnClose
         ++done;
     }
     if (!done) {
@@ -32342,10 +32350,10 @@ bool RunDvDrawDist(const char *arg, char *o, size_t n) {
     }
     g_p5DrawDist = d;
     g_p5CapFrame = -1;
-    if (g_dvPersist && g_iniPath[0]) {
+    if (g_iniPath[0]) {                      // 0.23.16 (TMS2): follows KeepSettingsOnClose, not [Debug] Persist
         char v[24];
         Out(v, sizeof(v), "%.0f", static_cast<double>(d));
-        WritePrivateProfileStringA("Debug", "DrawDistance", v, g_iniPath);
+        TmIniWrite("Debug", "DrawDistance", v, g_iniPath);
     }
     Log(1, "dbg.drawdist %.0f (src=%s)", static_cast<double>(d), ShotSource("dbg.drawdist"));
     ValDvDrawDist(o, n);
@@ -38229,7 +38237,7 @@ bool RunHpBar(const char *arg, char *o, size_t n) {
     if (!g_hpOk) { Out(o, n, "disabled: pre-check failed (%s)", g_hpWhy); return false; }
     const bool on = BoolArg(arg, g_hpBar != 0);
     InterlockedExchange(&g_hpBar, on ? 1 : 0);
-    if (g_iniPath[0]) WritePrivateProfileStringA("Debug", "EnemyHpBar", on ? "1" : "0", g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Debug", "EnemyHpBar", on ? "1" : "0", g_iniPath);
     Log(1, "dbg.hpbar %d (src=%s): %s", on ? 1 : 0, ShotSource("dbg.hpbar"),
         on ? "health bars on the enemy labels (layer Gegner / dbg.enemies)" : "LP as a number on the enemy labels");
     Out(o, n, "dbg.hpbar %d%s", on ? 1 : 0, on && !g_dvOn[kDvEnemies] ? " - shows with the layer Gegner (dbg.enemies)" : "");
@@ -38699,16 +38707,16 @@ bool RunAdmStay(const char *arg, char *o, size_t n) {
     char a[16], b[16];
     _snprintf_s(a, sizeof(a), _TRUNCATE, "%d", nd);
     _snprintf_s(b, sizeof(b), _TRUNCATE, "%d", nm);
-    if (!WritePrivateProfileStringA("Adrenaline", "DrainPercent", a, path) ||
-        !WritePrivateProfileStringA("Adrenaline", "DrainModePercent", b, path)) {
+    if (!TmIniWrite("Adrenaline", "DrainPercent", a, path) ||
+        !TmIniWrite("Adrenaline", "DrainModePercent", b, path)) {
         Out(o, n, "adren.stayfull: cannot write %s (%lu)", path, GetLastError());
         Log(0, "adren.stayfull %d: writing [Adrenaline] DrainPercent / DrainModePercent to %s failed (%lu)", on ? 1 : 0,
             path, GetLastError());
         return false;
     }
     if (!on && g_iniPath[0]) {
-        WritePrivateProfileStringA("Adrenaline", "StayFullDrainWas", nullptr, g_iniPath);
-        WritePrivateProfileStringA("Adrenaline", "StayFullDrainModeWas", nullptr, g_iniPath);
+        TmIniWrite("Adrenaline", "StayFullDrainWas", nullptr, g_iniPath);
+        TmIniWrite("Adrenaline", "StayFullDrainModeWas", nullptr, g_iniPath);
     }
     InterlockedExchange(&g_swReadAt, 0);     // the two percent rows (page Figur / Fixes) show the new values
     g_asReadAt = 0;
@@ -38774,7 +38782,7 @@ void ValHideCursor(char *o, size_t n) { Out(o, n, "%ld", g_hideCursor); }
 bool RunHideCursor(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_hideCursor != 0);
     InterlockedExchange(&g_hideCursor, on ? 1 : 0);
-    if (g_iniPath[0]) WritePrivateProfileStringA("Menu", "HideCursor", on ? "1" : "0", g_iniPath);
+    if (g_iniPath[0]) TmIniWrite("Menu", "HideCursor", on ? "1" : "0", g_iniPath);
     Log(1, "menu.hidecursor %d (src=%s): %s", on ? 1 : 0, ShotSource("menu.hidecursor"),
         on ? "no cursor over the game picture while the menu is closed" : "the game's cursor as before");
     Out(o, n, "menu.hidecursor %d", on ? 1 : 0);
@@ -39500,7 +39508,7 @@ bool RunSwSet(const char *arg, char *o, size_t n) {
         Out(o, n, de ? "%s [%s] %s ist schon %s" : "%s [%s] %s is %s already", r.plugin, r.section, r.key, v);
         return true;
     }
-    if (!WritePrivateProfileStringA(r.section, r.key, v, path)) {
+    if (!TmIniWrite(r.section, r.key, v, path)) {
         Out(o, n, "cannot write %s (%lu)", path, GetLastError());
         return false;
     }
@@ -39651,7 +39659,7 @@ bool RunPi(const char *arg, char *o, size_t n) {
     AcquireSRWLockShared(&g_piLock);
     strncpy_s(path, sizeof(path), g_piPath, _TRUNCATE);
     ReleaseSRWLockShared(&g_piLock);
-    if (!WritePrivateProfileStringA("Meter", "Infinite", on ? "1" : "0", path)) {
+    if (!TmIniWrite("Meter", "Infinite", on ? "1" : "0", path)) {
         Out(o, n, "power.infinite: cannot write %s (%lu)", path, GetLastError());
         Log(0, "power.infinite %d: writing [Meter] Infinite to %s failed (%lu)", on ? 1 : 0, path, GetLastError());
         return false;
@@ -44851,8 +44859,8 @@ LONG AtStyleRead(const char *ini, bool migrate, bool *bad, int *raw) {
         if (migrate) {
             char s[8];
             Out(s, sizeof(s), "%d", mapped >= 0 && mapped < kAtStyleN ? mapped : def);
-            const BOOL ok = WritePrivateProfileStringA("Menu", "AttractIconText", nullptr, ini) &&
-                            WritePrivateProfileStringA("Menu", "AttractIcon", s, ini);
+            const BOOL ok = TmIniWrite("Menu", "AttractIconText", nullptr, ini) &&
+                            TmIniWrite("Menu", "AttractIcon", s, ini);
             Log(1, "menu.attracticon: TruMenu.ini of 0.22.39 (AttractIcon %d, AttractIconText %d) -> AttractIcon %s, "
                 "AttractIconText removed%s", v, text, s, ok ? "" : " - writing failed");
         }
@@ -45183,7 +45191,7 @@ bool RunAt(const char *arg, char *o, size_t n) {
             "box; no argument = report)", kAtStyleN - 1, kAtStyleN - 1);
         return false;
     }
-    if (g_iniPath[0]) WritePrivateProfileStringA("Menu", "AttractIconText", nullptr, g_iniPath);   // the 0.22.39 key
+    if (g_iniPath[0]) TmIniWrite("Menu", "AttractIconText", nullptr, g_iniPath);   // the 0.22.39 key
     InterlockedExchange(&g_atStyle, v);      // first, so AtReadSwitch never maps the new value as an old one
     InterlockedExchange(&g_atWant, v ? 1 : 0);
     IniKeepInt("Menu", "AttractIcon", v);
@@ -47133,7 +47141,7 @@ bool RunTraceEnabled(const char *arg, char *o, size_t n) {
     }
     const bool was = GetPrivateProfileIntA("Trace", "Enabled", 1, path) != 0;
     const bool on = BoolArg(arg, was);
-    if (!WritePrivateProfileStringA("Trace", "Enabled", on ? "1" : "0", path)) {
+    if (!TmIniWrite("Trace", "Enabled", on ? "1" : "0", path)) {
         Log(0, "trace.enabled %d: writing [Trace] Enabled to %s failed (%lu)", on ? 1 : 0, path, GetLastError());
         Out(o, n, "%s", de ? "TruTrace.ini nicht beschreibbar" : "TruTrace.ini not writable");
         return false;
@@ -48417,7 +48425,7 @@ bool RunKeepCheats(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_tmKeepCheats != 0);
     InterlockedExchange(&g_tmKeepCheats, on ? 1 : 0);
     IniKeepInt("Menu", "KeepCheatsOnClose", on ? 1 : 0);
-    g_cheatPersist = on || (g_iniPath[0] && OptInt(g_iniPath, "Cheats", "Persist") != 0) ? 1 : 0;
+    g_cheatPersist = on ? 1 : 0;             // 0.23.16 (TMS2): only KeepCheatsOnClose ([Cheats] Persist is only read)
     if (on) {
         CheatPersistSave();                  // [Cheats] State of the Cheats group (god mode, ...)
         TmCheatsWriteAll();                  // [CheatsKept] <item id> of every item of class kTmCheat
@@ -57702,7 +57710,7 @@ bool QbGroupSet(const char *key, bool closed) {
         return false;
     }
     strncpy_s(g_qbClosed, sizeof(g_qbClosed), rebuilt, _TRUNCATE);
-    if (g_iniPath[0] && !WritePrivateProfileStringA("Quick", "Closed", g_qbClosed, g_iniPath))
+    if (g_iniPath[0] && !TmIniWrite("Quick", "Closed", g_qbClosed, g_iniPath))
         Log(1, "quick: writing [Quick] Closed to %s failed (%lu)", g_iniPath, GetLastError());
     return true;
 }
@@ -57723,7 +57731,7 @@ void QbRecentSave() {
     for (int i = 0; i < g_qbRecentN; ++i)
         LabelAdd(text, sizeof(text), &used, "%s%s%s%s", used ? ";" : "", g_qbRecent[i].id, g_qbRecent[i].arg[0] ? " " : "",
                  g_qbRecent[i].arg);
-    if (g_iniPath[0] && !WritePrivateProfileStringA("Quick", "Recent", text, g_iniPath))
+    if (g_iniPath[0] && !TmIniWrite("Quick", "Recent", text, g_iniPath))
         Log(1, "quick: writing [Quick] Recent to %s failed (%lu)", g_iniPath, GetLastError());
 }
 void QbRecentLoad(const char *text) {        // start: "id arg;id arg" (bad entries are dropped)
@@ -59852,7 +59860,7 @@ void CpRowText(const CpRow &r, bool de, char *o, size_t n) {
     (void)de;
 }
 void CpPersist() {
-    if (!g_dvPersist || !g_iniPath[0]) return;
+    if (!g_iniPath[0]) return;               // 0.23.16 (TMS2): follows KeepSettingsOnClose, not [Debug] Persist
     char list[512] = "";                     // = the read buffer of ReadOptions / CpHideParse
     size_t used = 0;
     int left = 0;                            // 0.22.25 (Q45): whole ids only (LabelAdd could write half an id)
@@ -59860,7 +59868,7 @@ void CpPersist() {
         if (CpHidden(i) && !TextAdd(list, sizeof(list), &used, "%s%ld", used ? "," : "", i)) ++left;
     if (left) Log(1, "dbg.cp: %d hidden marker(s) not written to [Debug] CheckpointHide (%u characters) - hidden for "
                   "this session only", left, static_cast<unsigned>(sizeof(list) - 1));
-    WritePrivateProfileStringA("Debug", "CheckpointHide", list, g_iniPath);
+    TmIniWrite("Debug", "CheckpointHide", list, g_iniPath);
 }
 void CpSetHidden(LONG intro, bool hide) {
     if (intro < 0 || intro >= 65536) return;
@@ -79242,7 +79250,8 @@ void CheatRowWidget(const char *id, int cat, bool ok, const char *why) {
 void PageCheats() {
     ImGui::TextWrapped("From the 2007 prototype evaluation (docs\\Befund-Prototyp-2007.md 3i), static facts - every row is "
                        "a live TO TEST. Runs on the game thread, in a level only; each switch logs on / off. [Cheats] "
-                       "Enabled=%d, Persist=%d (0 = all off at every game start).", g_cheatsEnabled, g_cheatPersist);
+                       "Enabled=%d, [Menu] KeepCheatsOnClose=%d (0 = all off at every game start).", g_cheatsEnabled,
+                       g_cheatPersist);
     if (!g_cheatsEnabled) ImGui::TextUnformatted("([Cheats] Enabled=0: list only)");
     else if (!g_experimental) ImGui::TextUnformatted("([Cheat] Experimental=0: list only)");
     else if (!InLevel()) ImGui::TextUnformatted("needs a level (no player instance) - the switches are greyed out");
@@ -80921,7 +80930,7 @@ void SndResetAtStart(const char *ini) {
     g_sndResetText[0] = 0;
     for (const auto &k : kKeys) {
         if (OptInt(ini, k[0], k[1]) == 0) continue;
-        const bool ok = WritePrivateProfileStringA(k[0], k[1], "0", ini) != 0;
+        const bool ok = TmIniWrite(k[0], k[1], "0", ini) != 0;
         LabelAdd(g_sndResetText, sizeof(g_sndResetText), &used, "%s[%s] %s 1 -> 0%s", used ? ", " : "", k[0], k[1],
                  ok ? "" : " (TruMenu.ini not written)");
     }
@@ -81095,7 +81104,9 @@ void ReadOptions(const char *dir) {
     LeaveCriticalSection(&g_logRingLock);
     // 0.8
     g_cheatsEnabled = OptInt(ini, "Cheats", "Enabled") != 0;
-    g_cheatPersist = OptInt(ini, "Cheats", "Persist") != 0 || g_tmKeepCheats;   // 0.23.12: KeepCheatsOnClose too
+    // 0.23.16 (TMS2): [Cheats] Persist is an old key, only read (one log line below) - [Menu] KeepCheatsOnClose decides
+    g_cheatPersistOld = OptInt(ini, "Cheats", "Persist") != 0 ? 1 : 0;
+    g_cheatPersist = g_tmKeepCheats ? 1 : 0;
     OptString(ini, "Cheats", "State", g_cheatState, sizeof(g_cheatState));
     g_debugEnabled = OptInt(ini, "Debug", "Enabled") != 0 ? 1 : 0;                  // 0.12 Debug-Zeichnung
     g_navAutoMask = OptInt(ini, "Debug", "NavMask") != 0 ? 1 : 0;
@@ -81164,7 +81175,16 @@ void ReadOptions(const char *dir) {
         if (g_m20Max < 1 || g_m20Max > 64) g_m20Max = atoi(OptDefault("Debug", "MarkMax"));
     }
     g_dvMarkupAtStart = OptInt(ini, "Debug", "Markup") != 0 ? 1 : 0;
-    g_dvPersist = OptInt(ini, "Debug", "Persist") != 0 ? 1 : 0;
+    g_dvPersist = OptInt(ini, "Debug", "Persist") != 0 ? 1 : 0;   // 0.23.16 (TMS2): old key, only read
+    {
+        static bool oldPersistLogged = false;   // at most one line per start (ReadOptions runs again on settings.reset)
+        if ((g_dvPersist || g_cheatPersistOld) && !oldPersistLogged) {
+            oldPersistLogged = true;
+            Log(1, "[Settings] old key(s) only read since 0.23.16: [Debug] Persist=%d, [Cheats] Persist=%d - the display "
+                "switches follow [Menu] KeepSettingsOnClose=%ld, the cheats [Menu] KeepCheatsOnClose=%ld", g_dvPersist,
+                g_cheatPersistOld, g_tmKeepSettings, g_tmKeepCheats);
+        }
+    }
     OptString(ini, "Debug", "ViewNav", g_dvViewNav, sizeof(g_dvViewNav));
     g_dvTrgMax = OptInt(ini, "Debug", "TriggerMax");
     if (g_dvTrgMax < 1 || g_dvTrgMax > 512) g_dvTrgMax = atoi(OptDefault("Debug", "TriggerMax"));   // 0.16: up to 512

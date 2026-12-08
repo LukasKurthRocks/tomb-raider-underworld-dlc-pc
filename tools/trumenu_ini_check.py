@@ -163,6 +163,13 @@ import glob, os, re, sys
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 CPP = os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.cpp')
 INI = os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini')
+# 0.23.16 (TMS2): every INI write of TruMenu.cpp is spelled TmIniWrite( (the settings memory decides file or session;
+# another plugin's INI passes through unchanged); WritePrivateProfileStringA( only in the places of INI_WRITE_ALLOWED
+INI_WRITE = 'TmIniWrite('
+INI_WRITE_ALLOWED = (('BOOL TmIniWrite(', 2, 'the central write itself: TruMenu.ini by the key\'s class, any other INI '
+                                             'as it is'),
+                     ('int SettingsFlush(', 1, 'writes the pending session values (KeepSettingsOnClose 1, game.quit) - '
+                                               'already decided by TmIniWrite'))
 # 0.22.6 (2026-11-09): TruMenu's German texts carry umlauts as octal UTF-8 escapes (tools/trumenu_umlauts.py); the checks
 # below compare with the ASCII spelling, so the source is read with those escapes turned back into ae / oe / ue / ss
 # (a text with umlauts then counts 2 characters per umlaut - stricter than on screen)
@@ -2195,11 +2202,11 @@ def check_0215(radial_path, switches_path):
         problems.append('TruMenu.cpp: kQbPages has no page Fixes (kQsSwitches)')
     sec = src[src.find('// ---- 0.21.5 Fixes'):src.find('// ---- end of 0.21.5 Fixes')]
     if not sec: problems.append('TruMenu.cpp: section "0.21.5 Fixes" missing')
-    if sec.count('WritePrivateProfileStringA(') != 1:
+    if sec.count(INI_WRITE) != 1:            # 0.23.16 (TMS2): every write is spelled TmIniWrite(
         problems.append('TruMenu.cpp: section 0.21.5 Fixes must write the plugin INI in exactly one place (RunSwSet)')
     rs = fn_body(src, 'bool RunSwSet(')
     marks = [rs.find(t) for t in ('SwFindLocked(', 'SwValueOk(', 'GetFileAttributesA(', 'strcmp(old.text, v)',
-                                  'WritePrivateProfileStringA(')]
+                                  INI_WRITE)]
     if not rs or -1 in marks or marks != sorted(marks):
         problems.append('TruMenu.cpp: RunSwSet must check in this order before the write: listed key, value fits, INI '
                         'exists, value changed (got %s)' % marks)
@@ -3237,7 +3244,7 @@ def check_02219(ini_path, switches_path):
     if 'const char *const kPiTarget = "ini:TruShadowPower:Meter:Infinite";' not in src:
         problems.append('TruMenu.cpp: kPiTarget must be ini:TruShadowPower:Meter:Infinite')
     run = fn_body(src, 'bool RunPi(')
-    for want in ('if (!v[0]) { ValPi(o, n); return true; }', 'WritePrivateProfileStringA("Meter", "Infinite"',
+    for want in ('if (!v[0]) { ValPi(o, n); return true; }', INI_WRITE + '"Meter", "Infinite"',
                  'PiWhy()', 'InterlockedExchange(&g_swReadAt, 0);'):
         if want not in run: problems.append('TruMenu.cpp: RunPi must hold %s' % want)
     why = fn_body(src, 'const char *PiWhy(')
@@ -4906,7 +4913,7 @@ def check_02240(ini_path, switches_path):
     for want in ('GetPrivateProfileIntA("Menu", "AttractIcon", def, ini)',
                  'GetPrivateProfileStringA("Menu", "AttractIconText", "", old, sizeof(old), ini);',
                  'const int mapped = v == 0 ? 0 : v == 1 ? (text ? 7 : 3) : v;',
-                 'WritePrivateProfileStringA("Menu", "AttractIconText", nullptr, ini)',
+                 INI_WRITE + '"Menu", "AttractIconText", nullptr, ini)',
                  'if (v < 0 || v >= kAtStyleN) { *bad = true; v = def; }'):
         if want not in sr: problems.append('TruMenu.cpp: AtStyleRead must hold %s' % want)
     if not re.search(r'if \(migrate\) \{', sr): problems.append('TruMenu.cpp: AtStyleRead may write only with migrate')
@@ -6351,7 +6358,7 @@ def check_02249(switches_path):
         f = sw_rows.get(key)
         if not f or '(Test)' in f[4] or '(test)' in f[5]: problems.append('switches: %s still labelled as a test' % key)
     st = re.sub(r'//[^\n]*', '', fn_body(src, 'bool RunAdmStay('))
-    writes = re.findall(r'WritePrivateProfileStringA\("([^"]+)", "([^"]+)", [^,]+, (\w+)\)', st)
+    writes = re.findall(r'(?:WritePrivateProfileStringA|TmIniWrite)\("([^"]+)", "([^"]+)", [^,]+, (\w+)\)', st)
     if sorted(w for w in writes if w[2] == 'path') != [('Adrenaline', 'DrainModePercent', 'path'),
                                                          ('Adrenaline', 'DrainPercent', 'path')]:
         problems.append('TruMenu.cpp: RunAdmStay must write exactly [Adrenaline] DrainPercent / DrainModePercent of '
@@ -7252,7 +7259,7 @@ def check_02254(switches_path):
     # ---- (4) reset at start
     rs = re.sub(r'//[^\n]*', '', fn_body(src, 'void SndResetAtStart('))
     for want in ('OptInt(ini, "Sound", "ResetAtStart")', '{"Media", "MuteMusic"}', '{"Media", "MuteAmbient"}',
-                 '{"Sound", "ReverbOff"}', 'WritePrivateProfileStringA(k[0], k[1], "0", ini)', 'static bool done',
+                 '{"Sound", "ReverbOff"}', INI_WRITE + 'k[0], k[1], "0", ini)', 'static bool done',
                  'if (!g_sndResetAtStart) {'):
         if want not in rs: problems.append('TruMenu.cpp: SndResetAtStart lacks %s' % want)
     for keep in ('LogFollowMute', 'LogHideSubs', 'ReverbFollowsMute', 'SonarMute', 'LogOnlyAudible', 'LogLara'):
@@ -8983,7 +8990,7 @@ def check_02286():
         problems.append('TS1-c W12: W12Watch must remove the redirects once the entry is no longer original')
     # ---- step 2: TruTrace (next start) ----
     for need in ('{"trace.enabled", "bool", ', 'ValTraceEnabled,\n     RunTraceEnabled}', '{"trace.now", "info", ',
-                 'WritePrivateProfileStringA("Trace", "Enabled", on ? "1" : "0", path)',
+                 INI_WRITE + '"Trace", "Enabled", on ? "1" : "0", path)',
                  'GetPrivateProfileIntA("Trace", "Enabled", 1, path)', 'Out(path, n, "%sTruTrace.ini", dir);'):
         if need not in src:
             problems.append('TS1-c trace: missing %r' % need)
@@ -11160,7 +11167,8 @@ def st2_link_problems(src, rows, opts):
     "[Section] Key" (the key's comment names the item) while that key is written nowhere in the sources - the value
     would be lost at the next start without saying so"""
     problems = []
-    writes_re = re.compile(r'(?:IniKeepInt|IniKeep|WritePrivateProfileStringA)\(\s*"([A-Za-z0-9]+)",\s*"([A-Za-z0-9]+)"')
+    writes_re = re.compile(r'(?:IniKeepInt|IniKeep|WritePrivateProfileStringA|TmIniWrite)\(\s*"([A-Za-z0-9]+)",\s*'
+                           r'"([A-Za-z0-9]+)"')
     written_anywhere = set(writes_re.findall(src))
     for item, (typ, row) in sorted(rows.items()):
         if typ in ('info', 'todo'):
@@ -11243,7 +11251,7 @@ def check_02313():
     if 'QbOpenOnceDrop(key);' not in fn_body(src, 'bool QbGroupSet('):
         problems.append('TruMenu.cpp: QbGroupSet must drop the session-open key (the owner\'s own choice counts)')
     jt = fn_body(src, 'void QbJumpTick(') + fn_body(src, 'void QbJumpOpenGroups(')
-    if 'QbOpenOnceAdd(h.arg)' not in jt or 'WritePrivateProfileStringA' in jt or 'QbGroupSet' in jt:
+    if 'QbOpenOnceAdd(h.arg)' not in jt or 'WritePrivateProfileStringA' in jt or INI_WRITE in jt or 'QbGroupSet' in jt:
         problems.append('TruMenu.cpp: QbJumpTick must not write [Quick] Closed')
     qt = fn_body(src, 'void QuickTick(')
     if not (0 <= qt.find('QbJumpTick();') < qt.find('QbPageKeep();')):
@@ -11409,6 +11417,41 @@ def check_02315():
         problems.append('README.md: section "## 0.23.15 - DS1 ..." missing')
     return problems, 'DS1 (Diagnostics at start: %d points; Switch sets: %d members of the owner\'s list; from Item::sets, ' \
                      'one [Diag] line per start)' % (len(DS1_DIAG), len(DS1_MEMBERS))
+
+
+def tms2_write_problems(src):
+    """0.23.16 (TMS2, live 08.12. 22:44:08: dbg.collect 1 did not reach the INI with [Debug] Persist=0): the prover rule
+    'no INI write outside TmIniWrite' - WritePrivateProfileStringA( stands only in the functions of INI_WRITE_ALLOWED
+    (each with its count and reason), every other write is spelled TmIniWrite( and the macro stays as a net; no write
+    is gated by the old keys [Debug] Persist (g_dvPersist) / [Cheats] Persist (only read, one log line per start);
+    [Cheats] State is a cheat key (kTmCheat) and g_cheatPersist follows KeepCheatsOnClose only"""
+    problems = []
+    plain = re.sub(r'//[^\n]*', '', src)
+    total = plain.count('WritePrivateProfileStringA(')
+    allowed = 0
+    for head, count, why in INI_WRITE_ALLOWED:
+        body = re.sub(r'//[^\n]*', '', fn_body(src, head))
+        if body.count('WritePrivateProfileStringA(') != count:
+            problems.append('TruMenu.cpp: %s must call WritePrivateProfileStringA %d time(s) (%s)' % (head[:-1], count, why))
+        allowed += body.count('WritePrivateProfileStringA(')
+    if total != allowed:
+        problems.append('TruMenu.cpp: %d WritePrivateProfileStringA( outside TmIniWrite / SettingsFlush - write through '
+                        'TmIniWrite / IniKeep (KeepSettingsOnClose / KeepCheatsOnClose decide)' % (total - allowed))
+    if '#define WritePrivateProfileStringA TmIniWrite' not in src or '#undef WritePrivateProfileStringA' in src:
+        problems.append('TruMenu.cpp: the macro WritePrivateProfileStringA -> TmIniWrite must stay (no #undef)')
+    for bad in ('g_dvPersist &&', '!g_dvPersist ||', 'g_cheatPersist ||', '!g_cheatPersist ||'):
+        if bad in plain:
+            problems.append('TruMenu.cpp: a write is still gated by an old Persist key (%r)' % bad)
+    ro = fn_body(src, 'void ReadOptions(')
+    for need in ('g_cheatPersist = g_tmKeepCheats ? 1 : 0;', 'g_cheatPersistOld = OptInt(ini, "Cheats", "Persist")',
+                 'static bool oldPersistLogged'):
+        if need not in ro: problems.append('TruMenu.cpp: ReadOptions must hold %r' % need)
+    if 'g_cheatPersist = on ? 1 : 0;' not in fn_body(src, 'bool RunKeepCheats('):
+        problems.append('TruMenu.cpp: RunKeepCheats must set g_cheatPersist from KeepCheatsOnClose only')
+    m = re.search(r'\{"Cheats", "State", "", .*?\},', src, re.S)
+    if not m or 'kTmCheat}' not in m.group(0):
+        problems.append('TruMenu.cpp: kOpts [Cheats] State must carry kTmCheat (written only with KeepCheatsOnClose 1)')
+    return problems
 
 
 def check_02283():
