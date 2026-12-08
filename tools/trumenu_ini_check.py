@@ -2256,7 +2256,7 @@ def check_0216(ini_path):
     problems = []
     name = os.path.basename(ini_path)
     src = read_cpp()
-    if not src.startswith('//') or '0.21.6 (bar page Kostueme' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if not src.startswith('//') or '0.21.6 (bar page Kostueme' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must keep the 0.21.6 text (0.21.7: the version check moved to check_0217)')
     # [Cheat] FlightHint
     opts = {(s, k): d for s, k, d, c in table(src)[1]}
@@ -2455,7 +2455,7 @@ def check_0217(ini_path, switches_path):
     name = os.path.basename(ini_path)
     src = read_cpp()
     # 0.21.8: the version line keeps the 0.21.7 part (as check_0216 reads its own part)
-    if not src.startswith('//') or '0.21.7 (bar footer' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if not src.startswith('//') or '0.21.7 (bar footer' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.21.7 part "0.21.7 (bar footer"')
     # 1a footer Y
     fav = fn_body(src, 'bool QbFavOk(')
@@ -2659,7 +2659,7 @@ def check_0218(ini_path, switches_path):
     problems = []
     src = read_cpp()
     # 0.21.9: the version line keeps the 0.21.8 part (as check_0217 reads its own part)
-    if not src.startswith('//') or '0.21.8 (quick command line' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if not src.startswith('//') or '0.21.8 (quick command line' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.21.8 part "0.21.8 (quick command line"')
     # 1 byte checks vs the patch sites of TruShadowCombat 0.6.5
     joined = re.sub(r'"\s*\n\s*"', '', src)
@@ -3045,7 +3045,7 @@ def check_02217(ini_path):
     +0x14 / +0x77c / +0x384 = the ones of kCnChecks, read only with g_cnOk), SrLines uses the same rule with r.seen"""
     problems = []
     src = read_cpp()
-    if '"0.22.17 (subtitle fallback' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.18: a later part
+    if '"0.22.17 (subtitle fallback' not in version_src(src):   # 0.22.18: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.17 part "0.22.17 (subtitle fallback"')
     if not re.search(r'\{"Settings", "SubtitleFallback", "1", "0\.22\.17:', src):
         problems.append('TruMenu.cpp: kOpts row [Settings] SubtitleFallback default 1 missing')
@@ -3087,7 +3087,7 @@ def check_02218(ini_path):
     (big menu / ring off, bar on, English), TruShadowPower [Meter] Infinite, Set-TruMenu hashes + media fallback"""
     problems = []
     src = read_cpp()
-    if '"0.22.18 (volumes / mouse saved' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.19: a later part
+    if '"0.22.18 (volumes / mouse saved' not in version_src(src):   # 0.22.19: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.18 part "0.22.18 (volumes / mouse saved"')
     ini = open(ini_path, encoding='utf-8').read()
     # defaults: kOpts = sample .ini = code default when the key is missing
@@ -3182,7 +3182,7 @@ def check_02219(ini_path, switches_path):
     RememberPage / LastPage for the bar), power.infinite (TruShadowPower 0.23 [Meter] Infinite) with its bar row"""
     problems = []
     src = read_cpp()
-    if '"0.22.19 (pages remembered' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.20: a later part
+    if '"0.22.19 (pages remembered' not in version_src(src):   # 0.22.20: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.19 part "0.22.19 (pages remembered"')
     ini = open(ini_path, encoding='utf-8').read()
     for sec, key, val in (('Menu', 'RememberPage', '1'), ('Menu', 'OpenPages', 'totest,quick'),
@@ -3270,7 +3270,7 @@ def check_02220(ini_path):
     Spiel-Einstellungen / Hauptmenue, item, help, greying, persistence, 13 byte checks = precheck_02220 rows"""
     problems = []
     src = read_cpp()
-    if '"0.22.20 (main menu attract video off' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.21: later part
+    if '"0.22.20 (main menu attract video off' not in version_src(src):   # 0.22.21: later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.20 part "0.22.20 (main menu attract video off"')
     ini = open(ini_path, encoding='utf-8').read()
     if not re.search(r'\{"Menu", "NoAttract", "0",', src):
@@ -3355,7 +3355,7 @@ def check_02221(ini_path):
     item, help, greying, persistence; no new byte checks (precheck_02221 = the 45 rows of precheck_02220)"""
     problems = []
     src = read_cpp()
-    if '"0.22.21 (teaser timer: menu.attracttimer' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.22: later
+    if '"0.22.21 (teaser timer: menu.attracttimer' not in version_src(src):   # 0.22.22: later
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.21 part "0.22.21 (teaser timer: menu.attracttimer"')
     ini = open(ini_path, encoding='utf-8').read()
     block = re.search(r'^\[Menu\]\r?\n(.*?)(?=^\[|\Z)', ini, re.M | re.S)
@@ -3450,7 +3450,7 @@ def check_02222(ini_path):
     = the 45 rows of precheck_02221 + these 4); INI unchanged"""
     problems = []
     src = read_cpp()
-    if '"0.22.22 (teaser timer line' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.23: a later part
+    if '"0.22.22 (teaser timer line' not in version_src(src):   # 0.22.23: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.22 part "0.22.22 (teaser timer line"')
     draw = fn_body(src, 'void DrawNt(')
     if not draw.split('\n')[2:3] == ['    const bool de = g_qbLang == 0;']:
@@ -3529,7 +3529,7 @@ def check_02223(switches_path):
     (precheck_02223 = the 49 rows of precheck_02222), Set-TruMenu.ps1 knows the 0.22.22 hash; INI unchanged"""
     problems = []
     src = read_cpp()
-    if '"0.22.23 (switches file limit' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.24: a later part
+    if '"0.22.23 (switches file limit' not in version_src(src):   # 0.22.24: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.23 part "0.22.23 (switches file limit"')
     if 'const int kQbViewMax = %d;' % QB_VIEW_MAX not in src:
         problems.append('TruMenu.cpp: kQbViewMax differs from this tool (%d)' % QB_VIEW_MAX)
@@ -3593,7 +3593,7 @@ def check_02224(ini_path, switches_path):
     kCtChecks row + these 2); the TruMenu switch row; Set-TruMenu.ps1 knows the 0.22.23 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.24 (fall watch + fall net' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.25: a later part
+    if '0.22.24 (fall watch + fall net' not in version_src(src):   # 0.22.25: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.24 part "0.22.24 (fall watch + fall net"')
     m = re.search(r'const DvCheck kFwChecks\[\] = \{(.*?)\n\};', src, re.S)
     rows = [(a, b.replace(' ', '')) for a, b in re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f ]+)"\}', m.group(1))] if m else []
@@ -3730,7 +3730,7 @@ def check_02225():
     QbGroupSet / CpPersist append whole keys only (TextAdd); Set-TruMenu.ps1 knows the 0.22.24 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.25 (settings.reset writes the whole TruMenu.ini' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.25 (settings.reset writes the whole TruMenu.ini' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.25 part "0.22.25 (settings.reset writes the whole '
                         'TruMenu.ini"')   # 0.22.26: a later part
     t = table_texts(src)
@@ -3838,7 +3838,7 @@ def check_02226(ini_path):
     Set-TruMenu.ps1 knows the 0.22.25 hash"""
     problems = []
     src = read_cpp()
-    if '"0.22.26 (test arena, Q76' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.27: a later part
+    if '"0.22.26 (test arena, Q76' not in version_src(src):   # 0.22.27: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.26 part "0.22.26 (test arena, Q76"')
     m = re.search(r'const DvCheck kAdmChecks\[\] = \{(.*?)\n\};', src, re.S)
     rows = [(a, ''.join(b).replace(' ', '')) for a, b in
@@ -3934,7 +3934,7 @@ def check_02232(ini_path):
     no new INI key ([Arena] absent); Set-TruMenu.ps1 knows the 0.22.31 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.32 (arena, group A' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.32 (arena, group A' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.32 part "0.22.32 (arena, group A"')
     if 'const DWORD kSpGameBlock = 0x00c59264, kSpEnemyHp = 0x0003ef98;' not in src:
         problems.append('TruMenu.cpp: kSpGameBlock / kSpEnemyHp must be 0x00c59264 / 0x0003ef98 (EnemyHP, 0x6e7710)')
@@ -4025,7 +4025,7 @@ def check_02233(ini_path):
     lines; no new INI key; Set-TruMenu.ps1 knows the 0.22.32 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.33 (photo mode, arena.load, glyphs.status, group K' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.33 (photo mode, arena.load, glyphs.status, group K' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.33 part "0.22.33 (photo mode, arena.load, glyphs.status, '
                         'group K"')
     offline = {}
@@ -4174,7 +4174,7 @@ def check_02234(ini_path, switches_path):
     output (1.2 before l1_kraken_entrance); bar rows / page / group; Set-TruMenu.ps1 knows the 0.22.33 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.34 (achievements, photo.pose, group M' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.34 (achievements, photo.pose, group M' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.34 part "0.22.34 (achievements, photo.pose, group M"')
     offline = {}
     if os.path.exists(M_CHECKS_02234):
@@ -4313,7 +4313,7 @@ def check_02235():
     knows the 0.22.34 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.35 (level chain, Q113' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.35 (level chain, Q113' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.35 part "0.22.35 (level chain, Q113"')
     raw = read_raw()
     order = raw[raw.index('const ChapOrder kChapOrder[] = {'):]
@@ -4362,7 +4362,7 @@ def check_02236(ini_path, switches_path):
     checkboxes, bar help; README 0.22.36 with TO TEST; Set-TruMenu.ps1 knows the 0.22.35 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.36 (label filter' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.36 (label filter' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.36 part "0.22.36 (label filter"')
     offline = []
     if os.path.exists(LG_CHECKS_02236):
@@ -4469,7 +4469,7 @@ def check_02237(ini_path, switches_path):
     knows the 0.22.36 hash; TruTrace 0.3.2 ProgressFilter default (_rw_, weightbreak, ping_map, grapple)"""
     problems = []
     src = read_cpp()
-    if '0.22.37 (debug view P5' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.37 (debug view P5' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.37 part "0.22.37 (debug view P5"')
     offline = []
     if os.path.exists(P5_CHECKS_02237):
@@ -4650,7 +4650,7 @@ def check_02238(ini_path, switches_path):
     Set-TruMenu.ps1 knows the 0.22.37 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.38 (PD' not in src[:src.find('\n', src.find('kVersion = '))]:
+    if '0.22.38 (PD' not in version_src(src):
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.38 part "0.22.38 (PD"')
     header, opt_rows = table(src)
     keys = {(s, k): d for s, k, d, _ in opt_rows}
@@ -4759,7 +4759,7 @@ def check_02239(ini_path, switches_path):
     bar row kind moved to check_02240 (AttractIcon 0 .. 7, AttractIconText gone); the rest stays checked here"""
     problems = []
     src = read_cpp()
-    if '0.22.39 (Q126 attract icon' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.40: a later part
+    if '0.22.39 (Q126 attract icon' not in version_src(src):   # 0.22.40: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.39 part "0.22.39 (Q126 attract icon"')
     groups = [l.rstrip('\r\n') for l in open(switches_path, encoding='utf-8') if l.startswith('group | tmhauptmenue | ')]
     if len(groups) != 1: problems.append('%s: group tmhauptmenue missing' % os.path.basename(switches_path))
@@ -4861,7 +4861,7 @@ def check_02240(ini_path, switches_path):
     the item text moved to check_02241; the first 8 table rows and everything else stay checked here"""
     problems = []
     src = read_cpp()
-    if '0.22.40 (Q126b attract display styles' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.41: later part
+    if '0.22.40 (Q126b attract display styles' not in version_src(src):   # 0.22.41: later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.40 part "0.22.40 (Q126b attract display styles"')
     # keys: one key, default 7 (0.22.48: AT_DEFAULT 12); AttractIconText only in AtStyleRead / RunAt (the 0.22.39 mapping)
     # and comments / texts
@@ -5008,7 +5008,7 @@ def check_02241(ini_path, switches_path):
     problems = []
     src = read_cpp()
     raw = read_raw()
-    if '0.22.41 (Q126c compact attract styles' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.42: a part
+    if '0.22.41 (Q126c compact attract styles' not in version_src(src):   # 0.22.42: a part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.41 part "0.22.41 (Q126c compact attract styles"')
     if 'const int kAtStyleN = 17, kAtStyleDefault = %s;' % AT_DEFAULT not in src:   # 0.22.48: AT_DEFAULT
         problems.append('TruMenu.cpp: kAtStyleN 17 / kAtStyleDefault %s missing' % AT_DEFAULT)
@@ -5129,7 +5129,7 @@ def check_02242(ini_path, switches_path):
     with TO TEST; Set-TruMenu knows the 0.22.41 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.42 (W3 debug view' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.43: a part
+    if '0.22.42 (W3 debug view' not in version_src(src):   # 0.22.43: a part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.42 part "0.22.42 (W3 debug view"')
     # byte checks of the teaser icon = the offline list
     offline = []
@@ -5276,7 +5276,7 @@ def check_02243():
     with TO TEST; Set-TruMenu knows the 0.22.42 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.43 (W5 markup' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.44: a part
+    if '0.22.43 (W5 markup' not in version_src(src):   # 0.22.44: a part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.43 part "0.22.43 (W5 markup"')
     offline = []
     if os.path.exists(W5_CHECKS_02243):
@@ -5382,7 +5382,7 @@ def check_02244(switches_path):
     item; README 0.22.44 with TO TEST; Set-TruMenu knows the 0.22.43 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.44 (W2 order' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.45: a later part
+    if '0.22.44 (W2 order' not in version_src(src):   # 0.22.45: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.44 part "0.22.44 (W2 order"')
     tests = src[src.find('const QbRow kQbTests[] = {'):]
     tests = tests[:tests.find('\n};')]
@@ -5586,7 +5586,7 @@ def check_02245(switches_path):
     0.22.45 with TO TEST; Set-TruMenu knows the 0.22.44 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.45 (W6 sound switches' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.46: a later part
+    if '0.22.45 (W6 sound switches' not in version_src(src):   # 0.22.46: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.45 part "0.22.45 (W6 sound switches"')
     offline = []
     if os.path.exists(W6_CHECKS_02245):
@@ -5726,7 +5726,7 @@ def check_02246():
     note names the main menu; README 0.22.46 with TO TEST; Set-TruMenu knows the 0.22.45 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.46 (arena from the main menu' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.47: a later part
+    if '0.22.46 (arena from the main menu' not in version_src(src):   # 0.22.47: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.46 part "0.22.46 (arena from the main menu"')
     offline = []
     if os.path.exists(FE_CHECKS_02246):
@@ -5840,7 +5840,7 @@ def check_02247(switches_path):
     README 0.22.47 with TO TEST; Set-TruMenu knows the 0.22.46 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.47 (sound monitor' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.48: a later part
+    if '0.22.47 (sound monitor' not in version_src(src):   # 0.22.48: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.47 part "0.22.47 (sound monitor"')
     offline = []
     if os.path.exists(W7_CHECKS_02247):
@@ -5993,7 +5993,7 @@ def check_02248(switches_path):
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    if '0.22.48 (adrenaline at Lara + sonar full map' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.49: a later part
+    if '0.22.48 (adrenaline at Lara + sonar full map' not in version_src(src):   # 0.22.49: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.48 part "0.22.48 (adrenaline at Lara + sonar full map"')
     # ---- (1) adrenaline at Lara
     sw_rows = {}
@@ -6046,7 +6046,7 @@ def check_02248(switches_path):
         if not f or f[8].count('[Conditions] Enabled=1') != 2:
             problems.append('switches: the hint of %s must name [Conditions] Enabled=1 (DE and EN)' % key)
     # ---- (3) chapter page: no package names in the strings of the code
-    shown = re.sub(r'const char \*const kVersion = [^\n]*', '', code)   # the version history keeps its old words
+    shown = code.replace(version_stmt(code), '')   # the version history keeps its old words (all kVersion lines)
     pk = sorted({s for s in LIT.findall(shown) if re.search(r'\b17[ps]\b', s)})
     if pk: problems.append('TruMenu.cpp: strings still name the packages 17p / 17s: %s' % ' | '.join(x[:50] for x in pk))
     # ---- (4) Sonar komplett
@@ -6191,7 +6191,7 @@ def check_02249(switches_path):
     wave list; README 0.22.49 + TO TEST; Set-TruMenu knows the 0.22.48 hash"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.49 (sonar all floors + map info' not in ver:   # 0.22.50: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.49 part "0.22.49 (sonar all floors + map info"')
     # ---- (1) AllFloors
@@ -6377,7 +6377,7 @@ def check_02250(switches_path):
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.50 (sound log readable + FMOD channels + source hooks' not in ver:   # 0.22.51: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.50 part "0.22.50 (sound log readable + FMOD channels + '
                         'source hooks"')
@@ -6638,7 +6638,7 @@ def check_02251(switches_path):
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.22.52: the 0.22.51 part follows the 0.22.52 text in kVersion
     if '0.22.51 (sonar view + base PDA + X default + DLC start from a level' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.51 (sonar view + base PDA + X default + DLC '
@@ -6915,7 +6915,7 @@ def check_02252(switches_path):
     lock back after a node change; (6) README 0.22.52 + TO TEST"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.52 (reverb mark + DSP graph + sonar shader fade + area colours + joint row fix' not in ver:   # 0.22.53: a part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.52 part "0.22.52 (reverb mark + DSP graph ..."')
     # ---- (2) S6
@@ -7032,7 +7032,7 @@ def check_02253(switches_path):
     (5) the markup layer with 0xe804a0 while the sonar is open; (6) keys, items, switches, README"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.53 (sound log trees + kind Waffen + sonar extra loads + markups in the sonar view' not in ver:   # 0.22.54: a part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.53 part "0.22.53 (sound log trees ..."')
     # ---- (2) kinds / sub-groups
@@ -7177,7 +7177,7 @@ def check_02254(switches_path):
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.54 (two crash fixes + sound switches reset at start' not in ver:   # 0.22.55: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.54 part "0.22.54 (two crash fixes ..."')
     # ---- (2) kHow + format annotations
@@ -7295,7 +7295,7 @@ def check_02255():
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.55 (chapter page + display fixes' not in ver and '" - 0.22.55 (chapter page + display fixes' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.55 (chapter page + display fixes ..."')
     # ---- (2) chapter.reload
@@ -7408,7 +7408,7 @@ def check_02257():
     (9) README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.57 (puzzle helpers 2' not in ver and ' - 0.22.57 (puzzle helpers 2' not in ver:   # 0.22.58: later head
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.57 (puzzle helpers 2 ..." (or name it later)')
     if 'extern "C" __declspec(dllexport) int __cdecl TruMenuPuzzleList(char *out, int size, int lang)' not in src:
@@ -7463,7 +7463,7 @@ def check_02258():
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.58 (chapter / loading + costume 857' not in ver and \
             ' - 0.22.58 (chapter / loading + costume 857' not in ver:   # 0.22.59: later head
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.58 (chapter / loading + costume 857 ..."')
@@ -7562,7 +7562,7 @@ def check_02265():
     problems = []
     done = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.65 (build S5' not in ver and ' - 0.22.65 (build S5' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.65 (build S5 ..."')
     at = src.find('// ---- 0.22.65 (package S5 1) [Perch] log')
@@ -7628,7 +7628,7 @@ def check_02267():
     problems = []
     done = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.67 (build B1' not in ver and ' - 0.22.67 (build B1' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.67 (build B1 ..."')
     at = src.find('// ---- 0.22.67 B1 (package B1')
@@ -7729,7 +7729,7 @@ def check_02268():
     def rows_in(table_name):
         at = src.find('const QbRow %s[] = {' % table_name)
         return src[at:src.find('\n};', at)] if at >= 0 else ''
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.68 (build B2' not in ver and ' - 0.22.68 (build B2' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.68 (build B2 ..."')
     core = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruThorCore.h'), encoding='utf-8').read()
@@ -7877,7 +7877,7 @@ def check_02269():
     problems = []
     done = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.69 (build B4' not in ver and ' - 0.22.69 (build B4' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.69 (build B4 ..."')
     at = src.find('const ChCheck kCcChecks[] = {')
@@ -7930,7 +7930,7 @@ def check_02273():
     rows (1 .. 30, default 10, value row under "LT / RT scroll in the bar"); every [Hang] line carries cam= (0xe80548)"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.73 (build M1a' not in ver:   # 0.22.74: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.73 part "0.22.73 (build M1a ..."')
     chk = fn_body(src, 'void B5Check(')
@@ -7979,7 +7979,7 @@ def check_02274():
     expected bytes, none after failed checks, one line per code pointer, at most 50"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.74 (build M1b' not in ver:   # 0.22.75: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.74 part "0.22.74 (build M1b ..."')
     import importlib.util            # ../bin/pyt runs isolated (no tools/ on sys.path)
@@ -8050,7 +8050,7 @@ def check_02275():
     g_b7Visible is gone"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.75 (build M1c' not in ver:   # 0.22.76: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.75 part "0.22.75 (build M1c ..."')
     if '{0x00585260, "0f280b 0f284720 0f5cc1 8d4c2430 0f29442430 e818cfeaff"},' not in src:
@@ -8096,7 +8096,7 @@ def check_02276():
     and the labels; bar rows on page Lara; README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.76 (build B1' not in ver:   # 0.22.77: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.76 part "0.22.76 (build B1 ..."')
     rows = ['{0x005b3a20, "53 8b5c240c 55 56 57 8b7c2414"}', '{0x005b3aa8, "e8a3e00000 83c404 83b8d400000000"}',
@@ -8167,7 +8167,7 @@ def check_02277():
     section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.77 (build B2' not in ver:   # 0.22.78: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.77 part "0.22.77 (build B2 ..."')
     rows = ['{0x004d77c4, "8b4114 395c9004 57 8d3c90 895c2410 766b"}', '{0x004d77d6, "8b7708 8b041e 8b4d70"}',
@@ -8242,7 +8242,7 @@ def check_02278():
     B3 section); README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.78 (build B3' not in ver:   # 0.22.79: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.78 part "0.22.78 (build B3 ..."')
     import importlib.util            # ../bin/pyt runs isolated (no tools/ on sys.path)
@@ -8308,7 +8308,7 @@ def check_02279():
     INI; items save.autopart / save.autoskipend / save.parts; page Saves group Autosaves; README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.79 (build M44e step 1' not in ver:   # 0.22.80: a later part of kVersion
         problems.append('TruMenu.cpp: kVersion must hold "0.22.79 (build M44e step 1 ..."')
     sec = src[src.find('// ---- 0.22.79 (M44e step 1)'):src.find('// ---- end of 0.22.79 autosave per game part ----')]
@@ -8408,7 +8408,7 @@ def check_02281():
     later parts below; README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.81 (build M44e-2' not in ver:   # 0.22.82: a later part of kVersion
         problems.append('TruMenu.cpp: kVersion must hold "0.22.81 (build M44e-2 ..."')
     # ---- part 1 (AB3) ----
@@ -8711,7 +8711,7 @@ def check_02282():
     "Lamp (Lara)"; README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.82 (build LL1' not in ver or '0.22.81 (build M44e-2' not in ver:   # 0.22.83: a later part of kVersion
         problems.append('TruMenu.cpp: kVersion must hold "0.22.82 (build LL1" and keep the 0.22.81 part')
     sec = section(src, '// ---- 0.22.82 (LL1): Lara as a lamp ----', '// ---- end of 0.22.82 lamp ----')
@@ -8796,7 +8796,7 @@ def check_02284():
     """0.22.84 (M-0412): SM1 DLC marker row (read only, both pointers null-checked, the four values)."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02284 = '"TruMenu 0.22.84 (build M-0412' in ver or '; 0.22.84 M-0412: ' in ver   # 0.22.85 keeps it as a part
     if not has_02284 or '0.22.83 M44e-3: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.84 (build M-0412" (or keep it as a part) '
@@ -8889,7 +8889,7 @@ def check_02285():
     released, the voice count, [Toast] Sound default ui:last."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02285 = '"TruMenu 0.22.85 (build TS1-b' in ver or '; 0.22.85 TS1-b: ' in ver   # 0.22.86 keeps it as a part
     if not has_02285 or '; 0.22.84 M-0412: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.85 (build TS1-b" (or keep it as a part) and '
@@ -8926,7 +8926,7 @@ def check_02286():
     after the redirect a later hook of the entry removes ours (W12Watch)."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02286 = '"TruMenu 0.22.86 (build TS1-c' in ver or '; 0.22.86 TS1-c: ' in ver   # 0.22.87 keeps it as a part
     if not has_02286 or '; 0.22.85 TS1-b: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.86 (build TS1-c" (or keep it as a part) and '
@@ -8991,7 +8991,7 @@ def check_02287():
     W7QbAct 3 = group open / close, 4 = right play / X toast; 3 items, 1 help row."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02287 = '"TruMenu 0.22.87 (build TS2' in ver or '; 0.22.87 TS2: ' in ver   # 0.22.88 keeps it as a part
     if not has_02287 or '; 0.22.86 TS1-c: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.87 (build TS2" (or keep it as a part) and '
@@ -9071,7 +9071,7 @@ def check_02288():
     10 byte checks; [Menu] SkipPanelAnim / PanelAnimLog read and kept; items, help rows, the bar group set_load."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02288 = '"TruMenu 0.22.88 (build SK1' in ver or '; 0.22.88 SK1: ' in ver   # 0.22.89 keeps it as a part
     if not has_02288 or '; 0.22.87 TS2: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.88 (build SK1" (or keep it as a part) and '
@@ -9161,7 +9161,7 @@ def check_02289():
     1 ToastSoloRun replaces a solo that is still our own (g_toastSoloMine and W6Same) and leaves a foreign one."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02289 = '"TruMenu 0.22.89 (build F8-fix' in ver or '; 0.22.89 F8-fix: ' in ver   # 0.22.90 keeps it as a part
     if not has_02289 or '; 0.22.88 SK1: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.89 (build F8-fix" (or keep it as a part) and '
@@ -9339,7 +9339,7 @@ def check_02290():
     Part 3: no colour - the ESC probe L5 (save.contesc), off by default."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02290 = '"TruMenu 0.22.90 (build M44e-4' in ver or '; 0.22.90 M44e-4: ' in ver   # 0.22.91 keeps it as a part
     if not has_02290 or '; 0.22.89 F8-fix: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.90 (build M44e-4" (or keep it as a part) '
@@ -9591,7 +9591,7 @@ def check_02291():
     The whole stage section only reads (check_02290)."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02291 = '"TruMenu 0.22.91 (build TU-CF-3' in ver or '; 0.22.91 TU-CF-3: ' in ver   # 0.22.92 keeps it as a part
     if not has_02291 or '; 0.22.90 M44e-4: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.91 (build TU-CF-3" (or keep it as a part) and '
@@ -9708,7 +9708,7 @@ def check_02292():
     TruTrace Sound facts, so W12 must stay a first-poll patch (W12Tick is called from W8Tick only)."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02292 = '"TruMenu 0.22.92 (build M-0412b' in ver or '; 0.22.92 M-0412b: ' in ver   # 0.22.93 keeps it as a part
     if not has_02292 or '; 0.22.91 TU-CF-3: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.92 (build M-0412b" (or keep it as a part) '
@@ -9894,7 +9894,7 @@ def check_02293():
     4 s end, FlOffDisarm calls FbEnd; the item dbg.flbody is an info row; the 0.22.84 guard lines stay."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02293 = '"TruMenu 0.22.93 (build FL1' in ver or '; 0.22.93 FL1: ' in ver   # 0.22.94 keeps it as a part
     if not has_02293 or '; 0.22.92 M-0412b: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.93 (build FL1" (or keep it as a part) and '
@@ -10054,7 +10054,7 @@ def check_02294():
     are unchanged. Items lamp.probe / lamp.solo, their bar rows and help texts; README section."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02294 = '"TruMenu 0.22.94 (build LL1b' in ver or '; 0.22.94 LL1b: ' in ver   # 0.22.95 keeps it as a part
     if not has_02294 or '; 0.22.93 FL1: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.94 (build LL1b" (or keep it as a part) and '
@@ -10164,7 +10164,7 @@ def check_02295():
     README section before 0.22.94."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.22.98 (GS6): later builds keep 0.22.95 as a part ("; 0.22.95 F8b ")
     if ('"TruMenu 0.22.95 (build F8b' not in ver and '; 0.22.95 F8b ' not in ver) or '; 0.22.94 LL1b: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.95 F8b part and keep "; 0.22.94 LL1b: "')
@@ -10204,7 +10204,7 @@ def check_02298():
     pauses before its one-second read (costume switch, load)."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.22.99 (GS7): later builds keep 0.22.98 as a part ("; 0.22.98 GS6 ")
     if ('"TruMenu 0.22.98 (build GS6' not in ver and '; 0.22.98 GS6 ' not in ver) or '; 0.22.97 GS4 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.98 GS6 part and keep "; 0.22.97 GS4 "')
@@ -10232,7 +10232,7 @@ def check_02299():
     clears "declined"; HnTick writes only after the byte checks; Wp6Tick only while S5PdaSafe."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.23.0 (GI1): later builds keep 0.22.99 as a part ("; 0.22.99 GS7 "); [Hints] NoFreeze default 1 since 0.23.0
     if ('"TruMenu 0.22.99 (build GS7' not in ver and '; 0.22.99 GS7 ' not in ver) or '; 0.22.98 GS6 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.99 GS7 part and keep "; 0.22.98 GS6 "')
@@ -10293,7 +10293,7 @@ def check_02300():
     and the Figur group fig_wpvals read only."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.23.1 (MOD1): later builds keep 0.23.0 as a part ("; 0.23.0 GI1 ")
     if ('"TruMenu 0.23.0 (build GI1' not in ver and '; 0.23.0 GI1 ' not in ver) or '; 0.22.99 GS7 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.0 GI1 part and keep "; 0.22.99 GS7 "')
@@ -10339,7 +10339,7 @@ def check_02301():
     import trumenu_sources
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.23.2 (GR1): later builds keep 0.23.1 as a part ("; 0.23.1 MOD1 ")
     if ('"TruMenu 0.23.1 (build MOD1' not in ver and '; 0.23.1 MOD1 ' not in ver) or '; 0.23.0 GI1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.1 MOD1 part and keep "; 0.23.0 GI1 "')
@@ -10397,7 +10397,7 @@ def check_02302():
     import trumenu_sources
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     # 0.23.3 (UX2): later builds keep 0.23.2 as a part ("; 0.23.2 GR1 ")
     if ('"TruMenu 0.23.2 (build GR1' not in ver and '; 0.23.2 GR1 ' not in ver) or '; 0.23.1 MOD1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.2 GR1 part and keep "; 0.23.1 MOD1 "')
@@ -10469,7 +10469,7 @@ def check_02303():
     import trumenu_sources
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if ('"TruMenu 0.23.3 (build UX2' not in ver and '; 0.23.3 UX2 ' not in ver) or '; 0.23.2 GR1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.3 UX2 part and keep "; 0.23.2 GR1 "')
     report = '\n'.join(trumenu_sources.report(CPP))
@@ -10544,7 +10544,7 @@ def check_02304():
     import trumenu_sources
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if ('"TruMenu 0.23.4 (build GR2' not in ver and '; 0.23.4 GR2 ' not in ver) or '; 0.23.3 UX2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.4 GR2 part and keep "; 0.23.3 UX2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
@@ -10628,7 +10628,7 @@ def check_02305():
     import trumenu_sources
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if ('"TruMenu 0.23.5 (build PAD1' not in ver and '; 0.23.5 PAD1 ' not in ver) or '; 0.23.4 GR2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.5 PAD1 part and keep "; 0.23.4 GR2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
@@ -10681,7 +10681,7 @@ def check_02306():
     core's script-line hook g_scriptLine (called in both line ends of ScriptText); never A there."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if ('"TruMenu 0.23.6 (build PAD2' not in ver and '; 0.23.6 PAD2 ' not in ver) or '; 0.23.5 PAD1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.6 PAD2 part and keep "; 0.23.5 PAD1 "')
     core = open(CPP, encoding='utf-8').read()
@@ -10722,7 +10722,7 @@ def check_02307():
     apart; module Pad finds the ring by ScriptType (no ReadWord of the id) with a [Pad] ring lookup line."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if ('"TruMenu 0.23.7 (build GR3' not in ver and '; 0.23.7 GR3 ' not in ver) or '; 0.23.6 PAD2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.7 GR3 part and keep "; 0.23.6 PAD2 "')
     core = open(CPP, encoding='utf-8').read()
@@ -10772,7 +10772,7 @@ def check_02308():
     the data and the value objects, and pad.stick knows "+A!" (StickButton waits for btnWant = RingSlotOfDeg)."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if ('"TruMenu 0.23.8 (build PAD3' not in ver and '; 0.23.8 PAD3 ' not in ver) or '; 0.23.7 GR3 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.8 PAD3 part and keep "; 0.23.7 GR3 "')
     pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
@@ -10796,12 +10796,23 @@ def check_02308():
                      'values in the ring lookup line; pad.stick +A! only at the angle\'s slot, described in the item)'
 
 
+def version_stmt(src):
+    """the source of the kVersion statement, from 'kVersion = ' to its closing quote (all its source lines)."""
+    start = src.find('kVersion = ')
+    return src[start:src.find('";\n', start) + 1]
+
+
 def version_text(src):
     """the whole kVersion text (its adjacent string literals joined). Since 0.23.10 kVersion spans several source lines,
     so the first-line test of the older checks (ver = up to the first newline) sees only its start."""
-    start = src.find('kVersion = ')
-    stmt = src[start:src.find('";\n', start) + 1]
-    return ''.join(re.findall(r'"((?:[^"\\\n]|\\.)*)"', stmt))
+    return ''.join(re.findall(r'"((?:[^"\\\n]|\\.)*)"', version_stmt(src)))
+
+
+def version_src(src):
+    """what the older checks (up to 0.23.8) read as kVersion: before 0.23.10 the source up to the end of the kVersion
+    line. Now the source up to the end of the whole kVersion statement (raw, so needles with a quote or from the text
+    before kVersion still match) plus version_text (needles a line break between two literals now splits)."""
+    return src[:src.find('kVersion = ')] + version_stmt(src) + '\n' + version_text(src)
 
 
 def check_02309():
@@ -11370,7 +11381,7 @@ def check_02283():
     7 INI keys with defaults and reads, 8 items, bar rows, help rows, README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     has_02283 = '"TruMenu 0.22.83 (build M44e-3' in ver or '; 0.22.83 M44e-3: ' in ver   # 0.22.84 keeps it as a part
     if not has_02283 or '0.22.82 (build LL1' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.83 (build M44e-3" and keep the 0.22.82 part')
@@ -11528,7 +11539,7 @@ def check_02280():
     fig_toast with every key; the texture freed before a Reset; README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.80 (build M-0312' not in ver:   # 0.22.81: a later part of kVersion
         problems.append('TruMenu.cpp: kVersion must hold "0.22.80 (build M-0312 ..."')
     # ---- AB1a ----
@@ -11677,7 +11688,7 @@ def check_02272():
     def rows_in(table_name):
         at = src.find('const QbRow %s[] = {' % table_name)
         return src[at:src.find('\n};', at)] if at >= 0 else ''
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.72 (build B7' not in ver:   # 0.22.73: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.72 part "0.22.72 (build B7 ..."')
     at = src.find('const ChCheck kB7Checks[] = {')
@@ -11798,7 +11809,7 @@ def check_02271():
     def rows_in(table_name):
         at = src.find('const QbRow %s[] = {' % table_name)
         return src[at:src.find('\n};', at)] if at >= 0 else ''
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.71 (build B6' not in ver and ' - 0.22.71 (build B6' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.71 (build B6 ..."')
     at = src.find('const ChCheck kB6Checks[] = {')
@@ -11946,7 +11957,7 @@ def check_02270():
     def rows_in(table_name):
         at = src.find('const QbRow %s[] = {' % table_name)
         return src[at:src.find('\n};', at)] if at >= 0 else ''
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.70 (build B5' not in ver and ' - 0.22.70 (build B5' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.70 (build B5 ..."')
     at = src.find('const ChCheck kB5Checks[] = {')
@@ -12063,7 +12074,7 @@ def check_02264():
     problems = []
     done = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.64 (build S4' not in ver and ' - 0.22.64 (build S4' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.64 (build S4 ..."')
     at = src.find('const CnwSite kCnwSites[3] = {')
@@ -12109,7 +12120,7 @@ def check_02263():
     def rows_in(table_name):
         at = src.find('const QbRow %s[] = {' % table_name)
         return src[at:src.find('\n};', at)] if at >= 0 else ''
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.63 (build S3' not in ver and ' - 0.22.63 (build S3' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.63 (build S3 ..."')
     run = fn_body(src, 'bool RunPzPull(')
@@ -12199,7 +12210,7 @@ def check_02262():
     problems = []
     done = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.62 (fix build S1' not in ver and ' - 0.22.62 (fix build S1' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.62 (fix build S1 ..."')
     # (a) vt 59 also from on
@@ -12302,7 +12313,7 @@ def check_02261():
     puzzle.thorgap; ThTick in PadHook; (6) README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.61 (Thor pillar areas, package R1c' not in ver and ' - 0.22.61 (Thor pillar areas' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.61 (Thor pillar areas, package R1c ..."')
     header, opt_rows = table(src)
@@ -12347,7 +12358,7 @@ def check_02260():
     0x2c19e7; (5) items trace.arcs / obj.track; MdTick in PadHook's frame block; (6) README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.60 (motion data, package R1b' not in ver and ' - 0.22.60 (motion data' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.60 (motion data, package R1b ..."')
     at = src.find('const ChCheck kMdChecks[] = {')
@@ -12387,7 +12398,7 @@ def check_02259():
     puzzle.pull / puzzle.help; (9) README section"""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.59 (puzzles + landing log, package R1' not in ver and ' - 0.22.59 (puzzles + landing log' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.59 (puzzles + landing log, package R1 ..."')
 
@@ -12453,7 +12464,7 @@ def check_02256():
     problems = []
     src = read_cpp()
     code = re.sub(r'//[^\n]*', '', src)
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '"TruMenu 0.22.56 (puzzle helpers' not in ver and '0.22.56 (puzzle helpers' not in ver:   # 0.22.57: later head
         problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.22.56 (puzzle helpers ..." (or name it later)')
     for want in ('#include "../TruLink/TruLinkObj.h"', '#include "../TruLink/TruLinkAct.h"'):
@@ -12534,7 +12545,7 @@ def check_02227(ini_path, switches_path):
     the 58 rows of precheck_02226 + these 39; Set-TruMenu.ps1 knows the 0.22.26 hash"""
     problems = []
     src = read_cpp()
-    if '"0.22.27 (save probe, Q79' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.28: a later part
+    if '"0.22.27 (save probe, Q79' not in version_src(src):   # 0.22.28: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.27 part "0.22.27 (save probe, Q79"')
     inc = '#include "TruSaveProbe.h"'
     # 0.23.1 (MOD1): the namespace is named (namespace trumenu), struct Item lives in TruMenu_Module.h (after the core)
@@ -12630,7 +12641,7 @@ def check_02228(ini_path, switches_path):
     count skips the notes; no new INI key (258); Set-TruMenu.ps1 knows the 0.22.27 hash"""
     problems = []
     src = read_cpp()
-    if '"0.22.28 (test packages, Q90' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.29: a later part
+    if '"0.22.28 (test packages, Q90' not in version_src(src):   # 0.22.29: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.28 part "0.22.28 (test packages, Q90"')
     tests = src[src.find('const QbRow kQbTests[] = {'):]
     tests = tests[:tests.find('\n};')]
@@ -12740,7 +12751,7 @@ def check_02229():
     the 0.22.28 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.29 (radial lock, Q103' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.30: a later part
+    if '0.22.29 (radial lock, Q103' not in version_src(src):   # 0.22.30: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.29 part "0.22.29 (radial lock, Q103"')
     tick = src[src.find('\nvoid RadialTick() {'):]
     tick = tick[:tick.find('\n}\n')]
@@ -12786,7 +12797,7 @@ def check_02230():
     the counters reset at the open; kOpts 259 keys; Set-TruMenu.ps1 knows the 0.22.29 hash"""
     problems = []
     src = read_cpp()
-    if '0.22.30 (log dates, device glyphs, drawn guards' not in src[:src.find('\n', src.find('kVersion = '))]:   # 0.22.31: a later part
+    if '0.22.30 (log dates, device glyphs, drawn guards' not in version_src(src):   # 0.22.31: a later part
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.30 part "0.22.30 (log dates, device glyphs, drawn guards"')
     log = fn_body(src, 'void Log(')
     if 'TruLogStamp(line, sizeof(line))' not in log or 'TruLogSessionStart(f, "TruMenu", kVersion);' not in log:
@@ -12863,7 +12874,7 @@ def check_02231():
     Set-TruMenu.ps1 knows the 0.22.30 hash. The full table / byte check is work/b_nav_1211/check_0254.py."""
     problems = []
     src = read_cpp()
-    ver = src[:src.find('\n', src.find('kVersion = '))]
+    ver = version_src(src)
     if '0.22.31 (level navigation + puzzles, group B' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.31 part "0.22.31 (level navigation + puzzles, group B"')
     block = src[src.index('const char *const kUnitsNoArchive[] = {'):]
