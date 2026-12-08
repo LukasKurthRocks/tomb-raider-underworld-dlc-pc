@@ -19,7 +19,9 @@
 //              +0x3bb4: m0xa80 = -1, func 23(-1)) - an A after the stick is released hits the centre. The game's D-pad
 //              events are ignored in the front end (func 15 +0x2700 "Ignoring default DPAD/Stick behaviour.").
 //              pad.state shows the ring's selection m0xa80 ("ring sel"), read from the script data of the screen of
-//              script 7 on the UI stack (checked by m0xa70 = 14.0 and m0xa38 = 7.0).
+//              script 7 on the UI stack (checked by m0xa70 = 14.0 and m0xa38 = 7.0). 0.23.8 (PAD3): those members are
+//              uifloatproperty / uiintproperty objects - read through their value object [[data+X]+4], data =
+//              [NsUIScreen+0xc]; pad.stick .. +A! presses A only when ring sel is the slot of the stick's angle.
 //   RealLog  - [Pad] LogReal 1 / 2: one line per real press of A (1) or of every button (2) with the same fields as the
 //              simulated line (held ms, Present frames, game clock, polls / polls by the game, index) - to compare a
 //              real press with pad.press on the same screen.
@@ -102,6 +104,7 @@ struct StickRun {
     int phase;                                // kPhIdle / kPhWait / kPhDown
     PadStep btn;                              // "+A": pressed from ms / 2 for kMsDefault while the stick stays
     int btnState, btnPolls, btnRing;          // StickBtn, polls with the button, ring selection when it went down
+    int btnGuard, btnWant, btnChecks;         // 0.23.8 "+A!": only when ring sel == btnWant (the angle's slot); checks
     DWORD btnDown, btnUp;                     // ms after the stick went down
     LONG frameFirst, frameLast;
     DWORD clockFirst, clockLast;
@@ -250,6 +253,14 @@ const WORD kRingScript = 7;
 const DWORD kRingSel = 0xa80, kRingSub = 0xa88;   // m0xa80 = the stick's / focus index (func 18), m0xa88 = sub-ring
 const DWORD kRingHalf = 0xa38, kRingAll = 0xa70;  // m0xa38 = 7.0 (slots), m0xa70 = 14.0 (positions), set by func 0
 const DWORD kFloat7 = 0x40e00000, kFloat14 = 0x41600000;
+// 0.23.8 (PAD3, static; live 2026-12-08 02:32:15 "layout check failed" with the right screen): the four members are not
+// plain words. Script 7's member table types them 8:139 uifloatproperty (m0xa38, m0xa70) and 8:138 uiintproperty
+// (m0xa80, m0xa88), 8 bytes each (registered 0x7aa9f9 / 0x7aab48: size 8, align 4). Such a member is {+0 value object
+// (0 until the first get / set), +4 byte}; the value object is {+0 vtable, +4 value}: get 0x4bf940 = fld [[member]+4],
+// 0x4c0170 = mov eax, [[member]+4]; value ctors 0x5ac600 (vtable 0x851e58, float) / 0x5ac630 (0x851e84, int). The
+// member data itself is [NsUIScreen+0xc]: the interpreter 0x57ce50 takes self data = [[frame+4]+0xc] (0x57ce76) for
+// op0c .. op10 (0x57cf6b: [esp+0x18] + operand), the same object whose +8 is the ScriptType.
+const DWORD kPropFloatVt = 0x00851e58, kPropIntVt = 0x00851e84;
 // 0.23.7 (GR3, live 2026-12-08 01:31:49 "no screen of script 7 on the UI stack" while the ring was up): 0.23.6 read the
 // script id as WORD [[[screen+0x240]+8]+8] + 0x14 - the ScriptType ctor overwrites that word with the type itself
 // (0x57850f, workspace docs\Befund-HN2-0612.md), so it never matched. Now: the screen's ScriptType (core
@@ -260,10 +271,13 @@ DWORD RingScreenObj(DWORD screen) {
     if (!ScreenIsScript(screen, kRingScript) || !ReadDword(screen + 0x240, &so)) return 0;
     return so;
 }
-bool RingDataOk(DWORD data) {
-    DWORD all = 0, half = 0;
-    return data && ReadDword(data + kRingAll, &all) && all == kFloat14 && ReadDword(data + kRingHalf, &half) &&
-           half == kFloat7;
+// 0.23.8 (PAD3): one uifloatproperty / uiintproperty member at data + off: its value object (checked by vtable) and value
+bool RingProp(DWORD data, DWORD off, DWORD vt, DWORD *obj, DWORD *value) {
+    DWORD v = 0;
+    *obj = 0;
+    *value = 0;
+    if (!data || !ReadDword(data + off, obj) || !*obj) return false;
+    return ReadDword(*obj, &v) && v == vt && ReadDword(*obj + 4, value);
 }
 // one list {next, screen} up to the end node: the first ring screen (0 = none); *count = screens seen
 DWORD RingFindIn(DWORD head, int *count) {
@@ -279,54 +293,88 @@ DWORD RingFindIn(DWORD head, int *count) {
     }
     return 0;
 }
-// the check line (0.23.7): once per change of what the lookup found - the next run shows which list held the ring
+// 0.23.8 (PAD3): everything one lookup saw - the check line logs all of it
+struct RingLook {
+    DWORD screen, so, data;                   // ScriptUIScreen, its NsUIScreen (+0x240), the member data [so+0xc]
+    DWORD allObj, all, halfObj, half;         // m0xa70 / m0xa38: value object and raw float bits
+    DWORD selObj, sel, subObj, sub;           // m0xa80 / m0xa88: value object and int
+    bool layout, selOk, subOk;                // layout = 14.0 / 7.0 found; selOk / subOk = the int value objects
+    const char *where, *base;
+    int onStack, visible;
+};
+float RingFloat(DWORD bits) {
+    float f = 0.0f;
+    memcpy(&f, &bits, sizeof(f));
+    return f;
+}
+// the check line (0.23.7, all values 0.23.8): once per change of what the lookup found
 struct RingSeen { DWORD screen, type, data; const char *base; };
 RingSeen g_ringSeen = {1, 0, 0, nullptr};         // screen 1 = nothing logged yet
-void RingNote(DWORD screen, const char *where, DWORD data, const char *base, int onStack, int visible) {
+void RingNote(const RingLook &r) {
     const DWORD type = S5ScriptObject(kRingScript);
-    if (screen == g_ringSeen.screen && type == g_ringSeen.type && data == g_ringSeen.data && base == g_ringSeen.base) return;
-    g_ringSeen = {screen, type, data, base};
-    DWORD sel = 0;
-    const bool selOk = data && ReadDword(data + kRingSel, &sel);
+    if (r.screen == g_ringSeen.screen && type == g_ringSeen.type && r.data == g_ringSeen.data && r.base == g_ringSeen.base)
+        return;
+    g_ringSeen = {r.screen, type, r.data, r.base};
     Log(1, "[Pad] ring lookup: script %u = ScriptType 0x%08lx; %s screen 0x%08lx (%s; UI stack %d screens, visible list %d), "
-           "data 0x%08lx %s, ring sel %ld", kRingScript, type, screen ? "found" : "no", screen, where, onStack, visible,
-        data, base, selOk ? static_cast<LONG>(sel) : -2L);
+           "NsUIScreen 0x%08lx, data [so+0xc] 0x%08lx, m0xa70 obj 0x%08lx = %.2f (0x%08lx), m0xa38 obj 0x%08lx = %.2f "
+           "(0x%08lx), m0xa80 obj 0x%08lx = %ld, m0xa88 obj 0x%08lx = %ld; %s, ring sel %ld", kRingScript, type,
+        r.screen ? "found" : "no", r.screen, r.where, r.onStack, r.visible, r.so, r.data, r.allObj,
+        static_cast<double>(RingFloat(r.all)), r.all, r.halfObj, static_cast<double>(RingFloat(r.half)), r.half, r.selObj,
+        static_cast<LONG>(r.sel), r.subObj, static_cast<LONG>(r.sub), r.base, r.selOk ? static_cast<LONG>(r.sel) : -2L);
 }
-// the member data of the ring screen: on the UI stack, else on the visible list; [so+0xc] (the script data block),
-// else so itself; 0 = none
-DWORD RingData(const char **base) {
-    int onStack = 0, visible = 0;
-    const char *where = "UI stack";
-    DWORD screen = RingFindIn(kUiStackHead, &onStack);
-    if (!screen) {
-        where = "visible list, not on the UI stack";
-        screen = RingFindIn(kUiVisibleHead, &visible);
+// the ring screen: on the UI stack, else on the visible list; member data [so+0xc]; m0xa70 = 14.0 and m0xa38 = 7.0
+// through their value objects, then m0xa80 / m0xa88 the same way (0.23.8)
+void RingLookup(RingLook *r) {
+    memset(r, 0, sizeof(*r));
+    r->where = "UI stack";
+    r->screen = RingFindIn(kUiStackHead, &r->onStack);
+    if (!r->screen) {
+        r->where = "visible list, not on the UI stack";
+        r->screen = RingFindIn(kUiVisibleHead, &r->visible);
     }
-    DWORD data = 0;
-    const DWORD so = screen ? RingScreenObj(screen) : 0;
-    if (!so) {
-        *base = S5ScriptObject(kRingScript) ? "no screen of script 7 on the UI stack / visible list" :
-                                              "script 7 not resident";
-        where = "-";
-    } else if (ReadDword(so + 0xc, &data) && RingDataOk(data)) {
-        *base = "[so+0xc]";
-    } else if (RingDataOk(so)) {
-        *base = "so";
-        data = so;
+    r->so = r->screen ? RingScreenObj(r->screen) : 0;
+    if (!r->so) {
+        r->base = S5ScriptObject(kRingScript) ? "no screen of script 7 on the UI stack / visible list" :
+                                                "script 7 not resident";
+        r->where = "-";
+    } else if (!ReadDword(r->so + 0xc, &r->data) || !r->data) {
+        r->base = "no member data ([so+0xc] = 0)";
     } else {
-        *base = "layout check failed (m0xa70 / m0xa38)";
-        data = 0;
+        const bool all = RingProp(r->data, kRingAll, kPropFloatVt, &r->allObj, &r->all) && r->all == kFloat14;
+        const bool half = RingProp(r->data, kRingHalf, kPropFloatVt, &r->halfObj, &r->half) && r->half == kFloat7;
+        r->layout = all && half;
+        r->base = r->layout ? "[so+0xc] layout ok (m0xa70 = 14.0, m0xa38 = 7.0)" :
+                              "layout check failed (m0xa70 / m0xa38 value objects)";
     }
-    RingNote(screen, where, data, *base, onStack, visible);
-    return data;
+    if (r->layout) {
+        r->selOk = RingProp(r->data, kRingSel, kPropIntVt, &r->selObj, &r->sel);
+        r->subOk = RingProp(r->data, kRingSub, kPropIntVt, &r->subObj, &r->sub);
+    }
+    RingNote(*r);
 }
 // the selection m0xa80 (-1 = centre), -2 = no ring
 int RingSel() {
-    const char *base = "";
-    const DWORD data = RingData(&base);
-    DWORD sel = 0;
-    if (!data || !ReadDword(data + kRingSel, &sel)) return -2;
-    return static_cast<int>(sel);
+    RingLook r;
+    RingLookup(&r);
+    return r.selOk ? static_cast<int>(r.sel) : -2;
+}
+// 0.23.8 (PAD3): the slot func 36 (script 7 +0xa194 .. +0xa610) picks for a stick angle. XInput degrees (0 = up,
+// clockwise) -> the game's angle a = atan2(-x, y) with y down = deg - 180 (180 = up, positive = left, 0 = down);
+// s = 180 / 7 (m0xa48 = pi / m0xa38). a >= 0: a > 180 - s/2 -> 1, a <= s/2 -> 7, else k (2 .. 7) with
+// 180 - k*s + s/2 < a <= 180 - (k-1)*s + s/2; a < 0: a <= -180 + s/2 -> 1, else the first k with a < -180 + k*s -> k + 7
+int RingSlotOfDeg(int deg) {
+    const double s = 180.0 / 7.0, a = (deg % 360 + 360) % 360 - 180.0;
+    if (a >= 0) {
+        if (a > 180.0 - s / 2) return 1;
+        if (a <= s / 2) return 7;
+        for (int k = 2; k <= 7; ++k)
+            if (180.0 - k * s + s / 2 < a && a <= 180.0 - (k - 1) * s + s / 2) return k;
+        return -1;
+    }
+    if (a <= -180.0 + s / 2) return 1;
+    for (int k = 1; k <= 7; ++k)
+        if (a < -180.0 + k * s) return k + 7;
+    return -1;
 }
 const char *RingName(int sel) {
     switch (sel) {
@@ -344,15 +392,14 @@ const char *RingName(int sel) {
     }
 }
 void RingText(char *o, size_t n) {
-    const char *base = "";
-    const DWORD data = RingData(&base);
-    DWORD sel = 0, sub = 0;
-    if (!data || !ReadDword(data + kRingSel, &sel) || !ReadDword(data + kRingSub, &sub)) {
-        Out(o, n, "ring sel - (%s)", base);
+    RingLook r;
+    RingLookup(&r);
+    if (!r.selOk) {
+        Out(o, n, "ring sel - (%s; screen 0x%08lx, data 0x%08lx, m0xa80 obj 0x%08lx)", r.base, r.screen, r.data, r.selObj);
         return;
     }
-    Out(o, n, "ring sel %ld (%s), sub-ring %ld, data 0x%08lx %s", static_cast<LONG>(sel), RingName(static_cast<int>(sel)),
-        static_cast<LONG>(sub), data, base);
+    Out(o, n, "ring sel %ld (%s), sub-ring %ld, data 0x%08lx %s", static_cast<LONG>(r.sel),
+        RingName(static_cast<int>(r.sel)), r.subOk ? static_cast<LONG>(r.sub) : -2L, r.data, r.base);
 }
 // the lowest index whose last poll succeeded within kRecentPollMs; -1 = none
 int PadPickIndex(DWORD now) {
@@ -493,9 +540,11 @@ void StickButton(PadState *state, DWORD held) {
     if (g_stk.btnState == kSbNone || g_stk.btnState == kSbDone) return;
     if (g_stk.btnState == kSbWaits && held < g_stk.ms / 2) return;
     if (g_stk.btnState == kSbWaits) {
+        g_stk.btnRing = RingSel();
+        if (g_stk.btnGuard) ++g_stk.btnChecks;
+        if (g_stk.btnGuard && g_stk.btnRing != g_stk.btnWant) return;   // 0.23.8 "+A!": wait for the ring
         g_stk.btnState = kSbDown;
         g_stk.btnDown = held;
-        g_stk.btnRing = RingSel();
     }
     if (g_stk.btnPolls >= 1 && held - g_stk.btnDown >= kMsDefault) {
         g_stk.btnState = kSbDone;
@@ -510,12 +559,16 @@ void StickButton(PadState *state, DWORD held) {
 }
 // the stick is released: one line with the same fields as [Pad] simulated, plus the values and the ring selection
 void StickUp(DWORD now) {
-    char btn[120] = "";
-    if (g_stk.btnState == kSbWaits)
+    char btn[160] = "";
+    if (g_stk.btnState == kSbWaits && !g_stk.btnGuard)
         Out(btn, sizeof(btn), ", +%s NOT pressed (no poll after half the hold time)", g_stk.btn.name);
+    if (g_stk.btnState == kSbWaits && g_stk.btnGuard)   // 0.23.8 (PAD3)
+        Out(btn, sizeof(btn), ", +%s! NOT pressed: ring sel %d, wanted %d (%d checks from half the hold time)",
+            g_stk.btn.name, g_stk.btnRing, g_stk.btnWant, g_stk.btnChecks);
     if (g_stk.btnState == kSbDone)
-        Out(btn, sizeof(btn), ", +%s at %lu - %lu ms (ring sel %d when it went down), %d polls", g_stk.btn.name,
-            g_stk.btnDown, g_stk.btnUp, g_stk.btnRing, g_stk.btnPolls);
+        Out(btn, sizeof(btn), ", +%s%s at %lu - %lu ms (ring sel %d when it went down%s), %d polls", g_stk.btn.name,
+            g_stk.btnGuard ? "!" : "", g_stk.btnDown, g_stk.btnUp, g_stk.btnRing,
+            g_stk.btnGuard ? ", wanted it" : "", g_stk.btnPolls);
     const LONG pkt = static_cast<LONG>(g_pktAdd[g_stk.index & 3]);
     Log(1, "[Pad] simulated stick %c %d\xc2\xb0 %d%%: %lu ms (asked %lu), x %d y %d, frames %ld - %ld, game clock %lu - %lu, "
         "polls %d (game %d), index %lu, packet +%ld (stick 1/1), ring sel %d -> %d%s", g_stk.set.side == 1 ? 'L' : 'R',
@@ -837,6 +890,11 @@ bool StickParseArgs(const char *arg, StickRun *r, char *o, size_t n) {
     char *next = nullptr;
     for (char *tok = strtok_s(buf, " \t", &next); tok; tok = strtok_s(nullptr, " \t", &next)) {
         if (tok[0] == '+') {
+            const size_t len = strlen(tok);
+            if (len > 2 && tok[len - 1] == '!') {   // 0.23.8 (PAD3): "+A!" = only when the ring shows the angle's slot
+                tok[len - 1] = 0;
+                r->btnGuard = 1;
+            }
             if (!PadParseKeys(tok + 1, &r->btn, o, n)) return false;
             r->btnState = kSbWaits;
             continue;
@@ -847,7 +905,7 @@ bool StickParseArgs(const char *arg, StickRun *r, char *o, size_t n) {
     const int side = count >= 1 ? StickSide(pos[0]) : 0;
     if (count < 2 || !side) {
         Out(o, n, "usage: pad.stick <L|R> <up|down|left|right|upleft|upright|downleft|downright|degrees 0 = up, clockwise> "
-                  "[ms 1 .. %lu, default %lu] [strength 1 .. 100 %%, default %d] [+<button>]", kStickMsMax, kStickMsDefault,
+                  "[ms 1 .. %lu, default %lu] [strength 1 .. 100 %%, default %d] [+<button>[!]]", kStickMsMax, kStickMsDefault,
             kStickPctDefault);
         return false;
     }
@@ -861,6 +919,11 @@ bool StickParseArgs(const char *arg, StickRun *r, char *o, size_t n) {
             r->btn.name, kStickBtnMinMs);
         return false;
     }
+    if (r->btnGuard && side != 1) {
+        Out(o, n, "+%s! needs the left stick (the ring reads the left stick of pad 0)", r->btn.name);
+        return false;
+    }
+    r->btnWant = RingSlotOfDeg(deg);
     StickValues(&r->set, side, deg, pct);
     return true;
 }
@@ -885,11 +948,13 @@ bool RunPadStick(const char *arg, char *o, size_t n) {
     ++g_padRuns;
     InterlockedExchange(&g_stkActive, 1);
     ReleaseSRWLockExclusive(&g_padLockSim);
-    Log(1, "[Pad] pad.stick %c %d\xc2\xb0 %d%% %lu ms%s%s queued on index %d (x %d y %d)", r.set.side == 1 ? 'L' : 'R',
-        r.set.deg, r.set.pct, r.ms, r.btnState ? " +" : "", r.btnState ? r.btn.name : "", index, r.set.x, r.set.y);
-    Out(o, n, "holding stick %c at %d deg (0 = up, clockwise) %d %% for %lu ms%s%s on pad index %d, x %d y %d (line [Pad] "
+    char guard[80] = "";
+    if (r.btnGuard) Out(guard, sizeof(guard), " only at ring sel %d", r.btnWant);   // 0.23.8 (PAD3)
+    Log(1, "[Pad] pad.stick %c %d\xc2\xb0 %d%% %lu ms%s%s%s queued on index %d (x %d y %d)", r.set.side == 1 ? 'L' : 'R',
+        r.set.deg, r.set.pct, r.ms, r.btnState ? " +" : "", r.btnState ? r.btn.name : "", guard, index, r.set.x, r.set.y);
+    Out(o, n, "holding stick %c at %d deg (0 = up, clockwise) %d %% for %lu ms%s%s%s on pad index %d, x %d y %d (line [Pad] "
         "simulated stick in TruMenu.log; pad.state shows the ring selection)", r.set.side == 1 ? 'L' : 'R', r.set.deg,
-        r.set.pct, r.ms, r.btnState ? ", + " : "", r.btnState ? r.btn.name : "", index, r.set.x, r.set.y);
+        r.set.pct, r.ms, r.btnState ? ", + " : "", r.btnState ? r.btn.name : "", guard, index, r.set.x, r.set.y);
     return true;
 }
 // "RB:150" -> one step; "gap=300" -> the gap
@@ -956,7 +1021,7 @@ void ValPadState(char *o, size_t n) {
     else if (g_runActive)
         Out(run, sizeof(run), "%s step %d/%d %s %s (%lu ms), index %lu", g_run.what, g_run.step + 1, g_run.n,
             g_run.steps[g_run.step].name, g_run.phase == kPhDown ? "down" : "gap", now - g_run.phaseStart, g_run.index);
-    char stick[120] = "stick idle", ring[160];
+    char stick[120] = "stick idle", ring[240];
     StickTimeoutLocked(now);
     if (g_stkActive)
         Out(stick, sizeof(stick), "stick %c %d deg %d %% %s (%lu ms of %lu), index %lu", g_stk.set.side == 1 ? 'L' : 'R',
@@ -1085,12 +1150,16 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
                             "[ms 1 .. 3000, default 300] [strength 1 .. 100 %, default 100] [+<button>]: a held thumbstick "
                             "on the pad path (own slot: pad.press works while it is held); +A presses A from half the "
                             "hold time for 100 ms while the stick stays (ms >= 250) - the ring takes A only while the "
-                            "stick is held", false, ValPadLast, RunPadStick},
+                            "stick is held; 0.23.8: +A! presses A only when the ring's selection (ring sel) is the "
+                            "slot of this angle (left stick; checked every poll from half the hold time, the stick "
+                            "stays until A is up; never matched = not pressed, the line says so)", false, ValPadLast,
+     RunPadStick},
     {"pad.stop", "action", "0.23.5: ends pad.press / pad.seq (the buttons are released at the next poll); 0.23.6 also "
                            "pad.stick", false, ValPadLast, RunPadStop},
     {"pad.state", "info", "0.23.5: simulation running / idle, the last simulated press (ms, frames, polls by the game), the "
                           "polled pad indexes, [Pad] LogReal, the last game.mainmenu; 0.23.6: pad.stick, the ring's "
-                          "selection (ring sel, m0xa80 of script 7), the player-status screen", false, ValPadState,
+                          "selection (ring sel, m0xa80 of script 7; 0.23.8 read through its uiintproperty value "
+                          "object), the player-status screen", false, ValPadState,
      nullptr},
     {"pad.logreal", "int", "0.23.5 [Pad] LogReal <0 | 1 | 2>: 1 = a line per real press of A, 2 = of every button (the same "
                            "fields as the simulated line); no argument = off <-> A", false, ValPadLogReal, RunPadLogReal},

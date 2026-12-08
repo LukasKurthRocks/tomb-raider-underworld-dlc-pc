@@ -10749,6 +10749,37 @@ def check_02307():
                      'lookup by ScriptType with a check line)'
 
 
+def check_02308():
+    """0.23.8 (PAD3): kVersion starts with 0.23.8 (or keeps it as a part) and keeps the 0.23.7 part; module Pad reads
+    the ring's members through their property value objects (uifloatproperty 0x851e58 / uiintproperty 0x851e84,
+    RingProp, member data [so+0xc] only - no fallback to so itself), the [Pad] ring lookup line carries the NsUIScreen,
+    the data and the value objects, and pad.stick knows "+A!" (StickButton waits for btnWant = RingSlotOfDeg)."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if ('"TruMenu 0.23.8 (build PAD3' not in ver and '; 0.23.8 PAD3 ' not in ver) or '; 0.23.7 GR3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.8 PAD3 part and keep "; 0.23.7 GR3 "')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    for need in ('kPropFloatVt = 0x00851e58, kPropIntVt = 0x00851e84', 'NsUIScreen 0x%08lx, data [so+0xc] 0x%08lx',
+                 '0.23.8: +A! presses A only when', 'r->btnWant = RingSlotOfDeg(deg);'):
+        if need not in pad:
+            problems.append('TruMenu_Pad.cpp: %r missing' % need)
+    look = fn_body(pad, 'void RingLookup(')
+    for need in ('RingProp(r->data, kRingAll, kPropFloatVt', 'RingProp(r->data, kRingHalf, kPropFloatVt',
+                 'RingProp(r->data, kRingSel, kPropIntVt', 'ReadDword(r->so + 0xc, &r->data)'):
+        if need not in look:
+            problems.append('TruMenu_Pad.cpp: RingLookup must use %r' % need)
+    if 'RingDataOk(so)' in pad:
+        problems.append('TruMenu_Pad.cpp: the fallback "data = so" is disproved (members live in [so+0xc])')
+    if 'g_stk.btnRing != g_stk.btnWant' not in fn_body(pad, 'void StickButton('):
+        problems.append('TruMenu_Pad.cpp: StickButton must hold +A! back until ring sel == btnWant')
+    slots = fn_body(pad, 'int RingSlotOfDeg(')
+    if 'k <= 7' not in slots or 'k + 7' not in slots:
+        problems.append('TruMenu_Pad.cpp: RingSlotOfDeg must follow func 36 (k 2 .. 7 for a >= 0, k + 7 for a < 0)')
+    return problems, 'PAD3 (ring sel through the property value objects of m0xa70 / m0xa38 / m0xa80 / m0xa88, all ' \
+                     'values in the ring lookup line; pad.stick +A! only at the angle\'s slot, described in the item)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -12760,6 +12791,10 @@ def main(argv):
     for p in cproblems307: print('Q02307 %s' % p)
     if not cproblems307: print('ok: 0.23.7 %s' % csummary307)
     problems += cproblems307
+    cproblems308, csummary308 = check_02308()   # 0.23.8 (PAD3)
+    for p in cproblems308: print('Q02308 %s' % p)
+    if not cproblems308: print('ok: 0.23.8 %s' % csummary308)
+    problems += cproblems308
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

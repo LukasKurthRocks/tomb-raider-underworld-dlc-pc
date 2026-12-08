@@ -2973,6 +2973,36 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.8 - PAD3: ring sel through the property value objects, pad.stick +A! (2026-12-08)
+
+Built on 0.23.7 into the workspace folder `local_results/pad3_0812/build` (not installed; md5 of `TruMenu.asi`
+`5ffe4fda96fa4710965368790c6e5120`, 3 414 528 bytes). Offline work: nothing of this build has been played. The fault
+comes from the live run 2026-12-08 02:32:15: `[Pad] ring lookup: ... found screen 0x081f5f40 (UI stack ...), data
+0x00000000 layout check failed (m0xa70 / m0xa38), ring sel -2` - the right screen, but no values.
+
+- **Why the layout check failed (static, workspace `docs\Befund-PAD2-0812.md` section PAD3, ENGINE section 23):** the
+  ring's members are not plain words. Script 7's member table types m0xa38 / m0xa70 as 8:139 `uifloatproperty` and
+  m0xa80 / m0xa88 as 8:138 `uiintproperty`, 8 bytes each: +0 = a value object (0 until the first get / set), +4 a byte.
+  The value sits at value object +4 (`uifloatproperty` get 0x4bf940 `fld [[member]+4]`, `uiintproperty` get 0x4c0170
+  `mov eax, [[member]+4]`; value vtables 0x851e58 / 0x851e84). The member data is `[NsUIScreen+0xc]` (the interpreter
+  0x57ce50 takes self data = `[[frame+4]+0xc]` at 0x57ce76). 0.23.7 compared the value-object pointer with 14.0; its
+  "data 0x00000000" was its own reset after the failed check, not the value of `[so+0xc]`.
+- **`pad.state` ring sel** now reads `[[data+0xa80]+4]` (value object checked by its vtable) after the layout check
+  m0xa70 = 14.0 / m0xa38 = 7.0 through their value objects; the fallback "data = so" is gone. The check line (once per
+  change) carries every step: `[Pad] ring lookup: script 7 = ScriptType 0x..; found screen 0x.. (UI stack; UI stack N
+  screens, visible list M), NsUIScreen 0x.., data [so+0xc] 0x.., m0xa70 obj 0x.. = 14.00 (0x41600000), m0xa38 obj 0x.. =
+  7.00 (0x40e00000), m0xa80 obj 0x.. = <sel>, m0xa88 obj 0x.. = <sub>; [so+0xc] layout ok (m0xa70 = 14.0, m0xa38 = 7.0),
+  ring sel <sel>` (or `no member data ([so+0xc] = 0)` / `layout check failed (m0xa70 / m0xa38 value objects)`).
+- **`pad.stick L <deg> <ms> [strength] +A!`**: A only when ring sel equals the slot of that angle. The slot comes from
+  func 36 rebuilt in `RingSlotOfDeg` (XInput degrees, 0 = up, clockwise: 0 -> 1, 334 -> 2, 206 -> 7, 180 -> 7,
+  167 -> 14, 13 .. 154 -> 8 .. 13). From half the hold time every poll compares ring sel with it; the first match
+  presses A for 100 ms and the stick stays held until A is up. Never matched: A is not pressed, the line says
+  `+A! NOT pressed: ring sel <n>, wanted <w> (<k> checks from half the hold time)`; pressed: `+A! at a - b ms (ring sel
+  <w> when it went down, wanted it)`. Left stick only (the ring reads the left stick of pad 0). Chosen as an option
+  beside `+A` (unchanged): `+A` also serves screens without the ring, where ring sel is -2. No help row: pad.stick has
+  no bar row (TruLink only), and help rows without a row are refused (Q0217) - the item text describes it.
+- Checker: `trumenu_ini_check.py` check_02308 (new). `Set-TruMenu.ps1` knows 0.23.7.
+
 ## 0.23.7 - GR3: fixes after the live tests - accept closes style 1, golden.hold 0 on 23339, NoFreeze kept, ring sel (2026-12-08)
 
 Built on 0.23.6 into the workspace folder `local_results/gr3_0812/build` (not installed; md5 of `TruMenu.asi`
