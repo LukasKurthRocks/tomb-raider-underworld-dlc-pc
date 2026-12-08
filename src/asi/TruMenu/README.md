@@ -3025,7 +3025,7 @@ TruShadowPower missing - the Test cheats member `power.infinite` is grey with it
       TruMenu.ini at once; with `KeepSettingsOnClose=0` the file stays, page TruMenu "Session only" counts it.
 - [ ] `KeepCheatsOnClose=0`: switch god mode on - `[Cheats] State` unchanged in the file; `=1`: `State=cheat.god`.
 - [ ] `[Debug] Persist=1` in the file: one `[Settings] old key(s) only read since 0.23.16` line per start.
-- [ ] Page Fixes -> TruMenu Sound: "Ton-Starts ins Log" writes `[Sound] SoundStartLog`; an INI with only
+- [ ] Page Fixes -> Diagnosis (TruMenu) -> "Log sound starts" (Ton-Starts ins Log) writes `[Sound] SoundStartLog`; an INI with only
       `HistoryLog=1`: the sound monitor line says "SoundStartLog 1 from the old name HistoryLog".
 - [ ] Set Test cheats on: no world pause, no slow motion, no flight; adrenaline / shadow power / arachnophobia on;
       without TruShadowPower: "1 not available (power.infinite - ...)" in the `[Sets] test on:` line.
