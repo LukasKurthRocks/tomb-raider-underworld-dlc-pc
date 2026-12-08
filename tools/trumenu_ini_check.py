@@ -2488,6 +2488,10 @@ def check_0217(ini_path, switches_path):
     if 'const int kQbHelpMax = %d;' % Q217_HELP_MAX not in src:
         problems.append('TruMenu.cpp: kQbHelpMax must be %d (the owner: "nicht zu lange")' % Q217_HELP_MAX)
     rows = qb_rows(src) + [('kQbCosNext', 'Naechstes Kostuem', 'costume.next', '', 'kQbAction', '-1')]
+    # 0.23.15 (DS1): the rows DsPageBuild adds to page TruMenu at the start (from Item::sets)
+    if 'void DsPageBuild(' in src:
+        rows += [('kQbTm', 'DS1', item, '*', 'kQbBool', '-1')
+                 for item in ('menu.diagatstart', 'diag.start', 'set.on', 'set.member')]
     keys = set()
     for hid, harg, text in helps:
         halves = text.split('|')
@@ -4570,7 +4574,9 @@ def check_02237(ini_path, switches_path):
         if keys.get(('Debug', k)) != d: problems.append('TruMenu.cpp: kOpts [Debug] %s must default to %s' % (k, d))
         if '\n%s=%s\n' % (k, d) not in ini: problems.append('%s: [Debug] %s=%s missing' % (os.path.basename(ini_path), k, d))
     for item, typ, val, run in P5_ITEMS_02237:
-        if not re.search(r'\{"%s", "%s", .*?,\s+false,\s+%s,\s+%s\}' % (re.escape(item), typ, val, run), src, re.S):
+        # 0.23.15 (DS1): the class and Item::sets may follow the runner (dbg.keyitems: set Explore)
+        if not re.search(r'\{"%s", "%s", .*?,\s+false,\s+%s,\s+%s(?:,\s*kTmSet,\s*nullptr,\s*false,\s*"[^"]*")?\}' % (
+                re.escape(item), typ, val, run), src, re.S):
             problems.append('TruMenu.cpp: item %s (%s, %s / %s) missing' % (item, typ, val, run))
         if not re.search(r'\{"%s", "[*]?", "' % re.escape(item), src): problems.append('TruMenu.cpp: bar help row %s missing' % item)
     if '"dbg.keyitems", "", kQbBool, kDvKeyItems, kQcLayer, 0, 0}' not in src:
@@ -11010,7 +11016,9 @@ def check_02312():
     for ids, cls in ((TMS1_CHEATS, 'kTmCheat'), (TMS1_SESSION, 'kTmSession'), (TMS1_READING, 'kTmReading')):
         for i in ids:
             if i not in rows: problems.append('TruMenu.cpp: item %s missing' % i)
-            elif cls + '}' not in rows[i][1]: problems.append('TruMenu.cpp: item %s must carry %s' % (i, cls))
+            # 0.23.15 (DS1): Item::sets may follow the class (", nullptr, false, \"test\"}")
+            elif not re.search(re.escape(cls) + r'(?:,\s*nullptr,\s*(?:true|false),\s*"[^"]*")?\}', rows[i][1]):
+                problems.append('TruMenu.cpp: item %s must carry %s' % (i, cls))
     # the word "cheat" (not "cheats", not the key name "[Cheat] ...", not an item id "cheat.<x>") in the text, or the id
     # cheat.<x>
     loose = sorted(i for i, (t, row) in rows.items() if t in ('bool', 'float', 'int') and 'kTm' not in row
@@ -11145,14 +11153,15 @@ def check_02313():
     for item, section, key in ST2_NEW:
         if opts.get((section, key), ('',))[0] != '0':
             problems.append('TruMenu.cpp: kOpts [%s] %s (default 0) missing' % (section, key))
-        if item not in rows or not re.search(r'kTmSet,\s*"%s:%s",\s*true\}' % (section, key), rows[item][1]):
+        if item not in rows or not re.search(r'kTmSet,\s*"%s:%s",\s*true(?:,\s*"[^"]*")?\}' % (section, key),
+                                             rows[item][1]):   # 0.23.15 (DS1): Item::sets may follow
             problems.append('TruMenu.cpp: item %s must carry kTmSet, "%s:%s", true (Item::ini + atStart)' % (item, section, key))
         sect = ini[ini.find('\n[%s]\n' % section):]
         sect = sect[:sect.find('\n[', 2)] if sect.find('\n[', 2) > 0 else sect
         if '\n%s=0\n' % key not in sect:
             problems.append('TruMenu.ini: [%s] %s=0 missing' % (section, key))
     for item, link in ST2_LINKED:
-        if item not in rows or not re.search(r'kTmSet,\s*"%s"\}' % link, rows[item][1]):
+        if item not in rows or not re.search(r'kTmSet,\s*"%s"(?:,\s*false,\s*"[^"]*")?\}' % link, rows[item][1]):
             problems.append('TruMenu.cpp: item %s must carry Item::ini "%s"' % (item, link))
     tick = fn_body(src, 'void TmLinksTick(')
     for need in ('it.atStart', 'TmItemRefused(it)', 'ItemRunNow(it.id, want, o, sizeof(o))', '[Settings] start keys:'):
@@ -11220,7 +11229,7 @@ def check_02314():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.14 (build ST2B' not in ver or '0.23.13 ST2 ' not in ver:
+    if ('TruMenu 0.23.14 (build ST2B' not in ver and '0.23.14 ST2B ' not in ver) or '0.23.13 ST2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.14 ST2B part and keep the 0.23.13 ST2 part')
     pages = src[src.find('const QbPage kQbPages[] = {'):]
     pages = pages[:pages.find('\n};')]
@@ -11261,6 +11270,89 @@ def check_02314():
         problems.append('README.md: section "## 0.23.14 - ST2B ..." missing')
     return problems, 'ST2B (page Configured before page TruMenu, %d pages, rows from the tables, reset with a confirm, ' \
                      'settings.configured, start check once per start)' % len(names)
+
+
+# 0.23.15 (DS1): the switch sets and the members the owner named (item, set word); Item::sets carries them at the item
+DS1_MEMBERS = (('player.invincible', 'test'), ('player.health', 'test::'), ('time.scale', 'test:0.5:1'),
+               ('time.pause', 'test'), ('cheat.onehitkill', 'test'), ('ai.dumb', 'test:all 1:all 0'),
+               ('cheat.flight', 'test-'), ('overlay.position', 'explore'), ('draw.markup', 'explore'),
+               ('dbg.triggers', 'explore'), ('dbg.names', 'explore'), ('dbg.keyitems', 'explore'),
+               ('dbg.collect', 'explore'), ('log.hang', 'climb'), ('log.vein', 'climb'), ('log.grab', 'climb'),
+               ('log.ledge', 'climb'), ('trace.arcs', 'climb'), ('combo.trace', 'fight'), ('fight.trace', 'fight'),
+               ('aim.trace', 'fight'), ('enemy.panel', 'fight'))
+DS1_DIAG = ('log.hang', 'log.vein', 'log.grab', 'log.ledge', 'log.perch', 'log.script', 'log.scriptfile', 'combo.trace',
+            'fight.trace', 'aim.trace', 'dev.musicvars', 'dev.monstermusicvars')
+
+
+def item_sets(row):
+    """the words of Item::sets of a kItems row (the last string before the closing brace), [] = none"""
+    m = re.search(r',\s*(?:true|false),\s*"([^"]*)"\},[ \t]*(?://[^\n]*)?\n?$', row)
+    return m.group(1).split(';') if m else []
+
+
+def check_02315():
+    """0.23.15 (DS1): kVersion starts with 0.23.15 DS1 and keeps 0.23.14 ST2B; Item::sets in TruMenu_Module.h; bar page
+    TruMenu gets Diagnostics at start ([Menu] DiagAtStart default 0, DiagAtStartItems, menu.diagatstart / diag.start)
+    and Switch sets (set.on game thread, set.member, [Menu] SwitchSetMembers); the points and members come from
+    Item::sets (no item id in the section, DsPageBuild in QbPagesBuild after TmLinksBuild); DsStartTick after
+    SetStartCheckTick, one [Diag] line, a module that is off skipped (TmItemRefused); a member run goes through
+    TmAfterItem (Keep cheats on close); the owner's members and diagnosis points carry their words; the repo INI; README"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.15 (build DS1' not in ver or '0.23.14 ST2B ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.15 DS1 part and keep the 0.23.14 ST2B part')
+    hdr = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu_Module.h'), encoding='utf-8').read()
+    if '    const char *sets;' not in hdr:
+        problems.append('TruMenu_Module.h: Item::sets missing')
+    opts, rows = opt_rows(src), item_rows(src)
+    for key, default in (('DiagAtStart', '0'), ('DiagAtStartItems', ''), ('SwitchSetMembers', '')):
+        if opts.get(('Menu', key), (None,))[0] != default:
+            problems.append('TruMenu.cpp: kOpts [Menu] %s (default "%s") missing' % (key, default))
+    for item, typ in (('menu.diagatstart', 'bool'), ('diag.start', 'action'), ('set.on', 'action'),
+                      ('set.member', 'action')):
+        if item not in rows or rows[item][0] != typ:
+            problems.append('TruMenu.cpp: item %s (%s) missing' % (item, typ))
+    if 'set.on' in rows and not re.search(r'"set\.on", "action", .*?, true, ValSetOn,\s*RunSetOn', rows['set.on'][1], re.S):
+        problems.append('TruMenu.cpp: set.on must run on the game thread')
+    for item, word in DS1_MEMBERS:
+        if item not in rows or word not in item_sets(rows[item][1]):
+            problems.append('TruMenu.cpp: item %s must carry Item::sets "%s"' % (item, word))
+    for item in DS1_DIAG:
+        if item not in rows or 'diag' not in item_sets(rows[item][1]):
+            problems.append('TruMenu.cpp: item %s must carry Item::sets "diag"' % item)
+    sec = src[src.find('// ---- 0.23.15 (DS1) diagnosis at start, switch sets ----'):
+              src.find('// ---- end of 0.23.15 diagnosis at start, switch sets ----')]
+    if not sec:
+        return problems + ['TruMenu.cpp: section "0.23.15 (DS1) diagnosis at start, switch sets" missing'], ''
+    named = sorted(i for i, _ in DS1_MEMBERS if '"%s"' % i in sec)
+    if named:
+        problems.append('TruMenu.cpp: the 0.23.15 section must not name items (%s) - Item::sets only' % ', '.join(named))
+    for need in ('SsSpecOf(it, "diag", &s)', 'TmItemRefused(it)', 'TmAfterItem(it.id, ok, r);', '[Diag] at start',
+                 'IniKeep("Menu", key, now);', 'g_tmHideOff', 'ItemRunNow(it.id, s.on, r, sizeof(r))'):
+        if need not in sec: problems.append('TruMenu.cpp: the 0.23.15 section must hold %r' % need)
+    tick = fn_body(src, 'void DsStartTick(')
+    if 'g_dsStartDone' not in tick or tick.count('Log(') != 1:
+        problems.append('TruMenu.cpp: DsStartTick must run once per start with one log line')
+    pad = src[src.find('\n        SetStartCheckTick();'):]
+    if not (0 <= pad.find('\n        DsStartTick();') < pad.find('\n        SaveLoadTick();')):
+        problems.append('TruMenu.cpp: DsStartTick must run after SetStartCheckTick (game thread)')
+    pb = fn_body(src, 'void QbPagesBuild(')
+    if not (0 <= pb.find('TmLinksBuild();') < pb.find('DsPageBuild();')):
+        problems.append('TruMenu.cpp: QbPagesBuild must call DsPageBuild after TmLinksBuild')
+    if 'DsReadOptions(ini);' not in fn_body(src, 'void ReadOptions('):
+        problems.append('TruMenu.cpp: ReadOptions must read the 0.23.15 keys (DsReadOptions)')
+    if 'DsRowOn(e.id, e.arg, &b)' not in fn_body(src, 'bool RadialOn(') or \
+            'DsRowWhy(id, e.arg)' not in fn_body(src, 'const char *RadialWhy('):
+        problems.append('TruMenu.cpp: RadialOn / RadialWhy must ask DsRowOn / DsRowWhy')
+    ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read().replace('\r\n', '\n')
+    for need in ('\nDiagAtStart=0\n', '\nDiagAtStartItems=\n', '\nSwitchSetMembers=\n'):
+        if need not in ini: problems.append('TruMenu.ini: %s missing' % need.strip())
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.15 - DS1' not in readme:
+        problems.append('README.md: section "## 0.23.15 - DS1 ..." missing')
+    return problems, 'DS1 (Diagnostics at start: %d points; Switch sets: %d members of the owner\'s list; from Item::sets, ' \
+                     'one [Diag] line per start)' % (len(DS1_DIAG), len(DS1_MEMBERS))
 
 
 def check_02283():
@@ -13302,6 +13394,10 @@ def main(argv):
     for p in cproblems314: print('Q02314 %s' % p)
     if not cproblems314: print('ok: 0.23.14 %s' % csummary314)
     problems += cproblems314
+    cproblems315, csummary315 = check_02315()   # 0.23.15 (DS1)
+    for p in cproblems315: print('Q02315 %s' % p)
+    if not cproblems315: print('ok: 0.23.15 %s' % csummary315)
+    problems += cproblems315
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

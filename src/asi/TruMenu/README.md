@@ -2973,6 +2973,57 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.15 - DS1: Diagnostics at start, switch sets on bar page TruMenu (2026-12-08)
+
+Built on 0.23.14 into the workspace folder `local_results/ds1_0812/build` (not installed; md5 of `TruMenu.asi`
+`46dbe05bbfc47eaa5c5f36a0539b7a17`, 3 517 952 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played.
+The owner (2026-12-08): diagnosis for the session only, except what is started before the start; one switch
+"Diagnostics at start" with the diagnosis points below it (collapsible); the settings used most often grouped into
+switch sets - Test cheats ("flight off, but it may be in it"), and sets for exploring, climbing and fighting.
+
+- **`Item::sets`** (`TruMenu_Module.h`, new last field, left out = nowhere): where an item stands on page TruMenu,
+  words separated by `;` - `diag` = a diagnosis point; `<set>[-][:<on>[:<off>]]` = a member of the switch set `<set>`
+  (`test`, `explore`, `climb`, `fight`), `-` = in the set but unticked by default, on / off = the arguments the set runs
+  (left out: `1` / `0`; an `on` without `off` = nothing to undo, e.g. `player.health` `test::` = full health once). The
+  core names no item: a module's item that says `diag` or a set stands there by itself.
+- **Group "Diagnostics at start" (Diagnose beim Start)**: the switch `menu.diagatstart` (`[Menu] DiagAtStart`, default
+  0) and the collapsible group "Diagnostic points" (closed at the start) with one tick per point (`diag.start <item>
+  1|0`, kept in `[Menu] DiagAtStartItems` as one comma list - no key per point, so a module's point needs no key of its
+  own and page Configured shows one row). With 1 the ticked points that are not on yet are switched on once in the
+  first level of every start (`DsStartTick` after `SetStartCheckTick`, game thread) and **one** line `[Diag] at start
+  ([Menu] DiagAtStart=1): N point(s) on in the first level (...), M already on, K refused (...), L of a module that is
+  off`; with 0 no line. Diagnosis stays session only otherwise (`kTmSession`; `log.ledge`, `log.grab`, `log.hang` now
+  carry it too). Points: `log.hang`, `log.vein`, `log.grab`, `log.ledge`, `log.perch`, `log.script`, `log.scriptfile`,
+  `combo.trace`, `fight.trace`, `aim.trace`, `dev.musicvars`, `dev.monstermusicvars`.
+- **Group "Switch sets" (Schalter-Saetze)**: per set a group (open) with the switch `set.on <set>` and the collapsible
+  "Members" (closed at the start) with one tick per member (`set.member <set>:<item> 1|0`; `[Menu] SwitchSetMembers`
+  keeps only what differs from `Item::sets`, `<set>:<item>=0|1`). Set on (game thread): every ticked member that is not
+  on yet runs its on argument; set off: only the members this set switched on run their off argument. Each member run
+  goes through `TmAfterItem`, so a cheat follows Keep cheats on close as from its own row. The set's own state is
+  session only. One `[Sets] <set> on|off: ...` line per switch.
+  - Test cheats: `player.invincible`, `player.health` (once), `time.scale` 0.5 / 1, `time.pause`, `cheat.onehitkill`,
+    `ai.dumb all 1` / `all 0`, `cheat.flight` (unticked).
+  - Explore: `overlay.position`, `draw.markup`, `dbg.triggers`, `dbg.names`, `dbg.keyitems`, `dbg.collect`.
+  - Climbing: `log.hang`, `log.vein`, `log.grab`, `log.ledge`, `trace.arcs`.
+  - Fight: `combo.trace`, `fight.trace`, `aim.trace`, `enemy.panel`.
+- A point / member row is named like the item's first bar row on another page and is grey with that item's reason
+  (`RadialWhy`: module off, code check, experimental off, ...); with `[Modules] HideOff=1` the rows of a module that is
+  off are not built. Nothing is written for an item of a module that is off (`diag.start` / `set.member` refuse,
+  `DsStartTick` / `set.on` skip it without a word, counted).
+- Checker `check_02315` (keys, items, the owner's members and points carry their words, no item id in the section,
+  order of the ticks, one log line, the repo INI); `check_02312` / `check_02313` accept `Item::sets` after the class.
+
+TO TEST (Claude + the owner, workspace `docs\Befund-DS1-0812.md` section "Testanleitung"):
+
+- [ ] Page TruMenu: groups "Diagnostics at start" (switch + closed "Diagnostic points") and "Switch sets" (four sets,
+      each with its switch and closed "Members").
+- [ ] Tick `log.hang` and `fight.trace`, Diagnostics at start on, restart, load a level: one line `[Diag] at start
+      ... 2 point(s) on ...`; both rows on.
+- [ ] Set Test cheats on: invincible, full health, slow motion 0.5, world paused, one-hit kill, dumb AI on, flight off;
+      one `[Sets] test on:` line. Off: only those back.
+- [ ] Untick a member, restart: still unticked (`[Menu] SwitchSetMembers`); tick flight: in the set.
+- [ ] `[Modules] Golden=0`: no error, no new line; `menu diag.start` / `menu set.on` over TruLink answer as text.
+
 ## 0.23.14 - ST2B: bar page Configured, start check, settings.configured (2026-12-08)
 
 Built on 0.23.13 into the workspace folder `local_results/st2b_0812/build` (not installed; md5 of `TruMenu.asi`

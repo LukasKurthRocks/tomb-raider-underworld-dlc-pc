@@ -47,6 +47,13 @@ struct Item {
     bool atStart;                            // 0.23.13 (ST2): the key of Item::ini has no start read of its own - the
                                              // core runs the item once with the key's value in the first level
                                              // (TmLinksTick; the runner's own checks decide). Left out = false
+    const char *sets;                        // 0.23.15 (DS1): where the item stands on bar page TruMenu, ';' between
+                                             // the words (nullptr = nowhere): "diag" = a diagnosis point of "Diagnostics
+                                             // at start" ([Menu] DiagAtStart switches it on in the first level);
+                                             // "<set>[-][:<on>[:<off>]]" = a member of the switch set <set> (test,
+                                             // explore, climb, fight): '-' = in the set but unticked by default; on / off
+                                             // = the arguments the set runs (left out: "1" / "0"; an empty off = nothing
+                                             // to undo). A new module's item places itself here - no list in the core
 };
 // quick-bar rows (section "0.17 quick toggles" of TruMenu.cpp)
 enum QbKind { kQbBool = 0, kQbValue, kQbAction, kQbInfo, kQbChoice, kQbLabel, kQbPlanned,

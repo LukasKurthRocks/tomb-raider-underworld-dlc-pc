@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.14 (build ST2B 2026-12-08, bar page Configured before page TruMenu: every "
+const char *const kVersion = "TruMenu 0.23.15 (build DS1 2026-12-08, bar page TruMenu: Diagnostics at start ([Menu] "
+    "DiagAtStart: the ticked diagnosis points on in the first level, one [Diag] line) and Switch sets (Test cheats, "
+    "Explore, Climbing, Fight: one switch each, members ticked per set, off = only what the set switched on) - points "
+    "and members from Item::sets at the item, no list in the core; before: 0.23.14 ST2B 2026-12-08, bar page Configured "
+    "before page TruMenu: every "
     "key whose value now differs from its default with value, default, origin (INI / session / cheat kept) and its bar "
     "row - right jumps to it, X twice = back to the default, a module that is off grey; start check ([Settings] start "
     "check: the keys not taken as in TruMenu.ini, one line per start), settings.configured; before: 0.23.13 ST2 "
@@ -415,6 +419,16 @@ const OptDef kOpts[] = {
                                        "player.invincible, time.scale, ...) are kept in\n[CheatsKept] and switched on again "
                                        "in the first level of the next start, also [Cheats] Persist; 0 = every cheat\n"
                                        "starts off", kTmMenuState},
+    // 0.23.15 (DS1, bar page TruMenu -> Diagnostics at start / Switch sets)
+    {"Menu", "DiagAtStart", "0", "0.23.15 (menu.diagatstart): 1 = the ticked diagnosis points ([Menu] DiagAtStartItems) "
+                                 "are switched on in the first level of\nevery start (one [Diag] line); 0 = diagnosis "
+                                 "stays for the session it was switched on in"},
+    {"Menu", "DiagAtStartItems", "", "0.23.15 (diag.start <item> 1|0): the ticked diagnosis points, comma separated item "
+                                     "ids; the points are the items whose\nItem::sets says \"diag\" (log.hang, log.vein, "
+                                     "fight.trace, ...)"},
+    {"Menu", "SwitchSetMembers", "", "0.23.15 (set.member <set>:<item> 1|0): the members of the switch sets ticked other "
+                                     "than at their definition,\ncomma separated <set>:<item>=0|1 (test, explore, climb, "
+                                     "fight); empty = every member as defined"},
     {"Pad", "BlockInput", "1", "1 = the game gets a neutral pad while the menu is open; 0 = the game sees the pad as well"},
     TRUMENU_MODULE_OPTS("Pad"),              // 0.23.5 (PAD1): [Pad] LogReal - TruMenu_Pad.cpp kPadOpts
     TRUMENU_MODULE_OPTS("Sound"),            // 0.23.10 (SND1): [SoundCompare] GapMs - TruMenu_Sound.cpp kSoundOpts
@@ -1905,6 +1919,20 @@ void TmCheatsTick();   // 0.23.12 (TMS1): [CheatsKept] restore with KeepCheatsOn
 void TmLinksTick();    // 0.23.13 (ST2): the Item::atStart keys in the first level (after TmCheatsTick)
 void SetStartCheckTick();   // 0.23.14 (ST2B): the start check, once in the first level (section "0.23.14 page Configured")
 void ValSettingsConfigured(char *o, size_t n);   // 0.23.14 (ST2B): settings.configured (same section)
+// 0.23.15 (DS1), section "0.23.15 diagnosis at start, switch sets" (after the page Configured section)
+void DsStartTick();    // [Menu] DiagAtStart: the ticked diagnosis points once in the first level
+void DsReadOptions(const char *ini);
+void DsPageBuild();    // bar page TruMenu: the rows of the two groups from Item::sets (QbPagesBuild)
+bool DsRowOn(const char *id, const char *arg, bool *isBool);   // RadialOn: diag.start / set.on / set.member rows
+const char *DsRowWhy(const char *id, const char *arg);         // RadialWhy: a point / member grey with its item's reason
+void ValDiagAtStart(char *o, size_t n);
+bool RunDiagAtStart(const char *arg, char *o, size_t n);
+void ValDiagStart(char *o, size_t n);
+bool RunDiagStart(const char *arg, char *o, size_t n);
+void ValSetOn(char *o, size_t n);
+bool RunSetOn(const char *arg, char *o, size_t n);
+void ValSetMember(char *o, size_t n);
+bool RunSetMember(const char *arg, char *o, size_t n);
 extern bool g_tmLinksRestored;
 void SaveLoadTick();   // 0.18 save.load: a confirmed request, then its progress (game thread)
 void AiTick();         // 0.19 dumb AI: purge / gate patches / brain flags (game thread, section "0.19 dumb AI")
@@ -2399,7 +2427,8 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         TmCheatsTick();                       // 0.23.12 (TMS1): [CheatsKept] restore (KeepCheatsOnClose=1), once
         TmLinksTick();                        // 0.23.13 (ST2): Item::atStart keys (displays) once in the first level
         SetStartCheckTick();                  // 0.23.14 (ST2B): start check, once 3 s into the first level
-        SaveLoadTick();                       // 0.18 save.load (cheap: one flag while idle)
+        DsStartTick();                        // 0.23.15 (DS1): [Menu] DiagAtStart, once in the first level
+        SaveLoadTick();                      // 0.18 save.load (cheap: one flag while idle)
         AiTick();                             // 0.19 dumb AI (cheap while everything is off: no walk)
         SndMuteTick();                        // 0.20 music / ambience mutes (cheap while off: one flag each)
         SgTick();                             // 0.21.8 sound group sliders (cheap while all are 100 % and none is ours)
@@ -48588,7 +48617,7 @@ const Item kItems[] = {
     {"guard.dump", "action", "TruGuard: full dump + thread snapshot now (arg = reason; also works while hung)", false,
      ValGuardOverlay, RunGuardDump},
     {"overlay.position", "bool", "Lara position overlay ([Menu] Overlay)", false, ValOverlay, RunOverlay, kTmSet,
-     "Menu:Overlay"},                        // 0.23.13 (ST2): the start key, written after a run
+     "Menu:Overlay", false, "explore"},      // 0.23.13 (ST2): the start key, written after a run; 0.23.15: set Explore
     {"overlay.larain", "bool", "0.18: the overlay's line 'Lara in: <trigger> <id>' (every trigger kind, also without a "
                                "trigger layer; [Menu] OverlayLaraIn)", false, ValOvLaraIn, RunOvLaraIn, kTmSet, "Menu:OverlayLaraIn"},
     {"overlay.facing", "bool", "0.22.83 [0|1]: the overlay shows Lara's rotation in degrees, her facing (compass + arrow) "
@@ -48627,10 +48656,11 @@ const Item kItems[] = {
                          "date / time for this profile or locked, calls", false, ValAchList, nullptr},
     {"ach.status", "info", "0.22.34: [Achievements] Enabled, patch state, unlocked count, profile, calls, file", false,
      ValAchStatus, nullptr},
-    {"cheat.flight", "bool", "cheatMode + message 12 (flight), needs a level", true, ValCheat, RunCheat, kTmCheat},
+    {"cheat.flight", "bool", "cheatMode + message 12 (flight), needs a level", true, ValCheat, RunCheat, kTmCheat,
+     nullptr, false, "test-"},               // 0.23.15 (DS1): in the set Test cheats, unticked (owner: "Fliegen aus")
     {"cheat.speed", "float", "flight speed per 30 fps frame (RT up / LT down)", false, ValSpeed, RunSpeed, kTmCheat},
     {"draw.markup", "bool", "markup boxes / poly lines projected with the game camera (experimental; [Debug] Markup)", false,
-     ValDrawMarkup, RunDrawMarkup, kTmSet, "Debug:Markup"},   // 0.23.13 (ST2): the start key, written after a run
+     ValDrawMarkup, RunDrawMarkup, kTmSet, "Debug:Markup", false, "explore"},   // 0.23.13 (ST2); 0.23.15: set Explore
     {"draw.ledges", "bool", "only ledge-grab markup (flag bit 30), turns draw.markup on ([Debug] Ledges, 0.23.13)", false,
      ValDrawLedges, RunDrawLedges, kTmSet, "Debug:Ledges", true},   // 0.23.13 (ST2): new key, on again in the first level
     {"draw.scale", "action", "<w> <h> of the projected screen space (default 512 448)", false, ValDrawScale, RunDrawScale},
@@ -48652,9 +48682,9 @@ const Item kItems[] = {
     {"ammo.show", "info", "reserve ammo u16 playerstate+0x51c, types 0..5", false, ValAmmo, nullptr},
     {"ammo.set", "action", "<type 0..5> <n>: reserve ammo, experimental", true, ValAmmo, RunAmmoSet},
     {"player.health", "float", "float playerstate+0x628 (\"\" = MaxHealth 0x6e7990), experimental", true, ValHealth,
-     RunHealth, kTmCheat},
+     RunHealth, kTmCheat, nullptr, false, "test::"},   // 0.23.15 (DS1): set Test cheats - full health once, no undo
     {"player.invincible", "bool", "health = MaxHealth every game frame (variant A), experimental", false, ValInvincible,
-     RunInvincible, kTmCheat},
+     RunInvincible, kTmCheat, nullptr, false, "test"},   // 0.23.15 (DS1)
     {"level.current", "info", "unit name at GameTracker+0x38", false, ValUnit, nullptr},
     {"level.list", "info", "all offered units by group (PC unitlist.txt)", false, ValLevelList, nullptr},
     {"level.presets", "info", "preset units ([Levels] List)", false, ValLevels, nullptr},
@@ -48886,8 +48916,10 @@ const Item kItems[] = {
     // 0.3
     {"dev.list", "info", "original developer menu: id type=value (page; row) for every value / action row", false,
      ValDevList, nullptr},
-    {"time.scale", "float", "timeDilation 0xe7f1d0 (0..10, \"\" = 1)", false, ValTimeScale, RunTimeScale, kTmCheat},
-    {"time.pause", "bool", "freeze the world: streamFlags 0xe7f0b8 bit 0x1000", true, ValPause, RunPause, kTmCheat},
+    {"time.scale", "float", "timeDilation 0xe7f1d0 (0..10, \"\" = 1)", false, ValTimeScale, RunTimeScale, kTmCheat,
+     nullptr, false, "test:0.5:1"},          // 0.23.15 (DS1): set Test cheats - slow motion 0.5, back to 1
+    {"time.pause", "bool", "freeze the world: streamFlags 0xe7f0b8 bit 0x1000", true, ValPause, RunPause, kTmCheat,
+     nullptr, false, "test"},                // 0.23.15 (DS1)
     // 0.10.3 (F7): the sound with the world freeze - runtime switches over the ini keys; 0.23.12 (TMS1): the key is
     // written after a run (Item::ini) - kept over a restart with [Menu] KeepSettingsOnClose=1
     {"time.freezesound", "bool", "0.10.3 [Radial] FreezeSound: the sound pauses while the ring holds the world "
@@ -48925,9 +48957,10 @@ const Item kItems[] = {
     {"log.page", "info", "last log.lines lines (Tru*.log tails + script prints, log.filter)", false, ValLogPage, nullptr},
     {"log.show", "info", "last script print / log lines", false, ValScriptLines, nullptr},
     {"log.script", "bool", "redirect the 8 NsCoreBase print / log natives to the log page", true, ValScriptLog,
-     RunScriptLog, kTmSession},
+     RunScriptLog, kTmSession, nullptr, false, "diag"},   // 0.23.15 (DS1): a point of Diagnostics at start
     {"log.scriptfile", "bool", "0.16: the script lines also into TruMenu.log ('script: ...', MaxLinesPerSecond, repeats "
-                               "counted; needs log.script)", false, ValScriptFile, RunScriptFile, kTmSession},
+                               "counted; needs log.script)", false, ValScriptFile, RunScriptFile, kTmSession, nullptr,
+     false, "diag"},
     // 0.23.13 (ST2): the log page's look keeps its [Log] start keys (Item::ini, written after a run)
     {"log.overlay", "bool", "log lines in the bottom-left corner ([Log] Overlay)", false, ValLogOverlay, RunLogOverlay,
      kTmSet, "Log:Overlay"},
@@ -48966,10 +48999,10 @@ const Item kItems[] = {
     {"voice.full", "action", "0.22.18 en|fr|de|...: whole game language - speech now, registry Language (0x478010) for the "
                              "texts at the next start", true, ValVlFull, RunVlFull},
     {"dev.musicvars", "bool", "developer flag Show Music Vars ([0xe7f098] & 0x10000000; row from the original table)", true,
-     ValMusicVars, RunMusicVars, kTmSession},
+     ValMusicVars, RunMusicVars, kTmSession, nullptr, false, "diag"},   // 0.23.15 (DS1)
     {"dev.monstermusicvars", "bool", "developer flag Show Monster Music Vars ([0xe7f0a0] & 0x01000000; no reader in "
                                      "retail known)", true, ValMonsterMusicVars, RunMonsterMusicVars,
-     kTmSession},
+     kTmSession, nullptr, false, "diag"},
     // 0.9 saves (P0d): file operations of TruMenu; delete / restore / import: twice within 10 s, never over TruLink
     {"save.folder", "info", "the game's save folder (as tru.exe 0x78b550) and the backup folder TruMenu.saves", false,
      ValSaveFolder, nullptr},
@@ -49043,7 +49076,7 @@ const Item kItems[] = {
                               "also types 8 / 5; no flight since 0.10.2; instant deaths still kill) [PC has it]", true,
      ValCheatGodFull, RunCheatGodFull, kTmCheat},
     {"cheat.onehitkill", "bool", "one-hit kill 0xe91ffd through ENEMY_ToggleOneHitKill 0x60f670 [PC has it]", true,
-     ValCheatOhk, RunCheatOhk, kTmCheat},
+     ValCheatOhk, RunCheatOhk, kTmCheat, nullptr, false, "test"},   // 0.23.15 (DS1): set Test cheats
     {"cheat.enemyhealth", "bool", "show enemy health 0xe91ffc (EnemyProcessFunc prints hit points) [PC has it]", true,
      ValCheatEnemyHp, RunCheatEnemyHp, kTmCheat},
     {"cheat.ammo", "bool", "infinite ammo: weapon data INSTANCE_Query(inst, 0x36)+0x88 |= 0x80 per slot weapon "
@@ -49134,7 +49167,8 @@ const Item kItems[] = {
                               "shown", false, ValLblGear, RunLblGear},
     // 0.22.37 debug view P5 (section "0.22.37 debug view P5"; render thread, read only)
     {"dbg.keyitems", "bool", "0.22.37: key items - carryable parts, switches, doors, grapple points, part -> target lines "
-                             "with state (lies / carried? / inserted, uber node)", false, ValDvKeyItems, RunDvKeyItems},
+                             "with state (lies / carried? / inserted, uber node)", false, ValDvKeyItems, RunDvKeyItems,
+     kTmSet, nullptr, false, "explore"},     // 0.23.15 (DS1): set Explore
     {"dbg.plates", "bool", "0.22.62: pressure plates, weights and pole holes with their state (pressed / up, weights on it, "
                            "hole free / filled) - since 0.22.62 apart from dbg.keyitems (default off; [Debug] Plates, "
                            "0.23.13)", false, ValKiPlates, RunKiPlates, kTmSet, "Debug:Plates", true},
@@ -49217,7 +49251,8 @@ const Item kItems[] = {
                          "(default off; [Debug] FallBox)", false, ValFallBox, RunFallBox, kTmSet, "Debug:FallBox", true},
     {"trace.arcs", "bool", "0.22.60: draw the arc of Lara's flight from the game's launch call (p0 + v0 t + g t^2 / 2, R2b) to "
                            "the ground probe hit, the jump target, and the path of the last thrown object (default off; "
-                           "[Debug] TraceArcs)", false, ValArcs, RunArcs, kTmSet, "Debug:TraceArcs", true},
+                           "[Debug] TraceArcs)", false, ValArcs, RunArcs, kTmSet, "Debug:TraceArcs", true,
+     "climb"},                               // 0.23.15 (DS1): set Climbing (the jump arc)
     {"jump.preview", "bool", "0.22.62: dashed jump preview while Lara stands - the arcs of the jump kinds in her target "
                              "slots T+0xb00 / T+0xc90 (jump table, R11), 'du landest auf <markup>' or 'kein Ziel, "
                              "Fallhoehe x m' (default off; [Debug] JumpPreview)", false, ValJumpPreview, RunJumpPreview,
@@ -49236,10 +49271,11 @@ const Item kItems[] = {
                           "gt+0xc94 (flags, item, matrix rotated / straight); DROP line with field diffs on > 100 units z "
                           "in one frame; read only (default on); 0.22.67 (B1): DROP only downwards (up = LIFT), the W5 "
                           "lines P1-P5 (deferred transition [m+0x514], jump press, leave of 1191, pillar box warning, "
-                          "pillar point dz)", false, ValLogPerch, RunLogPerch, kTmSession},
+                          "pillar point dz)", false, ValLogPerch, RunLogPerch, kTmSession, nullptr, false,
+     "diag"},                                // 0.23.15 (DS1): a point of Diagnostics at start
     {"log.vein", "bool", "0.22.67 (B1 N10): [Vein] lines from record 455 until 3 s after 1460..1517 - action 52 bits, raw pad "
                          "A, [m+0x514] / [m+0x53c], record changes, take-off 455 -> 260, docking 311 -> 1477; read only "
-                         "(default on)", false, ValLogVein, RunLogVein, kTmSession},
+                         "(default on)", false, ValLogVein, RunLogVein, kTmSession, nullptr, false, "climb;diag"},
     {"costume.keep", "info", "0.22.67 (B1 K1): the checkpoint costume (s16)[gd+0x20c], its tracker status / references, the "
                              "reload gate after a live switch, requests / refusals", false, ValCosKeep, nullptr},
     // 0.22.70 (B5), section "0.22.70 B5"
@@ -49270,7 +49306,8 @@ const Item kItems[] = {
                            "default on)", false, ValStickyLog, RunStickyLog},
     {"log.ledge", "bool", "0.22.70 (B5 P5): [Ledge] dz per box at 0x726346 / 0x726395 / 0x7263dd and [Fall] refused vein "
                           "boxes (type 22 / 23) in the fall modes (call 0x7295a9 -> 0x723330); two read-only hooks while on "
-                          "(session only, default off)", true, ValLogLedge, RunLogLedge},
+                          "(session only, default off)", true, ValLogLedge, RunLogLedge, kTmSession, nullptr, false,
+     "climb;diag"},                          // 0.23.15 (DS1): set Climbing, a point of Diagnostics at start
     {"log.parts", "bool", "0.22.70 (B5 P5): [Parts] one line per part of each multibody anchor within 30 m (node, position, "
                           "bone 0, body, hidden bits, no-draw) and a warning for an object check count > 64; read only "
                           "(session only, default on)", false, ValLogParts, RunLogParts},
@@ -49300,10 +49337,11 @@ const Item kItems[] = {
                                "missing parts); records + nodes before and 1 s later in the log", true, ValPzSolve, RunPzSolve},
     {"log.grab", "bool", "0.22.71 (B6 M4): [GrabTry] per take-off - caught / floor / death within 3 s, the edge (place along "
                          "it, to the end, heading vs yaw), speed, the TU rule with log.ledge; read only (session only, "
-                         "default off)", false, ValLogGrab, RunLogGrab},
+                         "default off)", false, ValLogGrab, RunLogGrab, kTmSession, nullptr, false, "climb;diag"},
     {"log.hang", "bool", "0.22.71 (B6 M5): [Hang] every 100 ms while an attach box is set - box, carrier and its yaw, Lara's "
                          "record, the nearest HInfo box and its flag word; 0.22.73: + cam=<s32 at 0xe80548> (camera mode, "
-                         "unproven); read only (session only, default off)", false, ValLogHang, RunLogHang},
+                         "unproven); read only (session only, default off)", false, ValLogHang, RunLogHang, kTmSession,
+     nullptr, false, "climb;diag"},          // 0.23.15 (DS1): set Climbing, a point of Diagnostics at start
     {"mark", "action", "0.22.75 (M33) <text>: one [Mark] line with Lara's position and record - an anchor for "
                        "compare_pc_xenia_logs.py (TruXenia: mark <text>); TruLink: menu mark <text>", false, ValMkMark, RunMkMark},
     {"markup.dump", "action", "0.22.75 (M33) [m]: every markup box within the radius (default 15 m) as [Markup] lines - id, "
@@ -49448,7 +49486,8 @@ const Item kItems[] = {
     {"dbg.view", "bool", "0.14: master switch - every 0.14 layer + dbg.labels + draw.markup + the [Debug] ViewNav "
                          "switches on / off (nav.off); each one stays switchable alone", false, ValDvView, RunDvView},
     {"dbg.triggers", "bool", "0.14: trigger wireframes of every kind (the game's plane / volume lists: box, sphere, "
-                             "plane quad, coloured by kind)", false, ValDvTriggers, RunDvTriggers},
+                             "plane quad, coloured by kind)", false, ValDvTriggers, RunDvTriggers, kTmSet, nullptr, false,
+     "explore"},                             // 0.23.15 (DS1): set Explore
     {"dbg.show", "action", "0.14 <layer> [0|1]: one layer - death, fire, checkpoint, water, sound, volume, plane, unknown "
                            "(trigger kinds), portals, checkpoints, trglabels, legend, names, slide, enemycoll (no 0 / 1 = "
                            "flip)", false, ValDvShow,
@@ -49464,7 +49503,8 @@ const Item kItems[] = {
                           "longest, frames over 33.4 / 100 ms); TruMenu.log has one [Frame] line a minute", false,
      ValFrameNow, nullptr},
     {"dbg.names", "bool", "0.14: object names - the name (live PC object list) and intro id of every instance matching "
-                          "[Debug] NameMatch, nearest to the camera first", false, ValDvNames, RunDvNames},
+                          "[Debug] NameMatch, nearest to the camera first", false, ValDvNames, RunDvNames, kTmSet, nullptr,
+     false, "explore"},                      // 0.23.15 (DS1): set Explore
     {"dbg.namefilter", "action", "0.14 <list|*>: object names only for names containing one of the comma-separated parts "
                                  "(e.g. thrall); * = every instance", false, ValDvNameFilter, RunDvNameFilter},
     {"dbg.namecolour", "action", "0.14 white|yellow|cyan|magenta|RRGGBB: colour of the object names ([Debug] NameColour)",
@@ -49675,7 +49715,7 @@ const Item kItems[] = {
     {"ai.dumb", "action", "0.19 off|all|sharks|spiders|thralls|filter [0|1] | list <name parts>: enemies ignore Lara - "
                           "every AI enemy or those whose object name holds a part; purge = the engine's sense reset "
                           "0x65a140 per frame, gate = 4 call gates + 1 vtable slot ([AI] Dumb / DumbFilter / DumbMode)",
-     true, ValAiDumb, RunAiDumb, kTmCheat},
+     true, ValAiDumb, RunAiDumb, kTmCheat, nullptr, false, "test:all 1:all 0"},   // 0.23.15 (DS1): set Test cheats
     {"ai.mode", "action", "0.19 purge|gate: how ai.dumb works - purge (stage A, no code patch) or gate (stage B, patched "
                           "while ai.dumb is on in a level)", true, ValAiMode, RunAiMode, kTmCheat},
     {"ai.noinvestigate", "bool", "0.19: the ai.dumb enemies (every AI enemy while ai.dumb is off / all) do not walk to "
@@ -49687,7 +49727,7 @@ const Item kItems[] = {
     // 0.20 (docs\Befund-TruMenu-020-0611.md)
     {"dbg.collect", "bool", "0.20: collectibles - every *_rw_* reward by kind and every reward pot / weight-break container "
                             "('enth\303\244lt Artefakt' + reward index), nearest MarkMax within MarkRadius", false, ValDvCollect,
-     RunDvCollect},
+     RunDvCollect, kTmSet, nullptr, false, "explore"},   // 0.23.15 (DS1): set Explore
     {"dbg.enemies", "bool", "0.20: enemies - every AI enemy coloured by kind, label name + intro id + LP + distance, "
                             "thralls with the targeter 9 line", false, ValDvEnemies, RunDvEnemies},
     {"media.mutemusic", "bool", "0.20.1: background music muted - the FMOD channel groups of the music groups muted "
@@ -49919,15 +49959,16 @@ const Item kItems[] = {
                          "reaction; read-only", false, ValAw, RunAw},
     {"combo.trace", "bool", "0.22.9 1|0: per enemy hit one log line - Lara's chart record path (combo), LP / stamina before "
                             "-> after, the enemy's reaction state; no argument = report only; off by default", false, ValCt,
-     RunCt, kTmSession},
+     RunCt, kTmSession, nullptr, false, "fight;diag"},   // 0.23.15 (DS1): set Fight, a point of Diagnostics at start
     // 0.22.11 (section "0.22.11 fight.trace")
     {"fight.trace", "bool", "0.22.11 1|0: TSV lines in TruXenia's column layout (+ PC columns) into TruFight.log - every "
                             "100 ms the AI enemies within 6000 units whose LP / states / target changed, and Lara / power / "
                             "time scale / camera lines; for tools/fight_trace_compare.py; no argument = report; off by default",
-     false, ValFt, RunFt, kTmSession},
+     false, ValFt, RunFt, kTmSession, nullptr, false, "fight;diag"},   // 0.23.15 (DS1)
     {"enemy.panel", "bool", "0.22.11 1|0: Gegneranzeige at the right edge - nearest AI enemy within 3000 units: LP bar, "
                             "stamina, states, target, attack slot, attack record, last 3 hits, Lara LP / power / time scale "
-                            "([Debug] EnemyPanel, 0.23.13)", false, ValEp, RunEp, kTmSet, "Debug:EnemyPanel", true},
+                            "([Debug] EnemyPanel, 0.23.13)", false, ValEp, RunEp, kTmSet, "Debug:EnemyPanel", true,
+     "fight"},                               // 0.23.15 (DS1): set Fight
     {"ring.bits", "info", "0.22.13: the combat reticle request (K-5) - CM+0x1fc bits 9 / 10 / 11 / 21, HUD group 12 of "
                           "0xfae924, style 0xfae8ac, position, reticle +0x40 bits 6 / 9; read only (an info item: it never "
                           "switches anything)", false, ValRg, nullptr},
@@ -49936,7 +49977,7 @@ const Item kItems[] = {
                           "33 / LT action 35 held), game gates, weapon slot, aim timers + tuning bytes, CM+0x1fc bits 9 / 10 / 11 / 18 / 19 / "
                           "20 / 21, Lara's chart records, targeter 0 (flags, target, candidates by group / rejected with "
                           "distance and angle), nearest enemy, why code; read only; no argument = report; off by default",
-     false, ValAm, RunAm, kTmSession},
+     false, ValAm, RunAm, kTmSession, nullptr, false, "fight;diag"},   // 0.23.15 (DS1)
     {"aim.why", "info", "0.22.15: why the nearest enemy is not locked on - the first blocking step of the lock-on path "
                         "(weapon, game gates, aim input, chart bit 18, bits 9 / 10, targeter 0 group / rejected) in plain "
                         "words (quick bar language); read only (an info item: it never switches anything)",
@@ -50174,6 +50215,21 @@ const Item kItems[] = {
                                     "kept), the bar row (page -> group -> row) or INI only, a module that is off; then the "
                                     "start check (keys not taken as in TruMenu.ini)", false, ValSettingsConfigured, nullptr,
      kTmReading},
+    // 0.23.15 (DS1, bar page TruMenu): diagnosis at start and switch sets - the points / members are the items whose
+    // Item::sets names them (section "0.23.15 diagnosis at start, switch sets")
+    {"menu.diagatstart", "bool", "0.23.15 1|0 ([Menu] DiagAtStart, default 0): 1 = the ticked diagnosis points are "
+                                 "switched on in the first level of every start, one [Diag] line; 0 = diagnosis for the "
+                                 "session only", false, ValDiagAtStart, RunDiagAtStart},
+    {"diag.start", "action", "0.23.15 [<item> [1|0]]: tick / untick a diagnosis point of 'Diagnostics at start' "
+                             "([Menu] DiagAtStartItems; the points are the items whose Item::sets says diag); no argument "
+                             "= the points and their ticks", false, ValDiagStart, RunDiagStart},
+    {"set.on", "action", "0.23.15 [<set> [1|0]]: a switch set (test, explore, climb, fight) on = every ticked member on "
+                         "(the arguments of its Item::sets), off = only the members the set switched on back off; a "
+                         "cheat follows Keep cheats on close; no argument = the sets and their state", true, ValSetOn,
+     RunSetOn},
+    {"set.member", "action", "0.23.15 [<set>:<item> [1|0]]: tick / untick a member of a switch set "
+                             "([Menu] SwitchSetMembers keeps what differs from the item's Item::sets); no argument = every "
+                             "member", false, ValSetMember, RunSetMember},
 };
 
 // 0.23.1 (MOD1): kItems with the registered modules' items in place of their marker rows (ItemCount / ItemAt, section
@@ -52382,6 +52438,8 @@ const char *RadialWhy(const RadItem &e) {
     const char *id = e.id;
     const char *modWhy = ModuleItemWhy(id);  // 0.23.1 (MOD1): its module is off / its sub-module has no state
     if (modWhy[0]) return modWhy;
+    const char *dsWhy = DsRowWhy(id, e.arg);   // 0.23.15 (DS1): a diagnosis point / set member: its item's reason
+    if (dsWhy[0]) return dsWhy;
     const char *flowWhy = FlowRadWhy(id);   // 0.11: flow.* entries need a loaded flow
     if (flowWhy[0]) return flowWhy;
     const struct { const char *id; bool ok; const char *why; } cheats[] = {
@@ -52601,6 +52659,8 @@ bool RadialOn(const RadItem &e, bool *isBool) {
         bool b = false;
         const bool on = W8RowOn(e.id, e.arg, &b);
         if (b) { *isBool = true; return on; }
+        const bool ds = DsRowOn(e.id, e.arg, &b);   // 0.23.15 (DS1): diag.start / set.on / set.member <one word>
+        if (b) { *isBool = true; return ds; }
     }
     // 0.22.16: "gfx.next <RegistryName>" (one word) shows the registry value of the next start (bar bool rows)
     if (e.child < 0 && !e.special && !e.bad[0] && e.arg[0] && !strchr(e.arg, ' ') && !_stricmp(e.id, "gfx.next")) {
@@ -56136,6 +56196,11 @@ const QbHelp kQbHelp[] = {
     {"menu.restartkeys", "*", "Diese Werte wirken erst nach Neustart|These values act after a restart"},
     {"menu.pausegame", "*", "Spielzeit steht, solange das Men\303\274 offen ist|Game time stops while the menu is open"},
     {"quick.rememberpage", "*", "Leiste \303\266ffnet auf der letzten Seite|The bar opens on the page shown last"},
+    // 0.23.15 (DS1): diagnosis at start, switch sets
+    {"menu.diagatstart", "*", "An = Haken unten im 1. Level jedes Starts an|On = ticked points on in each start's level 1"},
+    {"diag.start", "*", "Haken = mit Diagnose beim Start einschalten|Ticked = switched on with Diagnostics at start"},
+    {"set.on", "*", "An = Mitglieder an, aus = nur die vom Satz|On = members on; off = only the ones it switched on"},
+    {"set.member", "*", "Haken = der Satz schaltet diese Zeile mit|Ticked = the set switches this row too"},
     // 0.22.94 (LL1b)
     {"lamp.solo", "*", "Alle anderen Lichter dunkel, endet bei Unit-Wechsel|Every other light dark (memory only), ends at "
                        "a unit change"},
@@ -56650,6 +56715,7 @@ void QbPagesBuild() {
         pg.n = n;
     }
     TmLinksBuild();                          // 0.23.13 (ST2): the Cheats group's jump rows (after the modules' rows)
+    DsPageBuild();                           // 0.23.15 (DS1): page TruMenu - diagnosis points, switch sets (Item::sets)
 }
 const char *TmHelpText(const char *id, const char *arg) {
     for (int k = 0; k < g_tmN; ++k)
@@ -57578,6 +57644,8 @@ const char *const kQbStartClosed[] = {"set_gfxn", "set_gfxdev", "set_tm", "ton_g
                                       "tls_ui", "tls_sp", "tls_mu",
                                       "rc_wpgive", "rc_geargive", "fig_wpvals"};   // 0.23.0 (GI1): give lists, values
 bool QbStartClosed(const char *key) {
+    // 0.23.15 (DS1): the diagnosis points and the members of every switch set start closed (one rule, no set names)
+    if (!_stricmp(key, "ds_items") || !_strnicmp(key, "ssm_", 4)) return true;
     for (const char *k : kQbStartClosed)
         if (!_stricmp(k, key)) return true;
     return false;
@@ -77955,6 +78023,481 @@ void ValSettingsConfigured(char *o, size_t n) {
 }
 // ---- end of 0.23.14 page Configured ----
 
+// ---- 0.23.15 (DS1) diagnosis at start, switch sets ----
+// owner 2026-12-08: "Genau ein Diagnose Schalter fuer den Start und darunter (einklappbar mit DiagnosePunkten)", "Test.Cheat
+// Gruppe finde ich gut ... Fliegen aus, kann aber mit rein", "Schalter Saetze gerne machen". Bar page TruMenu gets two
+// groups after the rows of kQbTm, built once in QbPagesBuild from the items' Item::sets (TruMenu_Module.h). The core
+// names no item: an item (also a module's) that says "diag" or "<set>" stands there by itself; its row is grey with the
+// item's own reason (module off, code check failed, ...) and hidden with [Modules] HideOff=1 while its module is off.
+//   Diagnostics at start: [Menu] DiagAtStart (menu.diagatstart) and one tick per point ([Menu] DiagAtStartItems,
+//     diag.start). With 1 the ticked points are switched on once in the first level of every start (DsStartTick, one
+//     [Diag] line); otherwise diagnosis stays for the session it was switched on in (Item::keep kTmSession).
+//   Switch sets: per set one switch (set.on <set>, session only) and its members (set.member <set>:<item>, ticked as
+//     defined unless [Menu] SwitchSetMembers says otherwise). On = every ticked member that is not on yet runs its "on"
+//     argument (game thread); off = only the members this set switched on run their "off" argument. Every member run
+//     goes through TmAfterItem, so a cheat follows Keep cheats on close as from its own row.
+struct SsSet { const char *name, *de, *en; };
+const SsSet kSsSets[] = {{"test", "Test-Cheats", "Test cheats"}, {"explore", "Erkunden", "Explore"},
+                         {"climb", "Klettern", "Climbing"}, {"fight", "Kampf", "Fight"}};
+const int kSsSetN = static_cast<int>(sizeof(kSsSets) / sizeof(kSsSets[0]));
+const int kDsListMax = 1024;
+SRWLOCK g_dsLock = SRWLOCK_INIT;             // the two lists below (render thread, TruLink thread, game thread)
+char g_dsItems[kDsListMax] = "";             // [Menu] DiagAtStartItems: item ids
+char g_ssMembers[kDsListMax] = "";           // [Menu] SwitchSetMembers: <set>:<item>=0|1
+volatile LONG g_dsAtStart = 0;               // [Menu] DiagAtStart
+bool g_dsStartDone = false;                  // game thread: DsStartTick ran this start
+volatile LONG g_ssOn[kSsSetN];               // a set is on (game thread writes, the bar reads)
+volatile LONG g_ssDidN[kSsSetN];             // members it switched on (count for the bar / TruLink)
+char g_ssDid[kSsSetN][kDsListMax];           // game thread: the ids of those members
+// one word of Item::sets: "<name>[-][:<on>[:<off>]]"
+struct SsSpec { bool ticked; char on[64], off[64]; };
+void SsSpecParse(const char *p, const char *e, SsSpec *s) {
+    s->ticked = true;
+    strcpy_s(s->on, sizeof(s->on), "1");
+    strcpy_s(s->off, sizeof(s->off), "0");
+    if (p < e && *p == '-') { s->ticked = false; ++p; }
+    if (p >= e || *p != ':') return;
+    const char *on = p + 1;
+    const char *colon = static_cast<const char *>(memchr(on, ':', static_cast<size_t>(e - on)));
+    const char *onEnd = colon ? colon : e;
+    _snprintf_s(s->on, sizeof(s->on), _TRUNCATE, "%.*s", static_cast<int>(onEnd - on), on);
+    s->off[0] = 0;                           // an "on" without "off": nothing to undo
+    if (colon) _snprintf_s(s->off, sizeof(s->off), _TRUNCATE, "%.*s", static_cast<int>(e - colon - 1), colon + 1);
+}
+// the word of Item::sets for <name> (a set or "diag"); false = the item is not there
+bool SsSpecOf(const Item &it, const char *name, SsSpec *s) {
+    if (!it.sets || !it.run) return false;
+    const size_t len = strlen(name);
+    for (const char *p = it.sets; *p;) {
+        const char *e = strchr(p, ';');
+        if (!e) e = p + strlen(p);
+        const bool hit = !_strnicmp(p, name, len) && (p + len == e || p[len] == '-' || p[len] == ':');
+        if (hit) { SsSpecParse(p + len, e, s); return true; }
+        p = *e ? e + 1 : e;
+    }
+    return false;
+}
+int SsIndex(const char *name) {
+    for (int k = 0; name && k < kSsSetN; ++k)
+        if (!_stricmp(kSsSets[k].name, name)) return k;
+    return -1;
+}
+// the token of a comma list that starts with prefix (exact: the whole token); the text after the prefix, nullptr = none
+const char *DsListFind(const char *list, const char *prefix, bool exact) {
+    const size_t len = strlen(prefix);
+    for (const char *p = list; *p;) {
+        while (*p == ',' || *p == ' ') ++p;
+        const bool hit = !_strnicmp(p, prefix, len) && (!exact || !p[len] || p[len] == ',' || p[len] == ' ');
+        if (hit) return p + len;
+        while (*p && *p != ',') ++p;
+    }
+    return nullptr;
+}
+// the list without the tokens DsListFind finds, then add (none when empty); false = it does not fit (list unchanged)
+bool DsListPut(char *list, size_t size, const char *prefix, bool exact, const char *add) {
+    char copy[kDsListMax], out[kDsListMax] = "", *context = nullptr;
+    strncpy_s(copy, sizeof(copy), list, _TRUNCATE);
+    size_t used = 0;
+    bool fits = true;
+    for (char *t = strtok_s(copy, ", ", &context); t; t = strtok_s(nullptr, ", ", &context))
+        if (!DsListFind(t, prefix, exact)) fits = TextAdd(out, sizeof(out), &used, "%s%s", used ? "," : "", t) && fits;
+    if (add[0]) fits = TextAdd(out, sizeof(out), &used, "%s%s", used ? "," : "", add) && fits;
+    if (!fits || strlen(out) >= size) return false;
+    strcpy_s(list, size, out);
+    return true;
+}
+bool DsTicked(const char *id) {
+    AcquireSRWLockShared(&g_dsLock);
+    const bool on = DsListFind(g_dsItems, id, true) != nullptr;
+    ReleaseSRWLockShared(&g_dsLock);
+    return on;
+}
+bool SsTicked(int k, const Item &it, const SsSpec &s) {
+    char prefix[128];
+    Out(prefix, sizeof(prefix), "%s:%s=", kSsSets[k].name, it.id);
+    AcquireSRWLockShared(&g_dsLock);
+    const char *v = DsListFind(g_ssMembers, prefix, false);
+    const bool on = v ? *v == '1' : s.ticked;
+    ReleaseSRWLockShared(&g_dsLock);
+    return on;
+}
+// a list changed: in memory, then TruMenu.ini through IniKeep (TmIniWrite: the file or the session, KeepSettingsOnClose)
+bool DsListKeep(char *list, const char *key, const char *prefix, bool exact, const char *add) {
+    char now[kDsListMax];
+    AcquireSRWLockExclusive(&g_dsLock);
+    const bool ok = DsListPut(list, kDsListMax, prefix, exact, add);
+    strcpy_s(now, sizeof(now), list);
+    ReleaseSRWLockExclusive(&g_dsLock);
+    if (ok) IniKeep("Menu", key, now);
+    return ok;
+}
+void DsReadOptions(const char *ini) {
+    char items[kDsListMax] = "", members[kDsListMax] = "";
+    InterlockedExchange(&g_dsAtStart, OptInt(ini, "Menu", "DiagAtStart") != 0 ? 1 : 0);
+    GetPrivateProfileStringA("Menu", "DiagAtStartItems", "", items, sizeof(items), ini);
+    GetPrivateProfileStringA("Menu", "SwitchSetMembers", "", members, sizeof(members), ini);
+    AcquireSRWLockExclusive(&g_dsLock);
+    strcpy_s(g_dsItems, sizeof(g_dsItems), items);
+    strcpy_s(g_ssMembers, sizeof(g_ssMembers), members);
+    ReleaseSRWLockExclusive(&g_dsLock);
+}
+// "set.member <set>:<item>" -> the set, the item and its word; false = no such member
+bool SsMemberArg(const char *arg, int *k, const Item **it, SsSpec *s) {
+    const char *colon = arg ? strchr(arg, ':') : nullptr;
+    if (!colon) return false;
+    char set[32], id[64];
+    _snprintf_s(set, sizeof(set), _TRUNCATE, "%.*s", static_cast<int>(colon - arg), arg);
+    _snprintf_s(id, sizeof(id), _TRUNCATE, "%s", colon + 1);
+    char *space = strchr(id, ' ');
+    if (space) *space = 0;
+    *k = SsIndex(set);
+    *it = FindItem(id);
+    return *k >= 0 && *it && SsSpecOf(**it, kSsSets[*k].name, s);
+}
+// is the member on now as its "on" argument would set it: a bool row's state (also a one-word preset such as
+// "ai.dumb all"), else the first word of its value against the argument (a number as a number: "0.500" = "0.5")
+bool SsMemberOnNow(const Item &it, const SsSpec &s) {
+    char word[64];
+    strcpy_s(word, sizeof(word), s.on);
+    char *space = strchr(word, ' ');
+    if (space) *space = 0;
+    RadItem e;
+    memset(&e, 0, sizeof(e));
+    strncpy_s(e.id, sizeof(e.id), it.id, _TRUNCATE);
+    if (strcmp(s.on, "1")) strncpy_s(e.arg, sizeof(e.arg), word, _TRUNCATE);
+    e.child = -1;
+    e.bad = "";
+    bool isBool = false;
+    const bool on = RadialOn(e, &isBool);
+    if (isBool) return on;
+    char now[64];
+    TmItemWord(it, now, sizeof(now));
+    char *endNow = nullptr, *endWord = nullptr;
+    const double a = strtod(now, &endNow), b = strtod(word, &endWord);
+    if (now[0] && word[0] && !*endNow && !*endWord) return fabs(a - b) < 0.001;
+    return !_stricmp(now, word);
+}
+bool DsRowOn(const char *id, const char *arg, bool *isBool) {
+    *isBool = false;
+    if (!_stricmp(id, "diag.start")) { *isBool = true; return DsTicked(arg); }
+    if (!_stricmp(id, "set.on")) {
+        const int k = SsIndex(arg);
+        *isBool = k >= 0;
+        return k >= 0 && g_ssOn[k] != 0;
+    }
+    if (_stricmp(id, "set.member")) return false;
+    int k = -1;
+    const Item *it = nullptr;
+    SsSpec s;
+    if (!SsMemberArg(arg, &k, &it, &s)) return false;
+    *isBool = true;
+    return SsTicked(k, *it, s);
+}
+// a point / member row is grey with the reason of its item (module off, code check, experimental off, ...)
+const char *DsRowWhy(const char *id, const char *arg) {
+    const char *member = nullptr;
+    if (!_stricmp(id, "diag.start")) member = arg;
+    else if (!_stricmp(id, "set.member") && arg) member = strchr(arg, ':') ? strchr(arg, ':') + 1 : nullptr;
+    if (!member || !member[0]) return "";
+    RadItem e;
+    memset(&e, 0, sizeof(e));
+    strncpy_s(e.id, sizeof(e.id), member, _TRUNCATE);
+    char *space = strchr(e.id, ' ');
+    if (space) *space = 0;
+    e.child = -1;
+    e.bad = "";
+    return RadialWhy(e);
+}
+// ---- the items ----
+void ValDiagAtStart(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_dsAtStart)); }
+int DsTickedCount() {
+    int ticked = 0;
+    SsSpec s;
+    for (int i = 0; i < ItemCount(); ++i)
+        if (SsSpecOf(ItemAt(i), "diag", &s) && DsTicked(ItemAt(i).id)) ++ticked;
+    return ticked;
+}
+bool RunDiagAtStart(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_dsAtStart != 0);
+    InterlockedExchange(&g_dsAtStart, on ? 1 : 0);
+    IniKeepInt("Menu", "DiagAtStart", on ? 1 : 0);
+    const int ticked = DsTickedCount();
+    Log(1, "menu.diagatstart %d (src=%s): %d ticked point(s) %s", on ? 1 : 0, ShotSource("menu.diagatstart"), ticked,
+        on ? "on in the first level of every start" : "not at the start - diagnosis for the session only");
+    const bool de = g_qbLang == 0;
+    Out(o, n, de ? "%s, %d Punkt(e) angehakt" : "%s, %d point(s) ticked",
+        on ? (de ? "Diagnose beim Start an" : "diagnostics at start on")
+           : (de ? "Diagnose nur f\303\274r die Sitzung" : "diagnostics for the session only"), ticked);
+    return true;
+}
+void ValDiagStart(char *o, size_t n) {
+    size_t used = 0;
+    o[0] = 0;
+    TextAdd(o, n, &used, "[Menu] DiagAtStart=%ld; points (* = ticked):", static_cast<LONG>(g_dsAtStart));
+    SsSpec s;
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        if (!SsSpecOf(it, "diag", &s)) continue;
+        if (!TextAdd(o, n, &used, " %s%s", it.id, DsTicked(it.id) ? "*" : "")) break;
+    }
+}
+bool RunDiagStart(const char *arg, char *o, size_t n) {
+    if (!arg || !arg[0]) { ValDiagStart(o, n); return true; }
+    char id[64] = "", flag[8] = "";
+    sscanf_s(arg, "%63s %7s", id, static_cast<unsigned>(sizeof(id)), flag, static_cast<unsigned>(sizeof(flag)));
+    const Item *it = FindItem(id);
+    SsSpec s;
+    if (!it || !SsSpecOf(*it, "diag", &s)) { Out(o, n, "'%s' is no diagnosis point (Item::sets without diag)", id); return false; }
+    if (ModuleRefuses(it, o, n)) return false;   // a module that is off: nothing written for it
+    const bool now = DsTicked(it->id), want = BoolArg(flag, now);
+    if (want != now && !DsListKeep(g_dsItems, "DiagAtStartItems", it->id, true, want ? it->id : "")) {
+        Out(o, n, "[Menu] DiagAtStartItems is full - %s not kept", it->id);
+        return false;
+    }
+    Log(1, "diag.start %s %d (src=%s): [Menu] DiagAtStart=%ld", it->id, want ? 1 : 0, ShotSource("diag.start"),
+        static_cast<LONG>(g_dsAtStart));
+    Out(o, n, "%s %s for diagnostics at start%s", it->id, want ? "ticked" : "unticked",
+        g_dsAtStart ? "" : " ([Menu] DiagAtStart=0: nothing at the start)");
+    return true;
+}
+void ValSetMember(char *o, size_t n) {
+    size_t used = 0;
+    o[0] = 0;
+    SsSpec s;
+    for (int k = 0; k < kSsSetN; ++k) {
+        if (!TextAdd(o, n, &used, "%s%s:", k ? "; " : "", kSsSets[k].name)) return;
+        for (int i = 0; i < ItemCount(); ++i) {
+            const Item &it = ItemAt(i);
+            if (SsSpecOf(it, kSsSets[k].name, &s) && !TextAdd(o, n, &used, " %s %d", it.id, SsTicked(k, it, s) ? 1 : 0))
+                return;
+        }
+    }
+}
+bool RunSetMember(const char *arg, char *o, size_t n) {
+    if (!arg || !arg[0]) { ValSetMember(o, n); return true; }
+    int k = -1;
+    const Item *it = nullptr;
+    SsSpec s;
+    if (!SsMemberArg(arg, &k, &it, &s)) { Out(o, n, "usage: set.member <set>:<item> [1|0] - no such member '%s'", arg); return false; }
+    if (ModuleRefuses(it, o, n)) return false;
+    const char *space = strchr(arg, ' ');
+    const bool now = SsTicked(k, *it, s), want = BoolArg(space ? space + 1 : "", now);
+    char prefix[128], add[128] = "";
+    Out(prefix, sizeof(prefix), "%s:%s=", kSsSets[k].name, it->id);
+    if (want != s.ticked) Out(add, sizeof(add), "%s%d", prefix, want ? 1 : 0);   // only what differs from the item
+    if (want != now && !DsListKeep(g_ssMembers, "SwitchSetMembers", prefix, false, add)) {
+        Out(o, n, "[Menu] SwitchSetMembers is full - %s not kept", it->id);
+        return false;
+    }
+    Log(1, "set.member %s:%s %d (src=%s)", kSsSets[k].name, it->id, want ? 1 : 0, ShotSource("set.member"));
+    Out(o, n, "%s %s in the set %s", it->id, want ? "ticked" : "unticked", kSsSets[k].name);
+    return true;
+}
+void ValSetOn(char *o, size_t n) {
+    size_t used = 0;
+    o[0] = 0;
+    for (int k = 0; k < kSsSetN; ++k)
+        TextAdd(o, n, &used, "%s%s %s", k ? ", " : "", kSsSets[k].name, g_ssOn[k] ? "on" : "off");
+    for (int k = 0; k < kSsSetN; ++k)
+        if (g_ssOn[k]) TextAdd(o, n, &used, "; %s switched on %ld", kSsSets[k].name, static_cast<LONG>(g_ssDidN[k]));
+}
+// game thread: every ticked member that is not on yet runs its "on" argument; a member of a module that is off is
+// skipped without a word (counted)
+bool SsSwitchOn(int k, char *o, size_t n) {
+    const char *set = kSsSets[k].name;
+    char list[400] = "", refused[300] = "";
+    size_t used = 0, rused = 0, dused = 0;
+    int done = 0, already = 0, bad = 0, unticked = 0, off = 0;
+    g_ssDid[k][0] = 0;
+    SsSpec s;
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        if (!SsSpecOf(it, set, &s)) continue;
+        if (TmItemRefused(it)) { ++off; continue; }
+        if (!SsTicked(k, it, s)) { ++unticked; continue; }
+        if (s.off[0] && SsMemberOnNow(it, s)) { ++already; continue; }
+        char r[300] = "";
+        const bool ok = ItemRunNow(it.id, s.on, r, sizeof(r));
+        TmAfterItem(it.id, ok, r);           // Keep cheats on close / Item::ini as from the item's own row
+        if (!ok) { ++bad; TextAdd(refused, sizeof(refused), &rused, "%s%s - %.60s", rused ? ", " : "", it.id, r); continue; }
+        ++done;
+        TextAdd(list, sizeof(list), &used, "%s%s%s%s", used ? ", " : "", it.id, s.on[0] ? " " : "", s.on);
+        if (s.off[0]) TextAdd(g_ssDid[k], sizeof(g_ssDid[k]), &dused, "%s%s", dused ? "," : "", it.id);
+    }
+    InterlockedExchange(&g_ssDidN[k], static_cast<LONG>(done));
+    InterlockedExchange(&g_ssOn[k], 1);
+    Log(1, "[Sets] %s on: %d member(s) on (%s), %d already on, %d unticked, %d refused%s%s%s, %d of a module that is off",
+        set, done, list, already, unticked, bad, bad ? " (" : "", refused, bad ? ")" : "", off);
+    const bool de = g_qbLang == 0;
+    Out(o, n, de ? "Satz %s an: %d an, %d schon an, %d abgelehnt" : "set %s on: %d on, %d already on, %d refused",
+        de ? kSsSets[k].de : kSsSets[k].en, done, already, bad);
+    return true;
+}
+// game thread: only the members this set switched on run their "off" argument
+bool SsSwitchOff(int k, char *o, size_t n) {
+    const char *set = kSsSets[k].name;
+    char ids[kDsListMax], list[400] = "", *context = nullptr;
+    size_t used = 0;
+    int done = 0, bad = 0;
+    strcpy_s(ids, sizeof(ids), g_ssDid[k]);
+    for (char *t = strtok_s(ids, ",", &context); t; t = strtok_s(nullptr, ",", &context)) {
+        const Item *it = FindItem(t);
+        SsSpec s;
+        if (!it || !SsSpecOf(*it, set, &s) || !s.off[0]) continue;
+        char r[300] = "";
+        const bool ok = ItemRunNow(it->id, s.off, r, sizeof(r));
+        TmAfterItem(it->id, ok, r);
+        if (ok) ++done; else ++bad;
+        TextAdd(list, sizeof(list), &used, "%s%s %s%s%.60s", used ? ", " : "", it->id, s.off, ok ? "" : " - ", ok ? "" : r);
+    }
+    g_ssDid[k][0] = 0;
+    InterlockedExchange(&g_ssDidN[k], 0);
+    InterlockedExchange(&g_ssOn[k], 0);
+    Log(1, "[Sets] %s off: %d member(s) back (%s), %d refused", set, done, list, bad);
+    const bool de = g_qbLang == 0;
+    Out(o, n, de ? "Satz %s aus: %d zur\303\274ck, %d abgelehnt" : "set %s off: %d back, %d refused",
+        de ? kSsSets[k].de : kSsSets[k].en, done, bad);
+    return true;
+}
+bool RunSetOn(const char *arg, char *o, size_t n) {
+    if (!arg || !arg[0]) { ValSetOn(o, n); return true; }
+    char name[32] = "", flag[8] = "";
+    sscanf_s(arg, "%31s %7s", name, static_cast<unsigned>(sizeof(name)), flag, static_cast<unsigned>(sizeof(flag)));
+    const int k = SsIndex(name);
+    if (k < 0) { Out(o, n, "unknown set '%s' (test, explore, climb, fight)", name); return false; }
+    const bool now = g_ssOn[k] != 0, want = BoolArg(flag, now);
+    if (want == now) { Out(o, n, "set %s already %s", name, now ? "on" : "off"); return true; }
+    return want ? SsSwitchOn(k, o, n) : SsSwitchOff(k, o, n);
+}
+// game thread (PadHook, after SetStartCheckTick), once in the first level: with [Menu] DiagAtStart=1 every ticked
+// diagnosis point that is not on yet is switched on; one [Diag] line (none with 0). A point of a module that is off is
+// skipped without a word (counted), a refusal named in the line.
+void DsStartTick() {
+    if (g_dsStartDone || !InLevel()) return;
+    g_dsStartDone = true;
+    if (!g_dsAtStart) return;
+    char list[400] = "", refused[300] = "";
+    size_t used = 0, rused = 0;
+    int done = 0, already = 0, bad = 0, off = 0;
+    SsSpec s;
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        if (!SsSpecOf(it, "diag", &s) || !DsTicked(it.id)) continue;
+        if (TmItemRefused(it)) { ++off; continue; }
+        if (SsMemberOnNow(it, s)) { ++already; continue; }
+        char r[300] = "";
+        if (ItemRunNow(it.id, s.on, r, sizeof(r))) {
+            ++done;
+            TextAdd(list, sizeof(list), &used, "%s%s", used ? ", " : "", it.id);
+        } else {
+            ++bad;
+            TextAdd(refused, sizeof(refused), &rused, "%s%s - %.60s", rused ? ", " : "", it.id, r);
+        }
+    }
+    Log(1, "[Diag] at start ([Menu] DiagAtStart=1): %d point(s) on in the first level (%s), %d already on, %d refused%s%s%s, "
+        "%d of a module that is off", done, list, already, bad, bad ? " (" : "", refused, bad ? ")" : "", off);
+}
+// ---- the rows of page TruMenu (QbPagesBuild, once at the start) ----
+const int kDsRowMax = 160;
+QbRow g_dsRows[kDsRowMax];
+char g_dsArg[kDsRowMax][64];
+char g_dsName[kDsRowMax][2][112];
+int g_dsRowN = 0;
+bool g_dsCut = false;
+QbRow *DsRowNew(int kind, const char *id, ImU32 colour, int flags) {
+    if (g_dsRowN >= kDsRowMax) { g_dsCut = true; return nullptr; }
+    const int i = g_dsRowN++;
+    g_dsArg[i][0] = 0;
+    g_dsName[i][0][0] = g_dsName[i][1][0] = 0;
+    QbRow &r = g_dsRows[i];
+    r = {g_dsName[i][0], g_dsName[i][1], id, g_dsArg[i], kind, -1, kQcNone, 0, colour, flags};
+    return &r;
+}
+void DsRowText(QbRow *r, const char *de, const char *en, const char *arg) {
+    if (!r) return;
+    const int i = static_cast<int>(r - g_dsRows);
+    strncpy_s(g_dsName[i][0], sizeof(g_dsName[i][0]), de, _TRUNCATE);
+    strncpy_s(g_dsName[i][1], sizeof(g_dsName[i][1]), en, _TRUNCATE);
+    strncpy_s(g_dsArg[i], sizeof(g_dsArg[i]), arg, _TRUNCATE);
+}
+// the name of an item's first bar row on another page (a row with an argument: "<its group>: <row>"); the id if none
+void DsItemName(const Item &it, const char *word, int skipPage, char *de, char *en, size_t n) {
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int p = 0; p < kQbPageN; ++p) {
+            const QbPage &pg = kQbPages[p];
+            const QbRow *head = nullptr;
+            for (int i = 0; p != skipPage && pg.rows && i < pg.n; ++i) {
+                const QbRow &r = pg.rows[i];
+                if (r.kind == kQbGroup || r.kind == kQbLabel) { head = &r; continue; }
+                if (!r.id || _stricmp(r.id, it.id) || r.kind == kQbNote) continue;
+                if (pass == 0 ? r.arg && r.arg[0] : !r.arg || _stricmp(r.arg, word)) continue;
+                if (pass == 0 || !head) { Out(de, n, "%s", r.de); Out(en, n, "%s", r.en); }
+                else { Out(de, n, "%s: %s", head->de, r.de); Out(en, n, "%s: %s", head->en, r.en); }
+                return;
+            }
+        }
+    }
+    Out(de, n, "%s", it.id);
+    Out(en, n, "%s", it.id);
+}
+// a point / member is hidden like its module's rows ([Modules] HideOff=1 and the module off)
+bool DsHidden(const Item &it) {
+    const TmModule *m = TmOwnerOf(it.id);
+    return m && g_tmHideOff && !TmOn(m);
+}
+void DsAddItemRow(const Item &it, const SsSpec &s, const char *id, const char *arg, int page) {
+    char de[112], en[112], word[64];
+    strcpy_s(word, sizeof(word), s.on);
+    char *space = strchr(word, ' ');
+    if (space) *space = 0;
+    DsItemName(it, word, page, de, en, sizeof(de));
+    QbRow *r = DsRowNew(kQbBool, id, it.keep == kTmCheat ? kQbCheat : kQbWhite, 0);
+    DsRowText(r, de, en, arg);
+}
+void DsPageBuild() {
+    int page = -1;
+    for (int p = 0; p < kQbPageN && page < 0; ++p)
+        if (kQbPages[p].rows == kQbTm) page = p;
+    if (page < 0) return;
+    const QbPage &pg = kQbPages[page];       // rows / n are mutable (struct QbPage)
+    for (int i = 0; i < pg.n && g_dsRowN < kDsRowMax; ++i) g_dsRows[g_dsRowN++] = pg.rows[i];
+    int points = 0, members = 0;
+    char arg[64];
+    SsSpec s;
+    DsRowText(DsRowNew(kQbGroup, "-", kQbBlue, 0), "Diagnose beim Start", "Diagnostics at start", "ds_start");
+    DsRowText(DsRowNew(kQbBool, "menu.diagatstart", kQbWhite, 0), "Diagnose beim Start", "Diagnostics at start", "");
+    DsRowText(DsRowNew(kQbGroup, "-", kQbBlue, kQfSub), "Diagnose-Punkte", "Diagnostic points", "ds_items");
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        if (!SsSpecOf(it, "diag", &s) || DsHidden(it)) continue;
+        DsAddItemRow(it, s, "diag.start", it.id, page);
+        ++points;
+    }
+    DsRowText(DsRowNew(kQbGroup, "-", kQbBlue, 0), "Schalter-S\303\244tze", "Switch sets", "ss_sets");
+    for (int k = 0; k < kSsSetN; ++k) {
+        char de[112], en[112];
+        Out(arg, sizeof(arg), "ss_%s", kSsSets[k].name);
+        DsRowText(DsRowNew(kQbGroup, "-", kQbBlue, kQfSub), kSsSets[k].de, kSsSets[k].en, arg);
+        Out(de, sizeof(de), "Satz %s", kSsSets[k].de);
+        Out(en, sizeof(en), "Set %s", kSsSets[k].en);
+        DsRowText(DsRowNew(kQbBool, "set.on", kQbWhite, 0), de, en, kSsSets[k].name);
+        Out(arg, sizeof(arg), "ssm_%s", kSsSets[k].name);
+        DsRowText(DsRowNew(kQbGroup, "-", kQbBlue, kQfLv2), "Mitglieder", "Members", arg);
+        for (int i = 0; i < ItemCount(); ++i) {
+            const Item &it = ItemAt(i);
+            if (!SsSpecOf(it, kSsSets[k].name, &s) || DsHidden(it)) continue;
+            Out(arg, sizeof(arg), "%s:%s", kSsSets[k].name, it.id);
+            DsAddItemRow(it, s, "set.member", arg, page);
+            ++members;
+        }
+    }
+    pg.rows = g_dsRows;
+    pg.n = g_dsRowN;
+    Log(g_dsCut ? 1 : 2, "0.23.15 page TruMenu: %d diagnosis point(s), %d set member(s) in %d sets%s", points, members,
+        kSsSetN, g_dsCut ? " - the row list is full, some rows are missing" : "");
+}
+// ---- end of 0.23.15 diagnosis at start, switch sets ----
+
 int QbSpecialBuild(int special, int base, bool de) {
     const int max = kQbViewMax - base;
     g_qbDynN = 0;
@@ -80408,6 +80951,7 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_tmKeepSettings, OptInt(ini, "Menu", "KeepSettingsOnClose") != 0 ? 1 : 0);
     InterlockedExchange(&g_tmKeepCheats, OptInt(ini, "Menu", "KeepCheatsOnClose") != 0 ? 1 : 0);
     strncpy_s(g_iniPath, sizeof(g_iniPath), ini, _TRUNCATE);
+    DsReadOptions(ini);                      // 0.23.15 (DS1): [Menu] DiagAtStart / DiagAtStartItems / SwitchSetMembers
     g_enabled = OptInt(ini, "Menu", "Load");               // 0.22.18: the master switch (was [Menu] Enabled)
     g_menuWindow = OptInt(ini, "Menu", "Enabled") != 0 ? 1 : 0;   // 0.22.18: the big window (default 0)
     // 0.22.44 (W2, owner 2026-11-13 "grosses TruMenu wieder aktiv? sollte es nicht deaktiviert sein?"): an INI written
