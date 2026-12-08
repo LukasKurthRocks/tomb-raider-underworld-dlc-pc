@@ -11346,6 +11346,18 @@ DS1_MEMBERS = (('player.invincible', 'test'), ('player.health', 'test::'), ('tim
                ('aim.trace', 'fight'), ('enemy.panel', 'fight'))
 DS1_DIAG = ('log.hang', 'log.vein', 'log.grab', 'log.ledge', 'log.perch', 'log.script', 'log.scriptfile', 'combo.trace',
             'fight.trace', 'aim.trace', 'dev.musicvars', 'dev.monstermusicvars')
+# 0.23.16 (DS2, owner 08.12.): the sets as the owner named them - Test cheats: on = god mode, full health, one-hit kill,
+# dumb AI, adrenaline, shadow power (TruShadowPower), arachnophobia; in it but unticked = slow motion, pause world,
+# flight. Explore: on = collectibles, key items, gates / platforms, object names; in it but unticked = markup, all
+# triggers, enemies, position overlay
+DS2_MEMBERS = (('player.invincible', 'test'), ('player.health', 'test::'), ('cheat.onehitkill', 'test'),
+               ('ai.dumb', 'test:all 1:all 0'), ('adren.keep', 'test'), ('power.infinite', 'test'),
+               ('arachno.on', 'test'), ('time.scale', 'test-:0.5:1'), ('time.pause', 'test-'), ('cheat.flight', 'test-'),
+               ('dbg.collect', 'explore'), ('dbg.keyitems', 'explore'), ('dbg.uber', 'explore'),
+               ('dbg.names', 'explore'), ('draw.markup', 'explore-'), ('dbg.triggers', 'explore-'),
+               ('dbg.enemies', 'explore-'), ('overlay.position', 'explore-'))
+# the DS1 words DS2 changed (old -> new), so check_02315 keeps checking the 0.23.15 members
+DS2_WORDS = {(i, w.replace('-', '')): w for i, w in DS2_MEMBERS if '-' in w and i != 'cheat.flight'}
 
 
 def item_sets(row):
@@ -11380,6 +11392,7 @@ def check_02315():
     if 'set.on' in rows and not re.search(r'"set\.on", "action", .*?, true, ValSetOn,\s*RunSetOn', rows['set.on'][1], re.S):
         problems.append('TruMenu.cpp: set.on must run on the game thread')
     for item, word in DS1_MEMBERS:
+        word = DS2_WORDS.get((item, word), word)   # 0.23.16 (DS2): unticked members carry "-"
         if item not in rows or word not in item_sets(rows[item][1]):
             problems.append('TruMenu.cpp: item %s must carry Item::sets "%s"' % (item, word))
     for item in DS1_DIAG:
@@ -11417,6 +11430,24 @@ def check_02315():
         problems.append('README.md: section "## 0.23.15 - DS1 ..." missing')
     return problems, 'DS1 (Diagnostics at start: %d points; Switch sets: %d members of the owner\'s list; from Item::sets, ' \
                      'one [Diag] line per start)' % (len(DS1_DIAG), len(DS1_MEMBERS))
+
+
+def ds2_problems(src, rows):
+    """0.23.16 (DS2): the members of the sets Test cheats / Explore as the owner named them (Item::sets at the item, '-' =
+    in the set but unticked); a ticked member whose own row is grey (TruShadowPower missing: PiWhy) is not run -
+    SsSwitchOn asks SsMemberWhy (RadialWhy of the item) and names it in its one line"""
+    problems = []
+    for item, word in DS2_MEMBERS:
+        if item not in rows or word not in item_sets(rows[item][1]):
+            problems.append('TruMenu.cpp: item %s must carry Item::sets "%s" (DS2)' % (item, word))
+    on = fn_body(src, 'bool SsSwitchOn(')
+    a, b = on.find('const char *why = SsMemberWhy(it);'), on.find('ItemRunNow(it.id, s.on, r, sizeof(r))')
+    if not (0 <= a < b) or '++unavailable;' not in on or 'not available' not in on:
+        problems.append('TruMenu.cpp: SsSwitchOn must skip a grey member (SsMemberWhy) before running it, counted in '
+                        'its one line')
+    if 'return RadialWhy(e);' not in fn_body(src, 'const char *SsMemberWhy('):
+        problems.append('TruMenu.cpp: SsMemberWhy must ask RadialWhy (the member row\'s own reason)')
+    return problems
 
 
 def tms2_write_problems(src):

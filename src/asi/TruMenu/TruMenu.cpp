@@ -48625,7 +48625,8 @@ const Item kItems[] = {
     {"guard.dump", "action", "TruGuard: full dump + thread snapshot now (arg = reason; also works while hung)", false,
      ValGuardOverlay, RunGuardDump},
     {"overlay.position", "bool", "Lara position overlay ([Menu] Overlay)", false, ValOverlay, RunOverlay, kTmSet,
-     "Menu:Overlay", false, "explore"},      // 0.23.13 (ST2): the start key, written after a run; 0.23.15: set Explore
+     "Menu:Overlay", false, "explore-"},     // 0.23.13 (ST2): the start key, written after a run; 0.23.16 (DS2): set
+                                             // Explore unticked (owner: "Normal brauchen wir das nicht")
     {"overlay.larain", "bool", "0.18: the overlay's line 'Lara in: <trigger> <id>' (every trigger kind, also without a "
                                "trigger layer; [Menu] OverlayLaraIn)", false, ValOvLaraIn, RunOvLaraIn, kTmSet, "Menu:OverlayLaraIn"},
     {"overlay.facing", "bool", "0.22.83 [0|1]: the overlay shows Lara's rotation in degrees, her facing (compass + arrow) "
@@ -48668,7 +48669,7 @@ const Item kItems[] = {
      nullptr, false, "test-"},               // 0.23.15 (DS1): in the set Test cheats, unticked (owner: "Fliegen aus")
     {"cheat.speed", "float", "flight speed per 30 fps frame (RT up / LT down)", false, ValSpeed, RunSpeed, kTmCheat},
     {"draw.markup", "bool", "markup boxes / poly lines projected with the game camera (experimental; [Debug] Markup)", false,
-     ValDrawMarkup, RunDrawMarkup, kTmSet, "Debug:Markup", false, "explore"},   // 0.23.13 (ST2); 0.23.15: set Explore
+     ValDrawMarkup, RunDrawMarkup, kTmSet, "Debug:Markup", false, "explore-"},   // 0.23.13 (ST2); 0.23.16 (DS2): unticked
     {"draw.ledges", "bool", "only ledge-grab markup (flag bit 30), turns draw.markup on ([Debug] Ledges, 0.23.13)", false,
      ValDrawLedges, RunDrawLedges, kTmSet, "Debug:Ledges", true},   // 0.23.13 (ST2): new key, on again in the first level
     {"draw.scale", "action", "<w> <h> of the projected screen space (default 512 448)", false, ValDrawScale, RunDrawScale},
@@ -48925,9 +48926,10 @@ const Item kItems[] = {
     {"dev.list", "info", "original developer menu: id type=value (page; row) for every value / action row", false,
      ValDevList, nullptr},
     {"time.scale", "float", "timeDilation 0xe7f1d0 (0..10, \"\" = 1)", false, ValTimeScale, RunTimeScale, kTmCheat,
-     nullptr, false, "test:0.5:1"},          // 0.23.15 (DS1): set Test cheats - slow motion 0.5, back to 1
+     nullptr, false, "test-:0.5:1"},         // 0.23.15 (DS1): set Test cheats - slow motion 0.5, back to 1; 0.23.16
+                                             // (DS2, live 08.12.: "time scale, pause world default aus. Wie Fliegen"): unticked
     {"time.pause", "bool", "freeze the world: streamFlags 0xe7f0b8 bit 0x1000", true, ValPause, RunPause, kTmCheat,
-     nullptr, false, "test"},                // 0.23.15 (DS1)
+     nullptr, false, "test-"},               // 0.23.15 (DS1); 0.23.16 (DS2): unticked like flight
     // 0.10.3 (F7): the sound with the world freeze - runtime switches over the ini keys; 0.23.12 (TMS1): the key is
     // written after a run (Item::ini) - kept over a restart with [Menu] KeepSettingsOnClose=1
     {"time.freezesound", "bool", "0.10.3 [Radial] FreezeSound: the sound pauses while the ring holds the world "
@@ -49096,7 +49098,8 @@ const Item kItems[] = {
     {"power.infinite", "bool", "0.22.19 1|0: TruShadowPower 0.23 [Meter] Infinite written into TruShadowPower.ini (only "
                                "that key line; TruShadowPower reads it within ~1 s) - the shadow power meter stays full; "
                                "refused while TruShadowPower.asi 0.23+ is not loaded or its INI is missing; no argument = "
-                               "report", false, ValPi, RunPi},
+                               "report", false, ValPi, RunPi, kTmSet, nullptr, false, "test"},   // 0.23.16 (DS2): set
+                                             // Test cheats; TruShadowPower missing = the member is grey (PiWhy), skipped
     // 0.8 camera log
     {"camera.log", "bool", "log camera manager mode / current camera changes ([Log] CameraChanges, read-only)", false,
      ValCameraLog, RunCameraLog, kTmSet, "Log:CameraChanges"},
@@ -49216,7 +49219,8 @@ const Item kItems[] = {
     // 0.21.7 uber labels (section "0.21.7 uber labels"; read only, drawn at Present in a loaded level)
     {"dbg.uber", "bool", "0.21.7: uber labels - gates / platforms / switches near Lara with their state-graph node and the "
                          "time left ('Tor: oben, noch 12 s'; on / off = [Debug] UberLabels; UberRadius / UberMax / "
-                         "UberMatch)", false, ValUber, RunUber, kTmSet, "Debug:UberLabels"},   // 0.23.13 (ST2)
+                         "UberMatch)", false, ValUber, RunUber, kTmSet, "Debug:UberLabels", false, "explore"},   // 0.23.13
+                                             // (ST2); 0.23.16 (DS2): set Explore (gates / platforms)
     {"uber.dump", "action", "0.21.7: every uber instance within [Debug] UberRadius of Lara with node / transition / time "
                             "into TruMenu.log (read only; 0.22.31: + joint-range transitions with the joint's value)", false,
      ValUber, RunUberDump},
@@ -49495,7 +49499,7 @@ const Item kItems[] = {
                          "switches on / off (nav.off); each one stays switchable alone", false, ValDvView, RunDvView},
     {"dbg.triggers", "bool", "0.14: trigger wireframes of every kind (the game's plane / volume lists: box, sphere, "
                              "plane quad, coloured by kind)", false, ValDvTriggers, RunDvTriggers, kTmSet, nullptr, false,
-     "explore"},                             // 0.23.15 (DS1): set Explore
+     "explore-"},                            // 0.23.15 (DS1): set Explore; 0.23.16 (DS2): unticked
     {"dbg.show", "action", "0.14 <layer> [0|1]: one layer - death, fire, checkpoint, water, sound, volume, plane, unknown "
                            "(trigger kinds), portals, checkpoints, trglabels, legend, names, slide, enemycoll (no 0 / 1 = "
                            "flip)", false, ValDvShow,
@@ -49737,7 +49741,8 @@ const Item kItems[] = {
                             "('enth\303\244lt Artefakt' + reward index), nearest MarkMax within MarkRadius", false, ValDvCollect,
      RunDvCollect, kTmSet, nullptr, false, "explore"},   // 0.23.15 (DS1): set Explore
     {"dbg.enemies", "bool", "0.20: enemies - every AI enemy coloured by kind, label name + intro id + LP + distance, "
-                            "thralls with the targeter 9 line", false, ValDvEnemies, RunDvEnemies},
+                            "thralls with the targeter 9 line", false, ValDvEnemies, RunDvEnemies, kTmSet, nullptr, false,
+     "explore-"},                            // 0.23.16 (DS2): set Explore, unticked
     {"media.mutemusic", "bool", "0.20.1: background music muted - the FMOD channel groups of the music groups muted "
                                 "(volumes and the option slider untouched; again after level loads; fallback 0.20 "
                                 "SOUND_SetMusicVolume) ([Media] MuteMusic)", false, ValMuteMusic, RunMuteMusic},
@@ -49929,7 +49934,8 @@ const Item kItems[] = {
      ValS5PdaState, nullptr},
     // 0.21 Arachnophobie / camera / ai.remove (section "0.21 arachnophobia")
     {"arachno.on", "bool", "0.21: Arachnophobie - spiders replaced: master switch of model off / picture / sounds off "
-                           "([Arachno] Enabled)", false, ValArOn, RunArOn, kTmSet, "Arachno:Enabled"},
+                           "([Arachno] Enabled)", false, ValArOn, RunArOn, kTmSet, "Arachno:Enabled", false, "test"},
+                                             // 0.23.16 (DS2): set Test cheats (class stays kTmSet: kept, no cheat)
     {"arachno.hide", "bool", "0.21: spider model not drawn while arachno.on (InstanceDrawable slot 7, [Arachno] Hide)", false,
      ValArHide, RunArHide, kTmSet, "Arachno:Hide"},
     {"arachno.picture", "bool", "0.21: a wobbling picture at each spider while arachno.on ([Arachno] Picture / Image)",
@@ -50129,7 +50135,7 @@ const Item kItems[] = {
                              "body; cheat)", true, ValAdm, RunAdmFill},
     {"adren.keep", "bool", "0.22.26 1|0: refill the adrenaline meter every game frame while it is below the maximum and "
                            "bits 22 / 27 are clear (cheat; not kept in TruMenu.ini)", false, ValAdmKeep, RunAdmKeep,
-     kTmCheat},                               // 0.23.12: kept only with [Menu] KeepCheatsOnClose=1 ([CheatsKept])
+     kTmCheat, nullptr, false, "test"},      // 0.23.12: kept only with KeepCheatsOnClose=1; 0.23.16 (DS2): set Test cheats
     {"adren.stayfull", "bool", "0.22.49 1|0: Adrenalin bleibt voll - TruShadowCombat.ini [Adrenaline] DrainPercent and "
                                "DrainModePercent 0 (no drain, also in the mode), off = the values before (kept in "
                                "TruMenu.ini); needs TruShadowCombat 0.6.14", false, ValAdmStay, RunAdmStay},
@@ -78309,13 +78315,23 @@ void ValSetOn(char *o, size_t n) {
     for (int k = 0; k < kSsSetN; ++k)
         if (g_ssOn[k]) TextAdd(o, n, &used, "; %s switched on %ld", kSsSets[k].name, static_cast<LONG>(g_ssDidN[k]));
 }
+// 0.23.16 (DS2): the reason a member's own row is grey ("" = usable) - e.g. power.infinite without TruShadowPower (PiWhy)
+const char *SsMemberWhy(const Item &it) {
+    RadItem e;
+    memset(&e, 0, sizeof(e));
+    strncpy_s(e.id, sizeof(e.id), it.id, _TRUNCATE);
+    e.child = -1;
+    e.bad = "";
+    return RadialWhy(e);
+}
 // game thread: every ticked member that is not on yet runs its "on" argument; a member of a module that is off is
-// skipped without a word (counted)
+// skipped without a word (counted); 0.23.16 (DS2): a ticked member whose row is grey (a plugin missing, a code check
+// failed) is not run either - nothing is written for it, the set's one line names it as "not available"
 bool SsSwitchOn(int k, char *o, size_t n) {
     const char *set = kSsSets[k].name;
-    char list[400] = "", refused[300] = "";
-    size_t used = 0, rused = 0, dused = 0;
-    int done = 0, already = 0, bad = 0, unticked = 0, off = 0;
+    char list[400] = "", refused[300] = "", grey[300] = "";
+    size_t used = 0, rused = 0, dused = 0, gused = 0;
+    int done = 0, already = 0, bad = 0, unticked = 0, off = 0, unavailable = 0;
     g_ssDid[k][0] = 0;
     SsSpec s;
     for (int i = 0; i < ItemCount(); ++i) {
@@ -78323,6 +78339,12 @@ bool SsSwitchOn(int k, char *o, size_t n) {
         if (!SsSpecOf(it, set, &s)) continue;
         if (TmItemRefused(it)) { ++off; continue; }
         if (!SsTicked(k, it, s)) { ++unticked; continue; }
+        const char *why = SsMemberWhy(it);
+        if (why[0]) {
+            ++unavailable;
+            TextAdd(grey, sizeof(grey), &gused, "%s%s - %.60s", gused ? ", " : "", it.id, why);
+            continue;
+        }
         if (s.off[0] && SsMemberOnNow(it, s)) { ++already; continue; }
         char r[300] = "";
         const bool ok = ItemRunNow(it.id, s.on, r, sizeof(r));
@@ -78334,8 +78356,9 @@ bool SsSwitchOn(int k, char *o, size_t n) {
     }
     InterlockedExchange(&g_ssDidN[k], static_cast<LONG>(done));
     InterlockedExchange(&g_ssOn[k], 1);
-    Log(1, "[Sets] %s on: %d member(s) on (%s), %d already on, %d unticked, %d refused%s%s%s, %d of a module that is off",
-        set, done, list, already, unticked, bad, bad ? " (" : "", refused, bad ? ")" : "", off);
+    Log(1, "[Sets] %s on: %d member(s) on (%s), %d already on, %d unticked, %d refused%s%s%s, %d not available%s%s%s, "
+        "%d of a module that is off", set, done, list, already, unticked, bad, bad ? " (" : "", refused, bad ? ")" : "",
+        unavailable, unavailable ? " (" : "", grey, unavailable ? ")" : "", off);
     const bool de = g_qbLang == 0;
     Out(o, n, de ? "Satz %s an: %d an, %d schon an, %d abgelehnt" : "set %s on: %d on, %d already on, %d refused",
         de ? kSsSets[k].de : kSsSets[k].en, done, already, bad);
