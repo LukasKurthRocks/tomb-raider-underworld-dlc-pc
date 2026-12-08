@@ -273,6 +273,7 @@ bool UstOpen(const char *why);               // 0.23.3 (UX2), section "sub-modul
 void UstApply23339(DWORD bytes);
 bool UstBusy();
 bool UstRuns(bool popup);
+LONG UstHoldNow();                           // 0.23.7 (GR3): golden.hold
 void UstTick();
 // the relic bit 0 -> 1: the message only at the first unlock (owner 17:16: a pickup in a new game shows none)
 void GoldenPickup() {
@@ -444,6 +445,10 @@ struct UsState {
     bool seen;
     char why[48];
     bool hid;                                  // 0.23.0 (GI1): [Hints] UnlockScreen + AutoHideMs called its vt 3
+    // 0.23.7 (GR3): what the core's pause walk (0x78bb0a hook) did with our screen - evidence for golden.hold 0
+    DWORD asked, clock0;                       // walk questions about our screen; game clock 0xe7f15c at the open
+    int answer;                                // the last answer (1 runs, 0 stops)
+    bool matchLogged, watched;                 // the first-answer line / the 10 s line were written
 };
 UsState g_us = {};
 void UsAutoHide(DWORD now);                    // 0.23.0 (GI1), section "[Hints] AutoHideMs" below
@@ -477,6 +482,9 @@ void UsRelease(const char *why) {
     g_us.obj = g_us.screen = 0;
     g_us.seen = false;
     g_us.hid = false;
+    g_us.asked = g_us.clock0 = 0;
+    g_us.answer = -1;
+    g_us.matchLogged = g_us.watched = false;
 }
 // the popup manager's steps 0x4ccdd4 .. 0x4cce94 with class 23339 instead of the popup class; 0 = failed
 DWORD UsCreate(DWORD res, DWORD bytes, char *err, size_t n) {
@@ -627,10 +635,19 @@ bool UsOpenTry(const char *why, char *err, size_t n) {
     ReadByte(screen + 0x234, &pauses);
     g_us.since = GetTickCount();
     g_us.seen = UiStackHas(screen);
+    g_us.asked = 0;
+    g_us.answer = -1;
+    g_us.matchLogged = g_us.watched = false;
+    ReadDword(0x00e7f15c, &g_us.clock0);       // the game clock (kGameClock): the 10 s line says whether it moved
     Log(1, "[Golden] unlock screen 23339 (%s): object 0x%08lx (NsUIScreen), screen 0x%08lx, vt 2 of script %lu called "
            "(f1: push f90, show f6, fade-in m5); on the UI stack: %s, pauses the game (+0x234): %u; heading (text 5174) %s",
         why, obj, screen, sid, g_us.seen ? "yes" : "not yet", pauses,
         title ? "shown (uitext f3 on m1)" : (g_usTitle ? "NOT shown (m1 / m4 check)" : "hidden as the original f0 does"));
+    // 0.23.7 (GR3): +0x234 = 1 is f99's mark and stays; golden.hold decides in the pause walk (UstOwner, by pointer)
+    Log(1, "[Golden] 23339 hold %ld: +0x234 = %u stays (f99); the pause walk (hook 0x78bb0a %s) %s this screen - %s",
+        UstHoldNow(), pauses, g_hnOn ? "in" : "NOT in", UstRuns(false) ? "skips" : "counts",
+        UstRuns(false) ? (g_hnOn ? "the world runs, hints.autohide closes it" : "the hook is missing: it stops anyway")
+                       : "the world stops until accept");
     return true;
 }
 void UsOpen(const char *why) {
@@ -716,7 +733,9 @@ bool RunGoldenTitle(const char *arg, char *o, size_t n) {
     return true;
 }
 // 0.23.0 (GI1), moved from the core's section "[Hints] AutoHideMs" (it acts on our screen 23339 with the hints' switches)
-// game thread (UsTick): screen 23339 open, on the stack, [Hints] UnlockScreen on - vt 3 after AutoHideMs (its accept path)
+// game thread (UsTick): screen 23339 open, on the stack, golden.hold 0 - vt 3 after AutoHideMs (its accept path).
+// 0.23.7 (GR3): UsTick runs in GsFrameTick, which the core calls only when the game clock 0xe7f15c moves
+// (TruMenu.cpp PadHook "clock != g_lastClock") - while the world stands this never runs; it needs the walk to skip 23339.
 void UsAutoHide(DWORD now) {
     const LONG ms = g_haMs;
     // 0.23.4 (GR2): [Golden] UnlockHold decides (0.23.3: UnlockPauseBy chose a hints switch)
@@ -725,11 +744,11 @@ void UsAutoHide(DWORD now) {
     char err[160] = "";
     DWORD sid = 0;
     if (!UsCallVt(g_us.obj, 3, &sid, err, sizeof(err))) {
-        Log(0, "[Hints] UnlockScreen: screen 23339 not hidden after %ld ms - %s (accept still closes it)", ms, err);
+        Log(0, "[Golden] 23339 hold 0: screen 23339 not hidden after %ld ms - %s (accept still closes it)", ms, err);
         return;
     }
-    Log(1, "[Hints] UnlockScreen: screen 23339 (object 0x%08lx) hidden after %ld ms - vt 3 of script %lu called (f2: "
-           "uiscreen f92, colour, f7 hide = what accept f3 calls)", g_us.obj, ms, sid);
+    Log(1, "[Golden] 23339 hold 0: screen 23339 (object 0x%08lx) hidden after %ld ms (hints.autohide) - vt 3 of script %lu "
+           "called (f2: uiscreen f92, colour, f7 hide = what accept f3 calls)", g_us.obj, ms, sid);
 }
 // ---- [Golden] PdaEntry (GS5 B3): g_pda 3360 f8 adds the golden shotgun as entry 6 ----
 // f8 (+0x1c74) adds five entries (op0f label, op0f 32, op65 uitext f39, line, op03 index, op68 f7); behind the fifth
@@ -1010,12 +1029,15 @@ struct UstState {
     DWORD asked;                             // how often the core's pause walk asked UstOwner about our popup
     int answer;                              // its last answer (1 runs, 0 stops)
     bool watched;                            // the 10 s line was written
+    // 0.23.7 (GR3): style 1 - accept leaves the box (live 2026-12-07 owner, 2026-12-08 01:18:20); TruMenu closes it
+    bool held, accepted;                     // our popup screen seen holding (UI stack + 0x234) / the accept handled
 };
 UstState g_ust = {};
 DWORD g_ust23339Logged = 0;                  // section whose style-0 / 3 write was logged last
 LONG g_ust23339Style = -1;
 
 LONG UstStyleNow() { return g_ustStyle; }
+LONG UstHoldNow() { return g_ustHold; }
 const char *UstStyleName(LONG s) {
     if (s == 1) return "like the DLC 2 hint (popup, modal)";
     if (s == 2) return "like the main-game hint (popup, top right)";
@@ -1175,13 +1197,49 @@ bool UstModalRan(DWORD screenObj) {
     return screenObj && ReadDword(screenObj + 0xc, &data) && data && ReadByte(data + 0x50, &flag) && flag == 1;
 }
 bool UstBusy() { return g_ust.style != 0; }
+// 0.23.7 (GR3, live 2026-12-08 01:16:35 / 01:17:13): golden.hold 0 never reached screen 23339 - the core hands over cls
+// from HnScreenClass, a WORD read at root +0x14 that the ScriptType ctor overwrote (0x57850f; the log shows "script
+// 36032" for every screen, never 23339 or 9). Our screen is now known by pointer (ScriptUIScreen / NsUIScreen of the
+// open one), else by its ScriptType (ScreenIsScript 23339); 0 = by none
+const char *Us23339Match(DWORD screen, DWORD scriptObj) {
+    if (g_us.slot && screen && screen == g_us.screen) return "by pointer (ScriptUIScreen)";
+    if (g_us.slot && scriptObj && scriptObj == g_us.obj) return "by pointer (NsUIScreen)";
+    if (screen && ScreenIsScript(screen, kUsScript)) return "by its ScriptType (script 23339)";
+    return nullptr;
+}
+// the pause walk's question about 23339 (runs every frame in the UI update, also while the world stands): one line at
+// the first answer, one after 10 s with the game clock - the evidence of golden.hold for the next run
+void Us23339Asked(DWORD screen, const char *how, int answer) {
+    ++g_us.asked;
+    g_us.answer = answer;
+    if (!g_us.matchLogged) {
+        g_us.matchLogged = true;
+        Log(1, "[Golden] 23339 hold %ld: the pause walk found screen 0x%08lx %s -> %s", static_cast<LONG>(g_ustHold),
+            screen, how, answer ? "skipped, the world runs (no 0x5d4780(1))" : "counted, the world stops until accept");
+    }
+    if (g_us.watched || !g_us.since || GetTickCount() - g_us.since < 10000) return;
+    g_us.watched = true;
+    DWORD clock = 0;
+    ReadDword(0x00e7f15c, &clock);
+    Log(1, "[Golden] 23339 still up after 10 s: pause walk asked %lu x (last answer %d = %s), game clock 0xe7f15c %lu -> "
+           "%lu (%s), golden.hold %ld, hints.autohide %ld ms, hidden by it %s", g_us.asked, answer, answer ? "runs" : "stops",
+        g_us.clock0, clock, clock != g_us.clock0 ? "moves" : "STANDS", static_cast<LONG>(g_ustHold),
+        static_cast<LONG>(g_haMs), g_us.hid ? "yes" : "no");
+}
 // TruMenu_Module.h g_unlockOwner: 1 = the unlock message, runs; 0 = it, stops; -1 = another screen
 int UstOwner(DWORD screen, DWORD scriptObj, DWORD cls) {
-    if (cls == kUsScript) return UstRuns(false) ? 1 : 0;
+    const char *how = Us23339Match(screen, scriptObj);
+    if (!how && cls == kUsScript) how = "by the core's class id";
+    if (how) {
+        const int answer = UstRuns(false) ? 1 : 0;
+        if (screen) Us23339Asked(screen, how, answer);   // screen 0 = the auto-hide walk asking about a popup node
+        return answer;
+    }
     if (!g_ust.style) return -1;
     UstNoteNode();
     if (!g_ust.screen || (scriptObj != g_ust.screen && screen != g_ust.screen)) return -1;
     const int answer = g_ust.style == 2 || UstRuns(true) ? 1 : 0;   // 0.23.4 (GR2): the top-right form never holds
+    if (screen) g_ust.held = true;           // 0.23.7 (GR3): the walk asks only about holding screens (stack + 0x234)
     ++g_ust.asked;
     g_ust.answer = answer;
     return answer;
@@ -1238,6 +1296,7 @@ void UstAutoHide() {
 // next test needs: the node time (-1 = waits for accept; a number = hints.autohide set it), the modal flag f8 wrote,
 // the form word now, the main state (1 = the game runs), whether the core's pause walk saw our popup at all (asked = 0:
 // it is no pausing screen on the visible list) and its last answer, the hook and golden.hold. golden.close closes it.
+int UstHolding();                            // 0.23.7 (GR3), below
 void UstWatch(DWORD now) {
     if (g_ust.watched || g_ust.style != 1 || !g_ust.node || now - g_ust.since < 10000) return;
     g_ust.watched = true;
@@ -1249,10 +1308,11 @@ void UstWatch(DWORD now) {
     if (bytes) ReadDword(bytes + kUstModeAt, &form);
     Log(1, "[Golden] unlock style 1: popup still up after 10 s - node 0x%08lx time 0x%08lx (%s), modal flag %d, form word "
            "8:9 +0x444 0x%08lx, main state %lu, pause walk asked %lu x (last answer %d = %s), hook 0x78bb0a %ld, "
-           "golden.hold %ld, hints.autohide %ld ms; golden.close closes it", g_ust.node, time,
-        time == kUstUntilAccept ? "-1 = waits for accept" : "a time (auto-hide set it)", UstModalRan(g_ust.screen) ? 1 : 0,
-        form, state, g_ust.asked, g_ust.answer, g_ust.answer ? "runs" : "stops", static_cast<LONG>(g_hnOn),
-        static_cast<LONG>(g_ustHold), static_cast<LONG>(g_haMs));
+           "golden.hold %ld, hints.autohide %ld ms, holding seen %s / now %d (0.23.7 accept close); golden.close closes it",
+        g_ust.node, time, time == kUstUntilAccept ? "-1 = waits for accept" : "a time (auto-hide set it)",
+        UstModalRan(g_ust.screen) ? 1 : 0, form, state, g_ust.asked, g_ust.answer, g_ust.answer ? "runs" : "stops",
+        static_cast<LONG>(g_hnOn), static_cast<LONG>(g_ustHold), static_cast<LONG>(g_haMs), g_ust.held ? "yes" : "no",
+        UstHolding());
 }
 // 0.23.4 (GR2): golden.close (game thread) - closes the unlock message that is up through the game's own close paths:
 // our popup node -> time = now (the popup tick 0x4ccf20 calls its vt 3 next frame, as hints.autohide does), screen
@@ -1286,6 +1346,39 @@ bool RunGoldenClose(const char *, char *o, size_t n) {
     Out(o, n, "golden.close: no unlock message is up (golden.style.state)");
     return true;
 }
+// 0.23.7 (GR3): style 1 - the accept of the popup script (A) ends the freeze and the "press A" line, but the box stays:
+// the node keeps time -1 (node +0x10 = 0xbf800000 after A, live 2026-12-08 01:18:23) and nothing in the popup closes
+// the manager's node - the DLC 2 level scripts close their hints themselves with uipopupmgr f8 when a stage moves on
+// (workspace docs\Befund-GI1-0612.md). golden.close (time -> now) closed it live. So: once our popup screen was seen
+// holding (on the UI stack with +0x234) and holds no more, TruMenu does what golden.close does. Runs in GsFrameTick,
+// i.e. once the world runs again after the accept. 1 = holds, 0 = holds no more, -1 = no screen
+int UstHolding() {
+    DWORD ui = 0;
+    BYTE pauses = 0;
+    if (!g_ust.screen || !ReadDword(g_ust.screen + 0x20, &ui) || !ui) return -1;   // NsUIScreen +0x20 (ctor 0x4be474)
+    return UiStackHas(ui) && ReadByte(ui + 0x234, &pauses) && pauses ? 1 : 0;
+}
+void UstAcceptTick(DWORD node, DWORD now) {
+    if (g_ust.style != 1 || g_ust.accepted) return;
+    const int holding = UstHolding();
+    if (holding > 0) { g_ust.held = true; return; }
+    if (holding < 0 || !g_ust.held) return;
+    g_ust.accepted = true;
+    DWORD time = 0;
+    ReadDword(node + 0x10, &time);
+    const unsigned __int64 clock = HaOk() ? HaNow() : 0;
+    if (!clock) {
+        Log(0, "[Golden] unlock style 1: accepted after %lu ms, but the popup clock / tick checks failed - the box stays "
+               "(golden.close)", now - g_ust.since);
+        return;
+    }
+    const bool wasTimed = g_ust.timed;       // golden.hold 0: the auto-hide's own close also leaves the stack
+    g_ust.timed = true;
+    HaNodeSet(node, clock, 0);
+    Log(1, "[Golden] unlock style 1: %s - the popup screen left the UI stack / +0x234 after %lu ms, node 0x%08lx "
+           "time was 0x%08lx (%s) - node time set -> closes", wasTimed ? "accepted or auto-hidden" : "accepted",
+        now - g_ust.since, node, time, time == kUstUntilAccept ? "-1, nobody closes it" : "auto-hide time");
+}
 // game thread, every frame: put the form word back as soon as our popup took its form; follow the popup until it is gone
 void UstTick() {
     if (!g_ust.style) return;
@@ -1301,6 +1394,7 @@ void UstTick() {
         else if (now - g_ust.wroteAt > 1000) UstModeRestore("timeout 1000 ms - check the photo / form");
     }
     if (node) {
+        UstAcceptTick(node, now);            // 0.23.7 (GR3): style 1, accept closes the box
         UstAutoHide();
         UstWatch(now);                       // 0.23.4 (GR2): evidence line after 10 s
         return;
@@ -1383,12 +1477,15 @@ bool RunUstSentenceY(const char *a, char *o, size_t n) {
 void ValUstHintSec(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ustHintSec)); }
 bool RunUstHintSec(const char *a, char *o, size_t n) { return UstRunInt(&g_ustHintSec, "UnlockHintSec", 2, 60, a, o, n); }
 void ValUstState(char *o, size_t n) {
+    // 0.23.7 (GR3): "23339 runs" was the switch only; the walk's own count / last answer for the open 23339 now beside it
     Out(o, n, "style %ld (%s); golden.hold %ld: %s - now 23339 %s, popup %s; popup %s (node 0x%08lx, screen 0x%08lx), "
-        "form word %s; checks %s", static_cast<LONG>(g_ustStyle), UstStyleName(g_ustStyle), static_cast<LONG>(g_ustHold),
+        "form word %s; checks %s; 23339 %s, pause walk asked %lu x, last answer %d", static_cast<LONG>(g_ustStyle),
+        UstStyleName(g_ustStyle), static_cast<LONG>(g_ustHold),
         UstHoldName(g_ustHold), g_hnOn && UstRuns(false) ? "runs" : "stops",
         g_ustStyle == 2 || (g_hnOn && UstRuns(true)) ? "runs" : "stops",
         g_ust.style ? "up" : "none", g_ust.node, g_ust.screen, g_ust.section9 ? "ours" : "original",
-        g_ustChecked > 0 ? "ok" : (g_ustChecked < 0 ? "FAILED" : "not run yet"));
+        g_ustChecked > 0 ? "ok" : (g_ustChecked < 0 ? "FAILED" : "not run yet"), g_us.slot ? "open" : "closed", g_us.asked,
+        g_us.answer);
 }
 // greyed rows: the heights only for style 0, the seconds only for style 2 (switch the style first)
 bool UstItemWhy(const char *id, char *why, size_t n) {
@@ -1410,15 +1507,19 @@ const char *GoldenPdaWord(bool de) {
     if (g_wp6On == 1) return de ? "an" : "on";
     return de ? "wartet" : "waits";
 }
+// 0.23.7 (GR3, owner #tgr2): "unlocked yes" (bit 219 or the INI) beside the row "unlocked (all saves) off" read as a
+// contradiction - the two sources are named apart now: the relic of this save (reward bit 219) and the INI for all saves
 void GoldenStatusText(bool de, char *o, size_t n) {
-    const bool unlocked = GoldenUnlockedNow(), has = GoldenHas();
+    const int bit = RewardBit(kGoldenIndex);
+    const bool all = g_goldenUnlocked != 0, has = GoldenHas();
+    const char *relic = bit < 0 ? "?" : (bit ? (de ? "ja" : "yes") : (de ? "nein" : "no"));
     if (de) {
-        Out(o, n, "freigeschaltet %s \302\267 im Platz %s \302\267 PDA-Eintrag %s", unlocked ? "ja" : "nein",
-            has ? "ja" : "nein", GoldenPdaWord(true));
+        Out(o, n, "Relikt in diesem Spielstand aufgenommen %s \302\267 f\303\274r alle Spielst\303\244nde (INI) %s \302\267 "
+            "im Platz %s \302\267 PDA-Eintrag %s", relic, all ? "ja" : "nein", has ? "ja" : "nein", GoldenPdaWord(true));
         return;
     }
-    Out(o, n, "unlocked %s \302\267 in slot %s \302\267 PDA entry %s", unlocked ? "yes" : "no", has ? "yes" : "no",
-        GoldenPdaWord(false));
+    Out(o, n, "relic picked up in this save %s \302\267 unlocked for all saves (INI) %s \302\267 in slot %s \302\267 PDA "
+        "entry %s", relic, all ? "yes" : "no", has ? "yes" : "no", GoldenPdaWord(false));
 }
 void ValGoldenStatus(char *o, size_t n) { GoldenStatusText(false, o, n); }
 bool GoldenPdaNote(bool de, char *o, size_t n) {
@@ -1600,8 +1701,9 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
                                "popup tick closes it) or screen 23339 (its vt 3, what accept calls); a test tool", true,
      ValGoldenClose, RunGoldenClose},
     // 0.23.4 (GR2): the status row (read only)
-    {"golden.status", "info", "0.23.4: unlocked yes / no (bit 219 or [Golden] Unlocked), in a weapon slot yes / no, "
-                              "PDA entry 6 on / waits / off", false, ValGoldenStatus, nullptr},
+    {"golden.status", "info", "0.23.4: relic picked up in this save yes / no (reward bit 219; 0.23.7), unlocked for all "
+                              "saves (INI, [Golden] Unlocked) yes / no, in a weapon slot yes / no, PDA entry 6 on / waits "
+                              "/ off", false, ValGoldenStatus, nullptr},
     {"golden.style.titley", "int", "0.23.3 [Golden] UnlockTitleY10 <-80 .. 80>: style 0 weapon-name height (1/10 unit)", false,
      ValUstTitleY, RunUstTitleY},
     {"golden.style.sentencey", "int", "0.23.3 [Golden] UnlockSentenceY10 <-80 .. 80>: style 0 sentence top (1/10 unit)", false,
@@ -1622,8 +1724,9 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     // 0.22.98 (GS6, plan 5.1b A15 / A2): take the golden shotgun back, reset the relic (bit, counters, dead bit, reload)
     {"Goldene Schrotflinte wegnehmen", "Take the golden shotgun", "weapon.take", "wp_dlc_gold_shotgun", kQbAction, -1,
      kQcNone, 0, kQbCheat, 0},
-    {"Goldene freigeschaltet (alle Spielst\303\244nde)", "Golden shotgun unlocked (all saves)", "golden.unlocked", "",
-     kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.7 (GR3): named apart from the status row's relic of this save
+    {"Goldene f\303\274r alle Spielst\303\244nde freigeschaltet (INI)", "Golden shotgun unlocked for all saves (INI)",
+     "golden.unlocked", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     // 0.23.2 (GR1, owner 2026-12-07 19:47): the three steps above in one button
     {"Goldene Schrotflinte zur\303\274cksetzen", "Reset the golden shotgun", "golden.reset", "", kQbAction, -1, kQcNone, 0,
      kQbCheat, kQfConfirm},
@@ -1679,8 +1782,11 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     // 0.23.4 (GR2)
     {"golden.hold", "", "An: Meldung h\303\244lt an bis Best\303\244tigen; Stil 2 nie|On: message holds until accept; "
                         "style 2 never"},
-    {"golden.status", "", "Nur lesen: freigeschaltet, im Waffenplatz, PDA-Eintrag|Read only: unlocked, in a weapon slot, "
-                          "PDA entry"},
+    // 0.23.7 (GR3): the two sources of "unlocked" named apart
+    {"golden.status", "", "Nur lesen: Relikt (Spielstand), INI (alle), Platz, PDA|Read only: relic (this save), INI (all), "
+                          "slot, PDA"},
+    {"golden.unlocked", "", "An: f\303\274r alle Spielst\303\244nde frei (TruMenu.ini)|On: unlocked for all saves "
+                            "(TruMenu.ini)"},
     {"golden.close", "", "Schlie\303\237t die Meldung jetzt (Pop-up / 23339)|Closes the message now (popup / 23339)"},
     {"golden.style.titley", "", "Nur Stil 0: H\303\266he des Waffennamens, minus = oben|Style 0 only: weapon-name height, "
                                 "minus = up"},

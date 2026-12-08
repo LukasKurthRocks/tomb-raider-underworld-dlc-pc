@@ -184,7 +184,8 @@ $earlierBuilds = @{
                       '09b6333d6e1c32a1db8d71f51328a500620ac64a440086a60d40c6a2b376ccf3',   # 0.23.2 GR1 golden.reset (GR1 build, 2026-12-07)
                       '58b912eff86edd77618939801f2204617cff29bd73d6678a266b3db9fb23df45',   # 0.23.3 UX2 unlock message styles (UX2 build, 2026-12-07)
                       '1ed8a9421760082cc5f2e2ea42d89fd6d9c74e1c54fa769662951773b670c50d',   # 0.23.4 GR2 golden.hold, D-pad lock (GR2 build, 2026-12-07)
-                      '5bc9c53ffa23de173f69aaf22ecb54c291e18407036e8b5c7d469467b3e51f3c')   # 0.23.5 PAD1 module Pad, game.mainmenu (PAD1 build, 2026-12-08)
+                      '5bc9c53ffa23de173f69aaf22ecb54c291e18407036e8b5c7d469467b3e51f3c',   # 0.23.5 PAD1 module Pad, game.mainmenu (PAD1 build, 2026-12-08)
+                      'ee11ec4cdabd1c166aad5c62357bc949f3a88660453bac1c77905406eaadd3b3')   # 0.23.6 PAD2 pad.stick, ring selection (PAD2 build, 2026-12-08)
     'TruMenu.ini' = @('9a82044330189540488a98f2d53224d60e7eadb53a9b3246582eb1109912896a',
                       'dea74bda46400d0f743494d85536c1d11011d347fdea16f3fc5978491e5bd9c1',
                       '91bde312e5a0c2e5bbcaab6d217328f7d63846c2a24ef714bd839177e19393da',

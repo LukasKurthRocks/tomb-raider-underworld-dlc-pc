@@ -153,6 +153,10 @@ int SpVtEntries(DWORD so, WORD vt, DWORD *out, int max);   // the chain's functi
 DWORD S5ScriptObject(DWORD id);               // a resident script object by section id, 0 = not resident
 bool S5PdaSafe(char *why, size_t n);          // the PDA cannot be open now (writes to its script are safe)
 bool UiStackHas(DWORD screen);                // a ScriptUIScreen is on the UI stack [0xcdc9fc]
+// 0.23.7 (GR3): which script a ScriptUIScreen is - its ScriptType ([[screen+0x240]+8], checked; 0 = none) and the
+// compare with the resident script of a section id. Never read the id at root +0x14: the ScriptType ctor overwrites it.
+DWORD ScreenScriptType(DWORD screen);
+bool ScreenIsScript(DWORD screen, DWORD id);
 const DWORD kUsScript = 23339;                // the golden shotgun's unlock screen (also [Hints] UnlockScreen)
 extern volatile LONG g_haMs, g_hnOn, g_hnUsWant;   // [Hints] AutoHideMs, the 0x78bb0a hook in, [Hints] UnlockScreen
 // 0.23.2 (GR1): a module item that chains core items calls them, never copies them

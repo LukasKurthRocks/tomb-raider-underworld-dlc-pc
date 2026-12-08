@@ -250,13 +250,14 @@ const WORD kRingScript = 7;
 const DWORD kRingSel = 0xa80, kRingSub = 0xa88;   // m0xa80 = the stick's / focus index (func 18), m0xa88 = sub-ring
 const DWORD kRingHalf = 0xa38, kRingAll = 0xa70;  // m0xa38 = 7.0 (slots), m0xa70 = 14.0 (positions), set by func 0
 const DWORD kFloat7 = 0x40e00000, kFloat14 = 0x41600000;
-// the script id of a ScriptUIScreen (as the core's HnScreenClass): +0x240 = its script object, [[so+8]+8] + 0x14 = id
+// 0.23.7 (GR3, live 2026-12-08 01:31:49 "no screen of script 7 on the UI stack" while the ring was up): 0.23.6 read the
+// script id as WORD [[[screen+0x240]+8]+8] + 0x14 - the ScriptType ctor overwrites that word with the type itself
+// (0x57850f, workspace docs\Befund-HN2-0612.md), so it never matched. Now: the screen's ScriptType (core
+// ScreenIsScript) against the resident script 7; the NsUIScreen +0x240 then holds the data block at [so+0xc].
+const DWORD kUiVisibleHead = 0x00cdc9e0;          // the visible list (0x5a9b40 walks it first; nodes {next, screen})
 DWORD RingScreenObj(DWORD screen) {
-    DWORD so = 0, type = 0, root = 0;
-    WORD id = 0;
-    if (!ReadDword(screen + 0x240, &so) || !so || !ReadDword(so + 8, &type) || !type || !ReadDword(type + 8, &root) ||
-        !root || !ReadWord(root + 0x14, &id) || id != kRingScript)
-        return 0;
+    DWORD so = 0;
+    if (!ScreenIsScript(screen, kRingScript) || !ReadDword(screen + 0x240, &so)) return 0;
     return so;
 }
 bool RingDataOk(DWORD data) {
@@ -264,23 +265,60 @@ bool RingDataOk(DWORD data) {
     return data && ReadDword(data + kRingAll, &all) && all == kFloat14 && ReadDword(data + kRingHalf, &half) &&
            half == kFloat7;
 }
-// the member data of the ring screen on the UI stack: [so+0xc] (the script data block), else so itself; 0 = none
-DWORD RingData(const char **base) {
+// one list {next, screen} up to the end node: the first ring screen (0 = none); *count = screens seen
+DWORD RingFindIn(DWORD head, int *count) {
     DWORD node = 0, end = 0;
-    if (!ReadDword(kUiStackHead, &node) || !ReadDword(kUiListEnd, &end)) return 0;
+    *count = 0;
+    if (!ReadDword(head, &node) || !ReadDword(kUiListEnd, &end)) return 0;
     for (int i = 0; node && node != end && i < 256; ++i) {
-        DWORD screen = 0, next = 0, data = 0;
+        DWORD screen = 0, next = 0;
         if (!ReadDword(node + 4, &screen) || !ReadDword(node, &next)) return 0;
         node = next;
-        const DWORD so = screen ? RingScreenObj(screen) : 0;
-        if (!so) continue;
-        if (ReadDword(so + 0xc, &data) && RingDataOk(data)) { *base = "[so+0xc]"; return data; }
-        if (RingDataOk(so)) { *base = "so"; return so; }
-        *base = "layout check failed (m0xa70 / m0xa38)";
-        return 0;
+        ++*count;
+        if (screen && RingScreenObj(screen)) return screen;
     }
-    *base = "no screen of script 7 on the UI stack";
     return 0;
+}
+// the check line (0.23.7): once per change of what the lookup found - the next run shows which list held the ring
+struct RingSeen { DWORD screen, type, data; const char *base; };
+RingSeen g_ringSeen = {1, 0, 0, nullptr};         // screen 1 = nothing logged yet
+void RingNote(DWORD screen, const char *where, DWORD data, const char *base, int onStack, int visible) {
+    const DWORD type = S5ScriptObject(kRingScript);
+    if (screen == g_ringSeen.screen && type == g_ringSeen.type && data == g_ringSeen.data && base == g_ringSeen.base) return;
+    g_ringSeen = {screen, type, data, base};
+    DWORD sel = 0;
+    const bool selOk = data && ReadDword(data + kRingSel, &sel);
+    Log(1, "[Pad] ring lookup: script %u = ScriptType 0x%08lx; %s screen 0x%08lx (%s; UI stack %d screens, visible list %d), "
+           "data 0x%08lx %s, ring sel %ld", kRingScript, type, screen ? "found" : "no", screen, where, onStack, visible,
+        data, base, selOk ? static_cast<LONG>(sel) : -2L);
+}
+// the member data of the ring screen: on the UI stack, else on the visible list; [so+0xc] (the script data block),
+// else so itself; 0 = none
+DWORD RingData(const char **base) {
+    int onStack = 0, visible = 0;
+    const char *where = "UI stack";
+    DWORD screen = RingFindIn(kUiStackHead, &onStack);
+    if (!screen) {
+        where = "visible list, not on the UI stack";
+        screen = RingFindIn(kUiVisibleHead, &visible);
+    }
+    DWORD data = 0;
+    const DWORD so = screen ? RingScreenObj(screen) : 0;
+    if (!so) {
+        *base = S5ScriptObject(kRingScript) ? "no screen of script 7 on the UI stack / visible list" :
+                                              "script 7 not resident";
+        where = "-";
+    } else if (ReadDword(so + 0xc, &data) && RingDataOk(data)) {
+        *base = "[so+0xc]";
+    } else if (RingDataOk(so)) {
+        *base = "so";
+        data = so;
+    } else {
+        *base = "layout check failed (m0xa70 / m0xa38)";
+        data = 0;
+    }
+    RingNote(screen, where, data, *base, onStack, visible);
+    return data;
 }
 // the selection m0xa80 (-1 = centre), -2 = no ring
 int RingSel() {

@@ -2937,7 +2937,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 |---|---|
 | `TruMenu.cpp` | the core in `namespace trumenu`: menu frame, quick bar, command line, ring, INI, log, pad / mouse / keyboard, d3d9, start checks, exports, and the module registry (section "0.23.1 (MOD1): modules") |
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
-| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes |
+| `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes; 0.23.7 closes the style-1 box after accept and lets `golden.hold 0` reach 23339 |
 | `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it (0.23.6: then B on the player-status screen up to the ring main menu); **Stick** (0.23.6, PAD2) = `pad.stick`, `pad.seq LS=` / `RS=`, the ring's selection in `pad.state` |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
@@ -2972,6 +2972,53 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.7 - GR3: fixes after the live tests - accept closes style 1, golden.hold 0 on 23339, NoFreeze kept, ring sel (2026-12-08)
+
+Built on 0.23.6 into the workspace folder `local_results/gr3_0812/build` (not installed; md5 of `TruMenu.asi`
+`c550f8b16fd135fd86e63fb60a60573b`, 3 412 992 bytes). Offline work: nothing of this build has been played. The faults
+come from the owner's test 2026-12-07 23:19 - 23:28 and the live run 2026-12-08 01:16 - 01:50 (TruMenu 0.23.5 / 0.23.6).
+
+- **Why "which screen is this" never worked (static, workspace `docs\Befund-HN2-0612.md`):** the core read the script
+  id of a UI screen as the WORD at `[[[screen+0x240]+8]+8] + 0x14`. In the file that word is the section id, but the
+  ScriptType constructor 0x5784e0 writes the type object itself over it (0x57850f `mov [eax+0x14], esi`). The live log
+  shows "script 36032" for every screen it named. New core functions **`ScreenScriptType(screen)`** (NsUIScreen +8 =
+  the ScriptType, checked by its vtable 0x84e4d4 and by that very mark `[root+0x14] == type`) and
+  **`ScreenIsScript(screen, id)`** (= the resident ScriptType of the section id from the resource table), exported in
+  `TruMenu_Module.h`. The core's own `HnScreenClass` (hints.nofreeze for the DLC 2 hints) is **not** changed here -
+  that is the owner's open decision E10 (HN2 F4).
+- **Style 1: accept closes the box** (module Golden, UnlockStyle). The popup script's accept ends the freeze and the
+  "press A" line, but leaves the box: the manager's node keeps time -1 and nothing in the popup closes it (the DLC 2
+  level scripts close their hints themselves with `uipopupmgr` f8). Once our popup screen was seen holding (on the UI
+  stack with +0x234; the pause walk's question counts too) and holds no more, TruMenu sets the node time to now - what
+  `golden.close` does. Line: `[Golden] unlock style 1: accepted - the popup screen left the UI stack / +0x234 after
+  <ms> ms, node 0x.. time was 0xbf800000 (-1, nobody closes it) - node time set -> closes`. The 10 s line of 0.23.4
+  also shows `holding seen yes / now <1|0|-1>`.
+- **`golden.hold 0` reaches screen 23339** (styles 0 / 3). The pause walk (hook 0x78bb0a, `HnPauseQuery`) asked the
+  module with the broken class id, so 23339 was never "ours" and stopped the game; and while the world stands the
+  module tick does not run at all (the core calls `GsFrameTick` only when the game clock 0xe7f15c moves), so the
+  auto-hide never came either. Now `UstOwner` knows 23339 **by pointer** (the ScriptUIScreen / NsUIScreen of the open
+  one) or by its ScriptType. Lines: at the open `[Golden] 23339 hold <0|1>: +0x234 = 1 stays (f99); the pause walk
+  (hook 0x78bb0a in) skips / counts this screen - ...`; at the walk's first question `[Golden] 23339 hold 0: the pause
+  walk found screen 0x.. by pointer (ScriptUIScreen) -> skipped, the world runs (no 0x5d4780(1))`; after
+  `hints.autohide` `[Golden] 23339 hold 0: screen 23339 (object 0x..) hidden after 6000 ms (hints.autohide) - vt 3 ...`;
+  after 10 s (also while the world stands, from the walk itself) `[Golden] 23339 still up after 10 s: pause walk asked
+  N x (last answer ..), game clock 0xe7f15c a -> b (moves | STANDS), ...`. `golden.style.state` adds "23339 open /
+  closed, pause walk asked N x, last answer".
+- **`hints.nofreeze` / `hints.unlockscreen` are written to TruMenu.ini** (`[Hints] NoFreeze` / `UnlockScreen`; before
+  only the session changed, after a restart the old value came back). Line `[Hints] hints.nofreeze 0: [Hints]
+  NoFreeze=0 written to TruMenu.ini (kept after a restart)`.
+- **Labels of the golden shotgun group:** the status row names the two sources apart - EN `relic picked up in this save
+  yes · unlocked for all saves (INI) no · in slot yes · PDA entry on`, DE `Relikt in diesem Spielstand aufgenommen ja ·
+  für alle Spielstände (INI) nein · im Platz ja · PDA-Eintrag an` (0.23.4 showed "unlocked yes" from bit 219 or the INI
+  beside the row "unlocked (all saves) off"). The switch row is now "Golden shotgun unlocked for all saves (INI)" /
+  "Goldene für alle Spielstände freigeschaltet (INI)", with a help row.
+- **`pad.state` ring sel** (module Pad, Stick): the ring screen is found by `ScreenIsScript(screen, 7)` on the UI stack,
+  else on the visible list [0xcdc9e0]; data block `[so+0xc]` with the layout check as before. Check line once per change
+  of the result: `[Pad] ring lookup: script 7 = ScriptType 0x..; found screen 0x.. (UI stack; UI stack N screens,
+  visible list M), data 0x.. [so+0xc], ring sel <n>` (or `no screen ... / script 7 not resident / layout check failed`).
+- Checker: `trumenu_ini_check.py` check_02307 (new), check_02304 counts 15 Golden help rows. `Set-TruMenu.ps1` knows
+  0.23.6.
 
 ## 0.23.6 - PAD2: pad.stick, the ring's stick, game.mainmenu up to the ring main menu (2026-12-08)
 

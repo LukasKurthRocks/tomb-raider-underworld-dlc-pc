@@ -10532,7 +10532,7 @@ def check_02304():
     if ('"TruMenu 0.23.4 (build GR2' not in ver and '; 0.23.4 GR2 ' not in ver) or '; 0.23.3 UX2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.4 GR2 part and keep "; 0.23.3 UX2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
-    for kind, rows in (('OPTS', 14), ('ITEMS', 19), ('ROWS', 20), ('HELP', 14)):
+    for kind, rows in (('OPTS', 14), ('ITEMS', 19), ('ROWS', 20), ('HELP', 15)):   # 0.23.7 (GR3): + golden.unlocked
         if '  %s Golden: %d rows' % (kind, rows) not in report:
             problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     for gone in ('UnlockPauseBy", "0"', '{"golden.style.pause"', 'kQvUnlockPause', 'g_ustPauseBy', '{"DLC2", "DPad", "1"'):
@@ -10696,6 +10696,57 @@ def check_02306():
             problems.append('TruMenu_Module.h: %r missing' % need)
     return problems, 'PAD2 (pad.stick in its own slot with +button, pad.seq LS= / RS= held, packet number follows the ' \
                      'stick, ring selection in pad.state, game.mainmenu B on the player-status screen via g_scriptLine)'
+
+
+def check_02307():
+    """0.23.7 (GR3): kVersion starts with 0.23.7 (or keeps it as a part) and keeps the 0.23.6 part; the core has
+    ScreenScriptType / ScreenIsScript (ScriptType compare, never the WORD at root +0x14) and writes [Hints] NoFreeze /
+    UnlockScreen in their runners; module Golden knows 23339 in the pause walk by pointer / ScriptType (Us23339Match),
+    closes the style-1 box after accept (UstAcceptTick: node time -> now) and names the relic of this save and the INI
+    apart; module Pad finds the ring by ScriptType (no ReadWord of the id) with a [Pad] ring lookup line."""
+    problems = []
+    src = read_cpp()
+    ver = src[:src.find('\n', src.find('kVersion = '))]
+    if ('"TruMenu 0.23.7 (build GR3' not in ver and '; 0.23.7 GR3 ' not in ver) or '; 0.23.6 PAD2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.7 GR3 part and keep "; 0.23.6 PAD2 "')
+    core = open(CPP, encoding='utf-8').read()
+    st = fn_body(core, 'DWORD ScreenScriptType(')
+    if 'self != type' not in st or 'kS5ScrObjVt' not in st:
+        problems.append('TruMenu.cpp: ScreenScriptType must check the vtable and the ctor mark [root+0x14] == type')
+    if 'type == S5ScriptObject(id)' not in fn_body(core, 'bool ScreenIsScript('):
+        problems.append('TruMenu.cpp: ScreenIsScript must compare with the resident ScriptType of the id')
+    for fn, key in (('bool RunHintsNoFreeze(', 'IniKeepInt("Hints", "NoFreeze"'),
+                    ('bool RunHintsUnlockScreen(', 'IniKeepInt("Hints", "UnlockScreen"')):
+        if key not in fn_body(core, fn):
+            problems.append('TruMenu.cpp: %s must write %s' % (fn, key))
+    folder = os.path.dirname(CPP)
+    header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('DWORD ScreenScriptType(DWORD screen);', 'bool ScreenIsScript(DWORD screen, DWORD id);'):
+        if need not in header:
+            problems.append('TruMenu_Module.h: %r missing' % need)
+    golden = open(os.path.join(folder, 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    if 'Us23339Match(screen, scriptObj)' not in fn_body(golden, 'int UstOwner('):
+        problems.append('TruMenu_Golden.cpp: UstOwner must know 23339 by Us23339Match (pointer / ScriptType)')
+    if 'ScreenIsScript(screen, kUsScript)' not in fn_body(golden, 'const char *Us23339Match('):
+        problems.append('TruMenu_Golden.cpp: Us23339Match must fall back to the ScriptType of 23339')
+    accept = fn_body(golden, 'void UstAcceptTick(')
+    if 'HaNodeSet(node, clock, 0);' not in accept or 'node time set -> closes' not in accept:
+        problems.append('TruMenu_Golden.cpp: UstAcceptTick must set the node time to now and log it')
+    if 'UstAcceptTick(node, now);' not in fn_body(golden, 'void UstTick('):
+        problems.append('TruMenu_Golden.cpp: UstTick must call UstAcceptTick')
+    for need in ('relic picked up in this save %s', 'unlocked for all saves (INI) %s',
+                 '"Golden shotgun unlocked for all saves (INI)"', '[Golden] 23339 hold %ld: the pause walk found screen'):
+        if need not in golden:
+            problems.append('TruMenu_Golden.cpp: %r missing' % need)
+    pad = open(os.path.join(folder, 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    ring = fn_body(pad, 'DWORD RingScreenObj(')
+    if 'ScreenIsScript(screen, kRingScript)' not in ring or 'ReadWord' in ring:
+        problems.append('TruMenu_Pad.cpp: RingScreenObj must use ScreenIsScript, not the WORD at root +0x14')
+    if '[Pad] ring lookup: script %u = ScriptType 0x%08lx' not in pad:
+        problems.append('TruMenu_Pad.cpp: the [Pad] ring lookup line is missing')
+    return problems, 'GR3 (ScriptType screen compare in the core; 23339 hold 0 by pointer / ScriptType; style 1 box ' \
+                     'closed after accept; [Hints] NoFreeze / UnlockScreen written; relic / INI named apart; ring ' \
+                     'lookup by ScriptType with a check line)'
 
 
 def check_02283():
@@ -12705,6 +12756,10 @@ def main(argv):
     for p in cproblems306: print('Q02306 %s' % p)
     if not cproblems306: print('ok: 0.23.6 %s' % csummary306)
     problems += cproblems306
+    cproblems307, csummary307 = check_02307()   # 0.23.7 (GR3)
+    for p in cproblems307: print('Q02307 %s' % p)
+    if not cproblems307: print('ok: 0.23.7 %s' % csummary307)
+    problems += cproblems307
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
