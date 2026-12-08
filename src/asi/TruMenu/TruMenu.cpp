@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.11 (build RG1 2026-12-08, Continue cycle in the top main menu: the menu starts "
+const char *const kVersion = "TruMenu 0.23.12 (build TMS1 2026-12-08, bar page TruMenu as the last page: Remember "
+    "switches - Keep settings on close ([Menu] KeepSettingsOnClose 1: written at once, 0: session only, values kept in "
+    "memory and read first), Keep cheats on close ([Menu] KeepCheatsOnClose 0: [CheatsKept], on again in the first "
+    "level), Reset to INI (settings.reset ini); group Menu (moved from Game settings) + pause game / remember page / "
+    "start-only keys; the class of a key / item where it is defined (OptDef::keep, Item::keep / Item::ini); "
+    "game.quit writes what is pending; ResetAtStart only with KeepSettingsOnClose 0; before: "
+    "0.23.11 RG1 2026-12-08, Continue cycle in the top main menu: the menu starts "
     "on the part Continue loads (the default rule, set as the pick once per entry, the centre names it) and LB / RB step "
     "main -> DLC 1 -> DLC 2 -> main, only parts with a usable autosave; Saves -> Autosaves -> Continue: cycle with default "
     "(save.contcycle, [Saves] ContinueCycleDefault 0; 1 = as 0.23.10); before: 0.23.10 SND1 2026-12-08, module Sound / "
@@ -392,6 +398,15 @@ const OptDef kOpts[] = {
     {"Menu", "PanelAnimLog", "0", "0.22.88 (menu.panelanimlog): 1 = [PanelAnim] lines in TruMenu.log for the running UI "
                                   "vec3 timelines (the panel\nslide): one start and one end line per run with the UI clock, "
                                   "a running line at most every 250 ms; 0 = off"},
+    {"Menu", "KeepSettingsOnClose", "1", "0.23.12 (menu.keepsettings, bar page TruMenu): 1 = a setting changed in the "
+                                         "menu / bar / TruLink is written to\nthis file at once (and what could not be "
+                                         "written at game.quit); 0 = changes count for the session only, the menu\nwrites "
+                                         "no setting (the next start reads this file); [Sound] ResetAtStart acts only with 0",
+     kTmMenuState},
+    {"Menu", "KeepCheatsOnClose", "0", "0.23.12 (menu.keepcheats): 1 = the cheats that are on (cheat.flight, "
+                                       "player.invincible, time.scale, ...) are kept in\n[CheatsKept] and switched on again "
+                                       "in the first level of the next start, also [Cheats] Persist; 0 = every cheat\n"
+                                       "starts off", kTmMenuState},
     {"Pad", "BlockInput", "1", "1 = the game gets a neutral pad while the menu is open; 0 = the game sees the pad as well"},
     TRUMENU_MODULE_OPTS("Pad"),              // 0.23.5 (PAD1): [Pad] LogReal - TruMenu_Pad.cpp kPadOpts
     TRUMENU_MODULE_OPTS("Sound"),            // 0.23.10 (SND1): [SoundCompare] GapMs - TruMenu_Sound.cpp kSoundOpts
@@ -445,7 +460,8 @@ const OptDef kOpts[] = {
                                "Experimental=1)"},
     {"Cheats", "Persist", "0", "0.8: 0 = every cheat starts off at each game start; 1 = the cheats switched on are kept "
                                "in State below and switched\non again in the first level of the next game start"},
-    {"Cheats", "State", "", "0.8: written by TruMenu when Persist=1 (comma list of cheat ids that are on); empty = none"},
+    {"Cheats", "State", "", "0.8: written by TruMenu when Persist=1 (comma list of cheat ids that are on); empty = none",
+     kTmMenuState},                               // 0.23.12: [Menu] KeepCheatsOnClose=1 sets Persist for the run
     {"Levels", "List", "dlc_level1_start,dlc_level2_start", "units offered as buttons on the Level select page (comma list)"},
     {"Levels", "OutfitRule", "1", "level.start: 1 = as the title update's mission menu: dlc_level2_start (and "
                                   "dlc_level4..6_start) start without the outfit /\nweapon selection, every other unit "
@@ -489,7 +505,7 @@ const OptDef kOpts[] = {
     {"Favorites", "Ids", "", "item ids on the \"Quick access / Favourites\" page (comma list); empty = default list. Y on an "
                              "item in the menu\npins / unpins it and rewrites this line (TruLink: menu fav.add <id> / "
                              "fav.del <id> / fav.list). 0.21.8: an entry may be\n<id>|<argument> (a bar row with an "
-                             "argument, e.g. sw.set|TruRockVein:SweepAndPrune:Translate, costume.set|25)"},
+                             "argument, e.g. sw.set|TruRockVein:SweepAndPrune:Translate, costume.set|25)", kTmMenuState},
     {"Cmd", "Enabled", "1", "1 = command bar under the menu: type item ids as over TruLink without \"menu\" (\"time.scale 0.5\", "
                             "\"help\"); the\nkeyboard focus goes to it when the menu opens, D-pad / stick go on into the "
                             "menu, View / F2 / Tab come back"},
@@ -897,18 +913,19 @@ const OptDef kOpts[] = {
     {"Quick", "Top", "30", "0.17: top edge of the bar in percent of the screen height, 5 .. 80"},
     {"Quick", "Scale", "1.0", "0.17: text size of the bar relative to the menu font, 0.5 .. 3"},
     {"Quick", "Closed", "", "0.21.1: keys of the closed groups of the bar (comma list; the bar rewrites it when a group is "
-                            "opened / closed:\nright = open, left = close); empty = every group open"},
+                            "opened / closed:\nright = open, left = close); empty = every group open", kTmMenuState},
     {"Quick", "RecentMax", "8", "0.21.1: rows of 'Zuletzt' on page 0 'Favoriten / Zuletzt', 0 .. 16 (0 = no recent list)"},
-    {"Quick", "Recent", "", "0.21.1: the last bar rows that ran, newest first ('id arg;id arg'; the bar rewrites it)"},
+    {"Quick", "Recent", "", "0.21.1: the last bar rows that ran, newest first ('id arg;id arg'; the bar rewrites it)", kTmMenuState},
     {"Quick", "RememberPage", "1", "0.22.19: 1 = the bar opens on the page it showed last, also after a restart "
                                    "(LastPage); 0 = always on page\nLevel data (as before)"},
     {"Quick", "LastPage", "", "0.22.19: English name of the bar page shown last (the bar rewrites it 1 s after a page "
                               "change and at the close);\nempty = page Level data, a name that is no page any more = "
-                              "page 1 (Favourites / recent), logged"},
+                              "page 1 (Favourites / recent), logged", kTmMenuState},
     {"AI", "Dumb", "0", "0.19 Dumme KI (ai.dumb): enemies ignore Lara from the start - 0 = off, 1 = every AI enemy, 2 = only "
                         "the enemies whose\nobject name contains a part of DumbFilter. Switched while the game runs with "
                         "ai.dumb (ring Spieler / Debug / KI and\nSpieler / Barrierefreiheit, quick-toggle bar Render / KI "
-                        "and Notfall, menu page AI); not written back"},
+                        "and Notfall, menu page AI); not written back",
+     kTmCheat},                               // 0.23.12 (TMS1): read only with [Menu] KeepCheatsOnClose=1
     {"AI", "DumbFilter", "", "0.19: comma list of object name parts for Dumb=2 and 'ai.dumb filter' (shark = sharks, "
                              "spider,tarantula = spiders,\nthrall = thralls, merc,poacher = humans, tiger,panther = big "
                              "cats); empty = every AI enemy"},
@@ -1304,6 +1321,163 @@ const char *OptDefault(const char *section, const char *key) {
     }
     return "";
 }
+// ---- 0.23.12 (TMS1) settings memory: [Menu] KeepSettingsOnClose / KeepCheatsOnClose ----
+// owner 2026-12-08: "Stellen wir auf ini zurueck oder speichern wir die neuen Schalter" - the bar page TruMenu decides.
+// Every write of a TruMenu.ini key goes through TmIniWrite: IniKeep / IniKeepInt and, by the macros at the end of this
+// section, every WritePrivateProfileStringA of TruMenu.cpp. The key's class (OptDef::keep, TruMenu_Module.h; a key that
+// is not in the tables = kTmSet, section [CheatsKept] = kTmCheat) says whether it is written now or kept for the session.
+// A session value sits in g_tmSess; GetPrivateProfileIntA / GetPrivateProfileStringA on TruMenu.ini (also OptInt /
+// OptString) read it first, so the live re-reads (sonar, fall net, reverb, about once a second) see the session value
+// and not the file. Nothing is written in DLL_PROCESS_DETACH; SettingsFlush writes the pending values in QuitNow and when
+// KeepSettingsOnClose is switched on.
+extern char g_iniPath[MAX_PATH];
+void Log(int level, _Printf_format_string_ const char *fmt, ...);
+volatile LONG g_tmKeepSettings = 1;          // [Menu] KeepSettingsOnClose (read first in ReadOptions)
+volatile LONG g_tmKeepCheats = 0;            // [Menu] KeepCheatsOnClose
+struct TmSessVal { char section[32], key[64], value[512]; bool pending; };   // pending = to write with Keep... = 1
+const int kTmSessMax = 192;
+TmSessVal g_tmSess[kTmSessMax];
+volatile LONG g_tmSessN = 0;
+LONG g_tmSessFull = 0;                       // values not kept because g_tmSess was full (logged)
+SRWLOCK g_tmSessLock = SRWLOCK_INIT;
+bool TmIsMenuIni(const char *path) { return path && g_iniPath[0] && !_stricmp(path, g_iniPath); }
+int TmKeyClass(const char *section, const char *key) {
+    if (!_stricmp(section, "CheatsKept")) return kTmCheat;
+    for (int i = 0; i < OptCount(); ++i) {
+        const OptDef &o = OptAt(i);
+        if (!_stricmp(o.section, section) && !_stricmp(o.key, key)) return o.keep;
+    }
+    return kTmSet;
+}
+int TmSessFindLocked(const char *section, const char *key) {
+    for (int i = 0; i < g_tmSessN; ++i)
+        if (!_stricmp(g_tmSess[i].section, section) && !_stricmp(g_tmSess[i].key, key)) return i;
+    return -1;
+}
+bool TmSessGet(const char *section, const char *key, char *out, size_t n) {
+    if (!g_tmSessN) return false;            // the usual case: nothing kept for the session
+    AcquireSRWLockShared(&g_tmSessLock);
+    const int i = TmSessFindLocked(section, key);
+    if (i >= 0) strncpy_s(out, n, g_tmSess[i].value, _TRUNCATE);
+    ReleaseSRWLockShared(&g_tmSessLock);
+    return i >= 0;
+}
+void TmSessPut(const char *section, const char *key, const char *value, bool pending) {
+    AcquireSRWLockExclusive(&g_tmSessLock);
+    int i = TmSessFindLocked(section, key);
+    if (i < 0 && g_tmSessN < kTmSessMax) {
+        i = g_tmSessN;
+        strncpy_s(g_tmSess[i].section, sizeof(g_tmSess[i].section), section, _TRUNCATE);
+        strncpy_s(g_tmSess[i].key, sizeof(g_tmSess[i].key), key, _TRUNCATE);
+        InterlockedExchange(&g_tmSessN, g_tmSessN + 1);
+    }
+    if (i >= 0) {
+        strncpy_s(g_tmSess[i].value, sizeof(g_tmSess[i].value), value, _TRUNCATE);
+        g_tmSess[i].pending = pending;
+    }
+    ReleaseSRWLockExclusive(&g_tmSessLock);
+    if (i < 0 && InterlockedIncrement(&g_tmSessFull) == 1)
+        Log(0, "[Settings] session store full (%d values) - [%s] %s=%s not kept", kTmSessMax, section, key, value);
+}
+void TmSessDrop(const char *section, const char *key) {
+    if (!g_tmSessN) return;
+    AcquireSRWLockExclusive(&g_tmSessLock);
+    const int i = TmSessFindLocked(section, key);
+    if (i >= 0) {
+        g_tmSess[i] = g_tmSess[g_tmSessN - 1];
+        InterlockedExchange(&g_tmSessN, g_tmSessN - 1);
+    }
+    ReleaseSRWLockExclusive(&g_tmSessLock);
+}
+// settings.reset (both forms): the session values go, the file counts again
+int TmSessClear() {
+    AcquireSRWLockExclusive(&g_tmSessLock);
+    const int n = g_tmSessN;
+    InterlockedExchange(&g_tmSessN, 0);
+    ReleaseSRWLockExclusive(&g_tmSessLock);
+    return n;
+}
+void TmSessCount(int *all, int *pending) {
+    *all = *pending = 0;
+    AcquireSRWLockShared(&g_tmSessLock);
+    for (int i = 0; i < g_tmSessN; ++i) {
+        ++*all;
+        if (g_tmSess[i].pending) ++*pending;
+    }
+    ReleaseSRWLockShared(&g_tmSessLock);
+}
+bool TmWriteNow(int cls) {
+    if (cls == kTmMenuState) return true;
+    if (cls == kTmCheat) return g_tmKeepCheats != 0;
+    return cls == kTmSet && g_tmKeepSettings != 0;
+}
+BOOL TmIniWrite(const char *section, const char *key, const char *value, const char *path) {
+    if (!section || !key || !TmIsMenuIni(path)) return WritePrivateProfileStringA(section, key, value, path);
+    const int cls = TmKeyClass(section, key);
+    if (TmWriteNow(cls)) {
+        if (WritePrivateProfileStringA(section, key, value, path)) {
+            TmSessDrop(section, key);
+            return TRUE;
+        }
+        if (value) TmSessPut(section, key, value, true);   // SettingsFlush tries again (game.quit)
+        return FALSE;
+    }
+    if (!value) return TRUE;                 // a key removal (an old key moved): nothing for the session
+    TmSessPut(section, key, value, cls == kTmSet);   // kTmSet: written when KeepSettingsOnClose goes 1
+    Log(2, "[Settings] session only: [%s] %s=%s (%s)", section, key, value,
+        cls == kTmCheat ? "KeepCheatsOnClose=0" : cls == kTmSession ? "session key" : "KeepSettingsOnClose=0");
+    return TRUE;
+}
+// a cheat key (class kTmCheat) with KeepCheatsOnClose=0: the file does not count - the cheat starts off (the default)
+bool TmCheatMasked(const char *section, const char *key) {
+    return !g_tmKeepCheats && TmKeyClass(section, key) == kTmCheat;
+}
+UINT TmIniInt(const char *section, const char *key, INT def, const char *path) {
+    char v[512];
+    if (section && key && TmIsMenuIni(path)) {
+        if (TmSessGet(section, key, v, sizeof(v))) return static_cast<UINT>(strtol(v, nullptr, 10));
+        if (TmCheatMasked(section, key)) return static_cast<UINT>(def);
+    }
+    return GetPrivateProfileIntA(section, key, def, path);
+}
+DWORD TmIniString(const char *section, const char *key, const char *def, char *out, DWORD size, const char *path) {
+    if (section && key && out && size && TmIsMenuIni(path)) {
+        if (TmSessGet(section, key, out, size)) return static_cast<DWORD>(strlen(out));
+        if (TmCheatMasked(section, key)) {
+            strncpy_s(out, size, def ? def : "", _TRUNCATE);
+            return static_cast<DWORD>(strlen(out));
+        }
+    }
+    return GetPrivateProfileStringA(section, key, def, out, size, path);
+}
+// the pending values (KeepSettingsOnClose=1, or failed writes) into TruMenu.ini; tryOnly = game.quit (a hung thread may
+// hold the lock: then nothing). Returns the number written; values of class cheat / session stay in memory
+int SettingsFlush(const char *why, bool tryOnly) {
+    if (!g_tmKeepSettings || !g_tmSessN || !g_iniPath[0]) return 0;
+    if (tryOnly) {
+        if (!TryAcquireSRWLockExclusive(&g_tmSessLock)) return 0;
+    } else {
+        AcquireSRWLockExclusive(&g_tmSessLock);
+    }
+    int wrote = 0, failed = 0;
+    for (int i = 0; i < g_tmSessN;) {
+        TmSessVal &s = g_tmSess[i];
+        if (!s.pending) { ++i; continue; }
+        if (!WritePrivateProfileStringA(s.section, s.key, s.value, g_iniPath)) { ++failed; ++i; continue; }
+        ++wrote;
+        s = g_tmSess[g_tmSessN - 1];
+        InterlockedExchange(&g_tmSessN, g_tmSessN - 1);
+    }
+    ReleaseSRWLockExclusive(&g_tmSessLock);
+    if (wrote || failed) Log(1, "[Settings] flush (%s): %d value(s) written to TruMenu.ini, %d failed", why, wrote, failed);
+    return wrote;
+}
+// from here on every TruMenu.ini access of TruMenu.cpp goes through the settings memory above
+#define WritePrivateProfileStringA TmIniWrite
+#define GetPrivateProfileIntA TmIniInt
+#define GetPrivateProfileStringA TmIniString
+// ---- end of 0.23.12 settings memory ----
+
 int OptInt(const char *ini, const char *section, const char *key) {
     return static_cast<int>(GetPrivateProfileIntA(section, key, atoi(OptDefault(section, key)), ini));
 }
@@ -1701,6 +1875,7 @@ extern volatile LONG g_mdArcs, g_mdArcN, g_mdTrailN;
 void InvincibleTick(); // 0.3 player.invincible: health = MaxHealth once per game frame
 void GsFrameTick();    // 0.23.1 (MOD1): [DLC2] DPad, [Hints], give lists, then the modules (Golden) - was GoldenTick
 void CheatsTick();     // 0.8 Cheats page: [Cheats] Persist restore, infinite ammo re-apply (game thread)
+void TmCheatsTick();   // 0.23.12 (TMS1): [CheatsKept] restore with KeepCheatsOnClose=1 (after SetLastAction's section)
 void SaveLoadTick();   // 0.18 save.load: a confirmed request, then its progress (game thread)
 void AiTick();         // 0.19 dumb AI: purge / gate patches / brain flags (game thread, section "0.19 dumb AI")
 void SndMuteTick();    // 0.20 media.mutemusic / media.muteambient (game thread, section "0.20 collectibles")
@@ -2191,6 +2366,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         GsFrameTick();                        // 0.23.1 (MOD1): was GoldenTick (0.22.97 GS4) - core ticks + module ticks
         NoDamageTick();                      // 0.10.2: cheat.godfull no-damage bit [0xfada74] & 0x20000
         CheatsTick();                         // 0.8: [Cheats] Persist restore, infinite ammo re-apply
+        TmCheatsTick();                       // 0.23.12 (TMS1): [CheatsKept] restore (KeepCheatsOnClose=1), once
         SaveLoadTick();                       // 0.18 save.load (cheap: one flag while idle)
         AiTick();                             // 0.19 dumb AI (cheap while everything is off: no walk)
         SndMuteTick();                        // 0.20 music / ambience mutes (cheap while off: one flag each)
@@ -16536,8 +16712,28 @@ void ValSettings(char *o, size_t n) {
     }
 }
 
-bool RunSettingsReset(const char *, char *o, size_t n) {
+// 0.23.12 (TMS1, bar page TruMenu -> Remember switches -> Reset to INI = "settings.reset ini"): the session values go
+// (TmSessClear), the options are read again from TruMenu.ini by the reload of settings.reset - the file is not touched
+void SettingsReload() {
+    ReadOptions(g_asiDir);
+    g_logOverlay = g_logOverlayAtStart ? 1 : 0;
+    g_logLines = g_logLinesAtStart;
+}
+bool SettingsResetToIni(char *o, size_t n) {
+    const int dropped = TmSessClear();
+    SettingsReload();
+    Out(o, n, g_qbLang == 0 ? "TruMenu.ini neu gelesen, %d Sitzungswert(e) verworfen (Scale / Enabled / Script erst nach "
+                              "Neustart)"
+                            : "TruMenu.ini read again, %d session value(s) dropped (Scale / Enabled / Script after a "
+                              "restart)", dropped);
+    Log(1, "[Settings] reset to ini: %d session value(s) dropped, options read again from %s (src=%s)", dropped, g_iniPath,
+        ShotSource("settings.reset"));
+    return true;
+}
+bool RunSettingsReset(const char *arg, char *o, size_t n) {
     if (!g_iniPath[0]) { Out(o, n, "no ini path"); return false; }
+    if (arg && !_stricmp(arg, "ini")) return SettingsResetToIni(o, n);
+    TmSessClear();                           // 0.23.12: the rewritten file counts, no session value on top
     // 0.22.25 (Q45): the text is measured, then built in a buffer of exactly that size - the 0.10 .. 0.22.24 static
     // 16384-byte buffer held only the first 16383 bytes of the 42 KB text (a truncated TruMenu.ini). Built before the
     // backup and the write: a failure here changes nothing.
@@ -16575,9 +16771,7 @@ bool RunSettingsReset(const char *, char *o, size_t n) {
         Log(0, "settings: %s", o);
         return false;
     }
-    ReadOptions(g_asiDir);
-    g_logOverlay = g_logOverlayAtStart ? 1 : 0;
-    g_logLines = g_logLinesAtStart;
+    SettingsReload();
     Out(o, n, "TruMenu.ini rewritten from the defaults (%u bytes, %u keys)%s%s; options reloaded (Scale / Enabled / Script "
         "take effect at the next start)", static_cast<unsigned>(len),
         static_cast<unsigned>(OptCount()), hadFile ? ", backup " : "", hadFile ? backup : "");
@@ -48138,6 +48332,88 @@ void ValRewardReset(char *o, size_t n);      // 0.23.1 (MOD1): golden.state's va
 // 0.23.1 (MOD1), section "0.23.1 modules" after kQbHelp: the item list with the modules' items, menu.modules, refusals
 int ItemCount();
 const Item &ItemAt(int i);
+// ---- 0.23.12 (TMS1) bar page TruMenu: Keep switches, pause game, remember page, start-only keys ----
+extern int g_qbRemember;                     // [Quick] RememberPage (section "0.22.19 bar page remembered", below)
+void TmCheatsWriteAll();                     // after kItems
+void ValKeepSettings(char *o, size_t n) { Out(o, n, "%ld", g_tmKeepSettings); }
+bool RunKeepSettings(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_tmKeepSettings != 0);
+    InterlockedExchange(&g_tmKeepSettings, on ? 1 : 0);
+    IniKeepInt("Menu", "KeepSettingsOnClose", on ? 1 : 0);   // class kTmMenuState: always written
+    const int wrote = on ? SettingsFlush("menu.keepsettings 1", false) : 0;
+    Log(1, "menu.keepsettings %d (src=%s): %s, %d session value(s) written now", on ? 1 : 0,
+        ShotSource("menu.keepsettings"), on ? "settings are written at once" : "settings count for the session only",
+        wrote);
+    const bool de = g_qbLang == 0;
+    Out(o, n, "%s", on ? (de ? "Einstellungen werden sofort gemerkt" : "settings are kept at once")
+                       : (de ? "Einstellungen nur f\303\274r diese Sitzung" : "settings for this session only"));
+    return true;
+}
+void ValKeepCheats(char *o, size_t n) { Out(o, n, "%ld", g_tmKeepCheats); }
+bool RunKeepCheats(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_tmKeepCheats != 0);
+    InterlockedExchange(&g_tmKeepCheats, on ? 1 : 0);
+    IniKeepInt("Menu", "KeepCheatsOnClose", on ? 1 : 0);
+    g_cheatPersist = on || (g_iniPath[0] && OptInt(g_iniPath, "Cheats", "Persist") != 0) ? 1 : 0;
+    if (on) {
+        CheatPersistSave();                  // [Cheats] State of the Cheats group (god mode, ...)
+        TmCheatsWriteAll();                  // [CheatsKept] <item id> of every item of class kTmCheat
+    }
+    Log(1, "menu.keepcheats %d (src=%s): %s", on ? 1 : 0, ShotSource("menu.keepcheats"),
+        on ? "cheats that are on are kept ([CheatsKept], [Cheats] State) and on again in the first level"
+           : "every cheat starts off at the next start");
+    const bool de = g_qbLang == 0;
+    Out(o, n, "%s", on ? (de ? "Cheats bleiben \303\274ber den Neustart" : "cheats kept over a restart")
+                       : (de ? "Cheats starten aus" : "cheats start off"));
+    return true;
+}
+void ValSettingsSession(char *o, size_t n) {
+    int all = 0, pending = 0;
+    TmSessCount(&all, &pending);
+    const bool de = g_qbLang == 0;
+    Out(o, n, de ? "%d Sitzungswert(e), %d davon schreibt 'Einstellungen merken'; merken %s, Cheats merken %s"
+                 : "%d session value(s), %d of them written by 'Keep settings'; keep %s, keep cheats %s", all, pending,
+        g_tmKeepSettings ? (de ? "an" : "on") : (de ? "aus" : "off"), g_tmKeepCheats ? (de ? "an" : "on") : (de ? "aus" : "off"));
+}
+void ValPauseGame(char *o, size_t n) { Out(o, n, "%d", g_pauseGame ? 1 : 0); }
+bool RunPauseGame(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_pauseGame != 0);
+    g_pauseGame = on ? 1 : 0;                // live: the pause check reads it every game frame
+    IniKeepInt("Menu", "PauseGame", on ? 1 : 0);
+    Log(1, "menu.pausegame %d (src=%s): [Menu] PauseGame", on ? 1 : 0, ShotSource("menu.pausegame"));
+    Out(o, n, "menu.pausegame %d", on ? 1 : 0);
+    return true;
+}
+void ValQbRemember(char *o, size_t n) { Out(o, n, "%d", g_qbRemember ? 1 : 0); }
+bool RunQbRemember(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_qbRemember != 0);
+    g_qbRemember = on ? 1 : 0;               // live: QbPageKeep writes LastPage only while it is 1
+    IniKeepInt("Quick", "RememberPage", on ? 1 : 0);
+    Log(1, "quick.rememberpage %d (src=%s): [Quick] RememberPage", on ? 1 : 0, ShotSource("quick.rememberpage"));
+    Out(o, n, "quick.rememberpage %d", on ? 1 : 0);
+    return true;
+}
+// the TruMenu keys that act only at the start (read by ReadOptions into the hooks / the window): value now, "after a
+// restart"; [Modules] from the tables, so a new module shows up without a change here
+void ValTmRestartKeys(char *o, size_t n) {
+    static const char *const kKeys[][2] = {{"Menu", "Scale"}, {"Menu", "Enabled"}, {"Menu", "ToggleButtons"},
+                                           {"Menu", "ToggleKey"}, {"Quick", "Scale"}, {"Quick", "Top"},
+                                           {"Quick", "OpenButtons"}};
+    size_t used = 0;
+    o[0] = 0;
+    char v[64];
+    for (const auto &k : kKeys) {
+        OptString(g_iniPath, k[0], k[1], v, sizeof(v));
+        LabelAdd(o, n, &used, "%s[%s] %s %s", used ? "; " : "", k[0], k[1], v);
+    }
+    for (int i = 0; i < OptCount(); ++i) {
+        const OptDef &d = OptAt(i);
+        if (_stricmp(d.section, "Modules")) continue;
+        OptString(g_iniPath, d.section, d.key, v, sizeof(v));
+        LabelAdd(o, n, &used, "; [Modules] %s %s", d.key, v);
+    }
+    LabelAdd(o, n, &used, g_qbLang == 0 ? " - wirkt nach Neustart" : " - after a restart");
+}
 void ValModules(char *o, size_t n);
 bool ModuleRefuses(const Item *item, char *o, size_t n);   // true = the item's module / sub-module is off (o = reason)
 bool ModuleUnknownWhy(const char *id, char *o, size_t n);  // true = an id of a known module that is not built in
@@ -48244,7 +48520,7 @@ bool RunMenuClassic(const char *arg, char *o, size_t n);
 void ValMenuRing(char *o, size_t n);
 bool RunMenuRing(const char *arg, char *o, size_t n);
 const Item kItems[] = {
-    {"menu.open", "bool", "menu visible", false, ValMenu, RunMenu},
+    {"menu.open", "bool", "menu visible", false, ValMenu, RunMenu, kTmReading},
     {"status.version", "info", "TruMenu version", false, ValVersion, nullptr},
     {"status.hooks", "info", "pad / d3d9 hook state", false, ValHooks, nullptr},
     {"status.unit", "info", "current unit (GameTracker+0x38) and stream unit id", false, ValStatusUnit, nullptr},
@@ -48275,7 +48551,7 @@ const Item kItems[] = {
      ValGuardOverlay, RunGuardDump},
     {"overlay.position", "bool", "Lara position overlay", false, ValOverlay, RunOverlay},
     {"overlay.larain", "bool", "0.18: the overlay's line 'Lara in: <trigger> <id>' (every trigger kind, also without a "
-                               "trigger layer; [Menu] OverlayLaraIn)", false, ValOvLaraIn, RunOvLaraIn},
+                               "trigger layer; [Menu] OverlayLaraIn)", false, ValOvLaraIn, RunOvLaraIn, kTmSet, "Menu:OverlayLaraIn"},
     {"overlay.facing", "bool", "0.22.83 [0|1]: the overlay shows Lara's rotation in degrees, her facing (compass + arrow) "
                                "and a camera line ([Menu] OverlayFacing)", false, ValOvFacing, RunOvFacing},
     {"player.position", "info", "Lara position / rotation (needs a level)", false, ValPlayer, nullptr},
@@ -48312,8 +48588,8 @@ const Item kItems[] = {
                          "date / time for this profile or locked, calls", false, ValAchList, nullptr},
     {"ach.status", "info", "0.22.34: [Achievements] Enabled, patch state, unlocked count, profile, calls, file", false,
      ValAchStatus, nullptr},
-    {"cheat.flight", "bool", "cheatMode + message 12 (flight), needs a level", true, ValCheat, RunCheat},
-    {"cheat.speed", "float", "flight speed per 30 fps frame (RT up / LT down)", false, ValSpeed, RunSpeed},
+    {"cheat.flight", "bool", "cheatMode + message 12 (flight), needs a level", true, ValCheat, RunCheat, kTmCheat},
+    {"cheat.speed", "float", "flight speed per 30 fps frame (RT up / LT down)", false, ValSpeed, RunSpeed, kTmCheat},
     {"draw.markup", "bool", "markup boxes / poly lines projected with the game camera (experimental)", false,
      ValDrawMarkup, RunDrawMarkup},
     {"draw.ledges", "bool", "only ledge-grab markup (flag bit 30), turns draw.markup on", false, ValDrawLedges,
@@ -48324,7 +48600,9 @@ const Item kItems[] = {
     {"fav.del", "action", "unpin <id>", false, ValFavList, RunFavDel},
     {"fav.reset", "action", "favourites back to the default list", false, ValFavList, RunFavReset},
     {"settings.show", "info", "every TruMenu.ini key: current value vs default (* = changed)", false, ValSettings, nullptr},
-    {"settings.reset", "action", "back up TruMenu.ini to TruMenu.ini.bak_<time>, rewrite it from the defaults, reload",
+    {"settings.reset", "action", "back up TruMenu.ini to TruMenu.ini.bak_<time>, rewrite it from the defaults, reload; "
+                                 "0.23.12: 'settings.reset ini' = drop the session values and read TruMenu.ini again "
+                                 "(file untouched)",
      false, ValIniPath, RunSettingsReset},
     {"weapon.list", "info", "weapon object ids (catalog 17.1)", false, ValWeaponList, nullptr},
     {"weapon.give", "action", "WM::GiveWeaponByName 0x7161f0(<name>, 1, 1) as the PDA choice (0.22.98; '<name> keep' = the "
@@ -48335,9 +48613,9 @@ const Item kItems[] = {
     {"ammo.show", "info", "reserve ammo u16 playerstate+0x51c, types 0..5", false, ValAmmo, nullptr},
     {"ammo.set", "action", "<type 0..5> <n>: reserve ammo, experimental", true, ValAmmo, RunAmmoSet},
     {"player.health", "float", "float playerstate+0x628 (\"\" = MaxHealth 0x6e7990), experimental", true, ValHealth,
-     RunHealth},
+     RunHealth, kTmCheat},
     {"player.invincible", "bool", "health = MaxHealth every game frame (variant A), experimental", false, ValInvincible,
-     RunInvincible},
+     RunInvincible, kTmCheat},
     {"level.current", "info", "unit name at GameTracker+0x38", false, ValUnit, nullptr},
     {"level.list", "info", "all offered units by group (PC unitlist.txt)", false, ValLevelList, nullptr},
     {"level.presets", "info", "preset units ([Levels] List)", false, ValLevels, nullptr},
@@ -48518,7 +48796,7 @@ const Item kItems[] = {
     // 0.22.82 (LL1): Lara as a lamp - the flashlight on, its point light with these values ([Lamp])
     {"lamp.on", "bool", "0.22.82 [0|1]: Lara as a lamp - her flashlight on (message 0x19b), its point light (DTP 3408) with "
                         "lamp.color / power / range / height every frame; 0 = the game's values back ([Lamp] Enabled)",
-     false, ValLpOn, RunLpOn},
+     false, ValLpOn, RunLpOn, kTmSet, "Lamp:Enabled"},
     {"lamp.color", "action", "0.22.82 <r g b | RRGGBB>: lamp colour, 0 .. 255 each ([Lamp] Color)", false, ValLpColor,
      RunLpColor},
     {"lamp.power", "action", "0.22.82 <0 .. 50>: lamp brightness (the game's point light 0.6; [Lamp] Power)", false,
@@ -48528,7 +48806,7 @@ const Item kItems[] = {
     {"lamp.height", "action", "0.22.82 <-1000 .. 3000>: lamp this many units above its place ([Lamp] Height)", false,
      ValLpHeight, RunLpHeight},
     {"lamp.spot", "bool", "0.22.82 [0|1]: the flashlight cone stays on with the lamp; 0 = cone power 0 ([Lamp] Spot)", false,
-     ValLpSpot, RunLpSpot},
+     ValLpSpot, RunLpSpot, kTmSet, "Lamp:Spot"},
     {"lamp.info", "info", "0.22.82: lamp state - checks, flashlight, its two lights, the game's values, game rewrites", false,
      ValLpInfo, nullptr},
     // 0.22.94 (LL1b): what the lamp's lights really have, and the test "only the lamp"
@@ -48567,30 +48845,31 @@ const Item kItems[] = {
     // 0.3
     {"dev.list", "info", "original developer menu: id type=value (page; row) for every value / action row", false,
      ValDevList, nullptr},
-    {"time.scale", "float", "timeDilation 0xe7f1d0 (0..10, \"\" = 1)", false, ValTimeScale, RunTimeScale},
-    {"time.pause", "bool", "freeze the world: streamFlags 0xe7f0b8 bit 0x1000", true, ValPause, RunPause},
+    {"time.scale", "float", "timeDilation 0xe7f1d0 (0..10, \"\" = 1)", false, ValTimeScale, RunTimeScale, kTmCheat},
+    {"time.pause", "bool", "freeze the world: streamFlags 0xe7f0b8 bit 0x1000", true, ValPause, RunPause, kTmCheat},
     // 0.10.3 (F7): the sound with the world freeze - runtime switches over the ini keys (TruMenu.ini is not written)
     {"time.freezesound", "bool", "0.10.3 [Radial] FreezeSound: the sound pauses while the ring holds the world "
                                  "(pause menu pair 0x5874b0 / 0x5874d0; until the next start)", false, ValFreezeSound,
-     RunFreezeSound},
+     RunFreezeSound, kTmSet, "Radial:FreezeSound"},
     {"time.pausesound", "bool", "0.10.3 [Menu] PauseSound: the sound pauses with every other world pause (time.pause, "
-                                "PauseGame; until the next start)", false, ValPauseSound, RunPauseSound},
+                                "PauseGame; until the next start)", false, ValPauseSound, RunPauseSound, kTmSet, "Menu:PauseSound"},
     {"time.sound", "info", "0.10.3: sound pause state - switches, pause bit, gameMode, [0xccde88], last action", false,
      ValSoundState, nullptr},
     // 0.10.4 (F7, light shaft): the shader clock TimeVector with every world freeze (pause menu's 0x5bfdf0)
     {"time.freezeclock", "bool", "0.10.4 [Radial] FreezeShaderClock: the shader clock TimeVector holds while the world "
                                  "is frozen (ring or time.pause; the pause menu's 0x5bfdf0; until the next start)",
-     false, ValFreezeClock, RunFreezeClock},
+     false, ValFreezeClock, RunFreezeClock, kTmSet, "Radial:FreezeShaderClock"},
     {"time.clock", "info", "0.10.4: shader clock state - switch, pause bit, gameMode, [0xdb94de], RenderDevice "
                            "+0xfa4c / +0xfa48, last action", false, ValClockState, nullptr},
-    {"player.control", "bool", "player control byte 0x8ab4e6 (1 = on)", true, ValControl, RunControl},
+    {"player.control", "bool", "player control byte 0x8ab4e6 (1 = on)", true, ValControl, RunControl,
+     kTmReading},
     {"player.die", "action", "INSTANCE_Post(player, 4, 3): ragdoll death, needs a level", true, ValPlayer, RunDie},
     {"player.teleport", "action", "Lara to <x> <y> <z>, needs a level", true, ValPlayer, RunTeleport},
     {"player.mark", "action", "remember Lara's position and facing (yaw, 0.10.2)", false, ValMark, RunMark},
     {"player.recall", "action", "Lara back to the mark, facing as then (movement state / velocity unchanged)", true,
      ValMark, RunRecall},
     {"player.goto", "action", "Lara to an instance (intro id, 0x<address> or #<index>)", true, ValPlayer, RunGoto},
-    {"ui.hide", "bool", "hide the HUD (bool 0xcdc9a0)", true, ValUiHide, RunUiHide},
+    {"ui.hide", "bool", "hide the HUD (bool 0xcdc9a0)", true, ValUiHide, RunUiHide, kTmReading},
     {"camera.fov", "float", "current camera +0xb0 fov in radians (\"\" = pi/4), needs a level", true, ValFov, RunFov},
     {"instance.list", "action", "instances (arg = name filter): #index intro name address (pos)", false, ValInstCount,
      RunInstanceList},
@@ -48602,9 +48881,9 @@ const Item kItems[] = {
     {"log.page", "info", "last log.lines lines (Tru*.log tails + script prints, log.filter)", false, ValLogPage, nullptr},
     {"log.show", "info", "last script print / log lines", false, ValScriptLines, nullptr},
     {"log.script", "bool", "redirect the 8 NsCoreBase print / log natives to the log page", true, ValScriptLog,
-     RunScriptLog},
+     RunScriptLog, kTmSession},
     {"log.scriptfile", "bool", "0.16: the script lines also into TruMenu.log ('script: ...', MaxLinesPerSecond, repeats "
-                               "counted; needs log.script)", false, ValScriptFile, RunScriptFile},
+                               "counted; needs log.script)", false, ValScriptFile, RunScriptFile, kTmSession},
     {"log.overlay", "bool", "log lines in the bottom-left corner", false, ValLogOverlay, RunLogOverlay},
     {"log.lines", "int", "lines on the page / overlay (1..64)", false, ValLogLines, RunLogLines},
     {"log.filter", "action", "only one source (TruLink, TruMenu, script, ...; \"\" / all = every source)", false,
@@ -48640,9 +48919,10 @@ const Item kItems[] = {
     {"voice.full", "action", "0.22.18 en|fr|de|...: whole game language - speech now, registry Language (0x478010) for the "
                              "texts at the next start", true, ValVlFull, RunVlFull},
     {"dev.musicvars", "bool", "developer flag Show Music Vars ([0xe7f098] & 0x10000000; row from the original table)", true,
-     ValMusicVars, RunMusicVars},
+     ValMusicVars, RunMusicVars, kTmSession},
     {"dev.monstermusicvars", "bool", "developer flag Show Monster Music Vars ([0xe7f0a0] & 0x01000000; no reader in "
-                                     "retail known)", true, ValMonsterMusicVars, RunMonsterMusicVars},
+                                     "retail known)", true, ValMonsterMusicVars, RunMonsterMusicVars,
+     kTmSession},
     // 0.9 saves (P0d): file operations of TruMenu; delete / restore / import: twice within 10 s, never over TruLink
     {"save.folder", "info", "the game's save folder (as tru.exe 0x78b550) and the backup folder TruMenu.saves", false,
      ValSaveFolder, nullptr},
@@ -48710,16 +48990,16 @@ const Item kItems[] = {
     {"cheat.list", "info", "every cheat row with its category and state / reason (incl. the rows not built yet)", false,
      ValCheatList, nullptr},
     {"cheat.god", "bool", "god mode: gInvincibleCheat 0xfadf60 (ProcessHealth keeps the hit timer full; types 8 / 5 and "
-                          "instant deaths pass) [PC has it]", true, ValCheatGod, RunCheatGod},
+                          "instant deaths pass) [PC has it]", true, ValCheatGod, RunCheatGod, kTmCheat},
     {"cheat.godfull", "bool", "god mode + the player's no-damage bit 0xfada74 & 0x20000 per frame (ApplyDamage returns, "
                               "also types 8 / 5; no flight since 0.10.2; instant deaths still kill) [PC has it]", true,
-     ValCheatGodFull, RunCheatGodFull},
+     ValCheatGodFull, RunCheatGodFull, kTmCheat},
     {"cheat.onehitkill", "bool", "one-hit kill 0xe91ffd through ENEMY_ToggleOneHitKill 0x60f670 [PC has it]", true,
-     ValCheatOhk, RunCheatOhk},
+     ValCheatOhk, RunCheatOhk, kTmCheat},
     {"cheat.enemyhealth", "bool", "show enemy health 0xe91ffc (EnemyProcessFunc prints hit points) [PC has it]", true,
-     ValCheatEnemyHp, RunCheatEnemyHp},
+     ValCheatEnemyHp, RunCheatEnemyHp, kTmCheat},
     {"cheat.ammo", "bool", "infinite ammo: weapon data INSTANCE_Query(inst, 0x36)+0x88 |= 0x80 per slot weapon "
-                           "[re-attach]", true, ValCheatAmmo, RunCheatAmmo},
+                           "[re-attach]", true, ValCheatAmmo, RunCheatAmmo, kTmCheat},
     {"cheat.fillup", "action", "fill 'er up: GainHealth 0x6f4ef0(MaxHealth, 0) + ammo.fill [re-attach]", true, ValHealth,
      RunCheatFill},
     {"cheat.code", "action", "<1|2|9|10|11>: DEBUG_ApplyCheatCode 0x5d3520(code) as a completed pad code (1 one-hit kill, "
@@ -48730,7 +49010,7 @@ const Item kItems[] = {
                                "report", false, ValPi, RunPi},
     // 0.8 camera log
     {"camera.log", "bool", "log camera manager mode / current camera changes ([Log] CameraChanges, read-only)", false,
-     ValCameraLog, RunCameraLog},
+     ValCameraLog, RunCameraLog, kTmSet, "Log:CameraChanges"},
     // 0.8.1
     {"player.unstuck", "action", "Lara to the newer of player.mark and the last safe ground spot (>= 3 s old, >= 150 "
                                  "units away; again within 20 s = one further back); arg mark|safe; 0.10.2: no sampling "
@@ -48744,7 +49024,7 @@ const Item kItems[] = {
     {"regress.shortcuts", "info", "every regression row with a shortcut (list:id = #title;commands)", false,
      ValRegressShortcuts, nullptr},
     {"log.inputtrace", "bool", "a TruMenu.log line per pad edge / click / key while the menu is open, with what the menu "
-                               "did ([Log] InputTrace; needs LogLevel 2)", false, ValInputTrace, RunInputTrace},
+                               "did ([Log] InputTrace; needs LogLevel 2)", false, ValInputTrace, RunInputTrace, kTmSet, "Log:InputTrace"},
     // 0.10 radial menu ([Radial]; TruMenu.radial.txt next to tru.exe) and stage R2
     {"radial.status", "info", "radial menu: [Radial] options, file, entries / levels, dropped / unknown ids, state", false,
      ValRadialStatus, nullptr},
@@ -48895,7 +49175,7 @@ const Item kItems[] = {
                            "(radius unproven; default off)", false, ValJumpCatch, RunJumpCatch},
     {"bal.nofall", "bool", "0.22.63: cheat - balancing without falling: the beam helper's fall flag (M+0x3bd) stays 0 - the "
                            "three 'mov eax, 1' at 0x742eea / 0x742f16 / 0x742f3b become 0 (4 byte checks), off writes 01 "
-                           "back (default off)", true, ValBalNoFall, RunBalNoFall},
+                           "back (default off)", true, ValBalNoFall, RunBalNoFall, kTmCheat},
     {"cam.nowall", "action", "0.22.64 0|1|2: the follow camera and walls - 0 the game's, 1 no pull-in (0x600598), 2 through "
                              "walls (+ 0x60037c / 0x6004e3); 6 byte checks, written on the game thread while the follow "
                              "camera is current, back = the old bytes (default 0)", false, ValCamNoWall, RunCamNoWall},
@@ -48904,10 +49184,10 @@ const Item kItems[] = {
                           "gt+0xc94 (flags, item, matrix rotated / straight); DROP line with field diffs on > 100 units z "
                           "in one frame; read only (default on); 0.22.67 (B1): DROP only downwards (up = LIFT), the W5 "
                           "lines P1-P5 (deferred transition [m+0x514], jump press, leave of 1191, pillar box warning, "
-                          "pillar point dz)", false, ValLogPerch, RunLogPerch},
+                          "pillar point dz)", false, ValLogPerch, RunLogPerch, kTmSession},
     {"log.vein", "bool", "0.22.67 (B1 N10): [Vein] lines from record 455 until 3 s after 1460..1517 - action 52 bits, raw pad "
                          "A, [m+0x514] / [m+0x53c], record changes, take-off 455 -> 260, docking 311 -> 1477; read only "
-                         "(default on)", false, ValLogVein, RunLogVein},
+                         "(default on)", false, ValLogVein, RunLogVein, kTmSession},
     {"costume.keep", "info", "0.22.67 (B1 K1): the checkpoint costume (s16)[gd+0x20c], its tracker status / references, the "
                              "reload gate after a live switch, requests / refusals", false, ValCosKeep, nullptr},
     // 0.22.70 (B5), section "0.22.70 B5"
@@ -48991,9 +49271,9 @@ const Item kItems[] = {
      false, ValUnitWhere, RunUnitWhere},
     {"unit.follow", "bool", "0.22.76 (B1 M37): Unit follows Lara - every 0.5 s unit.here; two equal results in a row, at "
                             "most one switch per 3 s, 30 units past the portal plane ([Unit] Follow, default 0)", false,
-     ValUnitFollow, RunUnitFollow},
+     ValUnitFollow, RunUnitFollow, kTmSet, "Unit:Follow"},
     {"unit.posgo", "bool", "0.22.76 (B1 M37): after every pos.go unit.here once Lara has settled (+0xc0 = +0x20, at most "
-                           "2 s) ([Unit] AfterPosGo, default 0)", false, ValUnitPosGo, RunUnitPosGo},
+                           "2 s) ([Unit] AfterPosGo, default 0)", false, ValUnitPosGo, RunUnitPosGo, kTmSet, "Unit:AfterPosGo"},
     // 0.22.76 (B1, Befund-M40 P2 / Befund-M39 P4 / P5): read-only log of the object command path
     {"uber.cmdlog", "action", "0.22.76 (B1 M40 / M39) <object id|intro|all|off> [s]: read-only hook on X vf+4 0x4d77a0 for "
                               "<s> seconds (default 10, at most 600): [UberCmd] obj / intro / entry -> link / command / "
@@ -49069,7 +49349,7 @@ const Item kItems[] = {
     {"puzzle.runehold", "bool", "0.22.68 (B2 5), 0.22.71 (B6 M9): cheat - hold the falling rune blocks of "
                                 "dlc2_hall_ceremony_goo: while a block's animation time is in its up window [9000, 17000) "
                                 "it is written back to 9000 every game frame; the clock runs freely (default off, not "
-                                "kept)", true, ValRuneHold, RunRuneHold},
+                                "kept)", true, ValRuneHold, RunRuneHold, kTmReading},
     {"puzzle.thorstep", "int", "0.22.68 (B2 1): [Puzzle] ThorStep - the highest surface step in a cell the pillar still "
                                "slides over (1 .. 200 units, default 10)", true, ValThorStep, RunThorStep},
     {"puzzle.thorfoot", "int", "0.22.68 (B2 1): [Puzzle] ThorFoot - the pillar's foot radius (50 .. 800 units, default "
@@ -49190,7 +49470,7 @@ const Item kItems[] = {
     {"shot.oncine", "bool", "0.17: shot pairs (clean + ui at once) when a cutscene starts - the game's cinematic test "
                             "0x453f00 or the camera leaving the gameplay camera [manager+0xb80] ([Shot] OnCine, "
                             "OnCinePairs, OnCineIntervalMs, OnCineSignal; until the next start)", false, ValShotOnCine,
-     RunShotOnCine},
+     RunShotOnCine, kTmSet, "Shot:OnCine"},
     // 0.17 checkpoint list (Lukas, live 2026-11-06) and position bookmarks (coordinator, live 2026-11-06)
     {"dbg.cp", "action", "0.17 <intro id> [0|1]: the marker of one checkpoint on / off ([Debug] CheckpointHide)", false,
      ValDvCp, RunDvCp},
@@ -49227,7 +49507,7 @@ const Item kItems[] = {
                                "cp.reload (the reward is born again)", true, ValRewardReset, RunRewardReset},
     {"body.follow", "bool", "0.22.98 [Cheat] BodyFollow: 1 = every TruMenu teleport puts Lara's collision body at Lara + "
                             "the offset of the last flight on (no pull after flight off)", false, ValBodyFollow,
-     RunBodyFollow},
+     RunBodyFollow, kTmSet, "Cheat:BodyFollow"},
     {"dlc2.dpadlock", "bool", "0.23.4 [DLC2] DPadLock: 1 = D-pad lock as on the Xbox (gate 0x71fa40: no weapon switch, no "
                               "golden shotgun for the doppelganger); 0 (default) = D-pad as on the PC plus the HUD weapon "
                               "display (generalbank 8:37 +0x5908, memory only)", false, ValDpadLock, RunDpadLock},
@@ -49338,13 +49618,13 @@ const Item kItems[] = {
     {"ai.dumb", "action", "0.19 off|all|sharks|spiders|thralls|filter [0|1] | list <name parts>: enemies ignore Lara - "
                           "every AI enemy or those whose object name holds a part; purge = the engine's sense reset "
                           "0x65a140 per frame, gate = 4 call gates + 1 vtable slot ([AI] Dumb / DumbFilter / DumbMode)",
-     true, ValAiDumb, RunAiDumb},
+     true, ValAiDumb, RunAiDumb, kTmCheat},
     {"ai.mode", "action", "0.19 purge|gate: how ai.dumb works - purge (stage A, no code patch) or gate (stage B, patched "
-                          "while ai.dumb is on in a level)", true, ValAiMode, RunAiMode},
+                          "while ai.dumb is on in a level)", true, ValAiMode, RunAiMode, kTmCheat},
     {"ai.noinvestigate", "bool", "0.19: the ai.dumb enemies (every AI enemy while ai.dumb is off / all) do not walk to "
-                                 "noises - brain+8 bit 0x80 ([AI] NoInvestigate)", true, ValAiNoInv, RunAiNoInv},
+                                 "noises - brain+8 bit 0x80 ([AI] NoInvestigate)", true, ValAiNoInv, RunAiNoInv, kTmSet, "AI:NoInvestigate"},
     {"ai.noattack", "bool", "0.19: the same enemies do not attack - brain+8 bits 0x20 + 0x100000 (partial; [AI] NoAttack)",
-     true, ValAiNoAtk, RunAiNoAtk},
+     true, ValAiNoAtk, RunAiNoAtk, kTmSet, "AI:NoAttack"},
     {"ai.status", "info", "0.19: dumb AI - setting, checks, method, enemies seen / in scope, last second's removals", false,
      ValAiStatus, nullptr},
     // 0.20 (docs\Befund-TruMenu-020-0611.md)
@@ -49363,7 +49643,7 @@ const Item kItems[] = {
                              "pos.goload path; flight should be on)", true, ValPos, RunPosPortal},
     // 0.20.1 (docs\Befund-TruMenu-0201-0611.md): sound list
     {"snd.list", "bool", "0.20.1: sound list overlay - every voice the game plays: group, wave id / stream, volume, state, "
-                         "distance ([Sound] List)", false, ValSnList, RunSnList},
+                         "distance ([Sound] List)", false, ValSnList, RunSnList, kTmSet, "Sound:List"},
     {"snd.pos", "action", "0.20.1 bl|tl|tr|br: corner of the sound list ([Sound] Position)", false, ValSnPos, RunSnPos},
     {"snd.lines", "action", "0.20.1 <1 .. 40>: lines of the sound list ([Sound] MaxLines)", false, ValSnLines, RunSnLines},
     {"snd.refresh", "action", "0.20.1 <100 .. 10000>: ms between two walks of the voice pool ([Sound] RefreshMs)", false,
@@ -49372,12 +49652,15 @@ const Item kItems[] = {
     {"snd.scale", "action", "0.20.1 <0.5 .. 3>: font scale of the sound list ([Sound] FontScale)", false, ValSnScale,
      RunSnScale},
     {"snd.playing", "bool", "0.20.1: only audible voices in the sound list ([Sound] OnlyPlaying)", false, ValSnPlaying,
-     RunSnPlaying},
-    {"snd.music", "bool", "0.20.1: music lines in the sound list ([Sound] ShowMusic)", false, ValSnMusic, RunSnMusic},
-    {"snd.sfx", "bool", "0.20.1: SFX lines in the sound list ([Sound] ShowSfx)", false, ValSnSfx, RunSnSfx},
+     RunSnPlaying, kTmSet, "Sound:OnlyPlaying"},
+    {"snd.music", "bool", "0.20.1: music lines in the sound list ([Sound] ShowMusic)", false, ValSnMusic, RunSnMusic, kTmSet,
+     "Sound:ShowMusic"},
+    {"snd.sfx", "bool", "0.20.1: SFX lines in the sound list ([Sound] ShowSfx)", false, ValSnSfx, RunSnSfx, kTmSet,
+     "Sound:ShowSfx"},
     {"snd.speech", "bool", "0.20.1: speech / cutscene lines in the sound list ([Sound] ShowSpeech)", false, ValSnSpeech,
-     RunSnSpeech},
-    {"snd.other", "bool", "0.20.1: lines of voices in no known group ([Sound] ShowOther)", false, ValSnOther, RunSnOther},
+     RunSnSpeech, kTmSet, "Sound:ShowSpeech"},
+    {"snd.other", "bool", "0.20.1: lines of voices in no known group ([Sound] ShowOther)", false, ValSnOther, RunSnOther, kTmSet,
+     "Sound:ShowOther"},
     // 0.21.8 sound group sliders (section "0.21.8 sound group sliders"): the game thread writes the FMOD channel groups
     {"snd.group", "action", "0.21.8 <Key> <0 .. 100>: one sound group slider in percent (Ambience, Steps, Weapons, "
                             "Enemies, Lara, Objects, Dlc2, Hud; kept in TruMenu.ini [SoundGroups]); <Key> alone = its "
@@ -49536,13 +49819,13 @@ const Item kItems[] = {
      ValS5PdaState, nullptr},
     // 0.21 Arachnophobie / camera / ai.remove (section "0.21 arachnophobia")
     {"arachno.on", "bool", "0.21: Arachnophobie - spiders replaced: master switch of model off / picture / sounds off "
-                           "([Arachno] Enabled)", false, ValArOn, RunArOn},
+                           "([Arachno] Enabled)", false, ValArOn, RunArOn, kTmSet, "Arachno:Enabled"},
     {"arachno.hide", "bool", "0.21: spider model not drawn while arachno.on (InstanceDrawable slot 7, [Arachno] Hide)", false,
-     ValArHide, RunArHide},
+     ValArHide, RunArHide, kTmSet, "Arachno:Hide"},
     {"arachno.picture", "bool", "0.21: a wobbling picture at each spider while arachno.on ([Arachno] Picture / Image)",
      false, ValArPic, RunArPic},
     {"arachno.mute", "bool", "0.21: spider sounds not started while arachno.on (6 call gates + 1 jump table word, [Arachno] "
-                             "Mute)", false, ValArMute, RunArMute},
+                             "Mute)", false, ValArMute, RunArMute, kTmSet, "Arachno:Mute"},
     {"arachno.list", "action", "0.21: every spider instance (drawable, flags, masks, bones, children, LP, draw thread) into "
                                "TruMenu.log once", true, ValArStatus, RunArList},
     {"arachno.status", "info", "0.21: arachnophobia - checks, patches, draw thread (V1 / V2), pictures, skipped sounds",
@@ -49561,7 +49844,8 @@ const Item kItems[] = {
     {"cine.pause", "bool", "0.22 1|0: hold a playing cutscene (its stream update 0x5901a0 is skipped: time, actors, "
                            "camera stand still) while the world, particles and lights run on; 0.22.1: the sound is held "
                            "too (master channel group), a badge shows it, no argument = report only; off by itself at a "
-                           "load; 0.22.13: the subtitle line clock is held too", false, ValCnPause, RunCnPause},
+                           "load; 0.22.13: the subtitle line clock is held too", false, ValCnPause, RunCnPause,
+     kTmReading},
     {"cine.step", "action", "0.22 [n]: let n game frames (default 1, at most 600) of the held cutscene through (0.22.1: "
                             "sound muted meanwhile, so clock and picture move on together)", false, ValCnPause, RunCnStep},
     {"cine.steprate", "value", "0.22.18 5|10|15: frames per second while RB + View is held in a held cutscene (after "
@@ -49573,12 +49857,12 @@ const Item kItems[] = {
                          "reaction; read-only", false, ValAw, RunAw},
     {"combo.trace", "bool", "0.22.9 1|0: per enemy hit one log line - Lara's chart record path (combo), LP / stamina before "
                             "-> after, the enemy's reaction state; no argument = report only; off by default", false, ValCt,
-     RunCt},
+     RunCt, kTmSession},
     // 0.22.11 (section "0.22.11 fight.trace")
     {"fight.trace", "bool", "0.22.11 1|0: TSV lines in TruXenia's column layout (+ PC columns) into TruFight.log - every "
                             "100 ms the AI enemies within 6000 units whose LP / states / target changed, and Lara / power / "
                             "time scale / camera lines; for tools/fight_trace_compare.py; no argument = report; off by default",
-     false, ValFt, RunFt},
+     false, ValFt, RunFt, kTmSession},
     {"enemy.panel", "bool", "0.22.11 1|0: Gegneranzeige at the right edge - nearest AI enemy within 3000 units: LP bar, "
                             "stamina, states, target, attack slot, attack record, last 3 hits, Lara LP / power / time scale",
      false, ValEp, RunEp},
@@ -49590,7 +49874,7 @@ const Item kItems[] = {
                           "33 / LT action 35 held), game gates, weapon slot, aim timers + tuning bytes, CM+0x1fc bits 9 / 10 / 11 / 18 / 19 / "
                           "20 / 21, Lara's chart records, targeter 0 (flags, target, candidates by group / rejected with "
                           "distance and angle), nearest enemy, why code; read only; no argument = report; off by default",
-     false, ValAm, RunAm},
+     false, ValAm, RunAm, kTmSession},
     {"aim.why", "info", "0.22.15: why the nearest enemy is not locked on - the first blocking step of the lock-on path "
                         "(weapon, game gates, aim input, chart bit 18, bits 9 / 10, targeter 0 group / rejected) in plain "
                         "words (quick bar language); read only (an info item: it never switches anything)",
@@ -49724,15 +50008,17 @@ const Item kItems[] = {
                            "Lara (INSTANCE_BirthObjectNoParent; save.backup before the first)", true, ValSpawnEnemy,
      RunAiSpawn},
     {"ai.spawncount", "action", "0.21.1 <1..5>: how many ai.spawn places (bar row Anzahl)", false, ValSpawnEnemy,
-     RunSpawnCount},
-    {"ai.spawnat", "action", "0.21.1 lara|front: where ai.spawn places (bar row Ort)", false, ValSpawnEnemy, RunSpawnAt},
+     RunSpawnCount, kTmReading},
+    {"ai.spawnat", "action", "0.21.1 lara|front: where ai.spawn places (bar row Ort)", false, ValSpawnEnemy, RunSpawnAt,
+     kTmReading},
     // 0.22.26 adrenaline meter (Q76 test arena, section "0.22.26 adrenaline meter")
     {"adren.meter", "info", "0.22.26: Lara's adrenaline meter CM+0x3c / max [[0xfad764]+0x2d0], held-full bit 22, bit 27, "
                             "doppelganger mode (read only)", false, ValAdm, nullptr},
     {"adren.fill", "action", "0.22.26: adrenaline meter full through the game's own 0x6e6630 (the script native 0x777a50 "
                              "body; cheat)", true, ValAdm, RunAdmFill},
     {"adren.keep", "bool", "0.22.26 1|0: refill the adrenaline meter every game frame while it is below the maximum and "
-                           "bits 22 / 27 are clear (cheat; not kept in TruMenu.ini)", false, ValAdmKeep, RunAdmKeep},
+                           "bits 22 / 27 are clear (cheat; not kept in TruMenu.ini)", false, ValAdmKeep, RunAdmKeep,
+     kTmCheat},                               // 0.23.12: kept only with [Menu] KeepCheatsOnClose=1 ([CheatsKept])
     {"adren.stayfull", "bool", "0.22.49 1|0: Adrenalin bleibt voll - TruShadowCombat.ini [Adrenaline] DrainPercent and "
                                "DrainModePercent 0 (no drain, also in the mode), off = the values before (kept in "
                                "TruMenu.ini); needs TruShadowCombat 0.6.14", false, ValAdmStay, RunAdmStay},
@@ -49795,6 +50081,24 @@ const Item kItems[] = {
     {"menu.modules", "info", "0.23.1: every module of TruMenu (TruMenu_<Topic>.cpp) with its state - on / off ([Modules] "
                              "<Name>, not built in, sub-module reasons), its keys / items / rows and the sub-modules", false,
      ValModules, nullptr},
+    // 0.23.12 (TMS1, bar page TruMenu): the menu's own behaviour
+    {"menu.keepsettings", "bool", "0.23.12 1|0 ([Menu] KeepSettingsOnClose, default 1): 1 = settings changed in the menu are "
+                                  "written to TruMenu.ini at once (pending ones at game.quit; switching it on writes the "
+                                  "session values now); 0 = for the session only, the menu writes no setting",
+     false, ValKeepSettings, RunKeepSettings, kTmMenuState},
+    {"menu.keepcheats", "bool", "0.23.12 1|0 ([Menu] KeepCheatsOnClose, default 0): 1 = the cheats that are on (items of "
+                                "class kTmCheat: [CheatsKept] <id>; the Cheats group: [Cheats] State) are on again in the "
+                                "first level of the next start; 0 = every cheat starts off", false, ValKeepCheats,
+     RunKeepCheats, kTmMenuState},
+    {"settings.session", "info", "0.23.12: the values kept for the session only (not in TruMenu.ini) and the two Keep "
+                                 "switches; 'settings.reset ini' drops them", false, ValSettingsSession, nullptr},
+    {"menu.pausegame", "bool", "0.23.12 1|0 ([Menu] PauseGame): also pause the game time while the menu is open "
+                               "(time.pause bit), live", false, ValPauseGame, RunPauseGame},
+    {"quick.rememberpage", "bool", "0.23.12 1|0 ([Quick] RememberPage): the bar opens on the page it showed last, also "
+                                   "after a restart; live", false, ValQbRemember, RunQbRemember},
+    {"menu.restartkeys", "info", "0.23.12: the TruMenu keys that act only at the start ([Menu] Scale / Enabled / "
+                                 "ToggleButtons / ToggleKey, [Quick] Scale / Top / OpenButtons, [Modules]) with their value "
+                                 "now - after a restart", false, ValTmRestartKeys, nullptr},
 };
 
 // 0.23.1 (MOD1): kItems with the registered modules' items in place of their marker rows (ItemCount / ItemAt, section
@@ -49845,7 +50149,96 @@ bool ItemRunNow(const char *id, const char *arg, char *o, size_t n) {
     return item->run(arg ? arg : "", o, n);
 }
 
+// ---- 0.23.12 (TMS1) after an item ran: keep its value by the class at its definition (Item::keep / Item::ini) ----
+// the first word of the item's value (ValX: "1", "0.50", ...)
+void TmItemWord(const Item &item, char *o, size_t n) {
+    ItemValue(item, o, n);
+    for (char *p = o; *p; ++p)
+        if (*p == ' ') { *p = 0; break; }
+}
+// a cheat (class kTmCheat): [CheatsKept] <id>=<value> - TmIniWrite writes the section only with KeepCheatsOnClose=1
+// the Cheats group (god mode, one-hit kill, ...) keeps itself in [Cheats] State (CheatPersistSave / CheatsTick)
+bool TmInCheatRows(const char *id) {
+    for (const CheatRow &r : kCheatRows)
+        if (!_stricmp(r.id, id)) return true;
+    return false;
+}
+// an item of a module that is off / not built in (or a sub-module without state): nothing is written or run for it
+bool TmItemRefused(const Item &item) {
+    char why[200];
+    return ModuleRefuses(&item, why, sizeof(why));
+}
+void TmCheatKeep(const Item &item) {
+    if (!g_tmKeepCheats || TmInCheatRows(item.id) || TmItemRefused(item)) return;
+    char v[64];
+    TmItemWord(item, v, sizeof(v));
+    if (v[0]) IniKeep("CheatsKept", item.id, v);
+}
+void TmCheatsWriteAll() {
+    for (int i = 0; i < ItemCount(); ++i)
+        if (ItemAt(i).keep == kTmCheat && ItemAt(i).value) TmCheatKeep(ItemAt(i));
+}
+// a toast.<key> item (or toast.reset = all): the key in [Toast] like toast.save, only when it changed
+void TmToastKeep(const char *name) {
+    const bool all = !_stricmp(name, "reset");
+    for (int k = 0; k < kTkCount; ++k) {
+        if (!all && _stricmp(kToastKeys[k].name, name)) continue;
+        char v[180], now[180] = "";
+        ToastFormat(k, v, sizeof(v));
+        GetPrivateProfileStringA("Toast", kToastKeys[k].ini, "\x01", now, sizeof(now), g_iniPath);
+        if (strcmp(now, v)) IniKeep("Toast", kToastKeys[k].ini, v);
+    }
+}
+// an item with Item::ini "<Section>:<Key>" (its runner does not write its start key): the value, when it is a number
+// and differs from what the file / the session holds
+void TmIniLinkKeep(const Item &item) {
+    const char *colon = strchr(item.ini, ':');
+    if (!colon || !g_iniPath[0]) return;
+    char section[32], v[64], now[64] = "";
+    _snprintf_s(section, sizeof(section), _TRUNCATE, "%.*s", static_cast<int>(colon - item.ini), item.ini);
+    TmItemWord(item, v, sizeof(v));
+    char *end = nullptr;
+    strtol(v, &end, 10);
+    if (!v[0] || !end || *end) {
+        Log(1, "[Settings] %s: value '%s' is no number - [%s] %s not written", item.id, v, section, colon + 1);
+        return;
+    }
+    GetPrivateProfileStringA(section, colon + 1, "", now, sizeof(now), g_iniPath);
+    if (!strcmp(now, v)) return;
+    IniKeep(section, colon + 1, v);
+    Log(2, "[Settings] %s -> [%s] %s=%s (%s)", item.id, section, colon + 1, v,
+        g_tmKeepSettings ? "TruMenu.ini" : "session");
+}
+void TmAfterItem(const char *id, bool ok, const char *text) {
+    if (!ok || !id || (text && !strcmp(text, "queued"))) return;
+    const Item *item = FindItem(id);
+    if (!item || !item->run) return;
+    if (!_strnicmp(item->id, "toast.", 6)) TmToastKeep(item->id + 6);
+    else if (item->keep == kTmCheat) TmCheatKeep(*item);
+    else if (item->ini) TmIniLinkKeep(*item);
+}
+// game thread (PadHook, after CheatsTick): KeepCheatsOnClose=1 - every kept cheat item on again once, in the first level
+bool g_tmCheatsRestored = false;
+void TmCheatsTick() {
+    if (g_tmCheatsRestored || !InLevel()) return;
+    g_tmCheatsRestored = true;
+    if (!g_tmKeepCheats || !g_iniPath[0]) return;
+    int done = 0;
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        if (it.keep != kTmCheat || !it.run || TmInCheatRows(it.id) || TmItemRefused(it)) continue;   // module off: silent
+        char v[64] = "", o[300] = "";
+        GetPrivateProfileStringA("CheatsKept", it.id, "", v, sizeof(v), g_iniPath);
+        if (!v[0] || !strcmp(v, "0")) continue;
+        const bool ok = ItemRunNow(it.id, v, o, sizeof(o));
+        Log(1, "[Settings] KeepCheatsOnClose=1: %s %s again - %s%s", it.id, v, ok ? "" : "err ", o);
+        ++done;
+    }
+    Log(1, "[Settings] KeepCheatsOnClose=1: %d kept cheat(s) on again in the first level", done);
+}
+
 void SetLastAction(const char *id, bool ok, const char *text) {
+    TmAfterItem(id, ok, text);               // 0.23.12 (TMS1): keep the item's value by its class
     _snprintf_s(g_lastAction, sizeof(g_lastAction), _TRUNCATE, "%s: %s%s", id, ok ? "" : "err ", text);
     Log(ok ? 2 : 1, "item %s", g_lastAction);
 }
@@ -50276,6 +50669,7 @@ DWORD QuitNow(const char *who) {             // returns only when TerminateProce
     // hung thread may hold, and only when there is something to write
     if (g_testCount > 0 && TryEnterCriticalSection(&g_testLock)) { TestSaveLocked(); LeaveCriticalSection(&g_testLock); }
     if (g_cmdHistCount > 0 && TryEnterCriticalSection(&g_cmdLock)) { CmdHistSaveLocked(); LeaveCriticalSection(&g_cmdLock); }
+    SettingsFlush("game.quit", true);        // 0.23.12 (TMS1): only what is pending, never in DLL_PROCESS_DETACH
     _flushall();
     // TruMenu.log is opened / closed per line; commit it to the disk as well
     HANDLE h = CreateFileA(g_logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -54126,10 +54520,7 @@ const QbRow kQbSettings[] = {
     {"Outfit-/Waffen-Blende mit A \303\274berspringen", "Skip outfit / weapon panel slide with A", "menu.skippanel", "",
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Blenden-Log (Diagnose)", "Panel slide log (diagnosis)", "menu.panelanimlog", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
-    {"TruMenu selbst", "TruMenu itself", "-", "set_tm", kQbGroup, -1, kQcNone, 0, kQbGrey, 0},
-    {"Men\303\274sprache", "Menu language", "quick.lang", "", kQbValue, -1, kQcNone, kQvLang, kQbGrey, 0},
-    {"Mauszeiger aus", "Mouse cursor off", "menu.hidecursor", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},   // 0.21.1
-    {"Schnellschalter (offen)", "Quick bar (open)", "quick.open", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
+    // 0.23.12 (TMS1): group "TruMenu selbst" moved to the last page TruMenu -> Menu
 };
 // 0.22.16 page "Figur / Character" (was Lara; plan section 4, TODO N17): movement / display, positions (+ the saved
 // positions as special rows), shots, costume, spawn; then the special rows add the groups "Schattenkraft
@@ -55561,6 +55952,27 @@ const QbRow kQbSaves[] = {
      kQcNone, 0, kQbPlayer, 0},                                   // 0.22.83 (M44e-3 point 5)
     {"Autosave-Dateien", "Autosave files", "save.parts", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
 };
+// 0.23.12 (TMS1, owner 2026-12-08 "eigener Reiter fuer die TruMenu Settings ... kommt als letzter Reiter, hat mit dem
+// Spiel nichts zu tun"): page TruMenu - remembering switches, the menu's own behaviour (the group "TruMenu selbst" of
+// Spiel-Einstellungen moved here), the keys that act only at the start as one grey info row
+const QbRow kQbTm[] = {
+    {"Schalter merken", "Remember switches", "-", "tm_keep", kQbGroup, -1, kQcNone, 0, kQbBlue, 0},
+    {"Einstellungen merken", "Keep settings on close", "menu.keepsettings", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Cheats merken", "Keep cheats on close", "menu.keepcheats", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
+    {"Auf INI zur\303\274cksetzen", "Reset to INI", "settings.reset", "ini", kQbAction, -1, kQcNone, 0, kQbRed, kQfConfirm},
+    {"Nur f\303\274r diese Sitzung", "Session only", "settings.session", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
+    {"Men\303\274", "Menu", "-", "set_tm", kQbGroup, -1, kQcNone, 0, kQbBlue, 0},
+    {"Men\303\274sprache", "Menu language", "quick.lang", "", kQbValue, -1, kQcNone, kQvLang, kQbGrey, 0},
+    {"Mauszeiger aus", "Mouse cursor off", "menu.hidecursor", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},   // 0.21.1
+    {"Schnellschalter (offen)", "Quick bar (open)", "quick.open", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
+    {"Spiel anhalten, solange das Men\303\274 offen ist", "Pause the game while the menu is open", "menu.pausegame", "",
+     kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Leiste: letzte Seite merken", "Bar: remember the last page", "quick.rememberpage", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Module", "Modules", "menu.modules", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
+    {"Nur beim Start (wirkt nach Neustart)", "Start only (after a restart)", "menu.restartkeys", "", kQbInfo, -1, kQcNone, 0,
+     kQbGrey, 0},
+};
 #define QB_PAGE(de, en, rows, special) {de, en, rows, static_cast<int>(sizeof(rows) / sizeof(rows[0])), special}
 const QbPage kQbPages[] = {
     {"Favoriten / Zuletzt", "Favourites / recent", nullptr, 0, kQsFav},   // 0.21.1 page 0 (TODO 0.21.1 item 4)
@@ -55584,6 +55996,7 @@ const QbPage kQbPages[] = {
     QB_PAGE("Kapitel", "Chapters", kQbChapters, kQsChapters),
     QB_PAGE("Barrierefreiheit", "Accessibility", kQbAccess, kQsNone),
     QB_PAGE("Koop", "Co-op", kQbCoop, kQsNone),                     // 0.21 placeholder (planned rows only)
+    QB_PAGE("TruMenu", "TruMenu", kQbTm, kQsNone),                  // 0.23.12 (TMS1): always the last page
 };
 #undef QB_PAGE
 const int kQbPageN = static_cast<int>(sizeof(kQbPages) / sizeof(kQbPages[0]));
@@ -55595,6 +56008,14 @@ const int kQbPageN = static_cast<int>(sizeof(kQbPages) / sizeof(kQbPages[0]));
 const int kQbHelpMax = 60;
 // 0.23.1 (MOD1): struct QbHelp is in TruMenu_Module.h; a module's help rows are searched after this table (QbHelpText)
 const QbHelp kQbHelp[] = {
+    // 0.23.12 (TMS1) page TruMenu
+    {"menu.keepsettings", "*", "Aus = \303\204nderungen nur f\303\274r diese Sitzung|Off = changes for this session only"},
+    {"menu.keepcheats", "*", "An = Cheats nach dem Neustart wieder an|On = cheats on again after a restart"},
+    {"settings.reset", "ini", "Sitzungswerte weg, TruMenu.ini neu lesen|Drops session values, reads TruMenu.ini"},
+    {"settings.session", "*", "Werte, die nicht in TruMenu.ini stehen|Values that are not in TruMenu.ini"},
+    {"menu.restartkeys", "*", "Diese Werte wirken erst nach Neustart|These values act after a restart"},
+    {"menu.pausegame", "*", "Spielzeit steht, solange das Men\303\274 offen ist|Game time stops while the menu is open"},
+    {"quick.rememberpage", "*", "Leiste \303\266ffnet auf der letzten Seite|The bar opens on the page shown last"},
     // 0.22.94 (LL1b)
     {"lamp.solo", "*", "Alle anderen Lichter dunkel, endet bei Unit-Wechsel|Every other light dark (memory only), ends at "
                        "a unit change"},
@@ -56233,9 +56654,9 @@ const int kQbViewMax = 384;                  // rows of one page (static + speci
                                              // group open already cut its Prepare / TO TEST rows at 128); 0.22.48: 320 -
                                              // page Tests 259 static rows (Paket A copies + Paket G; 240 was the limit);
                                              // 0.22.51: 384 - page Tests 306 static rows (Paket G / B2 rows of 0.22.51)
-int g_qbPage = kQbStartPage, g_qbRow[18] = {};  // render thread; kept over a close
-static_assert(kQbPageN <= 18, "g_qbRow holds 18 pages");   // 0.21.5: 15 pages; 0.21.6: 16 (Kostueme); 0.21.11: 17;
-                                                            // 0.22.74 (M1b): 18 (Exe patches)
+int g_qbPage = kQbStartPage, g_qbRow[19] = {};  // render thread; kept over a close
+static_assert(kQbPageN <= 19, "g_qbRow holds 19 pages");   // 0.21.5: 15 pages; 0.21.6: 16 (Kostueme); 0.21.11: 17;
+                                                            // 0.22.74 (M1b): 18 (Exe patches); 0.23.12: 19 (TruMenu)
                                                             // (Rettung) - full
 // 0.22.19 (owner 2026-11-10, "wieder auf dem zuletzt offenen Reiter"): [Quick] RememberPage / LastPage - the bar opens on
 // the page it showed last, also after a restart. LastPage holds the page's English name (a page moved in a later version
@@ -78906,13 +79327,19 @@ DWORD WINAPI WorkerThread(LPVOID) {
 // Stumm" (ReverbFollowsMute) and "Sonar-Ton aus" (SonarMute). 0 = the 0.22.53 behaviour (the three are kept)
 volatile LONG g_sndResetAtStart = 1;
 char g_sndResetText[200] = "";               // logged after the "loaded" line (Start)
+// 0.23.12 (TMS1, owner 2026-12-08 "so speichern wie wir sie setzen"): the key follows [Menu] KeepSettingsOnClose - with 1
+// (default) the three are kept like every other setting, ResetAtStart=1 acts only with KeepSettingsOnClose=0 (then the
+// reset is a session value too: TmIniWrite keeps the file as the owner wrote it)
 void SndResetAtStart(const char *ini) {
-    InterlockedExchange(&g_sndResetAtStart, OptInt(ini, "Sound", "ResetAtStart") != 0 ? 1 : 0);
+    const bool keyOn = OptInt(ini, "Sound", "ResetAtStart") != 0;
+    InterlockedExchange(&g_sndResetAtStart, keyOn && !g_tmKeepSettings ? 1 : 0);
     static bool done = false;                // once per game start (ReadOptions runs again after settings.rewrite)
     if (done) return;
     done = true;
     if (!g_sndResetAtStart) {
-        Out(g_sndResetText, sizeof(g_sndResetText), "off ([Sound] ResetAtStart=0) - Musik aus / Ambient aus / Hall aus kept");
+        Out(g_sndResetText, sizeof(g_sndResetText), "off (%s) - Musik aus / Ambient aus / Hall aus kept",
+            keyOn ? "[Menu] KeepSettingsOnClose=1 keeps them, [Sound] ResetAtStart=1 waits for 0"
+                  : "[Sound] ResetAtStart=0");
         return;
     }
     static const char *const kKeys[3][2] = {{"Media", "MuteMusic"}, {"Media", "MuteAmbient"}, {"Sound", "ReverbOff"}};
@@ -78945,6 +79372,11 @@ void ReadOptions(const char *dir) {
     char ini[MAX_PATH], text[32];
     _snprintf_s(ini, sizeof(ini), _TRUNCATE, "%sTruMenu.ini", dir);
     // defaults: the kOpts table (also the source of the shipped TruMenu.ini)
+    // 0.23.12 (TMS1): first - SndResetAtStart and the writers below depend on them; g_iniPath already here (it was set
+    // further down only), so that a cheat key read below gets its default with KeepCheatsOnClose 0 (TmCheatMasked)
+    InterlockedExchange(&g_tmKeepSettings, OptInt(ini, "Menu", "KeepSettingsOnClose") != 0 ? 1 : 0);
+    InterlockedExchange(&g_tmKeepCheats, OptInt(ini, "Menu", "KeepCheatsOnClose") != 0 ? 1 : 0);
+    strncpy_s(g_iniPath, sizeof(g_iniPath), ini, _TRUNCATE);
     g_enabled = OptInt(ini, "Menu", "Load");               // 0.22.18: the master switch (was [Menu] Enabled)
     g_menuWindow = OptInt(ini, "Menu", "Enabled") != 0 ? 1 : 0;   // 0.22.18: the big window (default 0)
     // 0.22.44 (W2, owner 2026-11-13 "grosses TruMenu wieder aktiv? sollte es nicht deaktiviert sein?"): an INI written
@@ -79088,7 +79520,7 @@ void ReadOptions(const char *dir) {
     LeaveCriticalSection(&g_logRingLock);
     // 0.8
     g_cheatsEnabled = OptInt(ini, "Cheats", "Enabled") != 0;
-    g_cheatPersist = OptInt(ini, "Cheats", "Persist") != 0;
+    g_cheatPersist = OptInt(ini, "Cheats", "Persist") != 0 || g_tmKeepCheats;   // 0.23.12: KeepCheatsOnClose too
     OptString(ini, "Cheats", "State", g_cheatState, sizeof(g_cheatState));
     g_debugEnabled = OptInt(ini, "Debug", "Enabled") != 0 ? 1 : 0;                  // 0.12 Debug-Zeichnung
     g_navAutoMask = OptInt(ini, "Debug", "NavMask") != 0 ? 1 : 0;

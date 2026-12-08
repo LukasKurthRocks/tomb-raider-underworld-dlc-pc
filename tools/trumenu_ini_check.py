@@ -263,7 +263,8 @@ QB_ITEMS = {'quick.open': 'bool', 'quick.lang': 'action', 'quick.status': 'info'
 QB_TABLES = ('kQbSettings', 'kQbRescue', 'kQbLara', 'kQbEnemies', 'kQbLevel', 'kQbRender', 'kQbDebug', 'kQbTimeTest',
              'kQbTests', 'kQbChapters', 'kQbAccess',
              'kQbCoop',                                                          # 0.21 Koop (planned rows only)
-             'kQbSaves')                                                         # 0.22.79 page Saves: group Autosaves
+             'kQbSaves',                                                         # 0.22.79 page Saves: group Autosaves
+             'kQbTm')                                                            # 0.23.12 (TMS1) page TruMenu
 QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'cheat.speed', 'dbg.flatpasses', 'quick.lang',
                   'time.scale', 'ai.mode',                                       # 0.19 ai.mode
                   'snd.pos', 'snd.lines', 'snd.sort',                            # 0.20.1 sound list
@@ -297,9 +298,9 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
-QB_PAGES_MAX = 18                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
+QB_PAGES_MAX = 19                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
                                              # 0.21.6: + Kostueme (16); 0.21.11: + Rettung (17);
-                                             # 0.22.74: + Exe patches (= g_qbRow[18], the limit)
+                                             # 0.22.74: + Exe patches (18); 0.23.12: + TruMenu (= g_qbRow[19], the limit)
 # 0.21.6 (2026-11-07): bar page Kostueme, flight key line ([Cheat] FlightHint), quick command line
 Q216_COS_NAMES = ('Classic Lara', 'Blue Bikini', 'Black and White Bikini', 'Red Bikini', 'Camo Bikini', 'Casual Explorer',
                   'Grey Jungle Shorts', 'Legend Lara', 'Bright Blue Bikini', 'Gold Bikini', 'Red Drysuit',
@@ -384,6 +385,13 @@ Q214_ITEMS = {'fix.hall02': ('action', 'true'), 'thrall.scriptval': ('action', '
 Q214_DROPPED = ('Hall02Restore', 'fix.hall02restore', 'H2Tick', 'H2RestorePass')   # E3, not built (coordinator 17:30)
 Q214_REPLY = ('Arena-Trigger 11268', 'Betreten / Verlassen', 'arena trigger 11268', 'enter / leave')
 LIT =re.compile(r'"((?:[^"\\]|\\.)*)"')
+
+
+def set_tm_at(tables):
+    """0.23.12 (TMS1): where the group "TruMenu selbst" (set_tm) starts in kQbSettings - since 0.23.12 it is on the last
+    page TruMenu, so the end of the table (the rows that had to sit before it still sit before the end)"""
+    at = tables.find('"set_tm", kQbGroup')
+    return at if at >= 0 else len(tables)
 
 
 def item_types(src):
@@ -3019,8 +3027,8 @@ def check_02216(ini_path):
         if want not in names: problems.append('TruMenu.cpp: page %s missing' % want)
         elif names.index(want) < pos: problems.append('TruMenu.cpp: page %s out of the plan\'s order' % want)
         else: pos = names.index(want)
-    if len(names) != 18:                       # 0.22.74 (M1b): + page Exe patches (was 17 since 0.22.16)
-        problems.append('TruMenu.cpp: kQbPages must have 18 pages (has %d)' % len(names))
+    if len(names) != QB_PAGES_MAX:             # 0.22.74 (M1b): + page Exe patches (was 17 since 0.22.16); 0.23.12: TruMenu
+        problems.append('TruMenu.cpp: kQbPages must have %d pages (has %d)' % (QB_PAGES_MAX, len(names)))
     return problems, '%d byte checks, %d settings items in kGsDefs order, ApplySettings only in GfTick (PadHook), ' \
                      '[Settings] keys, U3, %d pages' % (n_checks, len(defs), len(names))
 
@@ -3213,8 +3221,8 @@ def check_02219(ini_path, switches_path):
     pages = re.findall(r'(?:QB_PAGE\(|\{)"((?:[^"\\]|\\.)*)", "((?:[^"\\]|\\.)*)", (?:kQb\w+|nullptr)',
                        src[src.find('const QbPage kQbPages[] = {'):src.find('#undef QB_PAGE')])
     names = [n.lower() for de, en in pages for n in {de, en}]
-    if len(pages) != 18:                       # 0.22.74 (M1b): + page Exe patches
-        problems.append('TruMenu.cpp: kQbPages: 18 pages expected, %d' % len(pages))
+    if len(pages) != QB_PAGES_MAX:             # 0.22.74 (M1b): + page Exe patches; 0.23.12 (TMS1): + TruMenu
+        problems.append('TruMenu.cpp: kQbPages: %d pages expected, %d' % (QB_PAGES_MAX, len(pages)))
     if len(names) != len(set(names)): problems.append('TruMenu.cpp: a bar page name is used twice (LastPage)')
     for de, en in pages:
         if not re.match(r'^[ -~]+$', en) or en != en.strip() or en.isdigit():
@@ -3320,7 +3328,7 @@ def check_02220(ini_path):
     tables = src[src.find('const QbRow kQbSettings[] = {'):]
     tables = tables[:tables.find('\n};')]
     g, r, t = (tables.find('"set_main", kQbGroup'), tables.find('"menu.noattract", "", kQbBool'),
-               tables.find('"set_tm", kQbGroup'))
+               set_tm_at(tables))
     if not (0 <= g < r < t): problems.append('TruMenu.cpp: row menu.noattract (bool) must sit in group set_main of kQbSettings')
     if 'Main menu attract video off' not in tables or 'Hauptmenue-Video aus' not in tables:   # read_cpp: umlauts as ue
         problems.append('TruMenu.cpp: bar row texts "Hauptmenue-Video aus" / "Main menu attract video off" missing')
@@ -3402,7 +3410,7 @@ def check_02221(ini_path):
     tables = src[src.find('const QbRow kQbSettings[] = {'):]
     tables = tables[:tables.find('\n};')]
     g, a, r, t = (tables.find('"set_main", kQbGroup'), tables.find('"menu.noattract", "", kQbBool'),
-                  tables.find('"menu.attracttimer", "", kQbBool'), tables.find('"set_tm", kQbGroup'))
+                  tables.find('"menu.attracttimer", "", kQbBool'), set_tm_at(tables))
     if not (0 <= g < a < r < t):
         problems.append('TruMenu.cpp: row menu.attracttimer (bool) must follow menu.noattract in group set_main of kQbSettings')
     if '"Teaser-Uhr anzeigen", "Show teaser timer", "menu.attracttimer"' not in tables:
@@ -4936,7 +4944,7 @@ def check_02240(ini_path, switches_path):
     tables = tables[:tables.find('\n};')]
     a, r, t = (tables.find('"menu.attracttimer", "", kQbBool'),
                tables.find('{"Teaser-Anzeige", "Teaser display", "menu.attracticon", "", kQbValue, -1, kQcNone, kQvAtStyle,'),
-               tables.find('"set_tm", kQbGroup'))
+               set_tm_at(tables))
     if not (0 <= a < r < t):
         problems.append('TruMenu.cpp: bar row "Teaser-Anzeige" (kQbValue kQvAtStyle) must follow menu.attracttimer in set_main')
     if '"menu.attracticon", "", kQbBool' in src: problems.append('TruMenu.cpp: the bool bar row menu.attracticon must be gone')
@@ -8106,8 +8114,8 @@ def check_02276():
     items = [(r'\{"unit\.enter", "action",[^}]*true, ValUnitEnter, RunUnitEnter\}', 'unit.enter (game thread)'),
              (r'\{"unit\.here", "action",[^}]*true, ValUnitEnter, RunUnitHere\}', 'unit.here (game thread)'),
              (r'\{"unit\.where", "action",[^}]*false, ValUnitWhere, RunUnitWhere\}', 'unit.where'),
-             (r'\{"unit\.follow", "bool",[^}]*ValUnitFollow, RunUnitFollow\}', 'unit.follow'),
-             (r'\{"unit\.posgo", "bool",[^}]*ValUnitPosGo, RunUnitPosGo\}', 'unit.posgo'),
+             (r'\{"unit\.follow", "bool",[^}]*ValUnitFollow, RunUnitFollow[^}]*\}', 'unit.follow'),   # 0.23.12: + class
+             (r'\{"unit\.posgo", "bool",[^}]*ValUnitPosGo, RunUnitPosGo[^}]*\}', 'unit.posgo'),
              (r'\{"uber\.cmdlog", "action",[^}]*ValUberCmdLog,\s*RunUberCmdLog\}', 'uber.cmdlog')]
     for pattern, what in items:
         if not re.search(pattern, src):
@@ -10918,6 +10926,119 @@ def check_02311():
                      'ContinueCycleDefault 0, save.contcycle, start pick once per menu entry)'
 
 
+TMS1_CHEATS = ('cheat.flight', 'cheat.speed', 'player.invincible', 'player.health', 'time.scale', 'time.pause',
+               'bal.nofall', 'adren.keep', 'ai.dumb', 'ai.mode', 'cheat.god', 'cheat.godfull', 'cheat.onehitkill',
+               'cheat.enemyhealth', 'cheat.ammo')
+TMS1_SESSION = ('log.script', 'log.scriptfile', 'dev.musicvars', 'dev.monstermusicvars', 'log.perch', 'log.vein',
+                'combo.trace', 'fight.trace', 'aim.trace')
+TMS1_READING = ('menu.open', 'player.control', 'ui.hide', 'cine.pause', 'puzzle.runehold', 'ai.spawncount', 'ai.spawnat')
+
+
+def item_rows(src):
+    """{item id: (type, the row text)} of kItems (a row ends with '},' at the end of a line)"""
+    block = src[src.index('const Item kItems[] = {'):]
+    block = block[:block.index('\n};')]
+    return {m.group(1): (m.group(2), m.group(0)) for m in
+            re.finditer(r'\{"([a-z][a-z0-9_.]*)", "([a-z]+)", .*?\},[ \t]*(?://[^\n]*)?\n', block, re.S)}
+
+
+def check_02312():
+    """0.23.12 (TMS1): kVersion starts with 0.23.12 TMS1 and keeps 0.23.11 RG1; the class of a key / item sits where it
+    is defined (OptDef::keep, Item::keep / Item::ini in TruMenu_Module.h); [Menu] KeepSettingsOnClose 1 /
+    KeepCheatsOnClose 0 (class kTmMenuState) read first in ReadOptions; every TruMenu.ini access goes through TmIniWrite /
+    TmIniInt / TmIniString (the three macros before OptInt, IniKeep after them); QuitNow flushes before TerminateProcess,
+    DLL_PROCESS_DETACH never; SndResetAtStart only with KeepSettingsOnClose 0; settings.reset ini = SettingsResetToIni;
+    SetLastAction -> TmAfterItem; page TruMenu last with the moved rows; the cheat / session / reading items carry their
+    class, and no bool / float / int item whose text says "cheat" is without a class (a new module's cheat too)."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.12 (build TMS1' not in ver or '0.23.11 RG1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.12 TMS1 part and keep the 0.23.11 RG1 part')
+    hdr = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('enum TmKeep { kTmSet = 0, kTmCheat, kTmSession, kTmMenuState, kTmReading };',
+                 'struct OptDef { const char *section, *key, *def, *comment; int keep; };', '    int keep;',
+                 '    const char *ini;'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing' % need)
+    for key, default in (('KeepSettingsOnClose', '1'), ('KeepCheatsOnClose', '0')):
+        m = re.search(r'\{"Menu", "%s", "%s", .*?\},' % (key, default), src, re.S)
+        if not m or 'kTmMenuState}' not in m.group(0):
+            problems.append('TruMenu.cpp: kOpts [Menu] %s (default %s, kTmMenuState) missing' % (key, default))
+    ro = fn_body(src, 'void ReadOptions(')
+    a, b = ro.find('OptInt(ini, "Menu", "KeepSettingsOnClose")'), ro.find('SndResetAtStart(ini);')
+    if not (0 <= a < b) or 'OptInt(ini, "Menu", "KeepCheatsOnClose")' not in ro:
+        problems.append('TruMenu.cpp: ReadOptions must read KeepSettingsOnClose / KeepCheatsOnClose before SndResetAtStart')
+    d = [src.find('#define %s %s' % p) for p in (('WritePrivateProfileStringA', 'TmIniWrite'),
+                                                  ('GetPrivateProfileIntA', 'TmIniInt'),
+                                                  ('GetPrivateProfileStringA', 'TmIniString'))]
+    if min(d) < 0 or not max(d) < src.find('int OptInt(const char *ini') < src.find('void IniKeep(const char *section'):
+        problems.append('TruMenu.cpp: the three settings-memory macros must stand before OptInt and IniKeep')
+    w = fn_body(src, 'BOOL TmIniWrite(')
+    for need in ('TmKeyClass(section, key)', 'TmWriteNow(cls)', 'TmSessPut(section, key, value, cls == kTmSet)'):
+        if need not in w: problems.append('TruMenu.cpp: TmIniWrite must hold %r' % need)
+    q = fn_body(src, 'DWORD QuitNow(')
+    if not (0 <= q.find('SettingsFlush("game.quit", true);') < q.rfind('TerminateProcess(GetCurrentProcess(), kQuitExitCode);')):
+        problems.append('TruMenu.cpp: QuitNow must call SettingsFlush("game.quit", true) before TerminateProcess')
+    detach = src[src.find('case DLL_PROCESS_DETACH'):]
+    if 'SettingsFlush' in detach[:detach.find('break;')]:
+        problems.append('TruMenu.cpp: no SettingsFlush in DLL_PROCESS_DETACH (loader lock)')
+    if 'keyOn && !g_tmKeepSettings' not in fn_body(src, 'void SndResetAtStart('):
+        problems.append('TruMenu.cpp: SndResetAtStart must reset only with KeepSettingsOnClose 0')
+    if 'return SettingsResetToIni(o, n);' not in fn_body(src, 'bool RunSettingsReset(') or \
+            '[Settings] reset to ini' not in fn_body(src, 'bool SettingsResetToIni('):
+        problems.append('TruMenu.cpp: settings.reset ini must run SettingsResetToIni (log "[Settings] reset to ini")')
+    if 'TmAfterItem(id, ok, text);' not in fn_body(src, 'void SetLastAction('):
+        problems.append('TruMenu.cpp: SetLastAction must call TmAfterItem')
+    block = src[src.index('const QbPage kQbPages[] = {'):]
+    block = block[:block.index('\n};')]
+    last = [l for l in block.splitlines() if l.strip().startswith(('QB_PAGE(', '{"'))][-1]
+    if 'QB_PAGE("TruMenu", "TruMenu", kQbTm, kQsNone)' not in last:
+        problems.append('TruMenu.cpp: page TruMenu (kQbTm) must be the last page of kQbPages')
+    tm = src[src.find('const QbRow kQbTm[] = {'):]
+    tm = tm[:tm.find('\n};')]
+    for need in ('"menu.keepsettings", "", kQbBool', '"menu.keepcheats", "", kQbBool',
+                 '"settings.reset", "ini", kQbAction, -1, kQcNone, 0, kQbRed, kQfConfirm', '"quick.lang", "", kQbValue',
+                 '"menu.hidecursor", "", kQbBool', '"quick.open", "", kQbBool', '"menu.restartkeys", "", kQbInfo'):
+        if need not in tm: problems.append('TruMenu.cpp: kQbTm lacks %s' % need)
+    st = src[src.find('const QbRow kQbSettings[] = {'):]
+    st = st[:st.find('\n};')]
+    if '"set_tm", kQbGroup' in st or '"menu.hidecursor"' in st:
+        problems.append('TruMenu.cpp: the group "TruMenu selbst" must have moved from kQbSettings to kQbTm')
+    rows = item_rows(src)
+    for ids, cls in ((TMS1_CHEATS, 'kTmCheat'), (TMS1_SESSION, 'kTmSession'), (TMS1_READING, 'kTmReading')):
+        for i in ids:
+            if i not in rows: problems.append('TruMenu.cpp: item %s missing' % i)
+            elif cls + '}' not in rows[i][1]: problems.append('TruMenu.cpp: item %s must carry %s' % (i, cls))
+    # the word "cheat" (not "cheats", not the key name "[Cheat] ...", not an item id "cheat.<x>") in the text, or the id
+    # cheat.<x>
+    loose = sorted(i for i, (t, row) in rows.items() if t in ('bool', 'float', 'int') and 'kTm' not in row
+                   and (i.startswith('cheat.') or re.search(r'\bcheat\b(?!\.)', row.lower().replace('[cheat]', ''))))
+    for i in loose: problems.append('TruMenu.cpp: item %s says "cheat" but has no class (Item::keep)' % i)
+    # 0.23.12 (owner: "keine Fehler nur weil Golden fehlt"): a module that is off / not built in - nothing run or written
+    if 'TmItemRefused(it)' not in fn_body(src, 'void TmCheatsTick(') or \
+            'TmItemRefused(item)' not in fn_body(src, 'void TmCheatKeep('):
+        problems.append('TruMenu.cpp: TmCheatsTick / TmCheatKeep must skip the items of a module that is off (TmItemRefused)')
+    if 'ModuleRefuses(&item' not in fn_body(src, 'bool TmItemRefused('):
+        problems.append('TruMenu.cpp: TmItemRefused must ask ModuleRefuses')
+    m = re.search(r'\{"AI", "Dumb", "0", .*?\},', src, re.S)
+    if not m or 'kTmCheat}' not in m.group(0):
+        problems.append('TruMenu.cpp: kOpts [AI] Dumb must carry kTmCheat (ai.dumb starts off with KeepCheatsOnClose 0)')
+    if 'TmCheatMasked(section, key)' not in fn_body(src, 'UINT TmIniInt(') or \
+            'TmCheatMasked(section, key)' not in fn_body(src, 'DWORD TmIniString('):
+        problems.append('TruMenu.cpp: TmIniInt / TmIniString must give the default for a cheat key with KeepCheatsOnClose 0')
+    linked = [i for i, (t, row) in rows.items() if re.search(r'kTmSet,\s*"[A-Za-z0-9]+:[A-Za-z0-9]+"\}', row)]
+    if len(linked) < 20: problems.append('TruMenu.cpp: %d items with Item::ini, at least 20 expected' % len(linked))
+    ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read().replace('\r\n', '\n')
+    for need in ('\nKeepSettingsOnClose=1\n', '\nKeepCheatsOnClose=0\n'):
+        if need not in ini: problems.append('TruMenu.ini: %s missing' % need.strip())
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.12 - TMS1' not in readme:
+        problems.append('README.md: section "## 0.23.12 - TMS1 ..." missing')
+    return problems, 'TMS1 (page TruMenu last; KeepSettingsOnClose / KeepCheatsOnClose; %d linked items, %d cheat / ' \
+                     '%d session / %d reading items classed; settings memory macros; flush at game.quit)' % (
+                         len(linked), len(TMS1_CHEATS), len(TMS1_SESSION), len(TMS1_READING))
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -12945,6 +13066,10 @@ def main(argv):
     for p in cproblems311: print('Q02311 %s' % p)
     if not cproblems311: print('ok: 0.23.11 %s' % csummary311)
     problems += cproblems311
+    cproblems312, csummary312 = check_02312()   # 0.23.12 (TMS1)
+    for p in cproblems312: print('Q02312 %s' % p)
+    if not cproblems312: print('ok: 0.23.12 %s' % csummary312)
+    problems += cproblems312
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

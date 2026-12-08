@@ -2973,6 +2973,72 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.12 - TMS1: bar page TruMenu - keep settings / keep cheats on close, reset to INI (2026-12-08)
+
+Built on 0.23.11 into the workspace folder `local_results/tms1_0812/build` (not installed; md5 of `TruMenu.asi`
+`8760d4c14e471a947a98f28b47ffca2b`, 3 468 800 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. The
+owner (2026-12-08): "a tab of its own for the TruMenu settings ... what happens with switches: back to the INI or do we
+save the new switches" - "comes as the last tab, it has nothing to do with the game".
+
+**Before (0.22.18 .. 0.23.11):** 139 bool / value items wrote their TruMenu.ini key at once (`IniKeep`), 37 items with a
+start key changed memory only (the value was back to the INI after a restart, e.g. `lamp.on`, `snd.list`, `arachno.on`),
+the toast keys only with `toast.save`, `[Sound] ResetAtStart` (default 1) set Musik aus / Ambient aus / Hall aus back to 0
+at every start, and `game.quit` wrote no setting.
+
+- **Page TruMenu** (the last page, also in the big window's tree): group **Remember switches** (Schalter merken) - Keep
+  settings on close (Einstellungen merken, `menu.keepsettings`, `[Menu] KeepSettingsOnClose`, default **1**), Keep
+  cheats on close (Cheats merken, `menu.keepcheats`, `[Menu] KeepCheatsOnClose`, default **0**), Reset to INI (Auf INI
+  zuruecksetzen, `settings.reset ini`, right twice), Session only (info `settings.session`); group **Menu** (Menue) -
+  Menu language, Mouse cursor off, Quick bar (open) (moved from Game settings -> TruMenu itself), Pause the game while
+  the menu is open (`menu.pausegame`, `[Menu] PauseGame`, live), Bar: remember the last page (`quick.rememberpage`,
+  `[Quick] RememberPage`, live), Modules (info `menu.modules`), Start only (info `menu.restartkeys`: `[Menu] Scale /
+  Enabled / ToggleButtons / ToggleKey`, `[Quick] Scale / Top / OpenButtons`, every `[Modules]` key - "after a restart").
+- **The class sits where a key / an item is defined** (`TruMenu_Module.h`): `OptDef::keep` and `Item::keep` = `kTmSet`
+  (left out: a setting), `kTmCheat`, `kTmSession`, `kTmMenuState` (always written: `[Quick] Closed / Recent / LastPage`,
+  `[Favorites] Ids`, `[Cheats] State`, the two Keep keys), `kTmReading` (no setting: `menu.open`, `player.control`,
+  `ui.hide`, `cine.pause`, `puzzle.runehold`, `ai.spawncount`, `ai.spawnat`); `Item::ini` "Section:Key" for an item whose
+  runner does not write its start key (23 items: `overlay.larain`, `lamp.on / spot`, `time.freezesound / pausesound /
+  freezeclock`, `camera.log`, `log.inputtrace`, `unit.follow / posgo`, `shot.oncine`, `body.follow`, `ai.noinvestigate /
+  noattack`, `snd.list / playing / music / sfx / speech / other`, `arachno.on / hide / mute`). A module's keys and items
+  are handled by the same fields - no list in the core.
+- **Settings memory:** every TruMenu.ini write of the core goes through `TmIniWrite` (`IniKeep` and, by three macros
+  before `OptInt`, every `WritePrivateProfileStringA` / `GetPrivateProfileIntA` / `GetPrivateProfileStringA` of
+  `TruMenu.cpp` on TruMenu.ini). KeepSettingsOnClose 1: written at once (a failed write is kept and tried again at
+  `game.quit`); 0: the value is kept in memory for the session (`g_tmSess`, 192 values) and every read of TruMenu.ini
+  (also the live re-reads of sonar / fall net / reverb) sees it first - the file stays as it was. Switching it to 1 writes
+  the session values at once. `settings.reset ini` drops them and reads the file again (the reload of `settings.reset`).
+- **After an item ran** (`SetLastAction` -> `TmAfterItem`): an item with `Item::ini` writes its value when it differs
+  (numbers only, else one log line); `toast.<key>` writes its `[Toast]` key, `toast.reset` all (as `toast.save`); a
+  `kTmCheat` item writes `[CheatsKept] <id>=<value>` only with KeepCheatsOnClose 1. Cheat items: `cheat.flight`,
+  `cheat.speed`, `player.invincible`, `player.health`, `time.scale`, `time.pause`, `bal.nofall`, `adren.keep`, `ai.dumb`,
+  `ai.mode` and the Cheats group (`cheat.god / godfull / onehitkill / enemyhealth / ammo`, kept as before in `[Cheats]
+  State`); KeepCheatsOnClose 1 also sets `[Cheats] Persist` for the run. In the first level `TmCheatsTick` (game thread,
+  once) runs every kept cheat item with its value (line `[Settings] KeepCheatsOnClose=1: <id> <value> again`). A key of
+  class `kTmCheat` (`[AI] Dumb`, `[CheatsKept]`) reads as its default with KeepCheatsOnClose 0 - the cheat starts off.
+- **A module that is off / not built in** (`[Modules] Golden=0`): its items are refused as before, so nothing is written
+  for them; keeping / restoring cheats skips them silently (`TmItemRefused` = `ModuleRefuses`). Foreign plugin INIs (e.g.
+  TruShadowPower `[Meter] Infinite`) are never touched by the settings memory.
+- **game.quit:** `QuitNow` calls `SettingsFlush("game.quit", true)` before `TerminateProcess` (only pending values, no
+  wait for a held lock); nothing is written in `DLL_PROCESS_DETACH`.
+- **`[Sound] ResetAtStart`** is still read, but acts only with KeepSettingsOnClose 0 (then the reset is a session value
+  too); with 1 Musik aus / Ambient aus / Hall aus are kept like every other setting. Log line after "loaded": `0.22.54 sound
+  switches at start: off ([Menu] KeepSettingsOnClose=1 keeps them, ...)`.
+- Checker `check_02312` (page last, classes, macros, flush, the cheat / session / reading items; an item whose text says
+  "cheat" without a class is reported). No code patch, no hook, no byte check.
+
+TO TEST (Claude + the owner, workspace `docs\Befund-TMS1-0812.md` section "Testanleitung"):
+
+- [ ] Bar: the last page is TruMenu, groups Remember switches and Menu; Game settings has no group "TruMenu itself".
+- [ ] KeepSettingsOnClose 1: `lamp.on 1` -> `[Lamp] Enabled=1` in TruMenu.ini at once; restart -> lamp on.
+- [ ] KeepSettingsOnClose 0: `snd.reverboff 1` -> TruMenu.ini unchanged, `settings.session` counts 1; sonar / reverb
+      keep the session value (no flip back within 1 s); restart -> the file value.
+- [ ] Switch KeepSettingsOnClose 0 -> 1: the session values are written (line `[Settings] flush (menu.keepsettings 1)`).
+- [ ] Reset to INI (right twice): line `[Settings] reset to ini: N session value(s) dropped`.
+- [ ] KeepCheatsOnClose 1 + `cheat.flight 1`, `game.quit`, start, load a level: line `[Settings] KeepCheatsOnClose=1:
+      cheat.flight 1 again`; with 0 every cheat starts off.
+- [ ] `game.quit` with a pending value: line `[Settings] flush (game.quit): ...`.
+- [ ] Mute music, restart with KeepSettingsOnClose 1: music stays off (line `sound switches at start: off ...`).
+
 ## 0.23.11 - RG1: Continue cycle main -> DLC 1 -> DLC 2, the menu starts on the part Continue loads (2026-12-08)
 
 Built on 0.23.10 into the workspace folder `local_results/rg1_0812/build` (not installed; md5 of `TruMenu.asi`

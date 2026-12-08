@@ -2547,7 +2547,7 @@ def check_cosbar():
     block = src[src.index('const QbPage kQbPages[] = {'):]
     body = block[:block.index('\n};')]
     pages = body.count('\n    QB_PAGE(') + body.count('\n    {"')   # 0.22.16: comment lines in the table do not count
-    good &= pages == 18 and lara_first_over == 38   # 0.21.11: 17 pages (+ Rettung); 0.22.74: 18 (+ Exe patches)
+    good &= pages == 19 and lara_first_over == 38   # 0.21.11: 17 pages (+ Rettung); 0.22.74: 18 (+ Exe patches); 0.23.12: 19
     print('cosbar: 4 rows + the open list (36 -> 40 rows), only the current one marked, no level = every row refused, '
           'labels for dlc_costume_a..p only, records with an object id; own page <= 64 rows (list cut after 60), Lara '
           'page over 64 from N = %d, %d pages  %s' % (lara_first_over, pages, 'ok' if good else 'FAIL'))
@@ -3955,7 +3955,7 @@ def qb_keep_run(pages, events, page, saved, end, remember=1, step=16):
 def check_lastpage():
     pages, _ = qb_page_names()
     cases = []
-    cases.append(('18 bar pages, every name unique (de + en, case-insensitive)', len(pages) == 18 and   # 0.22.74: + Exe patches
+    cases.append(('19 bar pages, every name unique (de + en, case-insensitive)', len(pages) == 19 and   # 0.23.12: + TruMenu
                   len({n.lower() for p in pages for n in p}) == len({n.lower() for p in pages for n in set(p)}) and
                   len({n.lower() for p in pages for n in set(p)}) == sum(len(set(p)) for p in pages)))
     cases.append(('empty LastPage -> start page 6 (Level data, as before)', qb_load(pages, '') == (6, 6, False)))
@@ -3964,7 +3964,7 @@ def check_lastpage():
     cases.append(('German name and page number accepted', qb_load(pages, 'Rettung / Cheats')[0] == 2 and
                   qb_load(pages, '3')[0] == 2 and qb_load(pages, 'rescue / CHEATS')[0] == 2))
     cases.append(('a name that is no page any more -> page 1, logged, saved = -1', qb_load(pages, 'Lara') == (0, -1, True)
-                  and qb_load(pages, '19') == (0, -1, True) and qb_load(pages, '0') == (0, -1, True)))   # 0.22.74: 18 pages
+                  and qb_load(pages, '20') == (0, -1, True) and qb_load(pages, '0') == (0, -1, True)))   # 0.23.12: 19 pages
     w, s = qb_keep_run(pages, [(0, 'open'), (100, 'page', 7), (300, 'page', 8), (500, 'page', 9)], 6, 6, 3000)
     cases.append(('LB / RB three times while open: one write 1 s after the last change',   # frames of 16 ms
                   len(w) == 1 and w[0][1] == pages[9][1] and 1500 <= w[0][0] <= 1532 and s == 9))

@@ -20,14 +20,30 @@
 namespace trumenu {
 
 // ---- tables shared by the core and the modules (moved here from TruMenu.cpp) ----
-// options (TruMenu.ini): every key with its default and comment ('\n' in a comment starts a new "; " line)
-struct OptDef { const char *section, *key, *def, *comment; };
+// 0.23.12 (TMS1, bar page TruMenu -> Remember switches): what a key / an item is for "Keep settings on close"
+// ([Menu] KeepSettingsOnClose) and "Keep cheats on close" ([Menu] KeepCheatsOnClose). The class sits where the key /
+// item is defined (OptDef::keep, Item::keep); a row without it is kTmSet - so a new module's keys and items are handled
+// without any list in the core:
+//   kTmSet     a setting: written at once with KeepSettingsOnClose=1, for the session only with 0
+//   kTmCheat   a cheat: written ([CheatsKept] <item id> for items) and restored at the start only with KeepCheatsOnClose=1
+//   kTmSession   only for the session, never written (diagnosis logs / traces)
+//   kTmMenuState the menu's own state ([Quick] Closed / Recent / LastPage, [Favorites] Ids, the two Keep switches):
+//                always written
+//   kTmReading   no setting: a state / reading of the game (menu.open, player.control, ...) - never kept, never listed
+//                as a setting
+enum TmKeep { kTmSet = 0, kTmCheat, kTmSession, kTmMenuState, kTmReading };
+// options (TruMenu.ini): every key with its default and comment ('\n' in a comment starts a new "; " line);
+// keep = TmKeep (0.23.12; left out = kTmSet)
+struct OptDef { const char *section, *key, *def, *comment; int keep; };
 // command items: stable id, callable from the menu, the bar, the ring and TruLink ("menu <id> [arg]")
 struct Item {
     const char *id, *type, *label;
     bool gameThread;                         // runner must run on the game thread (queued)
     void (*value)(char *, size_t);
     bool (*run)(const char *, char *, size_t);
+    int keep;                                // 0.23.12 (TMS1): TmKeep (left out = kTmSet)
+    const char *ini;                         // 0.23.12: "<Section>:<Key>" the item's value is written to after a run
+                                             // (items whose runner does not write its start key itself); nullptr = none
 };
 // quick-bar rows (section "0.17 quick toggles" of TruMenu.cpp)
 enum QbKind { kQbBool = 0, kQbValue, kQbAction, kQbInfo, kQbChoice, kQbLabel, kQbPlanned,
@@ -125,6 +141,7 @@ void Out(char *out, size_t size, _Printf_format_string_ const char *fmt, ...);
 bool BoolArg(const char *arg, bool current);  // "" toggles, "0" / "1" / on / true set
 int OptInt(const char *ini, const char *section, const char *key);   // default from the tables (kOpts + modules)
 void IniKeepInt(const char *section, const char *key, long value);   // writes one key of TruMenu.ini now
+                                              // (0.23.12: or for the session only - the key's OptDef::keep class)
 extern int g_qbLang;                          // bar language: 0 de, 1 en
 // game memory (every read / write guarded; false = not readable / not written)
 bool ReadDword(DWORD address, DWORD *out);
