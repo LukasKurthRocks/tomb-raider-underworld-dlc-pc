@@ -5366,6 +5366,28 @@ W2_KEPT = ('ts_teleport', 'ts_arena1', 'ts_cine', 'ts_tucand')              # le
 # (0.22.70 B5: + ts_tucand "TU candidates (testing)", workspace Vorschlag-Menue-Ordnung-2111.md section 5)
 
 
+# kOpts keys added / dropped per version from 0.22.97 on (check_02244 counts them on top of the 415 keys of 0.22.90);
+# read from the version commits (core kOpts + module OPTS tables). A version that changes kOpts adds a row here.
+KOPTS_CHANGES = (
+    ('0.22.97', ('Golden:Enabled', 'Golden:HudName'), ()),
+    ('0.22.98', ('Cheat:BodyFollow', 'Golden:Unlocked', 'DLC2:DPad'), ()),
+    ('0.22.99', ('Golden:GiveDelayMs', 'Golden:Screen', 'Golden:ScreenTitle', 'Golden:PdaEntry', 'Hints:NoFreeze'), ()),
+    ('0.23.0', ('Golden:ScreenSentence', 'Hints:AutoHideMs', 'Hints:UnlockScreen'), ()),
+    ('0.23.1', ('Modules:HideOff', 'Modules:Golden'), ()),
+    ('0.23.3', ('Golden:UnlockStyle', 'Golden:UnlockPauseBy', 'Golden:UnlockTitleY10', 'Golden:UnlockSentenceY10',
+                'Golden:UnlockHintSec', 'Golden:UnlockHintMark'), ()),
+    ('0.23.4', ('Golden:UnlockHold', 'DLC2:DPadLock'), ('Golden:UnlockPauseBy', 'DLC2:DPad')),
+    ('0.23.5', ('Pad:LogReal',), ()),
+    ('0.23.9', ('Quit:AllowTruLink',), ()),
+    ('0.23.10', ('SoundCompare:GapMs',), ()),
+    ('0.23.11', ('Saves:ContinueCycleDefault',), ()),
+    ('0.23.12', ('Menu:KeepSettingsOnClose', 'Menu:KeepCheatsOnClose'), ()),
+    ('0.23.13', ('Puzzle:ThorAreas', 'Puzzle:ThorMap', 'Puzzle:ThorLoose', 'Debug:Ledges', 'Debug:Plates', 'Debug:FallBox',
+                 'Debug:TraceArcs', 'Debug:JumpPreview', 'Debug:JumpCatch', 'Debug:EnemyPanel', 'Light:CutLabels'), ()),
+    ('0.23.15', ('Menu:DiagAtStart', 'Menu:DiagAtStartItems', 'Menu:SwitchSetMembers'), ()),
+)
+
+
 def check_02244(switches_path):
     """0.22.44 (W2, owner live notes of the test evening 13.11.; workspace docs/Befund-W2-TruMenu-Ordnung-1411.md):
     page Tests - the block "TG 1411" first in kQbTests: group tg_1411 (level 0, the first row), a note, then one kQfSub
@@ -5535,16 +5557,29 @@ def check_02244(switches_path):
     # ThorStep + ThorFoot + ThorGalleryDirect, 0.22.76 [Unit] Follow + AfterPosGo, 0.22.79 [Saves] AutosavePerPart +
     # AutosaveSkipEndScene, 0.22.80 [Cheat] FlightLockGuard + the 50 [Toast] keys (TOAST_KEYS), 0.22.81 M44E2_KEYS,
     # 0.22.82 LL1_KEYS, 0.22.83 M44E3_KEYS, 0.22.84 M0412_KEYS, 0.22.85 [Sound] CreateCallers, 0.22.88 SK1_KEYS,
-    # 0.22.90 M44E4_KEYS, 0.23.5 (PAD1) [Pad] LogReal (module Pad)
-    if len(opt_rows) != 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
-            len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
-            len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS) + len(M44E4_KEYS) + 1:
-        problems.append('TruMenu.cpp: kOpts has %d keys - 0.22.44 adds no INI key (283), 0.22.45 adds %d, 0.22.47 adds %d, '
-                        '0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, 0.22.54 adds 1, '
-                        '0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, 0.22.66 adds 1, '
-                        '0.22.68 adds 3, 0.22.76 adds 2, 0.22.79 adds 2, 0.22.80 adds %d' % (
-                            len(opt_rows), len(W6_KEYS_02245), len(W7_KEYS_02247), len(SO_KEYS_02248), len(W8_KEYS_02250),
-                            len(S5_KEYS_02251), len(W11_KEYS_02253), 1 + len(TOAST_KEYS)))
+    # 0.22.90 M44E4_KEYS (= 415 keys); from 0.22.97 on the changes per version in KOPTS_CHANGES (keys of the module
+    # tables counted where the module's marker row stands, tools/trumenu_sources.py)
+    base = 283 + len(W6_KEYS_02245) + len(W7_KEYS_02247) + len(SO_KEYS_02248) + 2 + len(W8_KEYS_02250) + \
+        len(S5_KEYS_02251) + len(W11_KEYS_02253) + 1 + 1 + 2 + 2 + 1 + 1 + 1 + 3 + 2 + 2 + 1 + len(TOAST_KEYS) + \
+        len(M44E2_KEYS) + len(LL1_KEYS) + len(M44E3_KEYS) + len(M0412_KEYS) + 1 + len(SK1_KEYS) + len(M44E4_KEYS)
+    want_n = base + sum(len(add) - len(drop) for _, add, drop in KOPTS_CHANGES)
+    if len(opt_rows) != want_n:
+        problems.append('TruMenu.cpp: kOpts has %d keys, wanted %d - 0.22.44 adds no INI key (283), 0.22.45 adds %d, '
+                        '0.22.47 adds %d, 0.22.48 adds %d, 0.22.49 adds 2, 0.22.50 adds %d, 0.22.51 adds %d, 0.22.53 adds %d, '
+                        '0.22.54 adds 1, 0.22.55 adds 1, 0.22.58 adds 2, 0.22.59 adds 2, 0.22.61 adds 1, 0.22.62 adds 1, '
+                        '0.22.66 adds 1, 0.22.68 adds 3, 0.22.76 adds 2, 0.22.79 adds 2, 0.22.80 adds %d, up to 0.22.90 '
+                        '%d; then %s (a new key: a row in KOPTS_CHANGES)' % (
+                            len(opt_rows), want_n, len(W6_KEYS_02245), len(W7_KEYS_02247), len(SO_KEYS_02248),
+                            len(W8_KEYS_02250), len(S5_KEYS_02251), len(W11_KEYS_02253), 1 + len(TOAST_KEYS), base,
+                            ', '.join('%s %+d' % (v, len(add) - len(drop)) for v, add, drop in KOPTS_CHANGES)))
+    have = {'%s:%s' % (r[0], r[1]) for r in opt_rows}
+    for v, add, drop in KOPTS_CHANGES:
+        for k in add:
+            if k not in have and not any(k in later_drop for _, _, later_drop in KOPTS_CHANGES):
+                problems.append('TruMenu.cpp: kOpts lacks %s (added in %s, KOPTS_CHANGES)' % (k, v))
+        for k in drop:
+            if k in have:
+                problems.append('TruMenu.cpp: kOpts still holds %s (dropped in %s, KOPTS_CHANGES)' % (k, v))
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
     if '\n## 0.22.44 - ' not in readme or '\n### TO TEST 0.22.44' not in readme:
         problems.append('README.md: section "## 0.22.44 - ..." with "### TO TEST 0.22.44" missing')
@@ -9015,13 +9050,20 @@ def check_02287():
             'if (fault || !solo) return;' not in call:
         problems.append('TS2: ToastPlayUiCall must take the solo switch')
     lst = fn_body(src, 'bool RunTsList(')
-    for need in ('if (!InLevel())', 'TsSectionData(id, nullptr, nullptr)', 'TsWalk(data, s);', 'ReadDword(data + 8, &s.w8);',
+    # 0.22.96 (W-0612-1) dropped the level lock of snd.loaded / snd.play on purpose (also in the main menu): the check
+    # wants its note instead of 'if (!InLevel())' and no level test in the body
+    for need in ('// 0.22.96 (W-0612-1): also in the main menu (reads the DTP table only)',
+                 'TsSectionData(id, nullptr, nullptr)', 'TsWalk(data, s);', 'ReadDword(data + 8, &s.w8);',
                  'AcquireSRWLockExclusive(&g_tsLock);', 'TsWriteFile(g_tsList, g_tsN);', 'lastData && data == lastData'):
         if need not in lst:
             problems.append('TS2: RunTsList misses %r' % need)
+    if 'InLevel()' in lst:
+        problems.append('TS2: RunTsList must not test InLevel() (0.22.96: no level lock, also in the main menu)')
     rp = fn_body(src, 'bool RunTsPlay(')
-    if 'if (!InLevel())' not in rp or 'ToastPlayUiId(id, "list", true);' not in rp:
-        problems.append('TS2: RunTsPlay must refuse outside a level and play by id with the toast solo (step 3)')
+    if '// 0.22.96 (W-0612-1): no level lock (see ToastPlayUi)' not in rp or 'InLevel()' in rp or \
+            'ToastPlayUiId(id, "list", true);' not in rp:
+        problems.append('TS2: RunTsPlay must play without a level lock (0.22.96 note "no level lock") and by id with the '
+                        'toast solo (step 3)')
     if 'if (!g_toastSolo) return;' not in fn_body(src, 'void ToastSoloRun('):
         problems.append('TS2 step 3: the list solo must follow [Toast] SoundSolo (ToastSoloRun gate)')
     rt = fn_body(src, 'bool RunTsToast(')
@@ -9232,9 +9274,12 @@ def check_02289():
     if 'TsHeldStopId(static_cast<DWORD>(id), "snd.play of the same id");' not in fn_body(src, 'bool RunTsPlay('):
         problems.append('F8 4: snd.play must end the held copy of the same id first')
     rs = fn_body(src, 'bool RunTsStop(')
-    for need in ('if (!InLevel())', 'TsHeldStopId(', 'a looping sound may keep playing'):
+    for need in ("// 0.22.96 (W-0612-1): no level lock - 0x58b3b0 walks the manager's own list", 'TsHeldStopId(',
+                 'a looping sound may keep playing'):   # 0.22.96: the level lock went on purpose
         if need not in rs:
             problems.append('F8 4: RunTsStop misses %r' % need)
+    if 'InLevel()' in rs:
+        problems.append('F8 4: RunTsStop must not test InLevel() (0.22.96: no level lock)')
     for need in ('{"snd.stop", "action", ', 'true, ValTsHeld, RunTsStop}', '{"snd.stop", "", "'):
         if need not in src:
             problems.append('F8 4: missing %r' % need)
