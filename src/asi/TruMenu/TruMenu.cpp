@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.15 (build DS1 2026-12-08, bar page TruMenu: Diagnostics at start ([Menu] "
+const char *const kVersion = "TruMenu 0.23.16 (build B16 2026-12-08, TMS2: the display switches ([Debug] layers, "
+    "names, NavDraw, ...) and [Cheats] State follow Keep settings / Keep cheats on close - every INI write through "
+    "TmIniWrite, [Debug] / [Cheats] Persist only read; NM1: [Sound] SoundStartLog (was HistoryLog, still read); DS2: "
+    "switch sets Test cheats (+ adrenaline, shadow power, arachnophobia; slow motion / pause world unticked) and Explore "
+    "(+ gates / platforms, enemies; markup / triggers / position unticked), a grey member is skipped; ST2C: page "
+    "Configured - foldable groups per page and category, '<page> -> <group>'; SND2: A/B rows landing / voice / calls, "
+    "badwater gone; before: 0.23.15 DS1 2026-12-08, bar page TruMenu: Diagnostics at start ([Menu] "
     "DiagAtStart: the ticked diagnosis points on in the first level, one [Diag] line) and Switch sets (Test cheats, "
     "Explore, Climbing, Fight: one switch each, members ticked per set, off = only what the set switched on) - points "
     "and members from Item::sets at the item, no list in the core; before: 0.23.14 ST2B 2026-12-08, bar page Configured "

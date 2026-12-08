@@ -483,8 +483,8 @@ const QbRow kSoundRows[] = {   TRUMENU_MODULE_TABLE(Sound, ROWS)
     {"Vergleich (Effekt an / aus)", "Compare (effect on / off)", "-", "ton_vergleich", kQbGroup, -1, kQcNone, 0, 0, kQfSub},
     {"Effekt Gruppe 77 (Echo)", "Effect group 77 (echo)", "snd.dsp.77", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Effekt Gruppe 78 (Chorus)", "Effect group 78 (chorus)", "snd.dsp.78", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
-    // 0.23.16 (SND2, workspace docs\Befund-DSP2-0812.md section 3): 22711 is the landing sound since Q28 (the old name
-    // "hand / boot on stone" came from a wrong wave list); badwater 22709 left out - no trigger in the game
+    // 0.23.16 (SND2, workspace docs\Befund-DSP2-0812.md section 3): 22711 is the landing sound since Q28 (its old row
+    // name came from a wrong wave list); the bad-water voice left out - no trigger in the game
     {"A/B: Lande-Laut kleiner Sprung (78)", "A/B: landing, small jump (78)", "snd.ab", "s22711 78", kQbAction, -1,
      kQcNone, 0, kQbWhite, 0},
     {"A/B: Lande-Laut mittlerer Sprung (78)", "A/B: landing, medium jump (78)", "snd.ab", "s22713 78", kQbAction, -1,

@@ -10924,7 +10924,8 @@ def check_02310():
     if ('TruMenu 0.23.10 (build SND1' not in ver and '0.23.10 SND1 ' not in ver) or '0.23.9 GQ1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.10 SND1 part and keep the 0.23.9 GQ1 part')
     report = '\n'.join(trumenu_sources.report(CPP))
-    for kind, rows in (('OPTS', 1), ('ITEMS', 5), ('ROWS', 7), ('HELP', 4)):
+    # 0.23.16 (SND2): ROWS 7 -> 10 (landing medium, short voice sounds, calls, a note row in; badwater out)
+    for kind, rows in (('OPTS', 1), ('ITEMS', 5), ('ROWS', 10), ('HELP', 4)):
         if '  %s Sound: %d rows' % (kind, rows) not in report:
             problems.append('module Sound: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     core = open(CPP, encoding='utf-8').read()
@@ -10951,7 +10952,8 @@ def check_02310():
     if '\n## 0.23.10 - SND1' not in readme:
         problems.append('README.md: section "## 0.23.10 - SND1 ..." missing')
     return problems, 'SND1 (module Sound / Compare: snd.dsp / snd.dsp.77 / snd.dsp.78 / snd.ab / snd.dsp.state, ' \
-                     '[SoundCompare] GapMs, %d byte checks; Sound 1 key / 5 items / 7 rows / 4 help rows)' % n_checks
+                     '[SoundCompare] GapMs, %d byte checks; Sound 1 key / 5 items / 10 rows (0.23.16) / 4 help rows)' % \
+                     n_checks
 
 
 def check_02311():
@@ -11377,7 +11379,7 @@ def check_02315():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.15 (build DS1' not in ver or '0.23.14 ST2B ' not in ver:
+    if ('TruMenu 0.23.15 (build DS1' not in ver and '0.23.15 DS1 ' not in ver) or '0.23.14 ST2B ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.15 DS1 part and keep the 0.23.14 ST2B part')
     hdr = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu_Module.h'), encoding='utf-8').read()
     if '    const char *sets;' not in hdr:
@@ -11444,7 +11446,9 @@ def snd2_problems(src):
     as the landing sound, 22713 / 26183 / 22714 added, badwater 22709 (no trigger in the game) gone, a note row for
     the echo test in the game"""
     problems = []
-    rows = src[src.find('const QbRow kSoundRows[] = {'):]
+    # the module file itself (read_cpp splices the table into the core, without its own definition line)
+    snd = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Sound.cpp'), encoding='utf-8').read()
+    rows = snd[snd.find('const QbRow kSoundRows[] = {'):] if 'const QbRow kSoundRows[] = {' in snd else ''
     rows = rows[:rows.find('\n};')]
     if not rows:
         return ['TruMenu_Sound.cpp: kSoundRows missing']
@@ -11552,6 +11556,30 @@ def tms2_write_problems(src):
     if not m or 'kTmCheat}' not in m.group(0):
         problems.append('TruMenu.cpp: kOpts [Cheats] State must carry kTmCheat (written only with KeepCheatsOnClose 1)')
     return problems
+
+
+def check_02316(switches_path):
+    """0.23.16 (B16, the owner's releases of 2026-12-08 for the next build): kVersion starts with 0.23.16 B16 and keeps
+    0.23.15 DS1; TMS2 (no INI write outside TmIniWrite, the old Persist keys only read), NM1 ([Sound] SoundStartLog),
+    DS2 (the two sets as named, grey members skipped), ST2C (page Configured foldable per page and category), SND2
+    (the A/B rows); README section"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.16 (build B16' not in ver or '0.23.15 DS1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.16 B16 part and keep the 0.23.15 DS1 part')
+    rows = item_rows(src)
+    problems += tms2_write_problems(src)
+    problems += nm1_problems(src, switches_path)
+    problems += ds2_problems(src, rows)
+    problems += st2c_problems(src)
+    problems += snd2_problems(src)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.16 - B16' not in readme or '\n### TO TEST 0.23.16' not in readme:
+        problems.append('README.md: section "## 0.23.16 - B16 ..." with "### TO TEST 0.23.16" missing')
+    return problems, 'B16 (TMS2 writes only through TmIniWrite (%d allowed places), NM1 SoundStartLog, DS2 %d set members, ' \
+                     'ST2C foldable Configured groups, SND2 %d A/B rows)' % (len(INI_WRITE_ALLOWED), len(DS2_MEMBERS),
+                                                                         len(SND2_ROWS))
 
 
 def check_02283():
@@ -13597,6 +13625,10 @@ def main(argv):
     for p in cproblems315: print('Q02315 %s' % p)
     if not cproblems315: print('ok: 0.23.15 %s' % csummary315)
     problems += cproblems315
+    cproblems316, csummary316 = check_02316(opt.get('--switches', SWITCHES))   # 0.23.16 (B16)
+    for p in cproblems316: print('Q02316 %s' % p)
+    if not cproblems316: print('ok: 0.23.16 %s' % csummary316)
+    problems += cproblems316
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

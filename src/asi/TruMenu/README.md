@@ -2973,6 +2973,66 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.16 - B16: keep switches through TmIniWrite, SoundStartLog, switch sets, foldable Configured, A/B rows (2026-12-08)
+
+Built on 0.23.15 into the workspace folder `local_results/b16_0812/build` (not installed; md5 of `TruMenu.asi`
+`8671b57efb0a9793b2b2d4de1f0a0507`, 3 521 024 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of
+this build has been played. Five parts the owner released on
+2026-12-08 for the next build, one commit each:
+
+- **TMS2 - display switches follow Keep settings on close** (live 2026-12-08 22:44:08 with 0.23.15: `dbg.collect 1`
+  did not reach TruMenu.ini because `[Debug] Persist=0`, the default, gated the debug view writes although
+  `[Menu] KeepSettingsOnClose=1`). Every INI write of TruMenu.cpp is spelled `TmIniWrite(` (TruMenu.ini by the key's
+  class: file or session; another plugin's INI passes through as before); `WritePrivateProfileStringA(` stands only in
+  `TmIniWrite` and `SettingsFlush`, the 0.23.12 macro stays as a net. The `[Debug] Persist` gate is gone from the layer
+  keys, NavDraw, NameMatch / NameColour / NameScale, FlatPasses / FlatColour, the 0.16 ints, the P5 styles,
+  DrawDistance and CheckpointHide. `[Cheats] State` is a cheat key (`kTmCheat`): written only with
+  `KeepCheatsOnClose=1`, read as empty with 0; `[Cheats] Persist` gates nothing any more. Both old Persist keys are only
+  read: one line `[Settings] old key(s) only read since 0.23.16: ...` per start when one of them is 1; the Debug page
+  names the old key.
+- **NM1 - `[Sound] SoundStartLog`** (was `[Sound] HistoryLog`, 0.22.47; the owner: the switch should say "sound"
+  without its section). kOpts, repo INI and the page Fixes row "Ton-Starts ins Log" / "Log sound starts" use the new
+  name; while `SoundStartLog` is not in the file the old name is read (the sound monitor's start line says "from the
+  old name HistoryLog"); nothing writes the old name.
+- **DS2 - switch sets as the owner named them** (live with 0.23.15: set on paused the world). Test cheats ticked: god
+  mode, full health, one-hit kill, dumb AI, `adren.keep`, `power.infinite` (TruShadowPower), `arachno.on` (stays a kept
+  setting, no cheat); in the set but unticked: `time.scale`, `time.pause`, `cheat.flight`. Explore ticked:
+  `dbg.collect`, `dbg.keyitems`, `dbg.uber` (gates / platforms, new), `dbg.names`; unticked: `draw.markup`,
+  `dbg.triggers`, `dbg.enemies` (new), `overlay.position`. All at the items (`Item::sets`). A ticked member whose own
+  row is grey (`SsMemberWhy` = `RadialWhy` of the item, e.g. `PiWhy` while TruShadowPower is missing) is not run -
+  nothing written, the set's one line counts it as "not available (...)".
+- **ST2C - page Configured foldable per page and category**: one head per page and its top category (the outermost
+  bar group above the target row), `[-] <page> -> <category> (n)`; right = open, left = close, X = toggle; open by
+  default, folded only for the session (never `[Quick] Closed`, nothing written); INI only / module off keep their own
+  block.
+- **SND2 - A/B rows of module Sound / Compare** (workspace `docs\Befund-DSP2-0812.md` section 3): "A/B: landing, small
+  jump (78)" (22711, was "hand / boot on stone"), new "landing, medium jump (78)" (22713), "short voice sounds (78)"
+  (26183), "calls (77)" (22714, gap 6000); "voice in bad water (77)" (22709, no trigger in the game) is gone; a note row
+  "Echo 77 in the game: group 78 off, then flip 77 and jump".
+- Checker `check_02316` (`tms2_write_problems` with `INI_WRITE_ALLOWED`, `nm1_problems`, `ds2_problems`,
+  `st2c_problems`, `snd2_problems`); the older rules read `TmIniWrite(`, `W7_KEYS_02247` the new key,
+  `check_02315` the changed set words (`DS2_WORDS`).
+
+Module / plugin missing: `[Modules] Sound=0` - the A/B rows and the note are not built / grey as every module row;
+TruShadowPower missing - the Test cheats member `power.infinite` is grey with its reason and skipped by `set.on`;
+`[Modules] Golden=0` - nothing of Golden is written, as 0.23.12. No new error line for a missing part.
+
+### TO TEST 0.23.16
+
+(Claude + the owner, workspace `docs\Befund-B16-0812.md` section "Testanleitung")
+
+- [ ] `KeepSettingsOnClose=1`, `[Debug] Persist=0`: `menu dbg.collect 1` -> `[Debug] Collect=1` (the layer key) in
+      TruMenu.ini at once; with `KeepSettingsOnClose=0` the file stays, page TruMenu "Session only" counts it.
+- [ ] `KeepCheatsOnClose=0`: switch god mode on - `[Cheats] State` unchanged in the file; `=1`: `State=cheat.god`.
+- [ ] `[Debug] Persist=1` in the file: one `[Settings] old key(s) only read since 0.23.16` line per start.
+- [ ] Page Fixes -> TruMenu Sound: "Ton-Starts ins Log" writes `[Sound] SoundStartLog`; an INI with only
+      `HistoryLog=1`: the sound monitor line says "SoundStartLog 1 from the old name HistoryLog".
+- [ ] Set Test cheats on: no world pause, no slow motion, no flight; adrenaline / shadow power / arachnophobia on;
+      without TruShadowPower: "1 not available (power.infinite - ...)" in the `[Sets] test on:` line.
+- [ ] Set Explore on: collectibles, key items, gates / platforms, names on; markup, triggers, enemies, overlay off.
+- [ ] Page Configured: heads "[-] <page> -> <category> (n)", left folds, right opens, X toggles; a restart opens all.
+- [ ] Compare: the five A/B rows play; 22709 gone.
+
 ## 0.23.15 - DS1: Diagnostics at start, switch sets on bar page TruMenu (2026-12-08)
 
 Built on 0.23.14 into the workspace folder `local_results/ds1_0812/build` (not installed; md5 of `TruMenu.asi`
