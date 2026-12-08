@@ -467,10 +467,11 @@ const Item kSoundItems[] = {   TRUMENU_MODULE_TABLE(Sound, ITEMS)
                           "wet 0 by DSP::setParameter 0x7b9420; setBypass is not in tru.exe) / on = the game's values from "
                           "the group's block; no argument = state of 77 and 78; kit form = 'no DSP on group 77 (kit form "
                           "installed?)'; [SndDsp] lines", true, ValSdDsp, RunSdDsp},
-    {"snd.dsp.77", "bool", "0.23.10: the echo of group 77 (DLC 2 player voice in bad water, corkscrew) on / off at once "
-                           "(= snd.dsp 77 on|off)", true, ValSdBar<0>, RunSdBar<0>},
-    {"snd.dsp.78", "bool", "0.23.10: the chorus of group 78 (DLC 2 player foley: hands / boots on stone, grunts) on / off "
-                           "at once (= snd.dsp 78 on|off)", true, ValSdBar<1>, RunSdBar<1>},
+    {"snd.dsp.77", "bool", "0.23.10: the echo of group 77 (DLC 2 player calls / drowning, the corkscrew pillars of the "
+                           "machine room; group 78 hangs below 77) on / off at once (= snd.dsp 77 on|off)", true,
+     ValSdBar<0>, RunSdBar<0>},
+    {"snd.dsp.78", "bool", "0.23.10: the chorus of group 78 (DLC 2 player: landing sounds, short voice sounds, grunts) on / "
+                           "off at once (= snd.dsp 78 on|off)", true, ValSdBar<1>, RunSdBar<1>},
     {"snd.ab", "action", "0.23.10 <s<id> | id> [group, default 78] [gap=<ms>] [on] | stop: one SoundPlex section twice "
                          "through snd.play - first with the group's effect off, after the gap ([SoundCompare] GapMs) with "
                          "it on ('on' = the other order), then the effect as before; [SndAb] lines with the times",
@@ -482,11 +483,18 @@ const QbRow kSoundRows[] = {   TRUMENU_MODULE_TABLE(Sound, ROWS)
     {"Vergleich (Effekt an / aus)", "Compare (effect on / off)", "-", "ton_vergleich", kQbGroup, -1, kQcNone, 0, 0, kQfSub},
     {"Effekt Gruppe 77 (Echo)", "Effect group 77 (echo)", "snd.dsp.77", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Effekt Gruppe 78 (Chorus)", "Effect group 78 (chorus)", "snd.dsp.78", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
-    {"A/B: Hand / Stiefel auf Stein (78)", "A/B: hand / boot on stone (78)", "snd.ab", "s22711 78", kQbAction, -1,
+    // 0.23.16 (SND2, workspace docs\Befund-DSP2-0812.md section 3): 22711 is the landing sound since Q28 (the old name
+    // "hand / boot on stone" came from a wrong wave list); badwater 22709 left out - no trigger in the game
+    {"A/B: Lande-Laut kleiner Sprung (78)", "A/B: landing, small jump (78)", "snd.ab", "s22711 78", kQbAction, -1,
      kQcNone, 0, kQbWhite, 0},
+    {"A/B: Lande-Laut mittlerer Sprung (78)", "A/B: landing, medium jump (78)", "snd.ab", "s22713 78", kQbAction, -1,
+     kQcNone, 0, kQbWhite, 0},
+    {"A/B: kurze Stimmlaute (78)", "A/B: short voice sounds (78)", "snd.ab", "s26183 78", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},
     {"A/B: \303\204chzen (78)", "A/B: grunt (78)", "snd.ab", "s22708 78", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
-    {"A/B: Stimme im giftigen Wasser (77)", "A/B: voice in bad water (77)", "snd.ab", "s22709 77 gap=6000", kQbAction, -1,
-     kQcNone, 0, kQbWhite, 0},
+    {"A/B: Rufe (77)", "A/B: calls (77)", "snd.ab", "s22714 77 gap=6000", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Echo 77 im Spiel: Gruppe 78 aus, dann 77 kippen und springen", "Echo 77 in the game: group 78 off, then flip 77 and "
+     "jump", "-", "", kQbNote, -1, kQcNone, 0, 0, 0},
     {"Stand", "State", "snd.dsp.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
 };
 const QbHelp kSoundHelp[] = {   TRUMENU_MODULE_TABLE(Sound, HELP)

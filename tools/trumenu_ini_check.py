@@ -11433,6 +11433,30 @@ def check_02315():
                      'one [Diag] line per start)' % (len(DS1_DIAG), len(DS1_MEMBERS))
 
 
+SND2_ROWS = (('"A/B: Lande-Laut kleiner Sprung (78)", "A/B: landing, small jump (78)", "snd.ab", "s22711 78"'),
+             ('"A/B: Lande-Laut mittlerer Sprung (78)", "A/B: landing, medium jump (78)", "snd.ab", "s22713 78"'),
+             ('"A/B: kurze Stimmlaute (78)", "A/B: short voice sounds (78)", "snd.ab", "s26183 78"'),
+             ('"A/B: Rufe (77)", "A/B: calls (77)", "snd.ab", "s22714 77 gap=6000"'))
+
+
+def snd2_problems(src):
+    """0.23.16 (SND2, workspace docs/Befund-DSP2-0812.md section 3): the A/B rows of module Sound / Compare - 22711 named
+    as the landing sound, 22713 / 26183 / 22714 added, badwater 22709 (no trigger in the game) gone, a note row for
+    the echo test in the game"""
+    problems = []
+    rows = src[src.find('const QbRow kSoundRows[] = {'):]
+    rows = rows[:rows.find('\n};')]
+    if not rows:
+        return ['TruMenu_Sound.cpp: kSoundRows missing']
+    for need in SND2_ROWS:
+        if need not in rows: problems.append('TruMenu_Sound.cpp: kSoundRows lacks %s' % need)
+    for bad in ('s22709', 'Stiefel', 'boot on stone', 'bad water'):
+        if bad in rows: problems.append('TruMenu_Sound.cpp: kSoundRows still holds %r' % bad)
+    if 'kQbNote' not in rows or 'Gruppe 78 aus, dann 77 kippen' not in rows:
+        problems.append('TruMenu_Sound.cpp: kSoundRows lacks the note row for the echo test (78 off, flip 77, jump)')
+    return problems
+
+
 def st2c_problems(src):
     """0.23.16 (ST2C): page Configured - one foldable head per page and its top category (SetGroupKey over
     QbHeadsAbove), "<page> -> <category> (n)", open by default, folded only for the session (g_setFolded, never
