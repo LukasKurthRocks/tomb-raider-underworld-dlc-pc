@@ -62405,6 +62405,7 @@ void QbCosAct(const QbDyn &q, int dir) {
 // the footer's first line while a row is selected and no answer is shown: the row's keys (static rows: QbRowHint)
 bool ChapFootHint(const QbDyn &q, bool de, char *o, size_t n);   // 0.21.9, section "0.21.7 chapter units"
 bool ExpFootHint(const QbDyn &q, bool de, char *o, size_t n);    // 0.22.74 (M1b), section "0.22.74 exe patches"
+bool SetFoldHint(const QbDyn &q, bool de, char *o, size_t n);    // 0.23.16 (ST2C), section "0.23.14 page Configured"
 bool QbFootHint(int page, int sel, bool de, char *o, size_t n) {
     if (page < 0 || page >= kQbPageN || sel < 0 || sel >= g_qbViewN) return false;
     const QbPage &p = kQbPages[page];
@@ -62421,6 +62422,7 @@ bool QbFootHint(int page, int sel, bool de, char *o, size_t n) {
     if (p.special == kQsChapters) return k >= 0 && k < g_qbDynN && ChapFootHint(g_qbDyn[k], de, o, n);   // 0.21.9
     if (p.special == kQsExePatches) return k >= 0 && k < g_qbDynN && ExpFootHint(g_qbDyn[k], de, o, n);   // 0.22.74
     if (p.special == kQsSet) {               // 0.23.14 (ST2B) page Gesetzt
+        if (k >= 0 && k < g_qbDynN && SetFoldHint(g_qbDyn[k], de, o, n)) return true;   // 0.23.16 (ST2C): a group head
         Out(o, n, "%s", de ? "rechts: zur Zeile   X 2x: auf Vorgabe   grau: nur INI / Modul aus"
                            : "right: jump to the row   X twice: back to the default   grey: INI only / module off");
         return k >= 0 && k < g_qbDynN && g_qbDyn[k].kind == kQdSet;
@@ -77640,6 +77642,7 @@ struct SetEntry {
     char section[32], key[64], value[96], why[160];
     int origin;                              // SetOrigin
     int order;                               // page * kSetOrderPage + row; no row / module off after the pages
+    LONG grp;                                // 0.23.16 (ST2C): its group on the page (SetGroupKey, set in SetRefresh)
 };
 const int kSetOrderPage = 100000;
 void SetFill(SetEntry &e, int opt, const char *section, const char *key, const char *value, const char *def, int origin) {
@@ -77845,11 +77848,45 @@ SetEntry g_setRows[kSetRowMax];
 int g_setRowN = 0, g_setTotal = 0, g_setOff = 0;
 DWORD g_setReadTick = 0;
 volatile LONG g_setDirty = 1;
+// 0.23.16 (ST2C, owner 08.12.: "die Kategorien aus den Reitern aufklappbar ... Default ist alles aufgeklappt und die
+// Gruppe hat dann den Praefix des Reiters"): one group per page and its top category (the outermost bar group above the
+// target row), header "<page> -> <group> (n)"; right = open, left = close, X = toggle; open by default. Folded only for
+// the session (g_setFolded, render thread) - never [Quick] Closed, nothing written.
+const LONG kSetGrpBase = 200000;             // QbDyn::intro of a group header: kSetGrpBase + its index in g_setGrp
+const int kSetGrpMax = 96;
+LONG g_setGrp[kSetGrpMax];                   // render thread: the group key of each header of the last build
+int g_setGrpN = 0;
+const int kSetFoldMax = 64;
+LONG g_setFolded[kSetFoldMax];               // render thread: the folded group keys (session only)
+int g_setFoldedN = 0;
+// page * kSetOrderPage + the row of its top category (kSetOrderPage - 1 = no category above the row); INI only and
+// module off keep their own block
+LONG SetGroupKey(const SetEntry &e) {
+    const int block = e.order / kSetOrderPage;
+    if (e.page < 0 || block != e.page) return static_cast<LONG>(block) * kSetOrderPage;
+    int heads[8];
+    const int k = QbHeadsAbove(kQbPages[e.page], e.src, heads, 8);
+    return static_cast<LONG>(e.page) * kSetOrderPage + (k ? heads[0] : kSetOrderPage - 1);
+}
+bool SetFolded(LONG key) {
+    for (int i = 0; i < g_setFoldedN; ++i)
+        if (g_setFolded[i] == key) return true;
+    return false;
+}
+void SetFoldPut(LONG key, bool fold) {
+    for (int i = 0; i < g_setFoldedN; ++i) {
+        if (g_setFolded[i] != key) continue;
+        if (!fold) g_setFolded[i] = g_setFolded[--g_setFoldedN];
+        return;
+    }
+    if (fold && g_setFoldedN < kSetFoldMax) g_setFolded[g_setFoldedN++] = key;
+}
 void SetRefresh() {
     const DWORD now = GetTickCount();
     if (!InterlockedExchange(&g_setDirty, 0) && now - g_setReadTick < 1000) return;
     g_setReadTick = now;
     g_setRowN = SetCollect(g_setRows, kSetRowMax, &g_setTotal, &g_setOff);
+    for (int k = 0; k < g_setRowN; ++k) g_setRows[k].grp = SetGroupKey(g_setRows[k]);
 }
 const QbRow *SetRowOf(const SetEntry &e) {
     if (e.page < 0 || e.page >= kQbPageN || e.src < 0 || e.src >= kQbPages[e.page].n) return nullptr;
@@ -77902,6 +77939,43 @@ int SetChkRows(QbView *v, QbDyn *d, int max, bool de) {
     }
     return n;
 }
+// 0.23.16 (ST2C): "<page> -> <category>" of a group (the page alone when no category stands above its rows)
+void SetGroupLabel(const SetEntry &e, bool de, char *o, size_t n) {
+    const int src = static_cast<int>(e.grp % kSetOrderPage);
+    if (e.page < 0 || e.order / kSetOrderPage != e.page || src >= kQbPages[e.page].n) {
+        Out(o, n, "%s", SetGroupName(e, de));
+        return;
+    }
+    const QbRow &h = kQbPages[e.page].rows[src];
+    Out(o, n, "%s -> %s", SetGroupName(e, de), de ? h.de : h.en);
+}
+void SetGroupRow(QbView &w, QbDyn &q, int index, const char *label, int count, bool folded, bool de) {
+    memset(&w, 0, sizeof(w));
+    memset(&q, 0, sizeof(q));
+    w.src = -1;
+    Out(w.name, sizeof(w.name), "%s %s (%d)", folded ? "[+]" : "[-]", label, count);
+    Out(w.state, sizeof(w.state), "%s", folded ? (de ? "rechts = auf" : "right = open") : (de ? "links = zu" : "left = close"));
+    w.col = kQbBlue;
+    w.stateCol = IM_COL32(170, 170, 170, 255);
+    q.kind = kQdSet;
+    q.intro = kSetGrpBase + index;
+}
+// right = open, left = close, X = toggle (render thread); only g_setFolded changes
+void SetFoldAct(LONG index, int dir) {
+    if (index < 0 || index >= g_setGrpN) return;
+    const LONG key = g_setGrp[index];
+    const bool fold = dir == kQbXDir ? !SetFolded(key) : dir < 0;
+    SetFoldPut(key, fold);
+    const bool de = g_qbLang == 0;
+    QbResult(false, "%s", fold ? (de ? "zugeklappt (nur diese Sitzung)" : "folded (this session only)")
+                               : (de ? "aufgeklappt" : "open"));
+}
+bool SetFoldHint(const QbDyn &q, bool de, char *o, size_t n) {
+    if (q.kind != kQdSet || q.intro < kSetGrpBase) return false;
+    Out(o, n, "%s", de ? "Gruppe: rechts = auf, links = zu, X = umschalten (nur diese Sitzung)"
+                       : "Group: right = open, left = close, X = toggle (this session only)");
+    return true;
+}
 int QbSetRows(QbView *v, QbDyn *d, int max, bool de) {
     SetRefresh();
     int session = 0, cheats = 0;
@@ -77914,20 +77988,31 @@ int QbSetRows(QbView *v, QbDyn *d, int max, bool de) {
         g_setTotal, session, cheats, g_setOff, g_setCheckDone || !g_setRaw ? "" : (de ? "bisher " : "so far "),
         static_cast<LONG>(g_setDiffAll));
     int n = g_setDiffN > 0 ? SetChkRows(v, d, max, de) : 0;
-    int group = -1;
+    LONG group = -1;
+    bool folded = false;
+    g_setGrpN = 0;
     for (int k = 0; k < g_setRowN && n < max; ++k) {
         const SetEntry &e = g_setRows[k];
-        const int g = e.order / kSetOrderPage;
-        if (g != group) {
+        if (e.grp != group) {                // 0.23.16 (ST2C): a foldable head per page and category
+            group = e.grp;
             int count = 0;
-            for (int j = k; j < g_setRowN && g_setRows[j].order / kSetOrderPage == g; ++j) ++count;
+            for (int j = k; j < g_setRowN && g_setRows[j].grp == group; ++j) ++count;
             char label[120];
-            Out(label, sizeof(label), "%s (%d)", SetGroupName(e, de), count);
-            QbDynLabel(&v[n], &d[n], label);
-            group = g;
+            SetGroupLabel(e, de, label, sizeof(label));
+            folded = g_setGrpN < kSetGrpMax && SetFolded(group);
+            if (g_setGrpN < kSetGrpMax) {
+                g_setGrp[g_setGrpN] = group;
+                SetGroupRow(v[n], d[n], g_setGrpN++, label, count, folded, de);
+            } else {                         // more groups than heads: a plain label, always open
+                char text[140];
+                Out(text, sizeof(text), "%s (%d)", label, count);
+                QbDynLabel(&v[n], &d[n], text);
+            }
             if (++n >= max) break;
         }
+        if (folded) continue;
         SetRowView(e, k, v[n], d[n], de);
+        v[n].depth = 1;
         ++n;
     }
     if (!g_setTotal && n < max) {
@@ -77944,6 +78029,7 @@ int QbSetRows(QbView *v, QbDyn *d, int max, bool de) {
 }
 // the help line: the row's path, or why it is grey
 bool SetHelp(const QbDyn &q, bool de, char *o, size_t n) {
+    if (SetFoldHint(q, de, o, n)) return true;   // 0.23.16 (ST2C): a group head
     if (q.intro >= kSetChkBase) {
         Out(o, n, "%s", de ? "Beim Start nicht so \303\274bernommen wie in TruMenu.ini - rechts: zur Zeile"
                            : "Not taken at the start as in TruMenu.ini - right: jump to the row");
@@ -77989,6 +78075,7 @@ void SetReset(const SetEntry &e, bool de) {
 }
 void SetAct(LONG k, int dir) {               // render thread (QbSpecialAct)
     const bool de = g_qbLang == 0;
+    if (k >= kSetGrpBase) { SetFoldAct(k - kSetGrpBase, dir); return; }   // 0.23.16 (ST2C): a group head
     if (k >= kSetChkBase) {
         const LONG c = k - kSetChkBase;
         if (c < g_setDiffN && dir != kQbXDir && dir > 0) SetJump(g_setDiff[c].section, g_setDiff[c].key, nullptr);

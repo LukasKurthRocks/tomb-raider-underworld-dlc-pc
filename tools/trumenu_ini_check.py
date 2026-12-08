@@ -11433,6 +11433,25 @@ def check_02315():
                      'one [Diag] line per start)' % (len(DS1_DIAG), len(DS1_MEMBERS))
 
 
+def st2c_problems(src):
+    """0.23.16 (ST2C): page Configured - one foldable head per page and its top category (SetGroupKey over
+    QbHeadsAbove), "<page> -> <category> (n)", open by default, folded only for the session (g_setFolded, never
+    [Quick] Closed / QbGroupSet), right / left / X on the head (SetFoldAct), the footer / help line name the keys"""
+    problems = []
+    sec = src[src.find('// ---- 0.23.14 (ST2B) page Configured'):src.find('// ---- end of 0.23.14 page Configured ----')]
+    for need in ('LONG SetGroupKey(const SetEntry &e)', 'QbHeadsAbove(kQbPages[e.page], e.src, heads, 8)',
+                 'g_setRows[k].grp = SetGroupKey(g_setRows[k]);', 'Out(o, n, "%s -> %s", SetGroupName(e, de)',
+                 'if (k >= kSetGrpBase) { SetFoldAct(k - kSetGrpBase, dir); return; }',
+                 'if (SetFoldHint(q, de, o, n)) return true;', 'if (folded) continue;'):
+        if need not in sec: problems.append('TruMenu.cpp: page Configured section must hold %r (ST2C)' % need)
+    fold = fn_body(src, 'void SetFoldAct(') + fn_body(src, 'void SetFoldPut(')
+    for bad in ('QbGroupSet', 'IniKeep', 'TmIniWrite', 'g_qbClosed'):
+        if bad in fold: problems.append('TruMenu.cpp: folding a Configured group must stay in the session (%s)' % bad)
+    if 'SetFoldHint(g_qbDyn[k], de, o, n)' not in fn_body(src, 'bool QbFootHint('):
+        problems.append('TruMenu.cpp: QbFootHint must name the fold keys of a Configured group head (SetFoldHint)')
+    return problems
+
+
 def nm1_problems(src, switches_path):
     """0.23.16 (NM1, owner 08.12.: the switch should say "sound" without its section): [Sound] SoundStartLog in kOpts,
     the repo INI and the switches table; the old name HistoryLog is read only while SoundStartLog is not in the file
