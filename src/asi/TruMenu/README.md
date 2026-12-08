@@ -2973,6 +2973,47 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.9 - GQ1: game.quit over TruLink again, with guards (2026-12-08)
+
+Built on 0.23.8 into the workspace folder `local_results/gq1_0812/build` (not installed; md5 of `TruMenu.asi`
+`ea4014d631579252ad03c1c2ec5ba9fb`, 3 418 112 bytes). Offline work: nothing of this build has been played. The owner
+allowed Claude's own tests to quit the game (2026-12-08); 0.7.2 had refused `game.quit` over TruLink by Claude's own
+choice, so a test had to leave through `game.mainmenu` and the ring door (about 40 s).
+
+- **`menu game.quit` over TruLink** (and `cmd.run game.quit` over TruLink): one call, no arming. `InvokeCore` (wait =
+  true) hands it to `QuitOverTruLink`. Refused with `err game.quit refused: <why>` while
+  - `[Quit] AllowTruLink=0` (new key, default 1, read at the start),
+  - the save system works (`QuitSaveBusyWhy`: state `[0x8b7158]` != 0x11, a step table `[0xfaf7a0]`, or one of the
+    flags wait / start level / busy `0xfaf7a8 / 0xfaf7bd / 0xfaf7b7` - the rows of `SlBusyWhy` without its
+    message-box row, so the main menu's own quit box does not block),
+  - a level change, a level start or a `save.load` runs (`LevelChangePending`, the 0.7.2 guard of `level.load`:
+    GameTracker+0xb9, main state 2 = loading screen / 9 = outfit selection, `save.load` active),
+  - a guard is not verified (`g_slOk` / `g_pendingOk` false after the load's byte checks).
+- **Answer first:** TruLink sends the text `TruMenuInvoke` returns only after the call (`TruLink.cpp` `CmdMenu` ->
+  `g_out`, `ServerThread` -> `SendAll`), so the quit runs on its own thread 1000 ms later. That thread checks the
+  guards again (a checkpoint may start an autosave in between), waits up to 10 s for them, then quits exactly as the
+  owner's quit (`QuitNow`: flow line, TO TEST rows, history, `_flushall`, `FlushFileBuffers(TruMenu.log)`,
+  `TerminateProcess(self, 0x544D)`). Still busy after 10 s: no quit, one `[Quit] ... cancelled` line, the game keeps
+  running. The answer: `ok game.quit over TruLink: the game ends in 1000 ms (exit code 0x544d = 21581; guards: no save
+  written, no level change)`.
+- **Log lines:** `[Quit] game.quit over TruLink accepted: answer now, quit in 1000 ms ...`, `[Quit] game.quit over
+  TruLink refused: <why>`, `[Quit] game.quit over TruLink cancelled after the answer: <why> ...`, then the known
+  `game.quit by TruLink ([Quit] AllowTruLink=1, guards passed) - logs flushed next, then TerminateProcess(...)`. The
+  owner's quit keeps its line `game.quit by the owner (TruMenu) - ...` (`Invoke-TruTestRun.ps1` looks for it under the
+  debugger; a TruLink quit is recognised there by its exit code 0x544D only).
+- **Unchanged:** the menu button (press twice / hold 1 s), the ring sector and the command bar keep the arming;
+  shortcuts, flows (`Invoke-TruTestRun.ps1`, `Test-TruPreflight.ps1`) and test switches still refuse `game.quit`.
+- Help: item text, Status page text, start line (`over TruLink allowed with guards` / `off`), bar help row `game.quit`
+  (DE / EN).
+
+TO TEST (Claude, workspace `docs\Befund-GQ1-0812.md` section "Testanleitung"):
+
+- [ ] Front end: `menu game.quit` -> answer `ok game.quit over TruLink ...` arrives, the process ends about 1 s later,
+  exit code 21581, `[Quit] ... accepted` and `game.quit by TruLink` in TruMenu.log.
+- [ ] In a level: the same; the save files' md5 before / after equal.
+- [ ] Loading screen (main state 2) or right after `level.load`: `err game.quit refused: ...`, the game keeps running.
+- [ ] `[Quit] AllowTruLink=0`: refused with the key named.
+
 ## 0.23.8 - PAD3: ring sel through the property value objects, pad.stick +A! (2026-12-08)
 
 Built on 0.23.7 into the workspace folder `local_results/pad3_0812/build` (not installed; md5 of `TruMenu.asi`
