@@ -10780,6 +10780,100 @@ def check_02308():
                      'values in the ring lookup line; pad.stick +A! only at the angle\'s slot, described in the item)'
 
 
+def version_text(src):
+    """the whole kVersion text (its adjacent string literals joined). Since 0.23.10 kVersion spans several source lines,
+    so the first-line test of the older checks (ver = up to the first newline) sees only its start."""
+    start = src.find('kVersion = ')
+    stmt = src[start:src.find('";\n', start) + 1]
+    return ''.join(re.findall(r'"((?:[^"\\\n]|\\.)*)"', stmt))
+
+
+def check_02309():
+    """0.23.9 (GQ1): kVersion holds the 0.23.9 GQ1 part (whole kVersion text) and keeps the 0.23.8 part; [Quit]
+    AllowTruLink (default 1) read at the start; InvokeCore hands game.quit over TruLink (wait = true) to QuitOverTruLink;
+    QuitTruLinkWhy refuses with AllowTruLink=0, an unverified level change guard, a busy save system (QuitSaveBusyWhy:
+    g_slOk, state 0x11) or a pending level change; the quit runs on its own thread kQuitTlDelayMs after the answer, checks
+    the guards again and quits through QuitNow (exit code 0x544D); README section 0.23.9."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if ('TruMenu 0.23.9 (build GQ1' not in ver and '0.23.9 GQ1 ' not in ver) or '; 0.23.8 PAD3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.9 GQ1 part and keep "; 0.23.8 PAD3 "')
+    if '{"Quit", "AllowTruLink", "1", ' not in src:
+        problems.append('TruMenu.cpp: kOpts row [Quit] AllowTruLink (default 1) missing')
+    if 'OptInt(ini, "Quit", "AllowTruLink")' not in fn_body(src, 'void ReadOptions('):
+        problems.append('TruMenu.cpp: ReadOptions must read [Quit] AllowTruLink')
+    if 'if (item && wait && !_stricmp(item->id, "game.quit")) return QuitOverTruLink();' not in src:
+        problems.append('TruMenu.cpp: InvokeCore must hand game.quit over TruLink to QuitOverTruLink')
+    why = fn_body(src, 'const char *QuitTruLinkWhy(')
+    for need in ('if (!g_quitTruLink)', 'if (!g_pendingOk)', 'if (QuitSaveBusyWhy(o, n)[0]) return o;',
+                 'LevelChangePending(o, n);'):
+        if need not in why:
+            problems.append('TruMenu.cpp: QuitTruLinkWhy must test %r' % need)
+    busy = fn_body(src, 'const char *QuitSaveBusyWhy(')
+    if 'if (!g_slOk)' not in busy or 'state != 0x11' not in busy:
+        problems.append('TruMenu.cpp: QuitSaveBusyWhy must check g_slOk and save state 0x11')
+    thread = fn_body(src, 'DWORD WINAPI QuitTruLinkThread(')
+    i_sleep, i_why, i_quit = (thread.find('Sleep(kQuitTlDelayMs);'), thread.find('QuitTruLinkWhy(why'),
+                              thread.find('QuitNow(kQuitByTruLink)'))
+    if not 0 <= i_sleep < i_why < i_quit:
+        problems.append('TruMenu.cpp: QuitTruLinkThread must wait, check the guards again, then QuitNow(kQuitByTruLink)')
+    over = fn_body(src, 'const char *QuitOverTruLink(')
+    for need in ('"err game.quit refused: %s"', 'CreateThread(nullptr, 0, QuitTruLinkThread'):
+        if need not in over:
+            problems.append('TruMenu.cpp: QuitOverTruLink lacks %r' % need)
+    if 'const UINT kQuitExitCode = 0x544D;' not in src:
+        problems.append('TruMenu.cpp: kQuitExitCode must stay 0x544D')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.9 - GQ1' not in readme:
+        problems.append('README.md: section "## 0.23.9 - GQ1 ..." missing')
+    return problems, 'GQ1 (game.quit over TruLink: [Quit] AllowTruLink, guards save system / level change, answer first, ' \
+                     'quit on its own thread with the guards checked again, exit code 0x544D)'
+
+
+def check_02310():
+    """0.23.10 (SND1): kVersion starts with 0.23.10 (or keeps it as a part) and keeps the 0.23.9 part; module Sound
+    (TruMenu_Sound.cpp, kTmKnown row, sub-module Compare) has 1 key ([SoundCompare] GapMs 3000, read 500 .. 20000) /
+    5 items / 7 rows / 4 help rows; 6 byte checks kSdChecks (group table 0x58de54 .., DSP::setParameter 0x7b9420); the
+    commands answer "no DSP on group .. (kit form installed?)" without a unit; README section 0.23.10."""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import trumenu_sources
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if ('TruMenu 0.23.10 (build SND1' not in ver and '0.23.10 SND1 ' not in ver) or '0.23.9 GQ1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must hold the 0.23.10 SND1 part and keep the 0.23.9 GQ1 part')
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 1), ('ITEMS', 5), ('ROWS', 7), ('HELP', 4)):
+        if '  %s Sound: %d rows' % (kind, rows) not in report:
+            problems.append('module Sound: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    core = open(CPP, encoding='utf-8').read()
+    if '{"Sound", "snd.", "TruMenu_Sound.cpp"}' not in core:
+        problems.append('TruMenu.cpp: kTmKnown must list module Sound')
+    snd = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Sound.cpp'), encoding='utf-8').read()
+    for need in ('{"SoundCompare", "GapMs", "3000", ', '{"snd.dsp", "action", ', '{"snd.dsp.77", "bool", ',
+                 '{"snd.dsp.78", "bool", ', '{"snd.ab", "action", ', '{"snd.dsp.state", "info", ',
+                 'kSdTable = 0x008a80d8', 'kSdSetParam = 0x007b9420', '"no DSP on group %d (kit form installed?)',
+                 '[SndAb] start %s', '[SndDsp] group %d'):
+        if need not in snd:
+            problems.append('TruMenu_Sound.cpp: %r missing' % need)
+    checks = snd[snd.find('const SdCheck kSdChecks[] = {'):]
+    checks = checks[:checks.find('\n};')]
+    n_checks = len(re.findall(r'\{0x00[0-9a-f]{6}, "', checks))
+    if n_checks != 6:
+        problems.append('TruMenu_Sound.cpp: kSdChecks has %d rows (0.23.10: 6)' % n_checks)
+    opts = fn_body(snd, 'void SdReadOptions(')
+    if 'OptInt(ini, "SoundCompare", "GapMs")' not in opts or 'v < 500 || v > 20000' not in opts:
+        problems.append('TruMenu_Sound.cpp: SdReadOptions must read [SoundCompare] GapMs within 500 .. 20000')
+    if 'if (!g_sdOk) return;' not in fn_body(snd, 'void SdTick('):
+        problems.append('TruMenu_Sound.cpp: SdTick must stop while the byte checks failed')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.10 - SND1' not in readme:
+        problems.append('README.md: section "## 0.23.10 - SND1 ..." missing')
+    return problems, 'SND1 (module Sound / Compare: snd.dsp / snd.dsp.77 / snd.dsp.78 / snd.ab / snd.dsp.state, ' \
+                     '[SoundCompare] GapMs, %d byte checks; Sound 1 key / 5 items / 7 rows / 4 help rows)' % n_checks
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -12795,6 +12889,14 @@ def main(argv):
     for p in cproblems308: print('Q02308 %s' % p)
     if not cproblems308: print('ok: 0.23.8 %s' % csummary308)
     problems += cproblems308
+    cproblems309, csummary309 = check_02309()   # 0.23.9 (GQ1)
+    for p in cproblems309: print('Q02309 %s' % p)
+    if not cproblems309: print('ok: 0.23.9 %s' % csummary309)
+    problems += cproblems309
+    cproblems310, csummary310 = check_02310()   # 0.23.10 (SND1)
+    for p in cproblems310: print('Q02310 %s' % p)
+    if not cproblems310: print('ok: 0.23.10 %s' % csummary310)
+    problems += cproblems310
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
