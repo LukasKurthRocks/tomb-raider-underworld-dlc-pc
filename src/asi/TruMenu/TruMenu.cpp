@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.13 (build ST2 2026-12-08, the displays / log page / sound list / golden rows "
+const char *const kVersion = "TruMenu 0.23.14 (build ST2B 2026-12-08, bar page Configured before page TruMenu: every "
+    "key whose value now differs from its default with value, default, origin (INI / session / cheat kept) and its bar "
+    "row - right jumps to it, X twice = back to the default, a module that is off grey; start check ([Settings] start "
+    "check: the keys not taken as in TruMenu.ini, one line per start), settings.configured; before: 0.23.13 ST2 "
+    "2026-12-08, the displays / log page / sound list / golden rows "
     "keep their TruMenu.ini key (Item::ini; 11 new keys, Item::atStart: on again in the first level), menu.goto <item id> "
     "| <Section>:<Key> jumps to the bar row (groups open for this session only, the row marked 2 s, also in the long "
     "menu), settings.keyrow, the Cheats group links to the cheats of other pages (from kTmCheat, grey with the target's "
@@ -1899,6 +1903,8 @@ void GsFrameTick();    // 0.23.1 (MOD1): [DLC2] DPad, [Hints], give lists, then 
 void CheatsTick();     // 0.8 Cheats page: [Cheats] Persist restore, infinite ammo re-apply (game thread)
 void TmCheatsTick();   // 0.23.12 (TMS1): [CheatsKept] restore with KeepCheatsOnClose=1 (after SetLastAction's section)
 void TmLinksTick();    // 0.23.13 (ST2): the Item::atStart keys in the first level (after TmCheatsTick)
+void SetStartCheckTick();   // 0.23.14 (ST2B): the start check, once in the first level (section "0.23.14 page Configured")
+void ValSettingsConfigured(char *o, size_t n);   // 0.23.14 (ST2B): settings.configured (same section)
 extern bool g_tmLinksRestored;
 void SaveLoadTick();   // 0.18 save.load: a confirmed request, then its progress (game thread)
 void AiTick();         // 0.19 dumb AI: purge / gate patches / brain flags (game thread, section "0.19 dumb AI")
@@ -2392,6 +2398,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         CheatsTick();                         // 0.8: [Cheats] Persist restore, infinite ammo re-apply
         TmCheatsTick();                       // 0.23.12 (TMS1): [CheatsKept] restore (KeepCheatsOnClose=1), once
         TmLinksTick();                        // 0.23.13 (ST2): Item::atStart keys (displays) once in the first level
+        SetStartCheckTick();                  // 0.23.14 (ST2B): start check, once 3 s into the first level
         SaveLoadTick();                       // 0.18 save.load (cheap: one flag while idle)
         AiTick();                             // 0.19 dumb AI (cheap while everything is off: no walk)
         SndMuteTick();                        // 0.20 music / ambience mutes (cheap while off: one flag each)
@@ -50161,6 +50168,12 @@ const Item kItems[] = {
                             "comment", false, ValMenuGoto, RunMenuGoto, kTmReading},
     {"settings.keyrow", "action", "0.23.13 <Section>:<Key>: the bar row of a TruMenu.ini key without jumping (page / group / "
                                   "row, the item and how it was found)", false, ValMenuGoto, RunKeyRow, kTmReading},
+    // 0.23.14 (ST2B): the list of bar page Configured as text (TruLink / log)
+    {"settings.configured", "info", "0.23.14: every TruMenu.ini key whose value now (session value, else the file) differs "
+                                    "from its default and the kept cheats - value, default, origin (INI / session / cheat "
+                                    "kept), the bar row (page -> group -> row) or INI only, a module that is off; then the "
+                                    "start check (keys not taken as in TruMenu.ini)", false, ValSettingsConfigured, nullptr,
+     kTmReading},
 };
 
 // 0.23.1 (MOD1): kItems with the registered modules' items in place of their marker rows (ItemCount / ItemAt, section
@@ -54198,7 +54211,8 @@ enum QbSpecial { kQsNone = 0, kQsLara, kQsCheckpoints, kQsSaves, kQsFav, kQsTest
                  kQsSwitches,              // 0.21.5 page Fixes (TruMenu.switches.txt)
                  kQsCostume,               // 0.21.6 page Kostueme (section "0.21.6 costumes")
                  kQsChapters,              // 0.21.7 page Kapitel: the units per chapter (section "0.21.7 chapter units")
-                 kQsExePatches };          // 0.22.74 (M1b M36) page Exe patches (section "0.22.74 exe patches")
+                 kQsExePatches,            // 0.22.74 (M1b M36) page Exe patches (section "0.22.74 exe patches")
+                 kQsSet };                 // 0.23.14 (ST2B) page Gesetzt / Configured (section "0.23.14 page Configured")
 const int kQbXDir = 2;                      // 0.21.5: X on a special row of page Fixes (QbSpecialAct dir)
 const int kQbDefDir = 3;                    // 0.22.51 (e): X on a kQbValue row (QbExecRow -> QbActRow): the default
 // 0.23.1 (MOD1): rows / n mutable - QbPagesBuild (start) points a page with a TRUMENU_MODULE_ROWS row at a copy with
@@ -56101,6 +56115,7 @@ const QbPage kQbPages[] = {
     QB_PAGE("Kapitel", "Chapters", kQbChapters, kQsChapters),
     QB_PAGE("Barrierefreiheit", "Accessibility", kQbAccess, kQsNone),
     QB_PAGE("Koop", "Co-op", kQbCoop, kQsNone),                     // 0.21 placeholder (planned rows only)
+    {"Gesetzt", "Configured", nullptr, 0, kQsSet},                  // 0.23.14 (ST2B): right before page TruMenu
     QB_PAGE("TruMenu", "TruMenu", kQbTm, kQsNone),                  // 0.23.12 (TMS1): always the last page
 };
 #undef QB_PAGE
@@ -57028,9 +57043,10 @@ const int kQbViewMax = 384;                  // rows of one page (static + speci
                                              // group open already cut its Prepare / TO TEST rows at 128); 0.22.48: 320 -
                                              // page Tests 259 static rows (Paket A copies + Paket G; 240 was the limit);
                                              // 0.22.51: 384 - page Tests 306 static rows (Paket G / B2 rows of 0.22.51)
-int g_qbPage = kQbStartPage, g_qbRow[19] = {};  // render thread; kept over a close
-static_assert(kQbPageN <= 19, "g_qbRow holds 19 pages");   // 0.21.5: 15 pages; 0.21.6: 16 (Kostueme); 0.21.11: 17;
-                                                            // 0.22.74 (M1b): 18 (Exe patches); 0.23.12: 19 (TruMenu)
+int g_qbPage = kQbStartPage, g_qbRow[20] = {};  // render thread; kept over a close
+static_assert(kQbPageN <= 20, "g_qbRow holds 20 pages");   // 0.21.5: 15 pages; 0.21.6: 16 (Kostueme); 0.21.11: 17;
+                                                            // 0.22.74 (M1b): 18 (Exe patches); 0.23.12: 19 (TruMenu);
+                                                            // 0.23.14 (ST2B): 20 (Gesetzt)
                                                             // (Rettung) - full
 // 0.22.19 (owner 2026-11-10, "wieder auf dem zuletzt offenen Reiter"): [Quick] RememberPage / LastPage - the bar opens on
 // the page it showed last, also after a restart. LastPage holds the page's English name (a page moved in a later version
@@ -59210,6 +59226,7 @@ void QuickTick() {
         else if (p.special == kQsCostume) QbSpecialAct(p.special, row - g_qbStaticN, kQbXDir);   // 0.21.6: X = now
         else if (p.special == kQsChapters) QbSpecialAct(p.special, row - g_qbStaticN, kQbXDir);   // 0.21.7: X = toggle / run
         else if (p.special == kQsExePatches) QbSpecialAct(p.special, row - g_qbStaticN, kQbXDir);   // 0.22.74: X = toggle
+        else if (p.special == kQsSet) QbSpecialAct(p.special, row - g_qbStaticN, kQbXDir);   // 0.23.14: X = default
         else if (p.special) QbSpecialAct(p.special, row - g_qbStaticN, p.special == kQsSwitches || swRow ? kQbXDir : 1);
         return;
     }
@@ -61153,7 +61170,8 @@ enum QbDynKind { kQdNone = 0, kQdPos, kQdCpActive, kQdCpAll, kQdCp, kQdBackupNow
                  kQdPz,                                     // 0.22.31: page Kapitel group Raetsel (Q106; a puzzle row)
                  kQdPzFold,                                 // 0.22.71 (B6 M1): a folded object / object kind of Raetsel
                  kQdExe,                                    // 0.22.74 (M1b M36): page Exe patches, one catalogue entry
-                 kQdWvFold, kQdWvRaw };                     // 0.23.0 (GI1): page Figur, Waffenwerte (a weapon, its raw row)
+                 kQdWvFold, kQdWvRaw,                       // 0.23.0 (GI1): page Figur, Waffenwerte (a weapon, its raw row)
+                 kQdSet };                                  // 0.23.14 (ST2B): page Gesetzt, a key / start check row
 struct QbDyn { int kind; LONG intro; char arg[64], unit[48]; bool loaded; };
 QbDyn g_qbDyn[kQbViewMax];
 int g_qbDynN = 0;
@@ -62313,6 +62331,11 @@ bool QbFootHint(int page, int sel, bool de, char *o, size_t n) {
     }
     if (p.special == kQsChapters) return k >= 0 && k < g_qbDynN && ChapFootHint(g_qbDyn[k], de, o, n);   // 0.21.9
     if (p.special == kQsExePatches) return k >= 0 && k < g_qbDynN && ExpFootHint(g_qbDyn[k], de, o, n);   // 0.22.74
+    if (p.special == kQsSet) {               // 0.23.14 (ST2B) page Gesetzt
+        Out(o, n, "%s", de ? "rechts: zur Zeile   X 2x: auf Vorgabe   grau: nur INI / Modul aus"
+                           : "right: jump to the row   X twice: back to the default   grey: INI only / module off");
+        return k >= 0 && k < g_qbDynN && g_qbDyn[k].kind == kQdSet;
+    }
     if (p.special != kQsCostume || k < 0 || k >= g_qbDynN) return false;
     const char *t = nullptr;
     switch (g_qbDyn[k].kind) {
@@ -77286,6 +77309,7 @@ bool HoRows(const PzObj &o, bool de) {        // false = row table full
 }
 // ---- end of 0.22.77 build B2 ----
 
+bool SetHelp(const QbDyn &q, bool de, char *o, size_t n);   // 0.23.14 (ST2B), section "0.23.14 page Configured" below
 // ---- 0.21.7 help line / Y hint (TODO "kurze Hilfe-Zeile zum gewaehlten Punkt", "Y: -" on rows that refuse Y) ----
 // the bar row behind the selected view: a static row, a favourite / recent row of page 0, "Naechstes Kostuem"; nullptr
 // for every other special row (positions, checkpoints, saves, Tests, Fixes, costumes)
@@ -77372,6 +77396,7 @@ bool QbHelpLine(int page, int sel, bool de, char *o, size_t n) {
         return true;
     }
     if (q.kind == kQdExe) return ExpHelp(q, de, o, n);   // 0.22.74 (M1b): A/B keys, or why the entry is display only
+    if (q.kind == kQdSet) return SetHelp(q, de, o, n);   // 0.23.14 (ST2B): the row's path or why it is grey
     const char *t = nullptr;
     switch (q.kind) {
     case kQdCosPick: t = de ? "Kost\303\274m wechseln, dann letzter Checkpoint neu (0.22.70)" : "Switch the costume, then the last "
@@ -77393,6 +77418,543 @@ bool QbHelpLine(int page, int sel, bool de, char *o, size_t n) {
     return true;
 }
 // ---- end of 0.21.7 help line ----
+
+// ---- 0.23.14 (ST2B) page Configured: bar page Gesetzt / Configured, start check, settings.configured ----
+// owner 2026-12-08 ("Kennst du die Settings seite von gpedit.msc? ... eigener Reiter", "Natuerlich nur mit
+// Verknuepfung auf die eigentliche Einstellung im Menue", "Sollte dann vielleicht VOR die TruMenu Settings
+// Reiter/Seite"): every TruMenu.ini key whose value now (the session value, else the file) differs from its default,
+// and every kept cheat ([CheatsKept] <item>, KeepCheatsOnClose=1). Everything is found at run time from the tables
+// (kOpts with the modules' keys, OptDef::keep / Item::keep, TmKeyRow) - no list of keys, items or rows here. Never
+// listed: keys of class kTmReading, and kTmMenuState keys no item names (the bar's own state: [Quick] Closed / Recent /
+// LastPage, [Favorites] Ids, [Cheats] State). A key of a module that is off: grey with the reason ([Modules] HideOff=1:
+// not listed); a missing plugin: grey with its row's reason (QbWhy), the jump still works.
+// A parsed copy of TruMenu.ini - one file read per refresh (GetPrivateProfileString per key: ~450 file opens)
+struct SetIniLine { char section[32], key[64], value[96]; };
+struct SetIni { SetIniLine *lines; int n, max; };
+const int kSetIniMax = 1536;
+void SetTrim(char *s) {
+    size_t len = strlen(s);
+    while (len && (s[len - 1] == ' ' || s[len - 1] == '\t' || s[len - 1] == '\r' || s[len - 1] == '\n')) s[--len] = 0;
+    size_t k = 0;
+    while (s[k] == ' ' || s[k] == '\t') ++k;
+    if (k) memmove(s, s + k, len - k + 1);
+}
+void SetIniLineAdd(SetIni *f, char *section, size_t sn, char *line) {
+    SetTrim(line);
+    if (!line[0] || line[0] == ';' || line[0] == '#') return;
+    if (line[0] == '[') {
+        char *end = strchr(line, ']');
+        if (!end) return;
+        *end = 0;
+        strncpy_s(section, sn, line + 1, _TRUNCATE);
+        SetTrim(section);
+        return;
+    }
+    char *eq = strchr(line, '=');
+    if (!eq || !section[0] || f->n >= f->max) return;
+    *eq = 0;
+    SetIniLine &l = f->lines[f->n];
+    strncpy_s(l.section, sizeof(l.section), section, _TRUNCATE);
+    strncpy_s(l.key, sizeof(l.key), line, _TRUNCATE);
+    SetTrim(l.key);
+    char *v = eq + 1;
+    SetTrim(v);
+    const size_t vl = strlen(v);
+    if (vl >= 2 && v[0] == '"' && v[vl - 1] == '"') {   // as GetPrivateProfileString: the quotes go
+        v[vl - 1] = 0;
+        ++v;
+    }
+    strncpy_s(l.value, sizeof(l.value), v, _TRUNCATE);
+    ++f->n;
+}
+// false = no file (every key has its default); f->lines may be nullptr - SetIniFind / SetIniFree accept that
+bool SetIniLoad(const char *path, SetIni *f) {
+    f->lines = nullptr;
+    f->n = f->max = 0;
+    if (!path || !path[0]) return false;
+    FILE *file = nullptr;
+    if (fopen_s(&file, path, "rb") != 0 || !file) return false;
+    f->lines = static_cast<SetIniLine *>(malloc(sizeof(SetIniLine) * kSetIniMax));
+    if (!f->lines) { fclose(file); return false; }
+    f->max = kSetIniMax;
+    char section[32] = "", line[2048];
+    while (fgets(line, sizeof(line), file)) SetIniLineAdd(f, section, sizeof(section), line);
+    fclose(file);
+    return true;
+}
+const char *SetIniFind(const SetIni &f, const char *section, const char *key) {   // nullptr = the key is not there
+    for (int i = 0; i < f.n; ++i)
+        if (!_stricmp(f.lines[i].section, section) && !_stricmp(f.lines[i].key, key)) return f.lines[i].value;
+    return nullptr;
+}
+void SetIniFree(SetIni *f) {
+    free(f->lines);
+    f->lines = nullptr;
+    f->n = f->max = 0;
+}
+bool SetNumber(const char *s, double *out) {
+    char *end = nullptr;
+    *out = strtod(s, &end);
+    return s[0] && end && !*end;
+}
+// the same value: same text (case ignored) or the same number ("0.50" = "0.5")
+bool SetSame(const char *a, const char *b) {
+    if (!_stricmp(a, b)) return true;
+    double x = 0.0, y = 0.0;
+    if (!SetNumber(a, &x) || !SetNumber(b, &y)) return false;
+    const double d = x - y;
+    return d < 1e-6 && d > -1e-6;
+}
+enum SetOrigin { kSoIni = 0, kSoSession, kSoCheatIni, kSoCheatSession };
+// the value that counts now: the session value, else the file, else the default (a cheat key with KeepCheatsOnClose=0:
+// the default, as TmIniString). true = from the session or the file
+bool SetValueNow(const SetIni &f, const char *section, const char *key, const char *def, char *o, size_t n, int *origin) {
+    *origin = kSoIni;
+    if (TmSessGet(section, key, o, n)) { *origin = kSoSession; return true; }
+    const char *v = TmCheatMasked(section, key) ? nullptr : SetIniFind(f, section, key);
+    strncpy_s(o, n, v ? v : def, _TRUNCATE);
+    return v != nullptr;
+}
+// the bar row of every key (TmKeyRow), found once after the bar pages are built (Start: QbPagesBuild)
+struct SetLink { int page, src; const char *item, *how; };
+SetLink g_setLink[kTmOptMax];
+volatile LONG g_setLinkBuilt = 0;
+SRWLOCK g_setLinkLock = SRWLOCK_INIT;
+void SetLinksBuild() {
+    if (g_setLinkBuilt) return;
+    AcquireSRWLockExclusive(&g_setLinkLock);
+    for (int i = 0; !g_setLinkBuilt && i < OptCount() && i < kTmOptMax; ++i) {
+        SetLink &l = g_setLink[i];
+        if (TmKeyRow(OptAt(i).section, OptAt(i).key, &l.page, &l.src, &l.item, &l.how)) continue;
+        l.page = l.src = -1;
+        l.item = nullptr;
+        l.how = "";
+    }
+    InterlockedExchange(&g_setLinkBuilt, 1);
+    ReleaseSRWLockExclusive(&g_setLinkLock);
+}
+const TmModule *SetOptModule(const OptDef &d) {   // the module whose OPTS table holds the key, nullptr = core
+    for (int k = 0; k < g_tmN; ++k) {
+        const TmModule *m = g_tm[k].def;
+        if (m->opts && &d >= m->opts && &d < m->opts + m->optN) return m;
+    }
+    return nullptr;
+}
+bool SetHidden(const OptDef &d, const SetLink &l) {
+    if (d.keep == kTmReading) return true;
+    return d.keep == kTmMenuState && strcmp(l.how, "ini") != 0 && strcmp(l.how, "text") != 0;
+}
+struct SetEntry {
+    int opt;                                 // index of OptAt; -1 = a kept cheat ([CheatsKept] <item id>)
+    int page, src;                           // its bar row (-1 = none: INI only)
+    const char *item, *how, *def;
+    char section[32], key[64], value[96], why[160];
+    int origin;                              // SetOrigin
+    int order;                               // page * kSetOrderPage + row; no row / module off after the pages
+};
+const int kSetOrderPage = 100000;
+void SetFill(SetEntry &e, int opt, const char *section, const char *key, const char *value, const char *def, int origin) {
+    memset(&e, 0, sizeof(e));
+    e.opt = opt;
+    e.page = e.src = -1;
+    e.how = "";
+    e.def = def;
+    e.origin = origin;
+    strncpy_s(e.section, sizeof(e.section), section, _TRUNCATE);
+    strncpy_s(e.key, sizeof(e.key), key, _TRUNCATE);
+    strncpy_s(e.value, sizeof(e.value), value, _TRUNCATE);
+}
+void SetCollectKey(const SetIni &f, int i, SetEntry *out, int max, int *n, int *total, int *off) {
+    const OptDef &d = OptAt(i);
+    const SetLink &l = g_setLink[i];
+    if (SetHidden(d, l)) return;
+    char v[96];
+    int origin = kSoIni;
+    SetValueNow(f, d.section, d.key, d.def, v, sizeof(v), &origin);
+    if (SetSame(v, d.def)) return;
+    const TmModule *m = SetOptModule(d);
+    const bool modOff = m && !TmOn(m);
+    if (modOff && g_tmHideOff) return;       // as its rows: hidden
+    ++*total;
+    if (modOff) ++*off;
+    if (*n >= max) return;
+    SetEntry &e = out[(*n)++];
+    SetFill(e, i, d.section, d.key, v, d.def, origin);
+    e.page = l.page;
+    e.src = l.src;
+    e.item = l.item;
+    e.how = l.how;
+    if (modOff) Out(e.why, sizeof(e.why), "module %s off: [Modules] %s=0", m->name, m->name);
+    else if (l.item && ModuleItemWhy(l.item)[0]) Out(e.why, sizeof(e.why), "%s", ModuleItemWhy(l.item));
+    e.order = modOff ? (kQbPageN + 1) * kSetOrderPage + i : l.page >= 0 ? l.page * kSetOrderPage + l.src
+                                                                          : kQbPageN * kSetOrderPage + i;
+}
+void SetCollectCheat(const SetIni &f, int i, SetEntry *out, int max, int *n, int *total) {
+    const Item &it = ItemAt(i);
+    if (it.keep != kTmCheat || !it.run || TmInCheatRows(it.id)) return;   // the Cheats group: [Cheats] State
+    char v[96];
+    int origin = kSoIni;
+    SetValueNow(f, "CheatsKept", it.id, "0", v, sizeof(v), &origin);
+    if (!v[0] || SetSame(v, "0")) return;
+    ++*total;
+    if (*n >= max) return;
+    SetEntry &e = out[(*n)++];
+    SetFill(e, -1, "CheatsKept", it.id, v, "0", origin == kSoSession ? kSoCheatSession : kSoCheatIni);
+    e.item = it.id;
+    e.how = "item";
+    if (!TmItemRow(it.id, nullptr, -1, &e.page, &e.src)) e.page = e.src = -1;
+    if (ModuleItemWhy(it.id)[0]) Out(e.why, sizeof(e.why), "%s", ModuleItemWhy(it.id));
+    e.order = e.page >= 0 ? e.page * kSetOrderPage + e.src : kQbPageN * kSetOrderPage + OptCount() + i;
+}
+int SetOrderCmp(const void *a, const void *b) {
+    const int x = static_cast<const SetEntry *>(a)->order, y = static_cast<const SetEntry *>(b)->order;
+    return x < y ? -1 : x > y ? 1 : 0;
+}
+void SetSort(SetEntry *e, int n) {           // by page and row
+    if (n > 1) qsort(e, static_cast<size_t>(n), sizeof(SetEntry), SetOrderCmp);
+}
+// every key / kept cheat that differs now; total = all of them (out holds at most max), off = of a module that is off
+int SetCollect(SetEntry *out, int max, int *total, int *off) {
+    SetLinksBuild();
+    SetIni f;
+    SetIniLoad(g_iniPath, &f);
+    int n = 0;
+    *total = *off = 0;
+    for (int i = 0; i < OptCount() && i < kTmOptMax; ++i) SetCollectKey(f, i, out, max, &n, total, off);
+    for (int i = 0; i < ItemCount(); ++i) SetCollectCheat(f, i, out, max, &n, total);
+    SetIniFree(&f);
+    SetSort(out, n);
+    return n;
+}
+const char *SetOriginText(int origin, bool de) {
+    switch (origin) {
+    case kSoSession: return de ? "nur Sitzung" : "session only";
+    case kSoCheatIni: return de ? "Cheat gemerkt" : "cheat kept";
+    case kSoCheatSession: return de ? "Cheat Sitzung" : "cheat session";
+    default: return "INI";
+    }
+}
+
+// ---- start check: the file before the first ReadOptions against what counts after the start ----
+// Two parts, one log line per start ("[Settings] start check: ..."; the number also on page Configured):
+//   1 right after the first ReadOptions (Start): the file / session value now against the file before - a key the
+//     start rewrote itself ([Sound] ResetAtStart, an old key moved);
+//   2 game thread, 3 s into the first level (after TmLinksTick, live re-reads have run): an item with Item::ini whose
+//     value (first word) differs from its key - a start rule overrode it ([Debug] View=1 sets the labels on), a range
+//     check, a failed byte check. Not checked: kTmReading / kTmMenuState keys, cheat keys, keys of a module that is off.
+struct SetRaw { char value[96]; bool present; };
+SetRaw *g_setRaw = nullptr;                  // one per OptAt (nullptr = no TruMenu.ini at the start: nothing to check)
+int g_setRawN = 0;
+struct SetDiff { char section[32], key[64], raw[40], now[40], why[64]; };
+const int kSetDiffMax = 24;
+SetDiff g_setDiff[kSetDiffMax];
+volatile LONG g_setDiffN = 0, g_setDiffAll = 0, g_setChecked = 0;
+volatile LONG g_setCheckDone = 0;            // 1 = the start check is logged (or there was nothing to check)
+DWORD g_setLevelTick = 0;                    // the first level frame (game thread)
+bool SetCheckable(const OptDef &d) {
+    if (d.keep == kTmReading || d.keep == kTmMenuState || d.keep == kTmCheat) return false;
+    const TmModule *m = SetOptModule(d);
+    return !m || TmOn(m);
+}
+bool SetDiffHas(const char *section, const char *key) {
+    for (int k = 0; k < g_setDiffN; ++k)
+        if (!_stricmp(g_setDiff[k].section, section) && !_stricmp(g_setDiff[k].key, key)) return true;
+    return false;
+}
+void SetDiffAdd(const char *section, const char *key, const char *raw, const char *now, const char *why) {
+    InterlockedIncrement(&g_setDiffAll);
+    if (g_setDiffN >= kSetDiffMax) return;
+    SetDiff &x = g_setDiff[g_setDiffN];
+    strncpy_s(x.section, sizeof(x.section), section, _TRUNCATE);
+    strncpy_s(x.key, sizeof(x.key), key, _TRUNCATE);
+    strncpy_s(x.raw, sizeof(x.raw), raw[0] ? raw : "\"\"", _TRUNCATE);
+    strncpy_s(x.now, sizeof(x.now), now[0] ? now : "\"\"", _TRUNCATE);
+    strncpy_s(x.why, sizeof(x.why), why, _TRUNCATE);
+    InterlockedIncrement(&g_setDiffN);
+}
+// Start, before the first ReadOptions: the file as it is (nothing has written it yet)
+void SetStartCapture(const char *dir) {
+    char path[MAX_PATH];
+    _snprintf_s(path, sizeof(path), _TRUNCATE, "%sTruMenu.ini", dir);
+    SetIni f;
+    if (!SetIniLoad(path, &f)) return;
+    const int n = OptCount();
+    g_setRaw = static_cast<SetRaw *>(calloc(static_cast<size_t>(n), sizeof(SetRaw)));
+    if (g_setRaw) {
+        g_setRawN = n;
+        for (int i = 0; i < n; ++i) {
+            const char *v = SetIniFind(f, OptAt(i).section, OptAt(i).key);
+            g_setRaw[i].present = v != nullptr;
+            strncpy_s(g_setRaw[i].value, sizeof(g_setRaw[i].value), v ? v : "", _TRUNCATE);
+        }
+    }
+    SetIniFree(&f);
+}
+// Start, right after the first ReadOptions: part 1
+void SetStartFileCheck() {
+    if (!g_setRaw) return;
+    SetIni f;
+    SetIniLoad(g_iniPath, &f);
+    for (int i = 0; i < g_setRawN; ++i) {
+        const OptDef &d = OptAt(i);
+        if (!SetCheckable(d)) continue;
+        InterlockedIncrement(&g_setChecked);
+        char now[96];
+        int origin = kSoIni;
+        SetValueNow(f, d.section, d.key, d.def, now, sizeof(now), &origin);
+        const char *raw = g_setRaw[i].present ? g_setRaw[i].value : d.def;
+        if (!SetSame(raw, now)) SetDiffAdd(d.section, d.key, raw, now, "rewritten at the start");
+    }
+    SetIniFree(&f);
+}
+void SetStartItemKey(const SetIni &f, int i) {
+    const OptDef &d = OptAt(i);
+    if (!SetCheckable(d) || SetDiffHas(d.section, d.key)) return;
+    for (int k = 0; k < ItemCount(); ++k) {
+        const Item &it = ItemAt(k);
+        if (!it.value || !TmItemLinks(it, d.section, d.key) || TmItemRefused(it)) continue;
+        char key[96], word[96], why[64];
+        int origin = kSoIni;
+        SetValueNow(f, d.section, d.key, d.def, key, sizeof(key), &origin);
+        TmItemWord(it, word, sizeof(word));
+        if (!word[0] || SetSame(key, word)) return;
+        Out(why, sizeof(why), "%s is %s", it.id, word);
+        SetDiffAdd(d.section, d.key, key, word, why);
+        return;
+    }
+}
+void SetStartLog() {
+    char list[900] = "";
+    size_t used = 0;
+    for (int k = 0; k < g_setDiffN; ++k) {
+        const SetDiff &x = g_setDiff[k];
+        TextAdd(list, sizeof(list), &used, "%s[%s] %s %s -> %s (%s)", k ? ", " : "", x.section, x.key, x.raw, x.now, x.why);
+    }
+    if (g_setDiffAll > g_setDiffN) TextAdd(list, sizeof(list), &used, ", +%ld more", g_setDiffAll - g_setDiffN);
+    Log(1, "[Settings] start check: %ld of %ld key(s) not as in TruMenu.ini%s%s", static_cast<LONG>(g_setDiffAll),
+        static_cast<LONG>(g_setChecked), used ? ": " : "", list);
+}
+// game thread (PadHook, after TmLinksTick): part 2 and the log line, once 3 s into the first level
+void SetStartCheckTick() {
+    if (g_setCheckDone || !InLevel()) return;
+    const DWORD now = GetTickCount();
+    if (!g_setLevelTick) { g_setLevelTick = now ? now : 1; return; }
+    if (now - g_setLevelTick < 3000) return;
+    InterlockedExchange(&g_setCheckDone, 1);
+    if (!g_setRaw) return;                   // no TruMenu.ini at the start: every key has its default
+    SetIni f;
+    SetIniLoad(g_iniPath, &f);
+    for (int i = 0; i < g_setRawN; ++i) SetStartItemKey(f, i);
+    SetIniFree(&f);
+    SetStartLog();
+}
+
+// ---- the page (render thread): rebuilt at most once a second, at once after a reset from the page ----
+const int kSetRowMax = 320;
+const LONG kSetChkBase = 100000;             // QbDyn::intro of a start check row: kSetChkBase + its index
+SetEntry g_setRows[kSetRowMax];
+int g_setRowN = 0, g_setTotal = 0, g_setOff = 0;
+DWORD g_setReadTick = 0;
+volatile LONG g_setDirty = 1;
+void SetRefresh() {
+    const DWORD now = GetTickCount();
+    if (!InterlockedExchange(&g_setDirty, 0) && now - g_setReadTick < 1000) return;
+    g_setReadTick = now;
+    g_setRowN = SetCollect(g_setRows, kSetRowMax, &g_setTotal, &g_setOff);
+}
+const QbRow *SetRowOf(const SetEntry &e) {
+    if (e.page < 0 || e.page >= kQbPageN || e.src < 0 || e.src >= kQbPages[e.page].n) return nullptr;
+    return &kQbPages[e.page].rows[e.src];
+}
+const char *SetGroupName(const SetEntry &e, bool de) {
+    if (e.order >= (kQbPageN + 1) * kSetOrderPage) return de ? "Modul aus" : "Module off";
+    if (e.page < 0) return de ? "Nur INI (keine Men\303\274zeile)" : "INI only (no bar row)";
+    return de ? kQbPages[e.page].de : kQbPages[e.page].en;
+}
+// the grey reason of a row ("" = usable): module off / sub-module, else the target row's own (plugin missing, check)
+const char *SetWhy(const SetEntry &e) {
+    if (e.why[0]) return e.why;
+    const QbRow *r = SetRowOf(e);
+    return r ? QbWhy(*r) : "";
+}
+void SetRowView(const SetEntry &e, int k, QbView &w, QbDyn &q, bool de) {
+    memset(&w, 0, sizeof(w));
+    memset(&q, 0, sizeof(q));
+    w.src = -1;
+    const QbRow *r = SetRowOf(e);
+    if (r) Out(w.name, sizeof(w.name), "%s  [%s] %s", de ? r->de : r->en, e.section, e.key);
+    else Out(w.name, sizeof(w.name), "[%s] %s", e.section, e.key);
+    Out(w.state, sizeof(w.state), "%.16s (%s %.12s)", e.value, de ? "Vorgabe" : "default", e.def[0] ? e.def : "\"\"");
+    const bool grey = !r || SetWhy(e)[0];
+    Out(w.count, sizeof(w.count), "%s", r || e.why[0] ? SetOriginText(e.origin, de) : (de ? "nur INI" : "INI only"));
+    w.col = grey ? IM_COL32(150, 150, 150, 255) : kQbWhite;
+    w.stateCol = grey ? IM_COL32(170, 160, 120, 255) : IM_COL32(255, 220, 120, 255);
+    q.kind = kQdSet;
+    q.intro = k;
+}
+int SetChkRows(QbView *v, QbDyn *d, int max, bool de) {
+    int n = 0;
+    char label[96];
+    Out(label, sizeof(label), de ? "Startpr\303\274fung: %ld nicht wie in TruMenu.ini" : "Start check: %ld not as in TruMenu.ini",
+        static_cast<LONG>(g_setDiffAll));
+    if (n < max) QbDynLabel(&v[n], &d[n], label), ++n;
+    for (int k = 0; k < g_setDiffN && n < max; ++k, ++n) {
+        const SetDiff &x = g_setDiff[k];
+        memset(&v[n], 0, sizeof(v[n]));
+        memset(&d[n], 0, sizeof(d[n]));
+        v[n].src = -1;
+        Out(v[n].name, sizeof(v[n].name), "[%s] %s", x.section, x.key);
+        Out(v[n].state, sizeof(v[n].state), "%.18s -> %.18s", x.raw, x.now);
+        Out(v[n].count, sizeof(v[n].count), "%.23s", x.why);
+        v[n].col = IM_COL32(255, 170, 120, 255);
+        v[n].stateCol = IM_COL32(255, 170, 120, 255);
+        d[n].kind = kQdSet;
+        d[n].intro = kSetChkBase + k;
+    }
+    return n;
+}
+int QbSetRows(QbView *v, QbDyn *d, int max, bool de) {
+    SetRefresh();
+    int session = 0, cheats = 0;
+    for (int k = 0; k < g_setRowN; ++k) {
+        session += g_setRows[k].origin == kSoSession || g_setRows[k].origin == kSoCheatSession;
+        cheats += g_setRows[k].origin == kSoCheatIni || g_setRows[k].origin == kSoCheatSession;
+    }
+    Out(g_qbHead, sizeof(g_qbHead), de ? "%d gesetzt (%d nur Sitzung, %d Cheats, %d Modul aus) - Startpr\303\274fung: %s%ld"
+                                       : "%d configured (%d session only, %d cheats, %d module off) - start check: %s%ld",
+        g_setTotal, session, cheats, g_setOff, g_setCheckDone || !g_setRaw ? "" : (de ? "bisher " : "so far "),
+        static_cast<LONG>(g_setDiffAll));
+    int n = g_setDiffN > 0 ? SetChkRows(v, d, max, de) : 0;
+    int group = -1;
+    for (int k = 0; k < g_setRowN && n < max; ++k) {
+        const SetEntry &e = g_setRows[k];
+        const int g = e.order / kSetOrderPage;
+        if (g != group) {
+            int count = 0;
+            for (int j = k; j < g_setRowN && g_setRows[j].order / kSetOrderPage == g; ++j) ++count;
+            char label[120];
+            Out(label, sizeof(label), "%s (%d)", SetGroupName(e, de), count);
+            QbDynLabel(&v[n], &d[n], label);
+            group = g;
+            if (++n >= max) break;
+        }
+        SetRowView(e, k, v[n], d[n], de);
+        ++n;
+    }
+    if (!g_setTotal && n < max) {
+        QbDynLabel(&v[n], &d[n], de ? "keine - jeder Schl\303\274ssel steht auf seiner Vorgabe" : "none - every key has its default");
+        ++n;
+    }
+    if (g_setTotal > g_setRowN && n < max) {
+        char label[120];
+        Out(label, sizeof(label), de ? "+%d weitere (settings.configured)" : "+%d more (settings.configured)", g_setTotal - g_setRowN);
+        QbDynLabel(&v[n], &d[n], label);
+        ++n;
+    }
+    return n;
+}
+// the help line: the row's path, or why it is grey
+bool SetHelp(const QbDyn &q, bool de, char *o, size_t n) {
+    if (q.intro >= kSetChkBase) {
+        Out(o, n, "%s", de ? "Beim Start nicht so \303\274bernommen wie in TruMenu.ini - rechts: zur Zeile"
+                           : "Not taken at the start as in TruMenu.ini - right: jump to the row");
+        return true;
+    }
+    if (q.intro < 0 || q.intro >= g_setRowN) return false;
+    const SetEntry &e = g_setRows[q.intro];
+    const char *why = SetWhy(e);
+    if (why[0]) { Out(o, n, "%s", why); return true; }
+    if (e.page < 0) {
+        Out(o, n, "%s", de ? "Keine Men\303\274zeile - nur in TruMenu.ini" : "No bar row - TruMenu.ini only");
+        return true;
+    }
+    TmRowPath(e.page, e.src, de, o, n);
+    return true;
+}
+void SetJump(const char *section, const char *key, const char *item) {
+    char arg[112], o[300];
+    if (item && !_stricmp(section, "CheatsKept")) Out(arg, sizeof(arg), "%s", item);
+    else Out(arg, sizeof(arg), "%s:%s", section, key);
+    const bool ok = RunMenuGoto(arg, o, sizeof(o));
+    Log(1, "quick: Configured / [%s] %s -> menu.goto %s: %s%s", section, key, arg, ok ? "" : "err ", o);
+    QbResult(!ok, "%s", o);
+}
+void SetReset(const SetEntry &e, bool de) {
+    if (e.why[0]) { QbResult(true, "[%s] %s: %s", e.section, e.key, e.why); return; }
+    char key[160], name[100], what[120];
+    Out(key, sizeof(key), "settings.default [%s] %s", e.section, e.key);
+    Out(name, sizeof(name), "[%s] %s", e.section, e.key);
+    Out(what, sizeof(what), de ? "zur\303\274ck auf Vorgabe %s" : "back to the default %s", e.def[0] ? e.def : "\"\"");
+    if (!QbConfirm(key, name, what)) return;
+    const Item *it = e.item ? FindItem(e.item) : nullptr;
+    // the item too (the value counts at once): a kept cheat, an item with Item::ini, a bool item named by the key
+    const bool run = it && it->run && e.def[0] && !ModuleItemWhy(it->id)[0] &&
+                     (e.opt < 0 || TmItemLinks(*it, e.section, e.key) || !strcmp(it->type, "bool"));
+    if (e.opt >= 0) IniKeep(e.section, e.key, e.def);   // TmIniWrite: the file, or the session value (its class)
+    Log(1, "[Settings] configured: [%s] %s back to the default '%s' (was '%s', %s)%s%s", e.section, e.key, e.def, e.value,
+        SetOriginText(e.origin, false), run ? ", item " : "", run ? it->id : "");
+    InterlockedExchange(&g_setDirty, 1);
+    if (run) { QbRun(de ? "Gesetzt" : "Configured", name, name, it->id, e.def); return; }
+    QbResult(false, de ? "%s = %s gesetzt (wirkt nach settings.reset ini / Neustart)"
+                       : "%s = %s set (takes effect after settings.reset ini / a restart)", name, e.def[0] ? e.def : "\"\"");
+}
+void SetAct(LONG k, int dir) {               // render thread (QbSpecialAct)
+    const bool de = g_qbLang == 0;
+    if (k >= kSetChkBase) {
+        const LONG c = k - kSetChkBase;
+        if (c < g_setDiffN && dir != kQbXDir && dir > 0) SetJump(g_setDiff[c].section, g_setDiff[c].key, nullptr);
+        return;
+    }
+    if (k < 0 || k >= g_setRowN) return;
+    const SetEntry &e = g_setRows[k];
+    if (dir == kQbXDir) { SetReset(e, de); return; }
+    if (dir < 0) {
+        QbResult(false, "%s", de ? "rechts = zur Zeile springen, X 2x = auf Vorgabe zur\303\274ck"
+                                 : "right = jump to the row, X twice = back to the default");
+        return;
+    }
+    if (e.page < 0) {
+        QbResult(true, "[%s] %s: %s", e.section, e.key, de ? "nur INI - keine Men\303\274zeile" : "INI only - no bar row");
+        return;
+    }
+    SetJump(e.section, e.key, e.item);
+}
+// settings.configured (any thread): the page's list as text
+void ValSettingsConfigured(char *o, size_t n) {
+    const int max = 512;
+    const size_t kMoreRoom = 80;
+    SetEntry *list = static_cast<SetEntry *>(malloc(sizeof(SetEntry) * max));
+    if (!list) { Out(o, n, "no memory for the list"); return; }
+    int total = 0, off = 0, session = 0, cheats = 0, noRow = 0;
+    const int count = SetCollect(list, max, &total, &off);
+    for (int k = 0; k < count; ++k) {
+        session += list[k].origin == kSoSession || list[k].origin == kSoCheatSession;
+        cheats += list[k].origin == kSoCheatIni || list[k].origin == kSoCheatSession;
+        noRow += list[k].page < 0;
+    }
+    size_t used = 0;
+    o[0] = 0;
+    TextAdd(o, n, &used, "%d configured (%d session only, %d cheats kept, %d INI only, %d module off); start check%s: %ld of "
+            "%ld key(s) not as in TruMenu.ini", total, session, cheats, noRow, off, g_setCheckDone ? "" : " (so far)",
+            static_cast<LONG>(g_setDiffAll), static_cast<LONG>(g_setChecked));
+    for (int k = 0; k < g_setDiffN; ++k)
+        TextAdd(o, n, &used, "; start: [%s] %s %s -> %s (%s)", g_setDiff[k].section, g_setDiff[k].key, g_setDiff[k].raw,
+                g_setDiff[k].now, g_setDiff[k].why);
+    for (int k = 0; k < count; ++k) {
+        const SetEntry &e = list[k];
+        char where[220] = "";
+        if (e.why[0]) Out(where, sizeof(where), "grey: %s", e.why);
+        else if (e.page >= 0) TmRowPath(e.page, e.src, false, where, sizeof(where));
+        else Out(where, sizeof(where), "INI only");
+        if (n > kMoreRoom && TextAdd(o, n - kMoreRoom, &used, "; [%s] %s=%s (default %s, %s) -> %s", e.section, e.key, e.value,
+                                     e.def[0] ? e.def : "\"\"", SetOriginText(e.origin, false), where)) continue;
+        TextAdd(o, n, &used, " ... (+%d more)", total - k);
+        break;
+    }
+    free(list);
+}
+// ---- end of 0.23.14 page Configured ----
+
 int QbSpecialBuild(int special, int base, bool de) {
     const int max = kQbViewMax - base;
     g_qbDynN = 0;
@@ -77404,6 +77966,7 @@ int QbSpecialBuild(int special, int base, bool de) {
     else if (special == kQsCostume) n = QbCosRows(g_qbView + base, g_qbDyn, max, de);   // 0.21.6
     else if (special == kQsChapters) n = QbChapRows(g_qbView + base, g_qbDyn, max, de);   // 0.21.7
     else if (special == kQsExePatches) n = QbExeRows(g_qbView + base, g_qbDyn, max, de);   // 0.22.74 (M1b M36)
+    else if (special == kQsSet) n = QbSetRows(g_qbView + base, g_qbDyn, max, de);           // 0.23.14 (ST2B)
     if (special == kQsLara) n = QbFigRows(g_qbView + base, g_qbDyn, max, de);   // 0.22.16: positions + switch groups
     else if (special == kQsCheckpoints) n = QbCpPageRows(g_qbView + base, g_qbDyn, max, de);
     else if (special == kQsSaves) n = QbSavesRows(g_qbView + base, g_qbDyn, max, de);
@@ -77428,6 +77991,9 @@ void QbSpecialAct(int special, int row, int dir) {
         return;
     case kQdExe:                             // 0.22.74 (M1b): right = patched, left = original, X = the other state
         ExpQbAct(static_cast<int>(q.intro), dir);
+        return;
+    case kQdSet:                             // 0.23.14 (ST2B) page Gesetzt: right = jump, X twice = default
+        SetAct(q.intro, dir);
         return;
     case kQdPrepare: {                       // 0.21.1 page Tests: the regression shortcut, right twice
         if (dir < 0) { QbResult(false, "%s", de ? "rechts 2x = vorbereiten" : "right 2x = prepare"); return; }
@@ -80340,8 +80906,10 @@ void Start(HMODULE self) {
     while (exeLen > 0 && g_exeDir[exeLen - 1] != '\\' && g_exeDir[exeLen - 1] != '/') --exeLen;
     g_exeDir[exeLen] = 0;
     TmBuild();                               // 0.23.1 (MOD1): call order, kOpts / kItems with the modules' tables
+    SetStartCapture(dir);                    // 0.23.14 (ST2B): the file before ReadOptions (start check)
     ReadOptions(dir);
-    QbPagesBuild();                          // 0.23.1 (MOD1): bar pages with the modules' rows ([Modules] HideOff)
+    SetStartFileCheck();                     // 0.23.14 (ST2B): keys the start rewrote (part 1 of the start check)
+    QbPagesBuild();                         // 0.23.1 (MOD1): bar pages with the modules' rows ([Modules] HideOff)
     Log(1, "%s loaded (enabled %d, toggle 0x%04x, key %d, block %d, scale %.2f, experimental %d)", kVersion, g_enabled,
         g_toggleButtons, g_toggleKey, g_blockInput, g_scale, g_experimental);
     Log(1, "0.22.54 sound switches at start: %s", g_sndResetText[0] ? g_sndResetText : "-");

@@ -298,9 +298,10 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
-QB_PAGES_MAX = 19                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
+QB_PAGES_MAX = 20                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
                                              # 0.21.6: + Kostueme (16); 0.21.11: + Rettung (17);
-                                             # 0.22.74: + Exe patches (18); 0.23.12: + TruMenu (= g_qbRow[19], the limit)
+                                             # 0.22.74: + Exe patches (18); 0.23.12: + TruMenu (19);
+                                             # 0.23.14 (ST2B): + Gesetzt / Configured (= g_qbRow[20], the limit)
 # 0.21.6 (2026-11-07): bar page Kostueme, flight key line ([Cheat] FlightHint), quick command line
 Q216_COS_NAMES = ('Classic Lara', 'Blue Bikini', 'Black and White Bikini', 'Red Bikini', 'Camo Bikini', 'Casual Explorer',
                   'Grey Jungle Shorts', 'Legend Lara', 'Bright Blue Bikini', 'Gold Bikini', 'Red Drysuit',
@@ -11133,7 +11134,7 @@ def check_02313():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.13 (build ST2' not in ver or '0.23.12 TMS1 ' not in ver:
+    if ('TruMenu 0.23.13 (build ST2' not in ver and '0.23.13 ST2 ' not in ver) or '0.23.12 TMS1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.13 ST2 part and keep the 0.23.12 TMS1 part')
     hdr = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu_Module.h'), encoding='utf-8').read()
     for need in ('    bool atStart;', 'bool TmKeyRow(const char *section, const char *key, int *page, int *src, '
@@ -11207,6 +11208,59 @@ def check_02313():
     return problems, 'ST2 (%d new keys with Item::atStart, %d items linked to a start key, menu.goto / settings.keyrow, ' \
                      'groups open for the session only, the Cheats group\'s links from kTmCheat, prover rule ' \
                      'writer-findable / start-key-kept)' % (new_n, len(ST2_LINKED))
+
+
+def check_02314():
+    """0.23.14 (ST2B): kVersion starts with 0.23.14 ST2B and keeps 0.23.13 ST2; bar page Gesetzt / Configured (kQsSet)
+    right before page TruMenu (still the last); its rows from the tables only (OptAt / ItemAt, OptDef::keep, TmKeyRow -
+    no list of keys or items in the section), kTmReading never listed, a module that is off grey (HideOff=1: hidden);
+    the reset asks first (QbConfirm) and writes through IniKeep (TmIniWrite: file or session by the key's class);
+    settings.configured (info, kTmReading); the start check: the file captured before the first ReadOptions, part 1
+    right after it, part 2 + one log line once in the first level (SetStartCheckTick after TmLinksTick); README"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.14 (build ST2B' not in ver or '0.23.13 ST2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.14 ST2B part and keep the 0.23.13 ST2 part')
+    pages = src[src.find('const QbPage kQbPages[] = {'):]
+    pages = pages[:pages.find('\n};')]
+    names = re.findall(r'^\s*(?:QB_PAGE\(|\{)"([^"]*)", "([^"]*)"', pages, re.M)
+    if len(names) < 2 or names[-1][1] != 'TruMenu' or names[-2][1] != 'Configured':
+        problems.append('TruMenu.cpp: page Configured must stand right before page TruMenu (the last page)')
+    if '{"Gesetzt", "Configured", nullptr, 0, kQsSet}' not in pages:
+        problems.append('TruMenu.cpp: page Gesetzt / Configured must be a special page kQsSet')
+    m = re.search(r'g_qbRow\[(\d+)\]', src)
+    if not m or int(m.group(1)) < len(names):
+        problems.append('TruMenu.cpp: g_qbRow must hold every page (%d)' % len(names))
+    sec = src[src.find('// ---- 0.23.14 (ST2B) page Configured'):src.find('// ---- end of 0.23.14 page Configured ----')]
+    if not sec:
+        problems.append('TruMenu.cpp: section "0.23.14 (ST2B) page Configured" missing')
+    for need in ('OptAt(i)', 'ItemAt(i)', 'TmKeyRow(OptAt(i).section', 'd.keep == kTmReading', 'g_tmHideOff',
+                 'QbConfirm(key, name, what)', 'IniKeep(e.section, e.key, e.def)', 'TmSessGet(section, key, o, n)',
+                 '[Settings] start check:', 'TmItemRefused(it)'):
+        if need not in sec: problems.append('TruMenu.cpp: page Configured section must hold %r' % need)
+    for bad in ('"Sound", "ReverbOff"', '"Debug", "Labels"', '"Quick", "Closed"'):
+        if bad in sec: problems.append('TruMenu.cpp: page Configured section must not name keys (%s)' % bad)
+    st = fn_body(src, 'void Start(')
+    if not (0 <= st.find('SetStartCapture(dir);') < st.find('ReadOptions(dir);') < st.find('SetStartFileCheck();')):
+        problems.append('TruMenu.cpp: Start must capture the file before ReadOptions and check part 1 right after it')
+    pad = src[src.find('\n        TmLinksTick();'):]
+    if not (0 <= pad.find('\n        SetStartCheckTick();') < pad.find('\n        SaveLoadTick();')):
+        problems.append('TruMenu.cpp: SetStartCheckTick must run right after TmLinksTick (game thread)')
+    tick = fn_body(src, 'void SetStartCheckTick(')
+    if 'g_setCheckDone' not in tick or 'SetStartLog();' not in tick:
+        problems.append('TruMenu.cpp: SetStartCheckTick must log once per start')
+    if 'special == kQsSet' not in fn_body(src, 'int QbSpecialBuild(') or 'case kQdSet:' not in fn_body(src,
+                                                                                                        'void QbSpecialAct('):
+        problems.append('TruMenu.cpp: page Configured must be built (QbSpecialBuild) and act (QbSpecialAct)')
+    rows = item_rows(src)
+    if 'settings.configured' not in rows or 'kTmReading}' not in rows['settings.configured'][1]:
+        problems.append('TruMenu.cpp: item settings.configured (info, kTmReading) missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.14 - ST2B' not in readme:
+        problems.append('README.md: section "## 0.23.14 - ST2B ..." missing')
+    return problems, 'ST2B (page Configured before page TruMenu, %d pages, rows from the tables, reset with a confirm, ' \
+                     'settings.configured, start check once per start)' % len(names)
 
 
 def check_02283():
@@ -13244,6 +13298,10 @@ def main(argv):
     for p in cproblems313: print('Q02313 %s' % p)
     if not cproblems313: print('ok: 0.23.13 %s' % csummary313)
     problems += cproblems313
+    cproblems314, csummary314 = check_02314()   # 0.23.14 (ST2B)
+    for p in cproblems314: print('Q02314 %s' % p)
+    if not cproblems314: print('ok: 0.23.14 %s' % csummary314)
+    problems += cproblems314
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

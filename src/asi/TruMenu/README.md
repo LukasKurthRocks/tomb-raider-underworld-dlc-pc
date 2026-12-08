@@ -2973,6 +2973,50 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.14 - ST2B: bar page Configured, start check, settings.configured (2026-12-08)
+
+Built on 0.23.13 into the workspace folder `local_results/st2b_0812/build` (not installed; md5 of `TruMenu.asi`
+`0969bfaabe390b8846b633253222b413`, 3 496 960 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. The
+owner (2026-12-08): like the "all settings" view of the group policy editor with the filter "configured", each row
+linked to the real setting in the menu; its own page, right before page TruMenu.
+
+- **Bar page Gesetzt / Configured** (special page `kQsSet`, right before page TruMenu, which stays the last page): every
+  TruMenu.ini key whose value now - the session value, else the file - differs from its default (same text, or the same
+  number: `0.50` = `0.5`), and every kept cheat (`[CheatsKept] <item>`, `[Menu] KeepCheatsOnClose=1`). A row: the bar
+  row's name and `[Section] Key`, the value with the default, the origin (INI / session only / cheat kept). Grouped by
+  the page of the key's bar row (found at run time by `TmKeyRow`: `Item::ini`, item text, key comment); keys without a
+  bar row under "INI only" (grey). Right = jump to the row (`menu.goto`), X twice = back to the default (`IniKeep`
+  through `TmIniWrite`: the file or the session value by the key's class; the item runs with the default too when it is
+  a kept cheat, has `Item::ini` for the key or is a bool item). Never listed: keys of class `kTmReading`, and
+  `kTmMenuState` keys no item names (`[Quick] Closed / Recent / LastPage`, `[Favorites] Ids`, `[Cheats] State`). A key
+  of a module that is off: grey with "module <Name> off" under "Module off" (`[Modules] HideOff=1`: not listed); a row
+  whose plugin is missing: grey with its row's reason, the jump still works. Header line: N configured (session only,
+  cheats, module off) and the start check's number. The list is read at most once a second (one file read, no
+  `GetPrivateProfileString` per key).
+- **Start check:** the file is read once before the first `ReadOptions`; right after it every key is compared with what
+  counts now (part 1: a key the start rewrote itself, e.g. `[Sound] ResetAtStart` with `KeepSettingsOnClose=0` ->
+`MuteMusic` / `ReverbOff` 0 for the session); 3 s
+  into the first level every item with `Item::ini` is compared with its key (part 2: a start rule or a check overrode
+  it, e.g. `[Debug] View=1` sets `dbg.labels` on). **One** log line per start: `[Settings] start check: N of M key(s)
+  not as in TruMenu.ini: [Section] Key <INI> -> <now> (<why>), ...`; the rows on page Configured under "Start check".
+  Not checked: `kTmReading` / `kTmMenuState` / cheat keys, keys of a module that is off.
+- **`settings.configured`** (info, `kTmReading`): the same list as text (counts, start check, each key with value,
+  default, origin and its path page -> group -> row, "INI only" or the grey reason).
+- Checker `check_02314` (page position and kind, rows from the tables only, no key names in the section, the reset
+  through `QbConfirm` + `IniKeep`, start check order, one log line).
+
+TO TEST (Claude + the owner, workspace `docs\Befund-ST2B-0812.md` section "Testanleitung"):
+
+- [ ] Page Configured (RB from page Co-op, LB from page TruMenu): the keys of TruMenu.ini that differ, grouped by page,
+      header with the counts.
+- [ ] Right on a row: the bar jumps to the key's row (framed 2 s); a key without a row: "INI only".
+- [ ] X twice on `[Menu] NoAttract`: back to 0 in TruMenu.ini, the row is gone within 1 s.
+- [ ] `[Sound] ReverbOff=1` and `[Menu] KeepSettingsOnClose=0` in the INI (ResetAtStart 1 acts only then), restart,
+      load a level: one line `[Settings] start check: ... [Sound] ReverbOff 1 -> 0 (rewritten at the start)`; the row
+      on the page.
+- [ ] `[Modules] Golden=0` with a Golden key set: grey "module Golden off", no error; `HideOff=1`: not listed.
+- [ ] `menu settings.configured` over TruLink: the list as text.
+
 ## 0.23.13 - ST2: keys for the displays, menu.goto, the Cheats group's links (2026-12-08)
 
 Built on 0.23.12 into the workspace folder `local_results/st2_0812/build` (not installed; md5 of `TruMenu.asi`
