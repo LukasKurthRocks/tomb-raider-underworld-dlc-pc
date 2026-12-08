@@ -2973,6 +2973,52 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.10 - SND1: module Sound / Compare - a sound group's effect off / on live, A/B plays (2026-12-08)
+
+Built on 0.23.9 into the workspace folder `local_results/snd1_0812/build` (not installed; md5 of `TruMenu.asi`
+`8ca6b3d21e1fc5e321ad6338cb7bc083`, 3 433 984 bytes). Offline work: nothing of this build has been played. The owner
+wanted to compare the effect of the DLC 2 sound groups 77 (echo) / 78 (chorus) without a game start and a DLC load per
+variant (the kit form of `globalsoundinfo.drm` has no effect, the TU form has it; ENGINE 18.3 "Group DSP effect").
+
+- **New module `TruMenu_Sound.cpp`** (module "Sound", sub-module Compare; the other `snd.*` items stay core items).
+- **How the unit is found (static, ENGINE 18.3 "Group effect at run time"):** group table `[0x8a80d8]` (count
+  `[0x8a80dc]`, 0x84 bytes per entry); entry +0x7c = u16 kind, +0x80 = parameter block, +0x64 = group object; the
+  object's DSP list +0x5c count / +0x64 array of 12-byte records {id, DSP, entry +0x7c} (written by 0x58dad0 at
+  0x58db6e); DSPI +0xc0 = FMOD type (echo 6, chorus 12, ParamEQ 10) must match the kind (4 / 1 / 5), the record's +8
+  must point back to the entry.
+- **Bypass:** `DSP::setBypass` is not linked into tru.exe (the DSP wrapper row goes from setActive 0x7b93ec straight to
+  setParameter 0x7b9420; no FMOD code writes a bypass bit into DSPI +0xf4), and setActive 0 would stop the unit's
+  inputs too. So "off" = the unit's mix parameters as a bypass through the game's own `DSP::setParameter` 0x7b9420:
+  echo [3] dry 1 / [4] wet 0, chorus [0] dry 1 / [1] .. [3] wet 0, ParamEQ [2] gain 1; "on" = the values the game set
+  from the group's block (0x582ec0 table: echo f2 / f3, chorus f4 .. f7, ParamEQ f2).
+- **Byte checks** (6 rows, all or nothing): 0x58de54, 0x58de70, 0x58db14, 0x58db6e, 0x58db81, 0x7b9420. Failed = every
+  item of the module answers `module Sound off: sub-module Compare: byte checks ...`.
+- **`snd.dsp <group> on|off|state`**: the effect at once; no argument = the state of 77 and 78. Lines `[SndDsp] group
+  78 chorus off (bypass: dry 1, wet 0) (snd.dsp, unit 0x.. 'FMOD Chorus', FMOD type 12; ok): setParameter 0x7b9420 [0]
+  1.0000 (FMOD 0), ...`. Kit form: `no DSP on group 77 (kit form installed?): kind word +0x7c = 0`.
+- **`snd.dsp.77` / `snd.dsp.78`** (bool): the same as bar switches; greyed with the reason when the group has no unit
+  (looked up once a second on the game thread).
+- **`snd.ab <s<id> | id> [group, default 78] [gap=<ms>] [on] | stop`**: plays the SoundPlex section through `snd.play`
+  (core, `ItemRunNow`) with the effect off, after the gap (`[SoundCompare] GapMs`, default 3000, 500 .. 20000) again with
+  the effect on (`on` = the other order), after one more gap the effect as before. The end of a sound is not detected
+  (a long voice line needs `gap=`). A wave alone cannot be played (no checked call). Lines `[SndAb] start / A / B /
+  end` with clock time and ms after the start.
+- **`snd.dsp.state`** (info): byte checks, units 77 / 78, on / off, A/B.
+- **Bar:** Settings -> Sound -> Compare (Einstellungen -> Ton -> Vergleich): Effect group 77 (echo), Effect group 78
+  (chorus), A/B: hand / boot on stone (78) = `snd.ab s22711 78`, A/B: grunt (78) = `snd.ab s22708 78`, A/B: voice in
+  bad water (77) = `snd.ab s22709 77 gap=6000`, State. Help rows DE / EN.
+- **INI:** `[SoundCompare] GapMs` (new key; nothing written by TruMenu).
+
+TO TEST (Claude + the owner, workspace `docs\Befund-SND1-0812.md` section "Testanleitung"; TU form of
+`globalsoundinfo.drm` installed, DLC 2):
+
+- [ ] Start line `0.23.10 module Sound: ... ready` and `[SndDsp] byte checks ok`; `menu modules` lists Sound.
+- [ ] `menu snd.dsp` -> two state lines with units 'FMOD Echo' (77) / 'FMOD Chorus' (78).
+- [ ] Climbing: `menu snd.dsp 78 off` -> hands / boots sound dry; `menu snd.dsp 78 on` -> the chorus is back.
+- [ ] `menu snd.ab s22711` -> two plays about 3 s apart, `[SndAb] A` OFF / `B` ON, `end` puts the effect back.
+- [ ] Bar Settings -> Sound -> Compare: the two switches flip, the three A/B rows play.
+- [ ] Kit form installed: `snd.dsp 77` says `no DSP on group 77 (kit form installed?) ...`, the switches are greyed.
+
 ## 0.23.9 - GQ1: game.quit over TruLink again, with guards (2026-12-08)
 
 Built on 0.23.8 into the workspace folder `local_results/gq1_0812/build` (not installed; md5 of `TruMenu.asi`

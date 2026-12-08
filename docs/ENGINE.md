@@ -2123,6 +2123,21 @@ feedback 0.57, dry 0.29, taps 0.15 / 0.24 / 0.98 (mostly wet: a doubled, slowly 
 (System::createChannelGroup 0x7b9911, ChannelGroup::addGroup 0x7b94b6 under the group's) and ChannelGroup::addDSP
 0x7b94fe -> ChannelGroupI::addDSP 0x7c493d (call 0x58db87). The same kind table on the Xbox TU is assumed (same game
 code), not checked in the xex ⬜. A/B renders: workspace `references\audio_dsp_1011\index.md`.
+**Group effect at run time** (2026-12-08, SND1, static `tools/pe_dis.py` / `tools/pe_disp_scan.py`): the loop
+(0x58de50: `mov eax, [esi]` / `add eax, edi` ... `add edi, 0x84` / `cmp ebx, [esi+4]`) walks the group table
+`[0x8a80d8]` (count `[0x8a80dc]`) and calls 0x58dad0 with ecx = object +0x50 (object = entry +0x64) and the argument
+entry +0x7c when the kind word is not 0 and `[object+0x5c]` = 0. 0x58dad0 makes the channel group `[object+0x6c]` only
+when it is still 0 (createChannelGroup 0x7b9911, addGroup under the parent object's), creates the unit (0x587620) and
+appends a 12-byte record {id, DSP, entry +0x7c} to the list object +0x5c count / +0x60 capacity / +0x64 array
+(0x58db6e .. 0x58db7a), then addDSP(`[object+0x6c]`, DSP, 0) at 0x58db87 ✅ static. So the unit of group g =
+`[[[entry+0x64]+0x64]+4]` with entry = `[0x8a80d8]` + g x 0x84; check: record +8 = entry +0x7c and DSPI +0xc0 = the
+type of the kind. FMOD wrappers in tru.exe are stdcall with the handle first; the DSP row is setActive 0x7b93ec (ors /
+clears bit 1 of DSPI +0xf4) followed directly by setParameter 0x7b9420 (handle check 0x7c4cd3, then unit vtable +0x28,
+ret 0xc) - **`DSP::setBypass` is not linked** (FMOD's own order puts getActive / setBypass / getBypass between them,
+and no FMOD code in 0x7b9000 .. 0x810000 writes a bypass bit into DSPI +0xf4) ✅ static. A live A/B therefore sets the
+mix parameters through 0x7b9420: echo [3] dry 1 / [4] wet 0, chorus [0] dry 1 / [1] .. [3] wet 0, ParamEQ [2] gain 1;
+back = the block values as 0x582ec0 sets them (TruMenu 0.23.10 `snd.dsp`, `snd.ab`) ✅ static / ⬜ live. That dry 1 /
+wet 0 sounds exactly like an unprocessed signal is FMOD's documented mix rule, not measured here 🔶.
 **Sounds of groups 77-79** (Assign +0x40; DLC 2 pipeline tree 1011 = installed; `work/audio_dsp_1111/find_groups.py`,
 `inventory.tsv`): **77** = 7 Assign records - `doppelganger_casual` DTP 22709 (VO streams `Lara_badwater_01..10`), 22714
 (VO `B_L_CHP_S_*` / `B_L_SHT_S_09`), 22715 (`lara_drown_01..08`) and `dlc2_uo_corkscrew_200cm` DTP 26774 (stone thud /
