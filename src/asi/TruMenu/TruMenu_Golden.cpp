@@ -1661,11 +1661,13 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
 const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.enabled", "bool", "0.22.97 [Golden] Enabled: 1 = reward bit 219 (DLC 1 relic) set and no golden shotgun in "
                                "a slot -> WM::GiveWeaponByName once; toast at the pickup (a new build, no original "
-                               "trigger)", false, ValGoldenOn, RunGoldenOn},
+                               "trigger)", false, ValGoldenOn, RunGoldenOn,
+     kTmSet, "Golden:Enabled"},              // 0.23.13 (ST2): the start key, written after a run (Item::ini)
     {"golden.state", "info", "0.22.97: [Golden] on / off, reward bit 219, golden shotgun in a slot, gives of this player "
                              "instance, the last action", false, ValGoldenState, nullptr},
     {"golden.hud", "bool", "0.22.97 [Golden] HudName: 1 = 0x77bd80 names weapon kind 5 'wp_dlc_gold_shotgun' (TU case 5; "
-                           "memory only, bytes checked, written on the game thread)", false, ValGoldenHud, RunGoldenHud},
+                           "memory only, bytes checked, written on the game thread)", false, ValGoldenHud, RunGoldenHud,
+     kTmSet, "Golden:HudName"},              // 0.23.13 (ST2)
     {"golden.unlocked", "bool", "0.22.98 [Golden] Unlocked (TruMenu.ini, written at the first pickup): 1 = the golden "
                                 "shotgun in every save, no second message; 0 = forget it", false, ValGoldenUnlocked,
      RunGoldenUnlocked},
@@ -1674,18 +1676,20 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
      RunGoldenDelay},
     {"golden.unlockscreen", "bool", "0.22.99 [Golden] Screen: 1 = the first unlock opens the game's own screen 23339 "
                                     "(dlc_dungeon; the popup manager's steps, vt 2, it stops the game until accept), the "
-                                    "toast only when that fails; 0 = the toast", false, ValGoldenScreenOn, RunGoldenScreenOn},
+                                    "toast only when that fails; 0 = the toast", false, ValGoldenScreenOn, RunGoldenScreenOn,
+     kTmSet, "Golden:Screen"},               // 0.23.13 (ST2)
     {"golden.screen", "action", "0.22.99: open screen 23339 now (test, as at the pickup; needs dlc_dungeon loaded)", false,
      ValGoldenScreen, RunGoldenScreen},
     {"golden.title", "bool", "0.22.99 [Golden] ScreenTitle: 1 = screen 23339 shows its heading (text 5174, the weapon name "
                              "since GS4) with uitext f3; 0 = hidden as the original constructor f0 does", false,
-     ValGoldenTitle, RunGoldenTitle},
+     ValGoldenTitle, RunGoldenTitle, kTmSet, "Golden:ScreenTitle"},   // 0.23.13 (ST2)
     {"golden.pda", "bool", "0.22.99 [Golden] PdaEntry: 1 = once unlocked the PDA weapon page (g_pda 3360 f8) adds the golden "
                            "shotgun as entry 6 (7 words in its empty line markers, memory only, words checked)", false,
-     ValGoldenPda, RunGoldenPda},
+     ValGoldenPda, RunGoldenPda, kTmSet, "Golden:PdaEntry"},   // 0.23.13 (ST2)
     {"golden.sentence", "bool", "0.23.0 [Golden] ScreenSentence: 1 = the developer sentence of screen 23339 shows - the 10 "
                                 "init words of m2 (uidebugtext) as on the Xbox before the screen is created (memory only, "
-                                "checked); 0 = the installed words", false, ValGoldenSentence, RunGoldenSentence},
+                                "checked); 0 = the installed words", false, ValGoldenSentence, RunGoldenSentence,
+     kTmSet, "Golden:ScreenSentence"},       // 0.23.13 (ST2)
     {"golden.reset", "action", "0.23.2: reset the golden shotgun - weapon.take of it, [Golden] Unlocked 0, in DLC 1 "
                                "reward.reset 219 (the relic prompts again, its pickup shows screen 23339 again; reloads "
                                "the last checkpoint); outside DLC 1 step 3 is skipped", true, ValGoldenReset,

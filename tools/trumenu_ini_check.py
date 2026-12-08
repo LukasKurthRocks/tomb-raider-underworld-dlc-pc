@@ -10127,7 +10127,8 @@ def check_02294():
     if i < 0 or j < i or j - i > 200:
         problems.append('TruMenu.cpp: LbSoloTick must run in the PadHook frame block right after LpTick')
     for need in ('{"lamp.probe", "info", ', 'false, ValLbProbe, nullptr},', '{"lamp.solo", "bool", ',
-                 'false, ValLbSolo, RunLbSolo},', '"Lamp: measured values", "lamp.probe", "", kQbInfo',
+                 'false, ValLbSolo, RunLbSolo,',   # 0.23.13 (ST2): + the class kTmSession after the runner
+                 '"Lamp: measured values", "lamp.probe", "", kQbInfo',
                  '"Only the lamp (test)", "lamp.solo", "", kQbBool', '{"lamp.solo", "*", ', '{"lamp.probe", "*", '):
         if need not in src:
             problems.append('TruMenu.cpp: %r missing (items, bar rows, help of 0.22.94)' % need)
@@ -10937,7 +10938,7 @@ TMS1_READING = ('menu.open', 'player.control', 'ui.hide', 'cine.pause', 'puzzle.
 def item_rows(src):
     """{item id: (type, the row text)} of kItems (a row ends with '},' at the end of a line)"""
     block = src[src.index('const Item kItems[] = {'):]
-    block = block[:block.index('\n};')]
+    block = block[:block.index('\n};')] + '\n'   # 0.23.13: the last row ends with its own line break too
     return {m.group(1): (m.group(2), m.group(0)) for m in
             re.finditer(r'\{"([a-z][a-z0-9_.]*)", "([a-z]+)", .*?\},[ \t]*(?://[^\n]*)?\n', block, re.S)}
 
@@ -10953,7 +10954,7 @@ def check_02312():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.12 (build TMS1' not in ver or '0.23.11 RG1 ' not in ver:
+    if ('TruMenu 0.23.12 (build TMS1' not in ver and '0.23.12 TMS1 ' not in ver) or '0.23.11 RG1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.12 TMS1 part and keep the 0.23.11 RG1 part')
     hdr = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu_Module.h'), encoding='utf-8').read()
     for need in ('enum TmKeep { kTmSet = 0, kTmCheat, kTmSession, kTmMenuState, kTmReading };',
@@ -11037,6 +11038,175 @@ def check_02312():
     return problems, 'TMS1 (page TruMenu last; KeepSettingsOnClose / KeepCheatsOnClose; %d linked items, %d cheat / ' \
                      '%d session / %d reading items classed; settings memory macros; flush at game.quit)' % (
                          len(linked), len(TMS1_CHEATS), len(TMS1_SESSION), len(TMS1_READING))
+
+
+# 0.23.13 (ST2): the new keys (item, section, key) - written after a run (Item::ini), on again in the first level
+# (Item::atStart); and the items linked to a start key that existed already
+ST2_NEW = (('draw.ledges', 'Debug', 'Ledges'), ('dbg.plates', 'Debug', 'Plates'), ('fall.box', 'Debug', 'FallBox'),
+           ('trace.arcs', 'Debug', 'TraceArcs'), ('jump.preview', 'Debug', 'JumpPreview'),
+           ('jump.catch', 'Debug', 'JumpCatch'), ('enemy.panel', 'Debug', 'EnemyPanel'),
+           ('puzzle.thor', 'Puzzle', 'ThorAreas'), ('puzzle.thormap', 'Puzzle', 'ThorMap'),
+           ('puzzle.thorloose', 'Puzzle', 'ThorLoose'), ('light.cutlabels', 'Light', 'CutLabels'))
+ST2_LINKED = (('overlay.position', 'Menu:Overlay'), ('draw.markup', 'Debug:Markup'), ('nav.mask', 'Debug:NavMask'),
+              ('nav.labels', 'Debug:NavLabels'), ('dbg.labels', 'Debug:Labels'), ('dbg.uber', 'Debug:UberLabels'),
+              ('shader.labels', 'Shader:Labels'), ('log.overlay', 'Log:Overlay'), ('log.lines', 'Log:Lines'),
+              ('log.collapse', 'Log:Collapse'), ('log.hidereads', 'Log:HideLinkReads'), ('log.level', 'Log:MinLevel'),
+              ('log.rate', 'Log:MaxLinesPerSecond'), ('snd.pos', 'Sound:Position'), ('snd.lines', 'Sound:MaxLines'),
+              ('snd.refresh', 'Sound:RefreshMs'), ('snd.sort', 'Sound:Sort'), ('snd.scale', 'Sound:FontScale'),
+              ('arachno.picture', 'Arachno:Picture'), ('golden.enabled', 'Golden:Enabled'),
+              ('golden.hud', 'Golden:HudName'), ('golden.unlockscreen', 'Golden:Screen'),
+              ('golden.title', 'Golden:ScreenTitle'), ('golden.pda', 'Golden:PdaEntry'),
+              ('golden.sentence', 'Golden:ScreenSentence'))
+
+
+def opt_rows(src):
+    """{(section, key): (default, comment, the row text)} of kOpts (the modules' tables spliced in)"""
+    block = src[src.index('const OptDef kOpts[] = {'):]
+    block = block[:block.index('\n};')]
+    out = {}
+    for m in re.finditer(r'\{"([A-Za-z0-9]+)", "([A-Za-z0-9]+)", "((?:[^"\\]|\\.)*)",((?:\s*"(?:[^"\\]|\\.)*")+)(?:,\s*\w+)?\}',
+                         block):
+        comment = ''.join(re.findall(r'"((?:[^"\\]|\\.)*)"', m.group(4)))
+        out[(m.group(1), m.group(2))] = (m.group(3), comment, m.group(0))
+    return out
+
+
+def item_runner(row):
+    """the runner name of a kItems row ('' = none)"""
+    m = re.search(r',\s*(?:true|false),\s*(\w+),\s*(\w+)', row)
+    return '' if not m or m.group(2) == 'nullptr' else m.group(2)
+
+
+def key_findable(section, key, rows, opts):
+    """what TmKeyRow does at run time: an item with Item::ini "<section>:<key>", an item text naming "[section] key",
+    or an item id in the key's comment"""
+    named = re.compile(r'\[%s\] %s(?![A-Za-z0-9_])' % (re.escape(section), re.escape(key)))
+    if any('"%s:%s"' % (section, key) in row or named.search(row) for _, row in rows.values()):
+        return True
+    comment = opts.get((section, key), ('', '', ''))[1]
+    return any(re.search(r'(?<![a-z0-9_.])%s(?![a-z0-9_])' % re.escape(i), comment) for i in rows)
+
+
+def st2_link_problems(src, rows, opts):
+    """the prover rule of 0.23.13 (ST2, task 4): (a) a bool / value item whose runner writes a TruMenu.ini key directly:
+    the key must be findable (Item::ini, "[Section] Key" in an item text, or an item id in the key's comment) - else
+    menu.goto / settings.keyrow cannot find its row; keys of the menu's own state (kTmMenuState) are left out;
+    (b) a bool / int / float item without a class (Item::keep) and without Item::ini that names its own start key
+    "[Section] Key" (the key's comment names the item) while that key is written nowhere in the sources - the value
+    would be lost at the next start without saying so"""
+    problems = []
+    writes_re = re.compile(r'(?:IniKeepInt|IniKeep|WritePrivateProfileStringA)\(\s*"([A-Za-z0-9]+)",\s*"([A-Za-z0-9]+)"')
+    written_anywhere = set(writes_re.findall(src))
+    for item, (typ, row) in sorted(rows.items()):
+        if typ in ('info', 'todo'):
+            continue
+        run = item_runner(row)
+        body = fn_body(src, 'bool %s(' % run) if run else ''
+        for s, k in sorted(set(writes_re.findall(body or ''))):
+            if (s, k) not in opts or 'kTmMenuState' in opts[(s, k)][2] or key_findable(s, k, rows, opts):
+                continue
+            problems.append('TruMenu.cpp: item %s writes [%s] %s, but no Item::ini, item text or key comment names it - '
+                            'menu.goto / settings.keyrow cannot find its row' % (item, s, k))
+        if typ not in ('bool', 'int', 'float') or 'kTm' in row:
+            continue
+        # a key the runner hands to a helper as a literal (SoSetKey("FullMap", ...), DvRunFlag(..., "TriggerCornerId",
+        # ...)) counts as written; a bool item's own key holds 0 / 1 (else it is a parameter such as [Debug] ViewNav)
+        own = [(s, k) for s, k in re.findall(r'\[([A-Za-z0-9]+)\] ([A-Za-z0-9]+)', row)
+               if (s, k) in opts and (s, k) not in written_anywhere and '"%s"' % k not in (body or '') and
+               (typ != 'bool' or opts[(s, k)][0] in ('0', '1')) and
+               re.search(r'(?<![a-z0-9_.])%s(?![a-z0-9_])' % re.escape(item), opts[(s, k)][1])]
+        if own:
+            problems.append('TruMenu.cpp: item %s has the start key [%s] %s, which nothing writes, and neither Item::ini '
+                            'nor a class (Item::keep)' % (item, own[0][0], own[0][1]))
+    return problems
+
+
+def check_02313():
+    """0.23.13 (ST2): kVersion starts with 0.23.13 ST2 and keeps 0.23.12 TMS1; Item::atStart in TruMenu_Module.h;
+    11 new keys (kOpts default 0, the repo INI, Item::ini + atStart at their item), 25 items linked to a start key
+    that existed; TmLinksTick after TmCheatsTick (module off: skipped, one log line), again after a settings reset;
+    menu.goto / settings.keyrow through TmKeyRow (Item::ini, item text, key comment - no list); groups opened for the
+    session only (g_qbOpenOnce before [Quick] Closed, dropped by QbGroupSet); QbJumpTick in QuickTick, the mark in
+    the bar and the long menu; the Cheats group's links built from kTmCheat (TmLinksBuild in QbPagesBuild) and grey
+    with the target's reason (QbWhy -> TmGotoWhy); the "until the next start" texts gone; lamp.solo / quick.open
+    classed; the prover rule st2_link_problems; README section"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.13 (build ST2' not in ver or '0.23.12 TMS1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.13 ST2 part and keep the 0.23.12 TMS1 part')
+    hdr = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('    bool atStart;', 'bool TmKeyRow(const char *section, const char *key, int *page, int *src, '
+                                    'const char **itemId, const char **how);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing' % need)
+    rows, opts = item_rows(src), opt_rows(src)
+    ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read().replace('\r\n', '\n')
+    for item, section, key in ST2_NEW:
+        if opts.get((section, key), ('',))[0] != '0':
+            problems.append('TruMenu.cpp: kOpts [%s] %s (default 0) missing' % (section, key))
+        if item not in rows or not re.search(r'kTmSet,\s*"%s:%s",\s*true\}' % (section, key), rows[item][1]):
+            problems.append('TruMenu.cpp: item %s must carry kTmSet, "%s:%s", true (Item::ini + atStart)' % (item, section, key))
+        sect = ini[ini.find('\n[%s]\n' % section):]
+        sect = sect[:sect.find('\n[', 2)] if sect.find('\n[', 2) > 0 else sect
+        if '\n%s=0\n' % key not in sect:
+            problems.append('TruMenu.ini: [%s] %s=0 missing' % (section, key))
+    for item, link in ST2_LINKED:
+        if item not in rows or not re.search(r'kTmSet,\s*"%s"\}' % link, rows[item][1]):
+            problems.append('TruMenu.cpp: item %s must carry Item::ini "%s"' % (item, link))
+    tick = fn_body(src, 'void TmLinksTick(')
+    for need in ('it.atStart', 'TmItemRefused(it)', 'ItemRunNow(it.id, want, o, sizeof(o))', '[Settings] start keys:'):
+        if need not in tick: problems.append('TruMenu.cpp: TmLinksTick must hold %r' % need)
+    pad = src[src.find('\n        TmCheatsTick();'):]
+    if not (0 <= pad.find('\n        TmLinksTick();') < pad.find('\n        SaveLoadTick();')):
+        problems.append('TruMenu.cpp: TmLinksTick must run right after TmCheatsTick (game thread)')
+    if 'g_tmLinksRestored = false;' not in fn_body(src, 'void SettingsReload('):
+        problems.append('TruMenu.cpp: SettingsReload must set g_tmLinksRestored = false (the keys again after a reset)')
+    if 'TmIsInt(def)' not in fn_body(src, 'void TmIniLinkKeep('):
+        problems.append('TruMenu.cpp: TmIniLinkKeep must take text keys (default no integer) as they are')
+    kr = fn_body(src, 'bool TmKeyRow(')
+    if 'TmKeyRowBy(way' not in kr or 'TmItemNamedIn(d->comment' not in kr:
+        problems.append('TruMenu.cpp: TmKeyRow must find the row by Item::ini, the item texts and the key comment')
+    if 'TmGotoTarget(arg' not in fn_body(src, 'bool RunMenuGoto(') or 'InterlockedExchange(&g_qbJumpReq, 1)' not in \
+            fn_body(src, 'bool RunMenuGoto('):
+        problems.append('TruMenu.cpp: RunMenuGoto must resolve with TmGotoTarget and post g_qbJumpReq')
+    if 'ModuleRefuses(item, o, n)' not in fn_body(src, 'bool TmGotoTarget('):
+        problems.append('TruMenu.cpp: TmGotoTarget must refuse the item of a module that is off')
+    gc = fn_body(src, 'bool QbGroupClosed(')
+    if not (0 <= gc.find('g_qbOpenOnce') < gc.find('QbClosedHas(key)')):
+        problems.append('TruMenu.cpp: QbGroupClosed must ask g_qbOpenOnce before [Quick] Closed')
+    if 'QbOpenOnceDrop(key);' not in fn_body(src, 'bool QbGroupSet('):
+        problems.append('TruMenu.cpp: QbGroupSet must drop the session-open key (the owner\'s own choice counts)')
+    jt = fn_body(src, 'void QbJumpTick(') + fn_body(src, 'void QbJumpOpenGroups(')
+    if 'QbOpenOnceAdd(h.arg)' not in jt or 'WritePrivateProfileStringA' in jt or 'QbGroupSet' in jt:
+        problems.append('TruMenu.cpp: QbJumpTick must not write [Quick] Closed')
+    qt = fn_body(src, 'void QuickTick(')
+    if not (0 <= qt.find('QbJumpTick();') < qt.find('QbPageKeep();')):
+        problems.append('TruMenu.cpp: QuickTick must call QbJumpTick before QbPageKeep (before its early returns)')
+    if 'QbJumpMarked(g_qbPage, v.src)' not in fn_body(src, 'void DrawQuick(') or 'QbWinMark();' not in \
+            fn_body(src, 'void PageQbAll(') or 'g_qbWinJump' not in fn_body(src, 'bool MenuPage('):
+        problems.append('TruMenu.cpp: the jump mark must be drawn in the bar (DrawQuick) and the long menu (PageQbAll)')
+    if 'TmLinksBuild();' not in fn_body(src, 'void QbPagesBuild('):
+        problems.append('TruMenu.cpp: QbPagesBuild must call TmLinksBuild (after the modules\' rows)')
+    if 'it.keep != kTmCheat' not in fn_body(src, 'bool TmCheatLink('):
+        problems.append('TruMenu.cpp: TmCheatLink must take the cheats from Item::keep (kTmCheat), no list')
+    qw = fn_body(src, 'const char *QbWhy(')
+    if not qw[qw.find('{') + 1:].lstrip().startswith('const char *gw = TmGotoWhy(r);'):
+        problems.append('TruMenu.cpp: QbWhy must ask TmGotoWhy first (a link is grey with its target\'s reason)')
+    for item in ('time.freezesound', 'time.pausesound', 'shot.oncine', 'time.freezeclock'):
+        if item in rows and 'until the next start' in rows[item][1]:
+            problems.append('TruMenu.cpp: item %s still says "until the next start"' % item)
+    for item, cls in (('lamp.solo', 'kTmSession'), ('quick.open', 'kTmReading'), ('menu.goto', 'kTmReading'),
+                      ('settings.keyrow', 'kTmReading')):
+        if item not in rows or cls + '}' not in rows[item][1]:
+            problems.append('TruMenu.cpp: item %s must carry %s' % (item, cls))
+    problems += st2_link_problems(src, rows, opts)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.13 - ST2' not in readme:
+        problems.append('README.md: section "## 0.23.13 - ST2 ..." missing')
+    new_n = len(ST2_NEW)
+    return problems, 'ST2 (%d new keys with Item::atStart, %d items linked to a start key, menu.goto / settings.keyrow, ' \
+                     'groups open for the session only, the Cheats group\'s links from kTmCheat, prover rule ' \
+                     'writer-findable / start-key-kept)' % (new_n, len(ST2_LINKED))
 
 
 def check_02283():
@@ -13070,6 +13240,10 @@ def main(argv):
     for p in cproblems312: print('Q02312 %s' % p)
     if not cproblems312: print('ok: 0.23.12 %s' % csummary312)
     problems += cproblems312
+    cproblems313, csummary313 = check_02313()   # 0.23.13 (ST2)
+    for p in cproblems313: print('Q02313 %s' % p)
+    if not cproblems313: print('ok: 0.23.13 %s' % csummary313)
+    problems += cproblems313
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

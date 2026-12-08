@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.12 (build TMS1 2026-12-08, bar page TruMenu as the last page: Remember "
+const char *const kVersion = "TruMenu 0.23.13 (build ST2 2026-12-08, the displays / log page / sound list / golden rows "
+    "keep their TruMenu.ini key (Item::ini; 11 new keys, Item::atStart: on again in the first level), menu.goto <item id> "
+    "| <Section>:<Key> jumps to the bar row (groups open for this session only, the row marked 2 s, also in the long "
+    "menu), settings.keyrow, the Cheats group links to the cheats of other pages (from kTmCheat, grey with the target's "
+    "reason); before: 0.23.12 TMS1 2026-12-08, bar page TruMenu as the last page: Remember "
     "switches - Keep settings on close ([Menu] KeepSettingsOnClose 1: written at once, 0: session only, values kept in "
     "memory and read first), Keep cheats on close ([Menu] KeepCheatsOnClose 0: [CheatsKept], on again in the first "
     "level), Reset to INI (settings.reset ini); group Menu (moved from Game settings) + pause game / remember page / "
@@ -455,6 +459,11 @@ const OptDef kOpts[] = {
                                   "push tracks)"},
     {"Puzzle", "ThorGalleryDirect", "0", "0.22.68 (puzzle.thordirect): 1 = also the galleries as direct jump targets from "
                                          "the pillar top (rise ~800,\nunproven), dashed; 0 = only the rings"},
+    // 0.23.13 (ST2): the Thor pillar displays - written after their item ran, on again in the first level (TmLinksTick)
+    {"Puzzle", "ThorAreas", "0", "0.23.13 (puzzle.thor): 1 = the Thor pillar areas on again in the first level"},
+    {"Puzzle", "ThorMap", "0", "0.23.13 (puzzle.thormap): 1 = the Thor pillar height map on again in the first level"},
+    {"Puzzle", "ThorLoose", "0", "0.23.13 (puzzle.thorloose): 1 = the outline of all reachable cells on again in the first "
+                                 "level"},
     {"Cheats", "Enabled", "1", "0.8: 1 = the Cheats page (god mode, one-hit kill, enemy health, infinite ammo, fill 'er up, "
                                "cheat codes) can switch;\n0 = the page only lists them (also needs [Cheat] "
                                "Experimental=1)"},
@@ -794,6 +803,17 @@ const OptDef kOpts[] = {
                                 "trglabels)"},
     {"Debug", "Legend", "0", "0.14: 1 = the legend top right on from the start (dbg.legend)"},
     {"Debug", "Markup", "0", "0.14: 1 = draw.markup on from the start"},
+    // 0.23.13 (ST2, owner 2026-12-08 "merken"): displays without a start key until now - written after their item ran
+    // (Item::ini), switched on again in the first level (TmLinksTick, the item's own checks decide)
+    {"Debug", "Ledges", "0", "0.23.13 (draw.ledges): 1 = only the ledge-grab markup on again in the first level"},
+    {"Debug", "Plates", "0", "0.23.13 (dbg.plates): 1 = pressure plates / weights / pole holes on again in the first level "
+                             "(needs Enabled=1)"},
+    {"Debug", "FallBox", "0", "0.23.13 (fall.box): 1 = the fall height box on again in the first level"},
+    {"Debug", "TraceArcs", "0", "0.23.13 (trace.arcs): 1 = Lara's flight arc and the throw path on again in the first level"},
+    {"Debug", "JumpPreview", "0", "0.23.13 (jump.preview): 1 = the dashed jump preview on again in the first level"},
+    {"Debug", "JumpCatch", "0", "0.23.13 (jump.catch): 1 = the catch tube round the markup lines on again in the first "
+                                "level (with JumpPreview)"},
+    {"Debug", "EnemyPanel", "0", "0.23.13 (enemy.panel): 1 = the enemy panel at the right edge on again in the first level"},
     {"Debug", "TriggerMax", "256", "0.14: at most this many triggers drawn per frame, the nearest to the camera first, "
                                    "1 .. 512 (0.16: 256, was 64 - a corridor of\nthe manor has 98; the legend shows "
                                    "GEKAPPT / capped when the cap is hit)"},
@@ -1132,6 +1152,8 @@ const OptDef kOpts[] = {
     {"Light", "Demote", "0", "0.22.18 (light.demote): 1 = a shadow caster beyond the 3 shadow places takes a free plain "
                              "place without a\nshadow (the farthest from the camera) instead of being dropped; 0 = the "
                              "game's drop"},
+    {"Light", "CutLabels", "0", "0.23.13 (ST2, light.cutlabels): 1 = the light cut labels on again in the first level "
+                                "(written after the item ran)"},
     {"Lamp", "Enabled", "0", "0.22.82 (lamp.on): 1 = Lara as a lamp from the start - TruMenu switches Lara's flashlight on "
                              "(the game's message\n0x19b) and gives its point light (DTP 3408) the values below every "
                              "frame; 0 = off (the game's light)"},
@@ -1876,6 +1898,8 @@ void InvincibleTick(); // 0.3 player.invincible: health = MaxHealth once per gam
 void GsFrameTick();    // 0.23.1 (MOD1): [DLC2] DPad, [Hints], give lists, then the modules (Golden) - was GoldenTick
 void CheatsTick();     // 0.8 Cheats page: [Cheats] Persist restore, infinite ammo re-apply (game thread)
 void TmCheatsTick();   // 0.23.12 (TMS1): [CheatsKept] restore with KeepCheatsOnClose=1 (after SetLastAction's section)
+void TmLinksTick();    // 0.23.13 (ST2): the Item::atStart keys in the first level (after TmCheatsTick)
+extern bool g_tmLinksRestored;
 void SaveLoadTick();   // 0.18 save.load: a confirmed request, then its progress (game thread)
 void AiTick();         // 0.19 dumb AI: purge / gate patches / brain flags (game thread, section "0.19 dumb AI")
 void SndMuteTick();    // 0.20 media.mutemusic / media.muteambient (game thread, section "0.20 collectibles")
@@ -2367,6 +2391,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         NoDamageTick();                      // 0.10.2: cheat.godfull no-damage bit [0xfada74] & 0x20000
         CheatsTick();                         // 0.8: [Cheats] Persist restore, infinite ammo re-apply
         TmCheatsTick();                       // 0.23.12 (TMS1): [CheatsKept] restore (KeepCheatsOnClose=1), once
+        TmLinksTick();                        // 0.23.13 (ST2): Item::atStart keys (displays) once in the first level
         SaveLoadTick();                       // 0.18 save.load (cheap: one flag while idle)
         AiTick();                             // 0.19 dumb AI (cheap while everything is off: no walk)
         SndMuteTick();                        // 0.20 music / ambience mutes (cheap while off: one flag each)
@@ -6937,6 +6962,7 @@ bool RunDrawMarkup(const char *arg, char *o, size_t n) {
     if (!g_drawOk) { Out(o, n, "markup / projection code not verified"); return false; }
     bool on = BoolArg(arg, g_drawMarkup != 0);
     InterlockedExchange(&g_drawMarkup, on ? 1 : 0);
+    if (!on && g_drawLedges) IniKeepInt("Debug", "Ledges", 0);   // 0.23.13 (ST2): its partner key follows
     if (!on) InterlockedExchange(&g_drawLedges, 0);
     Out(o, n, "draw.markup %d", on ? 1 : 0);
     return true;
@@ -16718,6 +16744,7 @@ void SettingsReload() {
     ReadOptions(g_asiDir);
     g_logOverlay = g_logOverlayAtStart ? 1 : 0;
     g_logLines = g_logLinesAtStart;
+    g_tmLinksRestored = false;               // 0.23.13 (ST2): the Item::atStart keys again in the next level frame
 }
 bool SettingsResetToIni(char *o, size_t n) {
     const int dropped = TmSessClear();
@@ -48414,6 +48441,10 @@ void ValTmRestartKeys(char *o, size_t n) {
     }
     LabelAdd(o, n, &used, g_qbLang == 0 ? " - wirkt nach Neustart" : " - after a restart");
 }
+// 0.23.13 (ST2): menu.goto / settings.keyrow (section "0.23.13 jump to a bar row" after QbPagesBuild)
+void ValMenuGoto(char *o, size_t n);
+bool RunMenuGoto(const char *arg, char *o, size_t n);
+bool RunKeyRow(const char *arg, char *o, size_t n);
 void ValModules(char *o, size_t n);
 bool ModuleRefuses(const Item *item, char *o, size_t n);   // true = the item's module / sub-module is off (o = reason)
 bool ModuleUnknownWhy(const char *id, char *o, size_t n);  // true = an id of a known module that is not built in
@@ -48549,7 +48580,8 @@ const Item kItems[] = {
      RunGuardOverlay},
     {"guard.dump", "action", "TruGuard: full dump + thread snapshot now (arg = reason; also works while hung)", false,
      ValGuardOverlay, RunGuardDump},
-    {"overlay.position", "bool", "Lara position overlay", false, ValOverlay, RunOverlay},
+    {"overlay.position", "bool", "Lara position overlay ([Menu] Overlay)", false, ValOverlay, RunOverlay, kTmSet,
+     "Menu:Overlay"},                        // 0.23.13 (ST2): the start key, written after a run
     {"overlay.larain", "bool", "0.18: the overlay's line 'Lara in: <trigger> <id>' (every trigger kind, also without a "
                                "trigger layer; [Menu] OverlayLaraIn)", false, ValOvLaraIn, RunOvLaraIn, kTmSet, "Menu:OverlayLaraIn"},
     {"overlay.facing", "bool", "0.22.83 [0|1]: the overlay shows Lara's rotation in degrees, her facing (compass + arrow) "
@@ -48590,10 +48622,10 @@ const Item kItems[] = {
      ValAchStatus, nullptr},
     {"cheat.flight", "bool", "cheatMode + message 12 (flight), needs a level", true, ValCheat, RunCheat, kTmCheat},
     {"cheat.speed", "float", "flight speed per 30 fps frame (RT up / LT down)", false, ValSpeed, RunSpeed, kTmCheat},
-    {"draw.markup", "bool", "markup boxes / poly lines projected with the game camera (experimental)", false,
-     ValDrawMarkup, RunDrawMarkup},
-    {"draw.ledges", "bool", "only ledge-grab markup (flag bit 30), turns draw.markup on", false, ValDrawLedges,
-     RunDrawLedges},
+    {"draw.markup", "bool", "markup boxes / poly lines projected with the game camera (experimental; [Debug] Markup)", false,
+     ValDrawMarkup, RunDrawMarkup, kTmSet, "Debug:Markup"},   // 0.23.13 (ST2): the start key, written after a run
+    {"draw.ledges", "bool", "only ledge-grab markup (flag bit 30), turns draw.markup on ([Debug] Ledges, 0.23.13)", false,
+     ValDrawLedges, RunDrawLedges, kTmSet, "Debug:Ledges", true},   // 0.23.13 (ST2): new key, on again in the first level
     {"draw.scale", "action", "<w> <h> of the projected screen space (default 512 448)", false, ValDrawScale, RunDrawScale},
     {"fav.list", "info", "favourite item ids (Quick access page; [Favorites] Ids)", false, ValFavList, nullptr},
     {"fav.add", "action", "pin <id> to Quick access (also: Y on an item in the menu)", false, ValFavList, RunFavAdd},
@@ -48816,7 +48848,9 @@ const Item kItems[] = {
     {"lamp.solo", "bool", "0.22.94 [0|1]: only the lamp - every other light dark in memory (placed lights' own power 0, "
                           "instance light factor 0, the rest power 0 every frame); needs lamp.on and [Cheat] "
                           "Experimental; undone at 0, at lamp.on 0, at a unit change and (0.22.95) when the lamp has "
-                          "had no light for 2 s", false, ValLbSolo, RunLbSolo},
+                          "had no light for 2 s", false, ValLbSolo, RunLbSolo,
+     kTmSession},                            // 0.23.13 (ST2): ends at a unit change - nothing to keep ([Cheat] Experimental
+                                             // is its gate, not its value)
     // 0.7.1
     {"level.start", "action", "start dlc2 / dlc1 / <unit> as the mission menu does (uigamedata f22 + f27(unit, select, 0, "
                               "1), stdscreenmgr f19 + f7; the intro plays; 0.7.2: select 0 for DLC 2 as the title update, "
@@ -48847,17 +48881,20 @@ const Item kItems[] = {
      ValDevList, nullptr},
     {"time.scale", "float", "timeDilation 0xe7f1d0 (0..10, \"\" = 1)", false, ValTimeScale, RunTimeScale, kTmCheat},
     {"time.pause", "bool", "freeze the world: streamFlags 0xe7f0b8 bit 0x1000", true, ValPause, RunPause, kTmCheat},
-    // 0.10.3 (F7): the sound with the world freeze - runtime switches over the ini keys (TruMenu.ini is not written)
+    // 0.10.3 (F7): the sound with the world freeze - runtime switches over the ini keys; 0.23.12 (TMS1): the key is
+    // written after a run (Item::ini) - kept over a restart with [Menu] KeepSettingsOnClose=1
     {"time.freezesound", "bool", "0.10.3 [Radial] FreezeSound: the sound pauses while the ring holds the world "
-                                 "(pause menu pair 0x5874b0 / 0x5874d0; until the next start)", false, ValFreezeSound,
-     RunFreezeSound, kTmSet, "Radial:FreezeSound"},
+                                 "(pause menu pair 0x5874b0 / 0x5874d0; kept with [Menu] KeepSettingsOnClose=1)", false,
+     ValFreezeSound, RunFreezeSound, kTmSet, "Radial:FreezeSound"},
     {"time.pausesound", "bool", "0.10.3 [Menu] PauseSound: the sound pauses with every other world pause (time.pause, "
-                                "PauseGame; until the next start)", false, ValPauseSound, RunPauseSound, kTmSet, "Menu:PauseSound"},
+                                "PauseGame; kept with [Menu] KeepSettingsOnClose=1)", false, ValPauseSound, RunPauseSound,
+     kTmSet, "Menu:PauseSound"},
     {"time.sound", "info", "0.10.3: sound pause state - switches, pause bit, gameMode, [0xccde88], last action", false,
      ValSoundState, nullptr},
     // 0.10.4 (F7, light shaft): the shader clock TimeVector with every world freeze (pause menu's 0x5bfdf0)
     {"time.freezeclock", "bool", "0.10.4 [Radial] FreezeShaderClock: the shader clock TimeVector holds while the world "
-                                 "is frozen (ring or time.pause; the pause menu's 0x5bfdf0; until the next start)",
+                                 "is frozen (ring or time.pause; the pause menu's 0x5bfdf0; kept with [Menu] "
+                                 "KeepSettingsOnClose=1)",
      false, ValFreezeClock, RunFreezeClock, kTmSet, "Radial:FreezeShaderClock"},
     {"time.clock", "info", "0.10.4: shader clock state - switch, pause bit, gameMode, [0xdb94de], RenderDevice "
                            "+0xfa4c / +0xfa48, last action", false, ValClockState, nullptr},
@@ -48884,8 +48921,11 @@ const Item kItems[] = {
      RunScriptLog, kTmSession},
     {"log.scriptfile", "bool", "0.16: the script lines also into TruMenu.log ('script: ...', MaxLinesPerSecond, repeats "
                                "counted; needs log.script)", false, ValScriptFile, RunScriptFile, kTmSession},
-    {"log.overlay", "bool", "log lines in the bottom-left corner", false, ValLogOverlay, RunLogOverlay},
-    {"log.lines", "int", "lines on the page / overlay (1..64)", false, ValLogLines, RunLogLines},
+    // 0.23.13 (ST2): the log page's look keeps its [Log] start keys (Item::ini, written after a run)
+    {"log.overlay", "bool", "log lines in the bottom-left corner ([Log] Overlay)", false, ValLogOverlay, RunLogOverlay,
+     kTmSet, "Log:Overlay"},
+    {"log.lines", "int", "lines on the page / overlay (1..64; [Log] Lines)", false, ValLogLines, RunLogLines, kTmSet,
+     "Log:Lines"},
     {"log.filter", "action", "only one source (TruLink, TruMenu, script, ...; \"\" / all = every source)", false,
      ValLogFilter, RunLogFilter},
     {"log.clear", "action", "clear the collected lines", false, ValLogCount, RunLogClear},
@@ -48938,14 +48978,15 @@ const Item kItems[] = {
                                "in (others stay); twice within 10 s; owner only", false, ValSaveFolder, RunSaveRestore},
     {"save.import", "action", "<name>: TruMenu.saves\\import\\<name>.TRUSave into the save folder (CRC checked, the old "
                               "state backed up first); twice within 10 s; owner only", false, ValSaveFolder, RunSaveImport},
-    // 0.4
-    {"log.collapse", "bool", "collapse repeated lines (same source + text) into \"text xN (first-last)\"", false,
-     ValLogCollapse, RunLogCollapse},
-    {"log.hidereads", "bool", "drop TruLink's read / scan / watch / ping echo and menu info reads", false,
-     ValLogHideReads, RunLogHideReads},
-    {"log.level", "int", "lines shown: 0 all, 1 warnings + errors, 2 errors (also all / warn / error)", false, ValLogLevel,
-     RunLogLevel},
-    {"log.rate", "int", "max new lines per source and second (0 = no limit)", false, ValLogRate, RunLogRate},
+    // 0.4; 0.23.13 (ST2): Item::ini = their [Log] start keys (log.level = [Log] MinLevel, not [Menu] LogLevel)
+    {"log.collapse", "bool", "collapse repeated lines (same source + text) into \"text xN (first-last)\" ([Log] Collapse)",
+     false, ValLogCollapse, RunLogCollapse, kTmSet, "Log:Collapse"},
+    {"log.hidereads", "bool", "drop TruLink's read / scan / watch / ping echo and menu info reads ([Log] HideLinkReads)",
+     false, ValLogHideReads, RunLogHideReads, kTmSet, "Log:HideLinkReads"},
+    {"log.level", "int", "lines shown: 0 all, 1 warnings + errors, 2 errors (also all / warn / error; [Log] MinLevel)", false,
+     ValLogLevel, RunLogLevel, kTmSet, "Log:MinLevel"},
+    {"log.rate", "int", "max new lines per source and second (0 = no limit; [Log] MaxLinesPerSecond)", false, ValLogRate,
+     RunLogRate, kTmSet, "Log:MaxLinesPerSecond"},
     {"test.list", "info", "TO TEST rows: id [state] hint {note} | ...", false, ValTestList, nullptr},
     {"test.add", "action", "<id> <hint text>: add / update a TO TEST row (id = item id, id:arg or any key)", false,
      ValTestList, RunTestAdd},
@@ -49071,13 +49112,14 @@ const Item kItems[] = {
     {"nav.draw", "action", "0.12 <switch> [0|1]: one NavPower debug switch - planner_areas, planner_areas_solid, "
                            "planner_connectivity, planner_area_normals, obstacles, recent_navprobes, draw_mover3d_path "
                            "(no 0 / 1 = flip)", false, ValNavDraw, RunNavDraw},
-    {"nav.mask", "bool", "0.12: planner layer mask [0x88e454] = 0xffffffff (every layer drawn); 0 = the value before",
-     false, ValNavMask, RunNavMask},
+    {"nav.mask", "bool", "0.12: planner layer mask [0x88e454] = 0xffffffff (every layer drawn); 0 = the value before "
+                         "([Debug] NavMask)", false, ValNavMask, RunNavMask, kTmSet, "Debug:NavMask"},   // 0.23.13 (ST2)
     {"nav.off", "action", "0.12: every NavPower switch TruMenu set and the layer mask back to the values before", false,
      ValNavDraw, RunNavOff},
     // 0.13 Thrall-Labels ([Debug] Enabled; read-only, drawn at Present in a loaded level)
     {"dbg.labels", "bool", "0.13: Thrall-Labels - name, intro id, distance, health, targeter 9 / hit list / condition 2011 "
-                           "(TruShadowCombat 0.5.3) at each thrall near Lara", false, ValLabels, RunLabels},
+                           "(TruShadowCombat 0.5.3) at each thrall near Lara ([Debug] Labels)", false, ValLabels, RunLabels,
+     kTmSet, "Debug:Labels"},                // 0.23.13 (ST2): the start key, written after a run
     // 0.22.36 label filter of dbg.labels / dbg.names ([Debug] LabelCollected / LabelLaraGear)
     {"dbg.labelcollected", "bool", "0.22.36: name labels of picked-up / collected / hidden instances (the 0.21 check): 0 "
                                    "none, 1 grey with 'eingesammelt'", false, ValLblCollected, RunLblCollected},
@@ -49087,8 +49129,8 @@ const Item kItems[] = {
     {"dbg.keyitems", "bool", "0.22.37: key items - carryable parts, switches, doors, grapple points, part -> target lines "
                              "with state (lies / carried? / inserted, uber node)", false, ValDvKeyItems, RunDvKeyItems},
     {"dbg.plates", "bool", "0.22.62: pressure plates, weights and pole holes with their state (pressed / up, weights on it, "
-                           "hole free / filled) - since 0.22.62 apart from dbg.keyitems (default off)", false, ValKiPlates,
-     RunKiPlates},
+                           "hole free / filled) - since 0.22.62 apart from dbg.keyitems (default off; [Debug] Plates, "
+                           "0.23.13)", false, ValKiPlates, RunKiPlates, kTmSet, "Debug:Plates", true},
     {"dbg.hittargets", "bool", "0.22.78 (B3 M41): Hit target markers - every part whose uber state stands in the node "
                                "enableTarget (DLC 2: punch switch 972, capsule switch 978) gets a marker 'hier schlagen' / "
                                "'hit here' at its part, nearest MarkMax within MarkRadius as the 0.20 markers; [HitTarget] "
@@ -49124,8 +49166,8 @@ const Item kItems[] = {
                               "reward ([Debug] HideEmptyPots)", false, ValDvEmptyPots, RunDvEmptyPots},
     // 0.21.7 uber labels (section "0.21.7 uber labels"; read only, drawn at Present in a loaded level)
     {"dbg.uber", "bool", "0.21.7: uber labels - gates / platforms / switches near Lara with their state-graph node and the "
-                         "time left ('Tor: oben, noch 12 s'; [Debug] UberRadius / UberMax / UberMatch)", false, ValUber,
-     RunUber},
+                         "time left ('Tor: oben, noch 12 s'; on / off = [Debug] UberLabels; UberRadius / UberMax / "
+                         "UberMatch)", false, ValUber, RunUber, kTmSet, "Debug:UberLabels"},   // 0.23.13 (ST2)
     {"uber.dump", "action", "0.21.7: every uber instance within [Debug] UberRadius of Lara with node / transition / time "
                             "into TruMenu.log (read only; 0.22.31: + joint-range transitions with the joint's value)", false,
      ValUber, RunUberDump},
@@ -49162,17 +49204,20 @@ const Item kItems[] = {
                                 "switch still needs, one after the other through puzzle.pull (next pull when the figure "
                                 "stands); stops on target, when the switch is locked, a pull is refused, 8 pulls or 60 s",
      true, ValPzTo, RunPzTo},
+    // 0.23.13 (ST2): the four displays below keep their new [Debug] keys (on again in the first level, TmLinksTick)
     {"fall.box", "bool", "0.22.59: fall height box bottom left - height since the take-off (z0 + offset - z, R2), the "
                          "limits a / b / c of the current Lara at run time, colour and the distance to the next limit "
-                         "(default off)", false, ValFallBox, RunFallBox},
+                         "(default off; [Debug] FallBox)", false, ValFallBox, RunFallBox, kTmSet, "Debug:FallBox", true},
     {"trace.arcs", "bool", "0.22.60: draw the arc of Lara's flight from the game's launch call (p0 + v0 t + g t^2 / 2, R2b) to "
-                           "the ground probe hit, the jump target, and the path of the last thrown object (default off)",
-     false, ValArcs, RunArcs},
+                           "the ground probe hit, the jump target, and the path of the last thrown object (default off; "
+                           "[Debug] TraceArcs)", false, ValArcs, RunArcs, kTmSet, "Debug:TraceArcs", true},
     {"jump.preview", "bool", "0.22.62: dashed jump preview while Lara stands - the arcs of the jump kinds in her target "
                              "slots T+0xb00 / T+0xc90 (jump table, R11), 'du landest auf <markup>' or 'kein Ziel, "
-                             "Fallhoehe x m' (default off)", false, ValJumpPreview, RunJumpPreview},
+                             "Fallhoehe x m' (default off; [Debug] JumpPreview)", false, ValJumpPreview, RunJumpPreview,
+     kTmSet, "Debug:JumpPreview", true},
     {"jump.catch", "bool", "0.22.62: a 300-unit tube round the markup lines (poles / ledges) near Lara with the jump preview "
-                           "(radius unproven; default off)", false, ValJumpCatch, RunJumpCatch},
+                           "(radius unproven; default off; [Debug] JumpCatch)", false, ValJumpCatch, RunJumpCatch, kTmSet,
+     "Debug:JumpCatch", true},
     {"bal.nofall", "bool", "0.22.63: cheat - balancing without falling: the beam helper's fall flag (M+0x3bd) stays 0 - the "
                            "three 'mov eax, 1' at 0x742eea / 0x742f16 / 0x742f3b become 0 (4 byte checks), off writes 01 "
                            "back (default off)", true, ValBalNoFall, RunBalNoFall, kTmCheat},
@@ -49345,7 +49390,8 @@ const Item kItems[] = {
     {"puzzle.thor", "bool", "0.22.61, 0.22.68 (B2 1): Thor pillar - where it can be pushed (the unit's terrain mesh, 25-u "
                             "cells, step [Puzzle] ThorStep, foot ThorFoot, flood fill from the pillar) and from where Lara "
                             "reaches a ring -> its next target (exit / artifact; gap ThorGap); areas, rings, track, state "
-                            "line (default off; no push action)", true, ValThor, RunThor},
+                            "line (default off; no push action; [Puzzle] ThorAreas, 0.23.13)", true, ValThor, RunThor, kTmSet,
+     "Puzzle:ThorAreas", true},              // 0.23.13 (ST2): not [Puzzle] ThorStep (that is puzzle.thorstep's value)
     {"puzzle.runehold", "bool", "0.22.68 (B2 5), 0.22.71 (B6 M9): cheat - hold the falling rune blocks of "
                                 "dlc2_hall_ceremony_goo: while a block's animation time is in its up window [9000, 17000) "
                                 "it is written back to 9000 every game frame; the clock runs freely (default off, not "
@@ -49357,11 +49403,13 @@ const Item kItems[] = {
     {"puzzle.thordirect", "bool", "0.22.68 (B2 1): [Puzzle] ThorGalleryDirect - the galleries as direct targets from the "
                                   "top (rise ~800, unproven) dashed (default 0)", true, ValThorDirect, RunThorDirect},
     {"puzzle.thormap", "bool", "0.22.68 (B2 1): Thor pillar - height tiles of 100 u (highest rise: green <= 6, yellow 6 .. "
-                               "20, red > 20, walls > 300 not drawn; default off)", false, ValThorMap, RunThorMap},
+                               "20, red > 20, walls > 300 not drawn; default off; [Puzzle] ThorMap)", false, ValThorMap,
+     RunThorMap, kTmSet, "Puzzle:ThorMap", true},   // 0.23.13 (ST2)
     {"puzzle.thorgap", "int", "0.22.61: [Puzzle] ThorGap - the gap from the pillar's rim to a ledge (100 .. 3000 units, "
                               "default 600)", true, ValThorGap, RunThorGap},
     {"puzzle.thorloose", "bool", "0.22.63, 0.22.68 (B2 1): Thor pillar - the outline of all reachable cells as a thin white "
-                                 "line (default off)", false, ValThorLoose, RunThorLoose},
+                                 "line (default off; [Puzzle] ThorLoose)", false, ValThorLoose, RunThorLoose, kTmSet,
+     "Puzzle:ThorLoose", true},              // 0.23.13 (ST2)
     {"obj.track", "action", "0.22.60 <intro> on|off | list: [Track] samples of an object 5 / s into TruMenu.log (position, "
                             "rotation, hinge, body velocity, sleep bit, Lara's record, way); TruLink: menu obj.track ...",
      true, ValObjTrack, RunObjTrack},
@@ -49374,8 +49422,8 @@ const Item kItems[] = {
      false, ValPzActions, RunPzActions},
     // 0.21.7 shader labels (section "0.21.7 shader labels"; read only, data file [Shader] File)
     {"shader.labels", "bool", "0.21.7: shader labels - terrain batches near Lara: material id, file status / slots / libs "
-                              "and the live shader libs of the material (red SURR, orange PART, green TU)", false, ValShader,
-     RunShader},
+                              "and the live shader libs of the material (red SURR, orange PART, green TU; [Shader] Labels)",
+     false, ValShader, RunShader, kTmSet, "Shader:Labels"},   // 0.23.13 (ST2): the start key, written after a run
     {"shader.reload", "action", "0.21.7: read [Shader] File (TruMenu.shaderlabel.txt) again", false, ValShader,
      RunShaderReload},
     {"shader.dump", "action", "0.21.7: the materials of the batches near Lara (file vs live libs, note) into TruMenu.log",
@@ -49387,8 +49435,8 @@ const Item kItems[] = {
      RunSapReset},
     // 0.21.7 navmesh labels (section "0.21.7 navmesh labels"; read only)
     {"nav.labels", "bool", "0.21.7: navmesh labels - layer.graph #area, unit, flag bits 27 / 26 of +0x30 and the 4-bit "
-                           "values of +0x34 at the areas of the drawn layers near Lara, plus the engine's colour legend",
-     false, ValNavLabels, RunNavLabels},
+                           "values of +0x34 at the areas of the drawn layers near Lara, plus the engine's colour legend "
+                           "([Debug] NavLabels)", false, ValNavLabels, RunNavLabels, kTmSet, "Debug:NavLabels"},   // 0.23.13
     // 0.14 Debug view ([Debug] Enabled; read-only, drawn at Present in a loaded level, also during the flight)
     {"dbg.view", "bool", "0.14: master switch - every 0.14 layer + dbg.labels + draw.markup + the [Debug] ViewNav "
                          "switches on / off (nav.off); each one stays switchable alone", false, ValDvView, RunDvView},
@@ -49412,10 +49460,10 @@ const Item kItems[] = {
                           "[Debug] NameMatch, nearest to the camera first", false, ValDvNames, RunDvNames},
     {"dbg.namefilter", "action", "0.14 <list|*>: object names only for names containing one of the comma-separated parts "
                                  "(e.g. thrall); * = every instance", false, ValDvNameFilter, RunDvNameFilter},
-    {"dbg.namecolour", "action", "0.14 white|yellow|cyan|magenta|RRGGBB: colour of the object names", false,
-     ValDvNameColour, RunDvNameColour},
-    {"dbg.namesize", "action", "0.14 <0.5 .. 3>: font size factor of the object names", false, ValDvNameSize,
-     RunDvNameSize},
+    {"dbg.namecolour", "action", "0.14 white|yellow|cyan|magenta|RRGGBB: colour of the object names ([Debug] NameColour)",
+     false, ValDvNameColour, RunDvNameColour},
+    {"dbg.namesize", "action", "0.14 <0.5 .. 3>: font size factor of the object names ([Debug] NameScale)", false,
+     ValDvNameSize, RunDvNameSize},          // 0.23.13 (ST2): the keys named in the text - menu.goto finds the rows
     // 0.15 render mode ([Debug] Enabled; R0 census + R1 flat view patch 2 / 3 vtable words of tru.exe while active,
     // R2 collision overlay read-only; dbg.view covers slide / enemycoll, not the flat view)
     {"dbg.census", "action", "0.15 [frames]: R0 render census - drawable / device draws per pass id for N frames (default "
@@ -49427,8 +49475,8 @@ const Item kItems[] = {
                                "view's pass mask (live)", false, ValRmPasses, RunRmFlatPass},
     {"dbg.flatpasses", "action", "0.15 <mask>|census|default: the flat view's pass mask (hex, e.g. 0x300; census = the last "
                                  "census' suggestion; default = 0x200)", false, ValRmPasses, RunRmFlatPasses},
-    {"dbg.flatcolour", "action", "0.15 material|class: flat colour per material, or terrain one colour / models another",
-     false, ValRmColour, RunRmColour},
+    {"dbg.flatcolour", "action", "0.15 material|class: flat colour per material, or terrain one colour / models another "
+                                 "([Debug] FlatColour)", false, ValRmColour, RunRmColour},
     {"dbg.flatmodels", "bool", "0.15: models (Lara, enemies, objects) flat too", false, ValRmModels, RunRmModels},
     {"dbg.flatedges", "bool", "0.15: edge pass - each flat draw again as a dark wireframe", false, ValRmEdges, RunRmEdges},
     {"dbg.flatanyrt", "bool", "0.15: flat in every render target (default only targets of the back buffer's size)", false,
@@ -49462,14 +49510,16 @@ const Item kItems[] = {
     {"quick.open", "bool", "0.17: Schnellschalter - the quick-toggle bar at the left edge ([Quick] OpenButtons, default View "
                            "+ Start); the game keeps running, only D-pad / LB / RB / X / Y belong to the bar while it is "
                            "open (0.21.3: X = run the row, Y = pin / unpin it as a favourite)",
-     false, ValQuickOpen, RunQuickOpen},
+     false, ValQuickOpen, RunQuickOpen, kTmReading},   // 0.23.13 (ST2): the bar is open now - a state ([Quick] OpenButtons
+                                                       // is its key combination, not this value)
     {"quick.lang", "action", "0.17 de|en: language of the bar ([Quick] Language; 0.22.18: written to TruMenu.ini)", false, ValQuickLang,
      RunQuickLang},
     {"quick.status", "info", "0.17: bar state - open, page / row, combo and chord window, debug layers on, last action",
      false, ValQuickStatus, nullptr},
     {"shot.oncine", "bool", "0.17: shot pairs (clean + ui at once) when a cutscene starts - the game's cinematic test "
                             "0x453f00 or the camera leaving the gameplay camera [manager+0xb80] ([Shot] OnCine, "
-                            "OnCinePairs, OnCineIntervalMs, OnCineSignal; until the next start)", false, ValShotOnCine,
+                            "OnCinePairs, OnCineIntervalMs, OnCineSignal; OnCine kept with [Menu] KeepSettingsOnClose=1)",
+     false, ValShotOnCine,
      RunShotOnCine, kTmSet, "Shot:OnCine"},
     // 0.17 checkpoint list (Lukas, live 2026-11-06) and position bookmarks (coordinator, live 2026-11-06)
     {"dbg.cp", "action", "0.17 <intro id> [0|1]: the marker of one checkpoint on / off ([Debug] CheckpointHide)", false,
@@ -49644,13 +49694,18 @@ const Item kItems[] = {
     // 0.20.1 (docs\Befund-TruMenu-0201-0611.md): sound list
     {"snd.list", "bool", "0.20.1: sound list overlay - every voice the game plays: group, wave id / stream, volume, state, "
                          "distance ([Sound] List)", false, ValSnList, RunSnList, kTmSet, "Sound:List"},
-    {"snd.pos", "action", "0.20.1 bl|tl|tr|br: corner of the sound list ([Sound] Position)", false, ValSnPos, RunSnPos},
-    {"snd.lines", "action", "0.20.1 <1 .. 40>: lines of the sound list ([Sound] MaxLines)", false, ValSnLines, RunSnLines},
+    // 0.23.13 (ST2): the sound list's look keeps its [Sound] start keys (Item::ini; Position / Sort are text keys, the
+    // value's first word is their INI form: bl / group ...)
+    {"snd.pos", "action", "0.20.1 bl|tl|tr|br: corner of the sound list ([Sound] Position)", false, ValSnPos, RunSnPos,
+     kTmSet, "Sound:Position"},
+    {"snd.lines", "action", "0.20.1 <1 .. 40>: lines of the sound list ([Sound] MaxLines)", false, ValSnLines, RunSnLines,
+     kTmSet, "Sound:MaxLines"},
     {"snd.refresh", "action", "0.20.1 <100 .. 10000>: ms between two walks of the voice pool ([Sound] RefreshMs)", false,
-     ValSnRefresh, RunSnRefresh},
-    {"snd.sort", "action", "0.20.1 group|volume|name: order of the sound list ([Sound] Sort)", false, ValSnSort, RunSnSort},
+     ValSnRefresh, RunSnRefresh, kTmSet, "Sound:RefreshMs"},
+    {"snd.sort", "action", "0.20.1 group|volume|name: order of the sound list ([Sound] Sort)", false, ValSnSort, RunSnSort,
+     kTmSet, "Sound:Sort"},
     {"snd.scale", "action", "0.20.1 <0.5 .. 3>: font scale of the sound list ([Sound] FontScale)", false, ValSnScale,
-     RunSnScale},
+     RunSnScale, kTmSet, "Sound:FontScale"},
     {"snd.playing", "bool", "0.20.1: only audible voices in the sound list ([Sound] OnlyPlaying)", false, ValSnPlaying,
      RunSnPlaying, kTmSet, "Sound:OnlyPlaying"},
     {"snd.music", "bool", "0.20.1: music lines in the sound list ([Sound] ShowMusic)", false, ValSnMusic, RunSnMusic, kTmSet,
@@ -49823,7 +49878,7 @@ const Item kItems[] = {
     {"arachno.hide", "bool", "0.21: spider model not drawn while arachno.on (InstanceDrawable slot 7, [Arachno] Hide)", false,
      ValArHide, RunArHide, kTmSet, "Arachno:Hide"},
     {"arachno.picture", "bool", "0.21: a wobbling picture at each spider while arachno.on ([Arachno] Picture / Image)",
-     false, ValArPic, RunArPic},
+     false, ValArPic, RunArPic, kTmSet, "Arachno:Picture"},   // 0.23.13 (ST2): on / off = Picture (Image = the file)
     {"arachno.mute", "bool", "0.21: spider sounds not started while arachno.on (6 call gates + 1 jump table word, [Arachno] "
                              "Mute)", false, ValArMute, RunArMute, kTmSet, "Arachno:Mute"},
     {"arachno.list", "action", "0.21: every spider instance (drawable, flags, masks, bones, children, LP, draw thread) into "
@@ -49864,8 +49919,8 @@ const Item kItems[] = {
                             "time scale / camera lines; for tools/fight_trace_compare.py; no argument = report; off by default",
      false, ValFt, RunFt, kTmSession},
     {"enemy.panel", "bool", "0.22.11 1|0: Gegneranzeige at the right edge - nearest AI enemy within 3000 units: LP bar, "
-                            "stamina, states, target, attack slot, attack record, last 3 hits, Lara LP / power / time scale",
-     false, ValEp, RunEp},
+                            "stamina, states, target, attack slot, attack record, last 3 hits, Lara LP / power / time scale "
+                            "([Debug] EnemyPanel, 0.23.13)", false, ValEp, RunEp, kTmSet, "Debug:EnemyPanel", true},
     {"ring.bits", "info", "0.22.13: the combat reticle request (K-5) - CM+0x1fc bits 9 / 10 / 11 / 21, HUD group 12 of "
                           "0xfae924, style 0xfae8ac, position, reticle +0x40 bits 6 / 9; read only (an info item: it never "
                           "switches anything)", false, ValRg, nullptr},
@@ -49959,8 +50014,8 @@ const Item kItems[] = {
      false, ValLs, RunLs},
     {"light.cutlabels", "bool", "0.22.10 1|0: the light cut of the set builder 0x504cc0 on screen - a summary line (sets, "
                                 "cut sets, worst 'Li 9 -> 7 (S1 M2 C1 P3) drop 2') and a label at every light that was "
-                                "dropped in the last frame; no argument = report",
-     false, ValLcLabels, RunLcLabels},
+                                "dropped in the last frame; no argument = report ([Light] CutLabels, 0.23.13)",
+     false, ValLcLabels, RunLcLabels, kTmSet, "Light:CutLabels", true},
     {"light.cut", "action", "0.22.10 [frames] [all]: frames (default 3, at most 30) of light sets into TruMenu.log - per set "
                             "the offered list in order (+ kept, - dropped, . not looked at) with light index / kind / "
                             "position; default only the cut sets, 'all' = every set; info only",
@@ -50099,6 +50154,13 @@ const Item kItems[] = {
     {"menu.restartkeys", "info", "0.23.12: the TruMenu keys that act only at the start ([Menu] Scale / Enabled / "
                                  "ToggleButtons / ToggleKey, [Quick] Scale / Top / OpenButtons, [Modules]) with their value "
                                  "now - after a restart", false, ValTmRestartKeys, nullptr},
+    // 0.23.13 (ST2): jump to the bar row of an item / a TruMenu.ini key (the Cheats group's links to the other pages)
+    {"menu.goto", "action", "0.23.13 <item id> | <Section>:<Key>: open the bar on that row (or the window's tree 'Quick bar "
+                            "pages' when the long menu is open) - its groups open for this session only ([Quick] Closed "
+                            "unchanged), the row is marked 2 s; a key finds its row by Item::ini, the items' texts and its "
+                            "comment", false, ValMenuGoto, RunMenuGoto, kTmReading},
+    {"settings.keyrow", "action", "0.23.13 <Section>:<Key>: the bar row of a TruMenu.ini key without jumping (page / group / "
+                                  "row, the item and how it was found)", false, ValMenuGoto, RunKeyRow, kTmReading},
 };
 
 // 0.23.1 (MOD1): kItems with the registered modules' items in place of their marker rows (ItemCount / ItemAt, section
@@ -50189,17 +50251,23 @@ void TmToastKeep(const char *name) {
         if (strcmp(now, v)) IniKeep("Toast", kToastKeys[k].ini, v);
     }
 }
+// a whole integer ("12", "-1")
+bool TmIsInt(const char *v) {
+    char *end = nullptr;
+    strtol(v, &end, 10);
+    return v[0] && end && !*end;
+}
 // an item with Item::ini "<Section>:<Key>" (its runner does not write its start key): the value, when it is a number
-// and differs from what the file / the session holds
+// and differs from what the file / the session holds. 0.23.13 (ST2): a key whose default is no integer (text such as
+// [Sound] Position "br", or a float) takes the value's first word as it is
 void TmIniLinkKeep(const Item &item) {
     const char *colon = strchr(item.ini, ':');
     if (!colon || !g_iniPath[0]) return;
     char section[32], v[64], now[64] = "";
     _snprintf_s(section, sizeof(section), _TRUNCATE, "%.*s", static_cast<int>(colon - item.ini), item.ini);
     TmItemWord(item, v, sizeof(v));
-    char *end = nullptr;
-    strtol(v, &end, 10);
-    if (!v[0] || !end || *end) {
+    const char *def = OptDefault(section, colon + 1);
+    if (!v[0] || (!TmIsInt(v) && TmIsInt(def))) {
         Log(1, "[Settings] %s: value '%s' is no number - [%s] %s not written", item.id, v, section, colon + 1);
         return;
     }
@@ -50235,6 +50303,42 @@ void TmCheatsTick() {
         ++done;
     }
     Log(1, "[Settings] KeepCheatsOnClose=1: %d kept cheat(s) on again in the first level", done);
+}
+// ---- 0.23.13 (ST2) keys without a start read of their own (Item::atStart) ----
+// game thread (PadHook, after TmCheatsTick), once in the first level and again after settings.reset ini: every item
+// with Item::atStart whose value differs from its key (file or session value) runs with the key's value. The runner's
+// own checks decide (debug drawing off, byte check failed, ...); an item of a module that is off is skipped silently.
+// One log line for all of them, none when nothing differed.
+bool g_tmLinksRestored = false;
+bool TmLinkKey(const Item &it, char *section, size_t sn, const char **key) {
+    const char *colon = it.ini ? strchr(it.ini, ':') : nullptr;
+    if (!colon) return false;
+    _snprintf_s(section, sn, _TRUNCATE, "%.*s", static_cast<int>(colon - it.ini), it.ini);
+    *key = colon + 1;
+    return true;
+}
+void TmLinksTick() {
+    if (g_tmLinksRestored || !InLevel()) return;
+    g_tmLinksRestored = true;
+    if (!g_iniPath[0]) return;
+    int done = 0, refused = 0;
+    char list[400] = "";
+    size_t used = 0;
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        char section[32], want[64] = "", now[64] = "", o[300] = "";
+        const char *key = nullptr;
+        if (!it.atStart || !it.run || !TmLinkKey(it, section, sizeof(section), &key) || TmItemRefused(it)) continue;
+        GetPrivateProfileStringA(section, key, OptDefault(section, key), want, sizeof(want), g_iniPath);
+        TmItemWord(it, now, sizeof(now));
+        if (!want[0] || !strcmp(want, now)) continue;
+        const bool ok = ItemRunNow(it.id, want, o, sizeof(o));
+        if (ok) ++done; else ++refused;
+        TextAdd(list, sizeof(list), &used, "%s%s %s%s%s", used ? ", " : "", it.id, want, ok ? "" : " - ", ok ? "" : o);
+    }
+    if (done || refused)
+        Log(1, "[Settings] start keys: %d switch(es) set from TruMenu.ini in the first level, %d refused (%s)", done, refused,
+            list);
 }
 
 void SetLastAction(const char *id, bool ok, const char *text) {
@@ -52792,8 +52896,9 @@ void ValPauseSound(char *o, size_t n) { Out(o, n, "%d", g_pauseSound); }
 bool RunSoundSwitch(int *v, const char *name, const char *key, const char *arg, char *o, size_t n) {
     if (!g_soundOk) { Out(o, n, "sound pause code not verified (0x5874b0 / 0x5874d0) - stays off"); return false; }
     *v = BoolArg(arg, *v != 0) ? 1 : 0;
-    Out(o, n, "%s %d (%s until the next start, TruMenu.ini not written)", name, *v, key);
-    Log(1, "sound: %s %d (%s, runtime only)", name, *v, key);
+    Out(o, n, "%s %d (%s %s)", name, *v, key, g_tmKeepSettings ? "kept: KeepSettingsOnClose=1"   // 0.23.13 (ST2)
+                                                                : "this session: KeepSettingsOnClose=0");
+    Log(1, "sound: %s %d (%s)", name, *v, key);
     return true;
 }
 bool RunFreezeSound(const char *arg, char *o, size_t n) {
@@ -52935,9 +53040,9 @@ void ValFreezeClock(char *o, size_t n) { Out(o, n, "%d", g_freezeClock); }
 bool RunFreezeClock(const char *arg, char *o, size_t n) {
     if (!g_clockOk) { Out(o, n, "shader clock code not verified (0x5bfdf0 / 0x5bf841) - stays off"); return false; }
     g_freezeClock = BoolArg(arg, g_freezeClock != 0) ? 1 : 0;
-    Out(o, n, "time.freezeclock %d ([Radial] FreezeShaderClock until the next start, TruMenu.ini not written)",
-        g_freezeClock);
-    ClkNote(1, "time.freezeclock %d (runtime only)", g_freezeClock);
+    Out(o, n, "time.freezeclock %d ([Radial] FreezeShaderClock %s)", g_freezeClock,   // 0.23.13 (ST2)
+        g_tmKeepSettings ? "kept: KeepSettingsOnClose=1" : "this session: KeepSettingsOnClose=0");
+    ClkNote(1, "time.freezeclock %d", g_freezeClock);
     return true;
 }
 void ValClockState(char *o, size_t n) {
@@ -56114,7 +56219,7 @@ const QbHelp kQbHelp[] = {
     {"dbg.show", "trglabels", "Namen an den Triggern (Objekt, Intro-Id, Form)|Trigger names (object, intro id, shape)"},
     {"dbg.show", "unknown", "Trigger, deren Art TruMenu nicht kennt (grau)|Triggers of a kind TruMenu does not know (grey)"},
     {"dbg.portals", "", "Lade-Bereiche zwischen den Abschnitten (wei\303\237)|Loading areas between the units (white)"},
-    {"shot.oncine", "", "Foto-Paare beim Start jeder Zwischensequenz|Shot pairs at the start of each cutscene"},
+    {"shot.oncine", "", "Foto-Paare bei jeder Zwischensequenz (gemerkt)|Shot pairs at each cutscene (kept)"},   // 0.23.13
     {"cine.pause", "", "Zwischensequenz anhalten, Effekte laufen weiter|Hold the cutscene, effects run on"},   // 0.22
     {"cine.step", "", "Ein Bild der angehaltenen Szene weiter|One frame of the held cutscene"},
     {"ai.why", "", "N\303\244chster Gegner: Ziel, Angriffsplatz, Sperren ins Log|Nearest enemy: target, slot, gates to log"},   // 0.22.9
@@ -56199,8 +56304,9 @@ const QbHelp kQbHelp[] = {
     {"player.unstuck", "mark", "Zur zuletzt gemerkten Marke statt zu sicherem Boden|To the last mark instead of safe "
                                "ground"},
     {"player.safeground", "", "Stand von 'Befreien': sichere Stellen und Gr\303\274nde|State of 'Unstuck': safe spots and reasons"},
-    {"time.freezesound", "", "Ton pausiert, solange das Rad die Welt anh\303\244lt|Sound pauses while the ring holds the world"},
-    {"time.pausesound", "", "Ton pausiert bei jeder Welt-Pause|Sound pauses with every world pause"},
+    {"time.freezesound", "", "Ton pausiert, solange das Rad die Welt anh\303\244lt (gemerkt)|Sound pauses while the ring "
+                             "holds the world (kept)"},   // 0.23.13 (ST2): no longer "until the next start"
+    {"time.pausesound", "", "Ton pausiert bei jeder Welt-Pause (gemerkt)|Sound pauses with every world pause (kept)"},
     {"time.freezeclock", "", "Shader-Uhr steht mit der Welt (Wasser, Licht)|Shader clock stops with the world (water, "
                              "light)"},
     {"costume.next", "", "N\303\244chstes Kost\303\274m der Wechsel-Liste des Spiels|Next costume of the game's cycle list"},
@@ -56508,6 +56614,7 @@ void TmPutModuleRows(QbRow *out, int *n, const char *name) {
     if (!TmOn(m) && g_tmHideOff) return;
     for (int i = 0; i < m->rowN; ++i) TmPutRow(out, n, m->rows[i]);
 }
+void TmLinksBuild();                         // 0.23.13 (ST2), section "0.23.13 jump to a bar row" below
 bool TmPageHasMarker(const QbPage &pg) {
     for (int r = 0; pg.rows && r < pg.n; ++r)
         if (TmMarker(pg.rows[r].id)) return true;
@@ -56527,6 +56634,7 @@ void QbPagesBuild() {
         pg.rows = out;
         pg.n = n;
     }
+    TmLinksBuild();                          // 0.23.13 (ST2): the Cheats group's jump rows (after the modules' rows)
 }
 const char *TmHelpText(const char *id, const char *arg) {
     for (int k = 0; k < g_tmN; ++k)
@@ -56567,6 +56675,272 @@ bool ModuleUnknownWhy(const char *id, char *o, size_t n) {
         return true;
     }
     return false;
+}
+// ---- 0.23.13 (ST2) jump to a bar row: TmKeyRow, menu.goto, the Cheats group's links ----
+// owner 2026-12-08 ("Es muss vor allem logisch sein ... neue Module erkennen, ohne dass wir das manuell nachtragen
+// muessten"; "eine Verlinkung unter Cheats auf die jeweiligen Seiten ist okay"): everything here is found at run time
+// from the tables - kItems with the modules' items, every bar page's rows after QbPagesBuild (the modules' rows
+// included). No list of items, keys or rows. Page Tests is taken only when no other page has the row.
+const char *QbWhy(const QbRow &r);           // section "0.17 quick toggles" below
+bool TmRowIsItem(const QbRow &r) {
+    if (r.kind == kQbLabel || r.kind == kQbGroup || r.kind == kQbNote || r.kind == kQbPlanned) return false;
+    if (r.kind == kQbSndMon || r.kind == kQbCheck || r.kind == kQbSwitch) return false;
+    return r.id && r.id[0] && strcmp(r.id, "-") != 0;
+}
+bool TmRowMatches(const QbRow &r, const char *id, const char *arg) {
+    if (!TmRowIsItem(r) || _stricmp(r.id, id)) return false;
+    return !arg || !arg[0] || !_stricmp(r.arg, arg);
+}
+int TmRowInPage(const QbPage &pg, const char *id, const char *arg) {   // row index, -1 = none
+    for (int i = 0; pg.rows && i < pg.n; ++i)
+        if (TmRowMatches(pg.rows[i], id, arg)) return i;
+    return -1;
+}
+// the first bar row of an item (+ argument when given), not on page avoid; page Tests only as the last choice
+bool TmItemRow(const char *id, const char *arg, int avoid, int *page, int *src) {
+    int testsPage = -1, testsSrc = -1;
+    for (int p = 0; p < kQbPageN; ++p) {
+        const int i = p == avoid ? -1 : TmRowInPage(kQbPages[p], id, arg);
+        if (i < 0) continue;
+        if (kQbPages[p].special == kQsTests) {
+            if (testsPage < 0) { testsPage = p; testsSrc = i; }
+            continue;
+        }
+        *page = p;
+        *src = i;
+        return true;
+    }
+    if (testsPage < 0) return false;
+    *page = testsPage;
+    *src = testsSrc;
+    return true;
+}
+// Item::ini is "<section>:<key>"
+bool TmItemLinks(const Item &it, const char *section, const char *key) {
+    const size_t sl = strlen(section);
+    return it.ini && !_strnicmp(it.ini, section, sl) && it.ini[sl] == ':' && !_stricmp(it.ini + sl + 1, key);
+}
+// "[Section] Key" as a whole name in a text (not "[Section] KeyMore")
+bool TmTextNamesKey(const char *text, const char *section, const char *key) {
+    char want[112];
+    Out(want, sizeof(want), "[%s] %s", section, key);
+    const size_t len = strlen(want);
+    for (const char *p = text ? strstr(text, want) : nullptr; p; p = strstr(p + 1, want)) {
+        const unsigned char c = static_cast<unsigned char>(p[len]);
+        if (!isalnum(c) && c != '_') return true;
+    }
+    return false;
+}
+// the first item named in a text (a word of a-z / 0-9 / '_' / '.' with a dot that FindItem knows) that has a bar row
+const Item *TmItemNamedIn(const char *text, int *page, int *src) {
+    for (const char *p = text; p && *p;) {
+        if (!islower(static_cast<unsigned char>(*p)) || (p > text && (isalnum(static_cast<unsigned char>(p[-1])) || p[-1] == '.'))) {
+            ++p;
+            continue;
+        }
+        char word[64];
+        size_t k = 0;
+        while (k + 1 < sizeof(word) && (islower(static_cast<unsigned char>(p[k])) || isdigit(static_cast<unsigned char>(p[k])) ||
+                                        p[k] == '_' || p[k] == '.'))
+            word[k] = p[k], ++k;
+        word[k] = 0;
+        p += k ? k : 1;
+        while (k && word[k - 1] == '.') word[--k] = 0;
+        const Item *it = strchr(word, '.') ? FindItem(word) : nullptr;
+        if (it && TmItemRow(it->id, nullptr, -1, page, src)) return it;
+    }
+    return nullptr;
+}
+const OptDef *TmOptOf(const char *section, const char *key) {
+    for (int i = 0; i < OptCount(); ++i)
+        if (!_stricmp(OptAt(i).section, section) && !_stricmp(OptAt(i).key, key)) return &OptAt(i);
+    return nullptr;
+}
+bool TmKeyRowBy(int way, const char *section, const char *key, int *page, int *src, const char **itemId) {
+    for (int i = 0; i < ItemCount(); ++i) {
+        const Item &it = ItemAt(i);
+        const bool names = way == 0 ? TmItemLinks(it, section, key) : TmTextNamesKey(it.label, section, key);
+        if (!names || !TmItemRow(it.id, nullptr, -1, page, src)) continue;
+        *itemId = it.id;
+        return true;
+    }
+    return false;
+}
+// TruMenu_Module.h: 1 Item::ini, 2 an item text naming "[Section] Key", 3 an item id in the key's comment
+bool TmKeyRow(const char *section, const char *key, int *page, int *src, const char **itemId, const char **how) {
+    static const char *const kHow[] = {"ini", "text", "comment"};
+    for (int way = 0; way < 2; ++way) {
+        if (!TmKeyRowBy(way, section, key, page, src, itemId)) continue;
+        *how = kHow[way];
+        return true;
+    }
+    const OptDef *d = TmOptOf(section, key);
+    const Item *it = d ? TmItemNamedIn(d->comment, page, src) : nullptr;
+    if (!it) return false;
+    *itemId = it->id;
+    *how = kHow[2];
+    return true;
+}
+// "Page -> group -> row" of a bar row (the group headings above it)
+int QbHeadsAbove(const QbPage &pg, int src, int *heads, int max) {
+    int stack[8];
+    bool valid[8] = {};
+    int depth = 0;
+    for (int i = 0; i < src && i < pg.n; ++i) {
+        const QbRow &r = pg.rows[i];
+        if (r.kind != kQbGroup && r.kind != kQbLabel) continue;
+        const int lv = QbGroupLevel(r);
+        if (lv < 0 || lv >= 8) continue;
+        stack[lv] = i;
+        valid[lv] = true;
+        for (int j = lv + 1; j < 8; ++j) valid[j] = false;
+        depth = lv + 1;
+    }
+    int n = 0;
+    for (int lv = 0; lv < depth && n < max; ++lv)
+        if (valid[lv]) heads[n++] = stack[lv];
+    return n;
+}
+void TmRowPath(int page, int src, bool de, char *o, size_t n) {
+    const QbPage &pg = kQbPages[page];
+    size_t used = 0;
+    o[0] = 0;
+    TextAdd(o, n, &used, "%s", de ? pg.de : pg.en);
+    int heads[8];
+    const int k = QbHeadsAbove(pg, src, heads, 8);
+    for (int i = 0; i < k; ++i) TextAdd(o, n, &used, " -> %s", de ? pg.rows[heads[i]].de : pg.rows[heads[i]].en);
+    TextAdd(o, n, &used, " -> %s", de ? pg.rows[src].de : pg.rows[src].en);
+}
+// menu.goto's target: "<item id> [<row arg>]" or "<Section>:<Key>"; false + o = why not
+bool TmGotoTarget(const char *arg, int *page, int *src, const char **itemId, const char **how, char *o, size_t n) {
+    char a[160];
+    strncpy_s(a, sizeof(a), arg ? arg : "", _TRUNCATE);
+    DvTrim(a);
+    if (!a[0]) { Out(o, n, "usage: menu.goto <item id> [<row arg>] | <Section>:<Key>"); return false; }
+    char *colon = strchr(a, ':'), *space = strchr(a, ' ');
+    if (colon && (!space || colon < space)) {
+        *colon = 0;
+        if (TmKeyRow(a, colon + 1, page, src, itemId, how)) return true;
+        Out(o, n, "[%s] %s: no bar row (no item names the key)", a, colon + 1);
+        return false;
+    }
+    if (space) *space++ = 0;
+    const Item *item = FindItem(a);
+    if (item && ModuleRefuses(item, o, n)) return false;   // a module that is off: its rows are grey / hidden
+    *itemId = item ? item->id : nullptr;
+    *how = "item";
+    if (TmItemRow(a, space, -1, page, src)) return true;
+    Out(o, n, "%s%s%s: no bar row", a, space ? " " : "", space ? space : "");
+    return false;
+}
+// the request for the render thread (QbJumpTick, section "0.23.13 jump" after QbBuild)
+struct QbJumpReq { int page, src; };
+QbJumpReq g_qbJumpNext = {-1, -1};           // written before g_qbJumpReq is set
+volatile LONG g_qbJumpReq = 0;
+char g_qbJumpText[200] = "-";                // the last jump (ValMenuGoto)
+void ValMenuGoto(char *o, size_t n) { Out(o, n, "last: %s", g_qbJumpText); }
+bool RunMenuGoto(const char *arg, char *o, size_t n) {
+    int page = -1, src = -1;
+    const char *itemId = nullptr, *how = "";
+    if (!TmGotoTarget(arg, &page, &src, &itemId, &how, o, n)) return false;
+    if (!g_qbEnabled && !g_menuOpen) { Out(o, n, "quick-toggle bar off ([Quick] Enabled=0) and the menu is closed"); return false; }
+    char path[180];
+    TmRowPath(page, src, false, path, sizeof(path));
+    Out(g_qbJumpText, sizeof(g_qbJumpText), "%s (%s)", path, how);
+    g_qbJumpNext.page = page;
+    g_qbJumpNext.src = src;
+    InterlockedExchange(&g_qbJumpReq, 1);
+    Out(o, n, "menu.goto %s (%s%s%s)", path, how, itemId ? ", item " : "", itemId ? itemId : "");
+    return true;
+}
+bool RunKeyRow(const char *arg, char *o, size_t n) {
+    int page = -1, src = -1;
+    const char *itemId = nullptr, *how = "";
+    if (!arg || !strchr(arg, ':')) { Out(o, n, "usage: settings.keyrow <Section>:<Key>"); return false; }
+    if (!TmGotoTarget(arg, &page, &src, &itemId, &how, o, n)) return false;
+    char path[180];
+    TmRowPath(page, src, false, path, sizeof(path));
+    Out(o, n, "%s: %s (item %s, found by %s)", arg, path, itemId ? itemId : "-", how);
+    return true;
+}
+// the Cheats group's links (page Rescue / cheats -> group Cheats): one row "-> <row> (<page>)" per cheat item
+// (Item::keep kTmCheat, the core's and every module's) whose row stands on another page; built once after the modules'
+// rows. A link is grey with its target's reason (module off, plugin missing, check failed: QbWhy of the target row).
+const char *const kTmCheatGroup = "rc_cheats";   // the group key the links end (kQbRescue)
+const int kTmLinkMax = 32, kTmLinkPageMax = 384;
+char g_tmLinkText[kTmLinkMax][2][112];
+QbRow g_tmLinkRows[kTmLinkPageMax];
+struct TmLinkTo { int page, src; };
+TmLinkTo g_tmLinkTo[kTmLinkMax];
+int g_tmLinkN = 0;
+bool TmGroupAt(const char *key, int *page, int *head) {
+    for (int p = 0; p < kQbPageN; ++p)
+        for (int i = 0; kQbPages[p].rows && i < kQbPages[p].n; ++i) {
+            const QbRow &r = kQbPages[p].rows[i];
+            if (r.kind != kQbGroup || _stricmp(r.arg, key)) continue;
+            *page = p;
+            *head = i;
+            return true;
+        }
+    return false;
+}
+int TmGroupEnd(const QbPage &pg, int head) {   // the row after the group's last row
+    const int lv = QbGroupLevel(pg.rows[head]);
+    for (int i = head + 1; i < pg.n; ++i) {
+        const QbRow &r = pg.rows[i];
+        if ((r.kind == kQbGroup || r.kind == kQbLabel) && QbGroupLevel(r) <= lv) return i;
+    }
+    return pg.n;
+}
+bool TmCheatLink(const Item &it, int page, int k, QbRow *row) {
+    if (it.keep != kTmCheat || !it.run || TmRowInPage(kQbPages[page], it.id, nullptr) >= 0) return false;
+    int tp = -1, ts = -1;
+    if (!TmItemRow(it.id, nullptr, page, &tp, &ts) || kQbPages[tp].special == kQsTests) return false;
+    const QbPage &tpg = kQbPages[tp];
+    const QbRow &t = tpg.rows[ts];
+    int heads[8];
+    const int hn = QbHeadsAbove(tpg, ts, heads, 8);   // the row's own group names it ("Adrenalin (Lara)")
+    const QbRow *g = hn ? &tpg.rows[heads[hn - 1]] : nullptr;
+    Out(g_tmLinkText[k][0], sizeof(g_tmLinkText[k][0]), "-> %s (%s%s%s)", t.de, tpg.de, g ? " / " : "", g ? g->de : "");
+    Out(g_tmLinkText[k][1], sizeof(g_tmLinkText[k][1]), "-> %s (%s%s%s)", t.en, tpg.en, g ? " / " : "", g ? g->en : "");
+    *row = {g_tmLinkText[k][0], g_tmLinkText[k][1], "menu.goto", it.id, kQbAction, -1, kQcNone, 0, kQbCheat, 0};
+    g_tmLinkTo[k].page = tp;
+    g_tmLinkTo[k].src = ts;
+    return true;
+}
+void TmLinksBuild() {
+    int page = -1, head = -1;
+    if (!TmGroupAt(kTmCheatGroup, &page, &head)) return;
+    const QbPage &pg = kQbPages[page];           // rows / n are mutable (struct QbPage)
+    QbRow links[kTmLinkMax];
+    int k = 0;
+    for (int i = 0; i < ItemCount() && k < kTmLinkMax; ++i)
+        if (TmCheatLink(ItemAt(i), page, k, &links[k])) ++k;
+    if (!k) return;
+    if (pg.n + k > kTmLinkPageMax) {
+        Log(1, "0.23.13 cheat links: page %s has %d rows, %d links do not fit (%d) - none added", pg.en, pg.n, k,
+            kTmLinkPageMax);
+        return;
+    }
+    const int end = TmGroupEnd(pg, head);
+    int n = 0;
+    for (int i = 0; i <= pg.n; ++i) {
+        for (int j = 0; i == end && j < k; ++j) g_tmLinkRows[n++] = links[j];
+        if (i < pg.n) g_tmLinkRows[n++] = pg.rows[i];
+    }
+    pg.rows = g_tmLinkRows;
+    pg.n = n;
+    g_tmLinkN = k;
+}
+// a menu.goto row: grey with the reason of its target row ("" = usable)
+const char *TmGotoWhy(const QbRow &r) {
+    if (!r.id || _stricmp(r.id, "menu.goto")) return "";
+    for (int k = 0; k < g_tmLinkN; ++k) {
+        if (r.de != g_tmLinkText[k][0]) continue;
+        const QbRow &t = kQbPages[g_tmLinkTo[k].page].rows[g_tmLinkTo[k].src];
+        return _stricmp(t.id, "menu.goto") ? QbWhy(t) : "";
+    }
+    return "";
 }
 void TmLine(const TmModule *m, char *o, size_t n) {
     char state[400] = "";
@@ -56825,6 +57199,8 @@ bool QbRowOn(const QbRow &r) {
 }
 const char *WvRowWhy(const char *id, const char *arg);   // 0.23.0 (GI1), section "weapon values, give lists"
 const char *QbWhy(const QbRow &r) {
+    const char *gw = TmGotoWhy(r);           // 0.23.13 (ST2): a jump row - its target's reason (module off, plugin missing)
+    if (gw[0]) return gw;
     const char *wv = WvRowWhy(r.id, r.arg);  // 0.23.0 (GI1): a give-list row whose object has no .drm
     if (wv[0]) return wv;
     RadItem e;
@@ -57198,7 +57574,25 @@ bool QbClosedHas(const char *word) {
         if (!_stricmp(t, word)) return true;
     return false;
 }
+// 0.23.13 (ST2): groups a jump (menu.goto) opened for this session only - never in [Quick] Closed; a group the owner
+// opens / closes himself leaves the list (QbGroupSet)
+char g_qbOpenOnce[512] = "";                 // render thread: comma list of group keys
+void QbOpenOnceAdd(const char *key) {
+    if (ListHas(g_qbOpenOnce, key)) return;
+    size_t used = strlen(g_qbOpenOnce);
+    TextAdd(g_qbOpenOnce, sizeof(g_qbOpenOnce), &used, "%s%s", used ? "," : "", key);
+}
+void QbOpenOnceDrop(const char *key) {
+    if (!g_qbOpenOnce[0] || !ListHas(g_qbOpenOnce, key)) return;
+    char copy[sizeof(g_qbOpenOnce)], *context = nullptr;
+    strncpy_s(copy, sizeof(copy), g_qbOpenOnce, _TRUNCATE);
+    g_qbOpenOnce[0] = 0;
+    size_t used = 0;
+    for (char *t = strtok_s(copy, ", ", &context); t; t = strtok_s(nullptr, ", ", &context))
+        if (_stricmp(t, key)) TextAdd(g_qbOpenOnce, sizeof(g_qbOpenOnce), &used, "%s%s", used ? "," : "", t);
+}
 bool QbGroupClosed(const char *key) {
+    if (g_qbOpenOnce[0] && ListHas(g_qbOpenOnce, key)) return false;   // 0.23.13 (ST2): opened by a jump
     if (QbClosedHas(key)) return true;
     if (!QbStartClosed(key)) return false;
     char open[64];
@@ -57207,6 +57601,7 @@ bool QbGroupClosed(const char *key) {
 }
 // 0.22.25 (Q45): whole keys only - a list that does not fit is not taken (false, logged; before: a cut key in the INI)
 bool QbGroupSet(const char *key, bool closed) {
+    QbOpenOnceDrop(key);                     // 0.23.13 (ST2): the owner's own choice counts from now on
     char rebuilt[sizeof(g_qbClosed)] = "", copy[sizeof(g_qbClosed)];
     size_t used = 0;
     bool fits = true;
@@ -58102,6 +58497,48 @@ void QbMarkFavs(int page) {
         if (QbDynFav(k, id, sizeof(id), arg, sizeof(arg))) v.fav = has(id, arg);
     }
 }
+// ---- 0.23.13 (ST2) jump: the render thread takes menu.goto's request (QuickTick, before its early returns) ----
+// page set, the groups above the row opened for this session only (g_qbOpenOnce), the row selected and marked 2 s;
+// the bar opens when neither it nor the long menu is open; with the long menu open its tree "Quick bar pages" opens
+// there (PageQbAll, g_qbWinJump)
+int g_qbHlPage = -1, g_qbHlSrc = -1;         // the marked row
+DWORD g_qbHlUntil = 0;
+bool g_qbWinJump = false;                    // the long menu still has to open its tree / scroll to the row
+bool QbJumpMarked(int page, int src) {
+    return page == g_qbHlPage && src == g_qbHlSrc && static_cast<LONG>(g_qbHlUntil - GetTickCount()) > 0;
+}
+void QbJumpOpenGroups(const QbPage &pg, int src) {
+    int heads[8];
+    const int k = QbHeadsAbove(pg, src, heads, 8);
+    for (int i = 0; i < k; ++i) {
+        const QbRow &h = pg.rows[heads[i]];
+        if (h.kind == kQbGroup && QbGroupClosed(h.arg)) QbOpenOnceAdd(h.arg);
+    }
+}
+void QbJumpTick() {
+    if (g_qbWinJump && !QbJumpMarked(g_qbHlPage, g_qbHlSrc)) g_qbWinJump = false;   // the menu was not drawn in time
+    if (!InterlockedExchange(&g_qbJumpReq, 0)) return;
+    const int page = g_qbJumpNext.page, src = g_qbJumpNext.src;
+    if (page < 0 || page >= kQbPageN || src < 0 || src >= kQbPages[page].n) return;
+    QbJumpOpenGroups(kQbPages[page], src);
+    g_qbPage = page;
+    QbBuild(page);
+    for (int v = 0; v < g_qbViewN; ++v) {
+        if (g_qbView[v].src != src) continue;
+        g_qbRow[page] = v;
+        break;
+    }
+    g_qbHlPage = page;
+    g_qbHlSrc = src;
+    g_qbHlUntil = GetTickCount() + 2000;
+    g_qbWinJump = g_menuOpen != 0;
+    if (!g_menuOpen && !g_qbOpen && g_qbEnabled) {
+        InterlockedExchange(&g_qbOpen, 1);
+        InterlockedExchange(&g_qbJust, 1);
+    }
+    Log(2, "quick: menu.goto -> %s (groups opened for this session: %s)", g_qbJumpText,
+        g_qbOpenOnce[0] ? g_qbOpenOnce : "-");
+}
 
 // 0.22.18: the bar's groups in the long menu - a collapsible header per group (a sub-group indented one step, its
 // rows too), the rows hidden while their group is closed; open at first unless the group starts closed in the bar
@@ -58693,6 +59130,7 @@ void QuickTick() {
     if (have) pad = g_pad[g_lastPad];
     LeaveCriticalSection(&g_padLock);
     const WORD b = have ? static_cast<WORD>(pad.wButtons & kQbOwn) : 0;
+    QbJumpTick();                            // 0.23.13 (ST2): menu.goto's request (page, groups, row, mark)
     QbPageKeep();                            // 0.22.19: [Quick] LastPage after a page change / at the close
     if (!g_qbOpen) g_qbSavesPageSeen = 0;    // 0.18: reopened on the Saves page = a fresh scan
     // 0.21.6 quick command line: FocusButton (L3) alone opens / closes it; while open it has D-pad up / down, A, B
@@ -58956,6 +59394,9 @@ void DrawQuick() {
             dl->AddRectFilled(ImVec2(x0 + 2.0f, y - 1.0f), ImVec2(x0 + w - 2.0f, y + rowH - 1.0f), IM_COL32(70, 110, 190, 150), 3.0f);
             dl->AddRectFilled(ImVec2(x0 + 2.0f, y - 1.0f), ImVec2(x0 + 5.0f, y + rowH - 1.0f), IM_COL32(255, 220, 90, 255));
         }
+        if (v.src >= 0 && QbJumpMarked(g_qbPage, v.src))   // 0.23.13 (ST2): the row menu.goto jumped to (2 s)
+            dl->AddRect(ImVec2(x0 + 2.0f, y - 1.0f), ImVec2(x0 + w - 2.0f, y + rowH - 1.0f), IM_COL32(255, 220, 90, 255), 3.0f,
+                        0, 2.0f);
         // 0.22.18: a thin guide line per open group level under its "[" (rows of an open group only)
         for (int k = 0; k < v.depth; ++k) {
             const float gx = x0 + pad + static_cast<float>(k) * ind + guideDx;
@@ -77975,6 +78416,20 @@ void PageQbRow(const QbRow &r, int page, int index) {
         ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "(%s)", why);
     }
 }
+// 0.23.13 (ST2): a heading row index among the jump target's groups
+bool QbIndexIn(const int *heads, int n, int i) {
+    for (int k = 0; k < n; ++k)
+        if (heads[k] == i) return true;
+    return false;
+}
+// the row menu.goto jumped to: a yellow frame for 2 s, scrolled into view once
+void QbWinMark() {
+    ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(), IM_COL32(255, 220, 90, 255), 3.0f,
+                                        0, 2.0f);
+    if (!g_qbWinJump) return;
+    ImGui::SetScrollHereY(0.5f);
+    g_qbWinJump = false;
+}
 void PageQbAll() {
     ImGui::TextWrapped("0.21.5: every static row of the quick bar pages, from the same tables (same items, same state). The "
                        "ring is frozen (no new entries); each of its entries is a bar row, so it is reachable here too. "
@@ -77984,15 +78439,24 @@ void PageQbAll() {
         if (!pg.rows || pg.n <= 0) continue;
         char head[96];
         Out(head, sizeof(head), "%s / %s (%d)###qbpage%d", pg.de, pg.en, pg.n, p);
+        const bool jump = g_qbWinJump && p == g_qbHlPage;   // 0.23.13 (ST2): menu.goto - open the tree to the row
+        if (jump) ImGui::SetNextItemOpen(true);
         if (!ImGui::TreeNode(head)) continue;
+        int heads[8] = {};
+        const int hn = jump ? QbHeadsAbove(pg, g_qbHlSrc, heads, 8) : 0;
         QbMenuGroups groups;                 // 0.22.18: the bar's groups as collapsible headers
         for (int i = 0; i < pg.n; ++i) {
             const QbRow &r = pg.rows[i];
-            if (r.kind == kQbLabel || r.kind == kQbGroup) { groups.Head(r); continue; }
+            if (r.kind == kQbLabel || r.kind == kQbGroup) {
+                if (QbIndexIn(heads, hn, i)) ImGui::SetNextItemOpen(true);
+                groups.Head(r);
+                continue;
+            }
             if (!groups.Show()) continue;
             ImGui::PushID(i);
             PageQbRow(r, p, i);
             ImGui::PopID();
+            if (QbJumpMarked(p, i)) QbWinMark();
         }
         groups.End();
         ImGui::TreePop();
@@ -78608,7 +79072,8 @@ void MpLogKeys() {
 }
 // one page header of the big window
 bool MenuPage(const char *label, const char *key, ImGuiTreeNodeFlags flags = 0) {
-    if (g_mpRemember) ImGui::SetNextItemOpen(MpHas(g_mpOpen, key), ImGuiCond_Once);
+    if (g_qbWinJump && !strcmp(key, "qbpages")) ImGui::SetNextItemOpen(true);   // 0.23.13 (ST2): menu.goto
+    else if (g_mpRemember) ImGui::SetNextItemOpen(MpHas(g_mpOpen, key), ImGuiCond_Once);
     const bool open = TmCollapsingHeader(label, flags);
     if (g_mpRemember && ImGui::IsItemToggledOpen()) {
         char next[sizeof(g_mpOpen)];

@@ -44,6 +44,9 @@ struct Item {
     int keep;                                // 0.23.12 (TMS1): TmKeep (left out = kTmSet)
     const char *ini;                         // 0.23.12: "<Section>:<Key>" the item's value is written to after a run
                                              // (items whose runner does not write its start key itself); nullptr = none
+    bool atStart;                            // 0.23.13 (ST2): the key of Item::ini has no start read of its own - the
+                                             // core runs the item once with the key's value in the first level
+                                             // (TmLinksTick; the runner's own checks decide). Left out = false
 };
 // quick-bar rows (section "0.17 quick toggles" of TruMenu.cpp)
 enum QbKind { kQbBool = 0, kQbValue, kQbAction, kQbInfo, kQbChoice, kQbLabel, kQbPlanned,
@@ -139,6 +142,10 @@ struct TmRegistrar {
 void Log(int level, _Printf_format_string_ const char *fmt, ...);
 void Out(char *out, size_t size, _Printf_format_string_ const char *fmt, ...);
 bool BoolArg(const char *arg, bool current);  // "" toggles, "0" / "1" / on / true set
+// 0.23.13 (ST2): the bar rows of a TruMenu.ini key, found at run time from Item::ini, the items' texts ("[Section] Key")
+// and the key's comment (an item id in it) over every page's rows - modules included, no list. page / src = the first
+// row (page index in the bar, row index in its table); false = no row. how: "ini", "text" or "comment"
+bool TmKeyRow(const char *section, const char *key, int *page, int *src, const char **itemId, const char **how);
 int OptInt(const char *ini, const char *section, const char *key);   // default from the tables (kOpts + modules)
 void IniKeepInt(const char *section, const char *key, long value);   // writes one key of TruMenu.ini now
                                               // (0.23.12: or for the session only - the key's OptDef::keep class)

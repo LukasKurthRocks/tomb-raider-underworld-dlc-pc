@@ -2973,6 +2973,59 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.13 - ST2: keys for the displays, menu.goto, the Cheats group's links (2026-12-08)
+
+Built on 0.23.12 into the workspace folder `local_results/st2_0812/build` (not installed; md5 of `TruMenu.asi`
+`0700386d6c7e61c886fb4fcc385aad1b`, 3 484 672 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. The
+owner (2026-12-08): "it must above all be logical - it must also recognise new modules without us adding them by hand";
+"a link under Cheats to the respective pages is okay".
+
+- **Keys for the displays** ("merken"): 11 new TruMenu.ini keys, default 0, written after their item ran (`Item::ini`)
+  and - new field `Item::atStart` - switched on again once in the first level (`TmLinksTick`, game thread, after
+  `TmCheatsTick`; the item's own checks decide; one line `[Settings] start keys: N switch(es) set from TruMenu.ini in
+  the first level, M refused (...)`; again after `settings.reset` / `settings.reset ini`): `[Debug] Ledges / Plates /
+  FallBox / TraceArcs / JumpPreview / JumpCatch / EnemyPanel` (`draw.ledges`, `dbg.plates`, `fall.box`, `trace.arcs`,
+  `jump.preview`, `jump.catch`, `enemy.panel`), `[Puzzle] ThorAreas / ThorMap / ThorLoose` (`puzzle.thor / thormap /
+  thorloose`), `[Light] CutLabels` (`light.cutlabels`). `draw.markup 0` also writes `[Debug] Ledges=0` (it switches the
+  ledges off).
+- **Items linked to the start key they already had** (`Item::ini`, the start read stays): `overlay.position` ([Menu]
+  Overlay), `draw.markup` ([Debug] Markup), `nav.mask` ([Debug] NavMask), `nav.labels` ([Debug] NavLabels), `dbg.labels`
+  ([Debug] Labels), `dbg.uber` ([Debug] UberLabels), `shader.labels` ([Shader] Labels), the log page `log.overlay /
+  lines / collapse / hidereads / level / rate` ([Log] Overlay / Lines / Collapse / HideLinkReads / MinLevel /
+  MaxLinesPerSecond - `log.level` is `[Log] MinLevel`, not `[Menu] LogLevel`), the sound list `snd.pos / lines / refresh
+  / sort / scale` ([Sound] Position / MaxLines / RefreshMs / Sort / FontScale), `arachno.picture` ([Arachno] Picture),
+  module Golden `golden.enabled / hud / unlockscreen / title / pda / sentence` ([Golden] Enabled / HudName / Screen /
+  ScreenTitle / PdaEntry / ScreenSentence). `TmIniLinkKeep` takes a text key (default no integer: `br`, `group`,
+  `1.0`) as the value's first word. Classes: `lamp.solo` kTmSession (ends at a unit change), `quick.open` kTmReading
+  (`[Quick] OpenButtons` is its key combination). Not linked: `camera.fov` (a reading of the current camera),
+  `player.health` (a one-time set). The texts of `time.freezesound / pausesound / freezeclock`, `shot.oncine` no longer
+  say "until the next start".
+- **Key -> bar row at run time** (`TmKeyRow`, `TruMenu_Module.h`): 1 an item with `Item::ini` "Section:Key", 2 an item
+  whose text names "[Section] Key", 3 an item id in the key's comment - each with a bar row on any page (the modules'
+  rows included, page Tests last). No hand table: a new module's rows are found the same way.
+- **`menu.goto <item id> [<row arg>] | <Section>:<Key>`** (and `settings.keyrow <Section>:<Key>`, the row without the
+  jump): the bar opens on the row's page, the groups above it open **for this session only** (`g_qbOpenOnce`, `[Quick]
+  Closed` is not written; the owner's own open / close of such a group counts again), the row is selected and framed
+  yellow for 2 s. With the long menu open: the section "Quick bar pages" and the page's tree open to the row, it is
+  scrolled into view and framed. An item of a module that is off: refused with the module's reason.
+- **Rescue / cheats -> Cheats:** one row "-> <row> (<page>)" (`menu.goto <id>`) per cheat item (`Item::keep` =
+  `kTmCheat`, core and modules) whose row stands on another page (built once after the modules' rows, `TmLinksBuild`);
+  grey with the reason of the target row (`QbWhy` -> `TmGotoWhy`: module off, plugin missing, check failed).
+- Checker `check_02313` and the prover rule `st2_link_problems`: (a) an item whose runner writes a TruMenu.ini key that
+  no `Item::ini`, item text or key comment names is reported (menu.goto could not find its row); (b) a bool / int /
+  float item with a start key that nothing writes, without `Item::ini` and without a class is reported.
+
+TO TEST (Claude + the owner, workspace `docs\Befund-ST2-0812.md` section "Testanleitung"):
+
+- [ ] `menu fall.box 1` -> `[Debug] FallBox=1` in TruMenu.ini; restart, load a level: the box is on, line `[Settings]
+      start keys: 1 switch(es) set ...`.
+- [ ] `menu.goto cheat.flight` with the bar closed: the bar opens on the flight row, framed 2 s; `[Quick] Closed`
+      unchanged.
+- [ ] `menu.goto Debug:Labels` / `settings.keyrow Sound:Position`: the row of `dbg.labels` / `snd.pos`.
+- [ ] Rescue / cheats -> Cheats: the "-> ..." rows (flight, time scale, pause, balancing, adrenaline, AI mode ...);
+      right jumps; with `[Modules] Golden=0` nothing changes there, no error.
+- [ ] Long menu open: `menu.goto log.collapse` opens "Quick bar pages" at the row.
+
 ## 0.23.12 - TMS1: bar page TruMenu - keep settings / keep cheats on close, reset to INI (2026-12-08)
 
 Built on 0.23.11 into the workspace folder `local_results/tms1_0812/build` (not installed; md5 of `TruMenu.asi`
