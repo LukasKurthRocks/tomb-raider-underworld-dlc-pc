@@ -5852,7 +5852,8 @@ def check_02246():
 
 W7_CHECKS_02247 = os.path.join(ROOT, 'work', 'sndui_1411', 'precheck_02247.txt')
 W7_HASH_02246 = '8358f69fd09a1092708448a8a0bbe9b7abb9c2b58ac2f6b4839ebb306c008876'
-W7_KEYS_02247 = (('History', '1'), ('HistoryMax', '30'), ('HistoryLog', '0'), ('OverlayStyle', '1'), ('LogFadeSec', '15'),
+W7_KEYS_02247 = (('History', '1'), ('HistoryMax', '30'), ('SoundStartLog', '0'),   # 0.23.16 (NM1): was HistoryLog
+                 ('OverlayStyle', '1'), ('LogFadeSec', '15'),
                  ('SonarMute', '0'), ('SonarWaves', '914 915 916'))   # [Sound]
 # item, type, game thread (queued)
 W7_ITEMS_02247 = (('snd.monitor', 'action', 'true'), ('snd.history', 'action', 'true'), ('snd.logview', 'bool', 'false'),
@@ -5864,7 +5865,7 @@ W7_TGB_02247 = (('snd.sonar', '', 'kQbBool'), ('snd.monitor', 'voices', 'kQbSndM
                 ('test.mark', 'tgB.sonar', 'kQbCheck'), ('test.mark', 'tgB.monitor', 'kQbCheck'))
 W7_SWITCHES_02247 = ('TruMenu | Sound | SonarMute | int:0..2:1 |', 'TruMenu | Sound | OverlayStyle | bool |',
                      'TruMenu | Sound | History | bool |', 'TruMenu | Sound | HistoryMax | int:5..200:5 |',
-                     'TruMenu | Sound | HistoryLog | bool |', 'TruMenu | Sound | LogFadeSec | int:0..120:5 |')
+                     'TruMenu | Sound | SoundStartLog | bool |', 'TruMenu | Sound | LogFadeSec | int:0..120:5 |')
 
 
 def check_02247(switches_path):
@@ -11430,6 +11431,31 @@ def check_02315():
         problems.append('README.md: section "## 0.23.15 - DS1 ..." missing')
     return problems, 'DS1 (Diagnostics at start: %d points; Switch sets: %d members of the owner\'s list; from Item::sets, ' \
                      'one [Diag] line per start)' % (len(DS1_DIAG), len(DS1_MEMBERS))
+
+
+def nm1_problems(src, switches_path):
+    """0.23.16 (NM1, owner 08.12.: the switch should say "sound" without its section): [Sound] SoundStartLog in kOpts,
+    the repo INI and the switches table; the old name HistoryLog is read only while SoundStartLog is not in the file
+    (W7ReadOptions) and written nowhere"""
+    problems = []
+    opts = opt_rows(src)
+    if opts.get(('Sound', 'SoundStartLog'), (None,))[0] != '0' or ('Sound', 'HistoryLog') in opts:
+        problems.append('TruMenu.cpp: kOpts must hold [Sound] SoundStartLog (default 0) and no longer HistoryLog')
+    ro = fn_body(src, 'void W7ReadOptions(')
+    a, b = ro.find('"Sound", "SoundStartLog", -1, ini'), ro.find('"Sound", "HistoryLog"')
+    if not (0 <= a < b):
+        problems.append('TruMenu.cpp: W7ReadOptions must read SoundStartLog first, HistoryLog only as the fallback')
+    if re.search(r'(?:IniKeepInt|IniKeep|TmIniWrite|WritePrivateProfileStringA)\(\s*"Sound",\s*"HistoryLog"', src):
+        problems.append('TruMenu.cpp: nothing may write the old name [Sound] HistoryLog')
+    ini = open(INI, encoding='utf-8-sig').read().replace('\r\n', '\n')
+    if '\nSoundStartLog=0\n' not in ini or '\nHistoryLog=' in ini:
+        problems.append('TruMenu.ini: SoundStartLog=0 instead of HistoryLog=0')
+    sw = open(switches_path, encoding='utf-8').read()
+    if 'TruMenu | Sound | SoundStartLog | bool | Ton-Starts ins Log | Log sound starts |' not in sw or \
+            '| Sound | HistoryLog |' in sw:
+        problems.append('switches: the row TruMenu | Sound | SoundStartLog (Ton-Starts ins Log / Log sound starts) '
+                        'instead of HistoryLog')
+    return problems
 
 
 def ds2_problems(src, rows):

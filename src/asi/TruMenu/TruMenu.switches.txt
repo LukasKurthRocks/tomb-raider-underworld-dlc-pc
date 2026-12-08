@@ -256,7 +256,7 @@ TruMenu | Sound | SonarMute | int:0..2:1 | Sonar-Ton aus (1 Wellen, 2 Gruppe 57)
 TruMenu | Sound | OverlayStyle | bool | Ton-Anzeige als Log | Sound box as a log | restart | 1 | Neueste oben, Farben je Art; 0 = alte Liste // Newest on top, colour per kind; 0 = old list | TruMenu 0.22.47
 TruMenu | Sound | History | bool | Ton-Verlauf (letzte Starts) | Sound history (last starts) | restart | 1 | Für Ton-Monitor und Log-Anzeige // For the sound monitor and the log box | TruMenu 0.22.47
 TruMenu | Sound | HistoryMax | int:5..200:5 | Ton-Verlauf: Zeilen | Sound history: rows | restart | 30 | Leiste, Log-Anzeige, snd.history // Bar, log box, snd.history | TruMenu 0.22.47
-TruMenu | Sound | HistoryLog | bool | Ton-Starts ins Log | Sound starts to the log | restart | 0 | Eine Zeile snd.start je Start (max. 5000) // One snd.start line per start (max 5000) | TruMenu 0.22.47
+TruMenu | Sound | SoundStartLog | bool | Ton-Starts ins Log | Log sound starts | restart | 0 | Eine snd.start-Zeile je Start (max. 5000), alt HistoryLog // One snd.start line per start (max 5000), was HistoryLog | TruMenu 0.23.16
 TruMenu | Sound | LogFadeSec | int:0..120:5 | Log-Anzeige: Ausblenden (s) | Log box: fade (s) | restart | 15 | Zeile verblasst über n s, weg nach 4 x n // A line fades over n s, gone after 4 x n | TruMenu 0.22.47
 # 2026-11-12 (labels): TruMenu 0.22.36 - [Debug] LabelCollected / LabelLaraGear in TruMenu.ini (LgReadSwitch, about once a second = live)
 TruMenu | Debug | LabelCollected | bool | Namen: Eingesammeltes grau zeigen | Labels: show collected in grey | live | 0 | Aufgehobenes / Verstecktes: 0 kein Name, 1 grau // Picked up / hidden: 0 no label, 1 grey label | TruMenu 0.22.36

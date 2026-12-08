@@ -1011,8 +1011,9 @@ const OptDef kOpts[] = {
                               "bar's sound monitor\nand the log overlay; 0 = off (the voice pool is then walked only for "
                               "the other sound switches)"},
     {"Sound", "HistoryMax", "30", "0.22.47: starts shown in the bar / the log overlay / snd.history, 1 .. 200"},
-    {"Sound", "HistoryLog", "0", "0.22.47: 1 = one TruMenu.log line 'snd.start #n' per sound start (at most 5000 per game "
-                                 "start)"},
+    {"Sound", "SoundStartLog", "0", "0.22.47: 1 = one TruMenu.log line 'snd.start #n' per sound start (at most 5000 per "
+                                    "game start). 0.23.16: was\nHistoryLog - that name is still read while SoundStartLog "
+                                    "is not in the file, only SoundStartLog is written"},
     {"Sound", "OverlayStyle", "1", "0.22.47 (snd.logview): the snd.list box as 1 = a log (newest start on top, colour + icon "
                                    "per kind,\nolder lines fade), 0 = the 0.20.1 list of the voices now; written back by "
                                    "the bar"},
@@ -25528,6 +25529,7 @@ bool W7SonarWave(int wave) {
 }
 // ---- start history ([Sound] History / HistoryMax / HistoryLog; ring under g_snLock) ----
 int g_w7History = 1, g_w7HistMax = 30, g_w7HistLog = 0;
+bool g_w7HistLogOld = false;                 // 0.23.16 (NM1): g_w7HistLog came from the old name [Sound] HistoryLog
 struct W7Hist {
     DWORD tick, voice, channel, emitter, sid;
     int wave, group, kind;
@@ -26645,7 +26647,11 @@ void W7ReadOptions(const char *ini, const char *dir) {
     g_w7History = OptInt(ini, "Sound", "History") != 0 ? 1 : 0;
     g_w7HistMax = OptInt(ini, "Sound", "HistoryMax");
     if (g_w7HistMax < 1 || g_w7HistMax > kW7HistCap) g_w7HistMax = 30;
-    g_w7HistLog = OptInt(ini, "Sound", "HistoryLog") != 0 ? 1 : 0;
+    // 0.23.16 (NM1, owner 08.12.: "Kann der Schalter irgendwas mit Sound heissen?"): [Sound] SoundStartLog; the 0.22.47
+    // name HistoryLog is still read while SoundStartLog is not in the file (nothing writes the old name)
+    const int startLog = static_cast<int>(GetPrivateProfileIntA("Sound", "SoundStartLog", -1, ini));
+    g_w7HistLogOld = startLog < 0 && static_cast<int>(GetPrivateProfileIntA("Sound", "HistoryLog", -1, ini)) >= 0;
+    g_w7HistLog = (g_w7HistLogOld ? OptInt(ini, "Sound", "HistoryLog") : startLog < 0 ? 0 : startLog) != 0 ? 1 : 0;
     g_w7Style = OptInt(ini, "Sound", "OverlayStyle") != 0 ? 1 : 0;
     g_w7FadeSec = OptInt(ini, "Sound", "LogFadeSec");
     if (g_w7FadeSec < 0 || g_w7FadeSec > 600) g_w7FadeSec = 15;
@@ -26675,9 +26681,10 @@ void W7Check() {
     char names[80];
     if (g_w7NamesFile >= 0) Out(names, sizeof(names), "%d from TruMenu.wavenames.txt + 9 built-in", g_w7NamesFile);
     else Out(names, sizeof(names), "9 built-in (no TruMenu.wavenames.txt)");
-    Log(g_w7Ok ? 1 : 0, "0.22.47 sound monitor: checks %s (%d rows); wave names %s; [Sound] History %d (max %d, log %d), "
-        "OverlayStyle %d (%s), LogFadeSec %d, SonarMute %d (%s), SonarWaves %s", g_w7Why,
+    Log(g_w7Ok ? 1 : 0, "0.22.47 sound monitor: checks %s (%d rows); wave names %s; [Sound] History %d (max %d, "
+        "SoundStartLog %d%s), OverlayStyle %d (%s), LogFadeSec %d, SonarMute %d (%s), SonarWaves %s", g_w7Why,
         static_cast<int>(sizeof(kW7Checks) / sizeof(kW7Checks[0])), names, g_w7History, g_w7HistMax, g_w7HistLog,
+        g_w7HistLogOld ? " from the old name HistoryLog" : "",
         g_w7Style, g_w7Style ? "log" : "list", g_w7FadeSec, g_w7Sonar,
         g_w7Sonar == 1 ? "the sonar waves per channel" : g_w7Sonar == 2 ? "the whole group 57 incl. group 70" : "off", ids);
 }
@@ -47388,7 +47395,7 @@ void ToastPlayUiLast() {
     if (!r.data) {                           // 0.22.89 (F8 2): no stream fallback any more - it made no voice
         Log(1, "[Toast] sound ui:last: no menu sound recorded yet (%s) - nothing played (the old fallback "
             "stream:animation\\ui_reward_01 gets no voice, ENGINE 18.4)",
-            g_w12On ? "open the game menu once; needs snd.start lines ([Sound] HistoryLog)" :
+            g_w12On ? "open the game menu once; needs snd.start lines ([Sound] SoundStartLog)" :
                       "[Sound] CreateCallers off / refused / TruTrace loaded");
         return;
     }
