@@ -2491,16 +2491,17 @@ bool RunBoxColour(const char *arg, char *o, size_t n) {
 }
 void ValBoxImageId(char *o, size_t n) {
     if (g_boxImageId) Out(o, n, "%ld", static_cast<LONG>(g_boxImageId));
-    else Out(o, n, "empty (unknown)");
+    else Out(o, n, "0 (the HUD symbol's own texture)");
 }
 // golden.box.imageid <id> | off: an id only when it is in the texture hash now (measured live, nothing guessed)
 bool RunBoxImageId(const char *arg, char *o, size_t n) {
     char err[160] = "", *end = nullptr;
     if (!arg || !arg[0]) { ValBoxImageId(o, n); return true; }
     if (!_stricmp(arg, "off") || !strcmp(arg, "0")) {
+        // 0.23.32 (MRG3): "0", not empty - an empty key would read back as the default 7036 at the next start
         InterlockedExchange(&g_boxImageId, 0);
-        IniKeep("Golden", "UnlockBoxImageId", "");
-        Out(o, n, "[Golden] UnlockBoxImageId emptied (style 5 takes the HUD symbol while the golden shotgun is in a slot)");
+        IniKeepInt("Golden", "UnlockBoxImageId", 0);
+        Out(o, n, "[Golden] UnlockBoxImageId = 0 (style 5 takes the HUD symbol while the golden shotgun is in a slot)");
         return true;
     }
     const unsigned long id = strtoul(arg, &end, 0);
@@ -2841,9 +2842,11 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
                                     "= seconds"},
     {"Golden", "UnlockBoxHold", "0", "0.23.30 (GSU1, golden.box.hold): styles 4 / 5 - 0 = the world runs, 1 = it stops "
                                      "until accept (golden.hold is for styles 0 - 3)"},
-    {"Golden", "UnlockBoxImageId", "", "0.23.30 (GSU1, golden.box.imageid): style 5 / hint.image golden - the texture id of "
-                                       "the golden shotgun's picture; empty =\nunknown: the HUD symbol's own texture "
-                                       "(8:37 +0x3ac, read while the weapon is in a slot), else no picture"},
+    {"Golden", "UnlockBoxImageId", "7036", "0.23.30 (GSU1, golden.box.imageid): style 5 / hint.image golden - the texture "
+                                           "id of the golden shotgun's picture\n(0.23.32 MRG3: default 7036 = the HUD "
+                                           "symbol's texture, live 2026-12-09 hint.image 7036; taken only while it is in "
+                                           "the\ntexture hash); 0 = the HUD symbol's own texture (8:37 +0x3ac, read while "
+                                           "the weapon is in a slot), else no picture"},
 };
 const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.enabled", "bool", "0.22.97 [Golden] Enabled: 1 = reward bit 219 (DLC 1 relic) set and no golden shotgun in "
@@ -2912,7 +2915,8 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.box.hold", "bool", "0.23.30 [Golden] UnlockBoxHold: 1 = the box stops the world until accept, 0 = it runs "
                                 "(styles 4 / 5)", false, ValBoxHold, RunBoxHold},
     {"golden.box.imageid", "action", "0.23.30 [Golden] UnlockBoxImageId <texture id | off>: the golden picture's texture "
-                                     "(only an id in the texture hash now); empty = the HUD symbol's own", false,
+                                     "(only an id in the texture hash now; default 7036); off / 0 = the HUD symbol's own",
+                                     false,
      ValBoxImageId, RunBoxImageId},
     {"hud.weaponicon", "action", "0.23.30: read the HUD weapon symbols (generalbank 8:37 +0x37c .. +0x3d0, bitmap +0x218), "
                                  "the golden one (+0x3ac) first; read only, a reason when no HUD is up", true,
