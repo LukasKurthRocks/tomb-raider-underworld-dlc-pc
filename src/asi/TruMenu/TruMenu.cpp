@@ -36771,7 +36771,10 @@ DWORD RgBitmap(DWORD inst, DWORD member) {
 // of a missing id = an access violation at the next draw; workspace docs\Befund-RNG1-0912.md 3.1). false = not loaded.
 const DvCheck kTexChecks[] = {
     {0x00550d40, "56 8b742408 33d2 8bc6 f77104 8b410c 8b1490 85d2 740b 397204 7406 8b12 85d2 75f5 8b4a08"},
-    {0x0084cb84 + 0x30, "400d5500"},               // the hash's vtable slot 12 = 0x550d40
+    // 0.23.31 (MRG2): the hash's vtable slot 13 (+0x34) = 0x550d40 - not slot 12 (+0x30 = 0x551270). Live read
+    // 2026-12-09 in 0.23.28b: [0x84cb84+0x30] = 0x00551270, [0x84cb84+0x34] = 0x00550d40, 0x550d40 starts with the
+    // bytes above; the old +0x30 check refused every id ("differs at 0x0084cbb4"), with +0x34 texture 7036 was taken
+    {0x0084cb84 + 0x34, "400d5500"},               // the hash's vtable slot 13 = 0x550d40
 };
 const DWORD kTexHash = 0x00c56fdc, kTexHashVt = 0x0084cb84, kTexPropVt = 0x00851e84;
 bool TexLoaded(DWORD id, char *why, size_t n) {
