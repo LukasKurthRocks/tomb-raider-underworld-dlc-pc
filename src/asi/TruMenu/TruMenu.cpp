@@ -41923,6 +41923,53 @@ void ValLpInfo(char *o, size_t n) {
         g_lpChecked < 0 ? g_lpWhy : "", g_lpFlash, g_lpWeSwitched ? 1 : 0, g_lpPoint.light,
         static_cast<double>(g_lpPoint.power), static_cast<double>(g_lpPoint.range), g_lpCone.light, g_lpRewrites);
 }
+// ---- 0.23.19 (TRB1, M30 d): lara.flashlight 0|1 ----
+// The owner 2026-11-29 (docs\Pakete-2811.md M30 d): the flashlight on / off also in flight, where the D-pad does not
+// switch it. The lamp's way (section above): Lara's flashlight = weapon-manager slot 6, on = E+0x54 bit 0x4000, the
+// switch = message 0x19b through INSTANCE_Post 0x5b3750 as the game's own send at 0x6b18b8; gated by the lamp's 16 byte
+// checks + 4 table words (LpCheck, kLpChecks). The handler toggles only while E+0x58 is 0.0 (0x6cbe05) - the runner
+// refuses otherwise. While lamp.on is 1 the lamp switches the flashlight on again: 0 is refused then (lamp.on 0 first).
+// A state of the game (kTmReading): never kept, never restored at a start.
+bool LfRead(DWORD *fl, DWORD *extra, DWORD *bits) {   // the flashlight, its extra E and E+0x54 (any thread, guarded reads)
+    *fl = LpFlashlight();
+    *extra = *fl ? LpExtra(*fl) : 0;
+    return *extra && ReadDword(*extra + 0x54, bits);
+}
+void ValLaraFlash(char *o, size_t n) {
+    if (g_lpChecked < 0) { Out(o, n, "0 (off: %s)", g_lpWhy); return; }
+    DWORD fl = 0, extra = 0, bits = 0;
+    if (!InLevel() || !LfRead(&fl, &extra, &bits)) { Out(o, n, "0 (no flashlight: no level / weapon slot 6 empty)"); return; }
+    Out(o, n, "%d%s", (bits & kLpOnBit) ? 1 : 0, g_lpOn ? " (lamp.on keeps it on)" : "");
+}
+// game thread (queued): lara.flashlight [0|1] (empty = toggle)
+bool RunLaraFlash(const char *arg, char *o, size_t n) {
+    if (!LpCheck()) { Out(o, n, "disabled: %s", g_lpWhy); return false; }
+    if (!InLevel()) { Out(o, n, "needs a level"); return false; }
+    DWORD fl = 0, extra = 0, bits = 0;
+    if (!LfRead(&fl, &extra, &bits)) { Out(o, n, "Lara has no personal light (weapon slot 6 empty)"); return false; }
+    const bool on = (bits & kLpOnBit) != 0, want = BoolArg(arg, on);
+    if (want == on) { Out(o, n, "lara.flashlight %d: already %s", want ? 1 : 0, on ? "on" : "off"); return true; }
+    if (!want && g_lpOn) {
+        Out(o, n, "refused: lamp.on is 1 - the lamp keeps the flashlight on (lamp.on 0 switches both off)");
+        return false;
+    }
+    float block = 0.0f;
+    if (!ReadFloats(extra + 0x58, &block, 1) || block != 0.0f) {
+        Out(o, n, "refused: the game blocks the switch now (E+0x58 = %.2f; the handler toggles only at 0.0)",
+            static_cast<double>(block));
+        return false;
+    }
+    if (!LpPost(fl)) { Out(o, n, "exception in the message 0x19b (caught) - nothing switched"); return false; }
+    DWORD after = 0;
+    ReadDword(extra + 0x54, &after);
+    const bool now = (after & kLpOnBit) != 0;
+    Log(1, "lara.flashlight %d: flashlight 0x%08lx %s -> message 0x19b -> E+0x54 bit %s (src=%s)", want ? 1 : 0, fl,
+        on ? "on" : "off", now == want ? "switched" : "not yet switched (the game may apply it next frame)",
+        ShotSource("lara.flashlight"));
+    Out(o, n, "lara.flashlight %d: message 0x19b sent - %s", want ? 1 : 0, now == want ? (now ? "on" : "off")
+                                                                              : "the bit follows (lara.flashlight shows it)");
+    return true;
+}
 // ---- end of 0.22.82 lamp ----
 
 // ---- 0.22.94 (LL1b): the lamp's power and reach at the game's own sources, probe, "only the lamp" ----
@@ -49143,6 +49190,11 @@ const Item kItems[] = {
                           "had no light for 2 s", false, ValLbSolo, RunLbSolo,
      kTmSession},                            // 0.23.13 (ST2): ends at a unit change - nothing to keep ([Cheat] Experimental
                                              // is its gate, not its value)
+    // 0.23.19 (TRB1, M30 d): the flashlight itself, also in flight (the D-pad does not switch it there); a state of the
+    // game - never kept
+    {"lara.flashlight", "bool", "0.23.19 [0|1]: Lara's flashlight on / off (message 0x19b as the game's own send; the lamp's "
+                                "byte checks), also in flight; 0 refused while lamp.on is 1", true, ValLaraFlash,
+     RunLaraFlash, kTmReading},
     // 0.7.1
     {"level.start", "action", "start dlc2 / dlc1 / <unit> as the mission menu does (uigamedata f22 + f27(unit, select, 0, "
                               "1), stdscreenmgr f19 + f7; the intro plays; 0.7.2: select 0 for DLC 2 as the title update, "
@@ -49904,10 +49956,12 @@ const Item kItems[] = {
     {"arena.enemies", "info", "0.22.33: the 26 enemy kinds - resident / ready / loading a/b / loadable / refused with the "
                               "reason (Q83)", false, ValArenaEnemies, nullptr},
     {"pos.save", "action", "0.17 [name]: Lara's unit, live position, yaw, the unit's shift and origin into "
-                           "TruMenu.positions.txt next to tru.exe", false, ValPos, RunPosSave},
+                           "TruMenu.positions.txt next to tru.exe; 0.23.19: and whether she flies (flight=1)", false, ValPos,
+     RunPosSave},
     {"pos.list", "info", "0.17: the saved positions (TruMenu.positions.txt)", false, ValPosList, nullptr},
     {"pos.go", "action", "0.17 <name>|last: Lara to a saved position - only when its unit is loaded, converted with the "
-                         "unit's shift then and now; otherwise refused with the reason", true, ValPos, RunPosGo},
+                         "unit's shift then and now; otherwise refused with the reason; 0.23.19: no ground below the "
+                         "target or saved in flight = cheat.flight 1", true, ValPos, RunPosGo},
     // 0.18 (coordinator / Lukas, live 2026-11-06)
     {"pos.goload", "action", "0.18 <name>|last [load]: as pos.go, but when the unit is not loaded - 0.20: first over a "
                              "loaded neighbour's stream portal (cheat.flight 1, pos.portal, wait.unit, pos.go), only "
@@ -52730,6 +52784,7 @@ const char *RadialWhy(const RadItem &e) {
     if (!_stricmp(id, "power.infinite")) return PiWhy();   // 0.22.19: TruShadowPower 0.23+ loaded, its INI there
     if (!_stricmp(id, "save.autopart")) return AsPerPartRowWhy();   // 0.22.90: fixed by the exe (stage tucf.c)
     if (!_stricmp(id, "lamp.preset")) return LmpPresetWhy();   // 0.23.18 (LMP1): the lamp's byte checks failed
+    if (!_stricmp(id, "lara.flashlight")) return LmpPresetWhy();   // 0.23.19 (TRB1 M30 d): the same byte checks
     if (!_stricmp(id, "pda.basepda")) return S5PdaWhy();   // 0.22.51: greyed while no DLC g_pda is loaded
     if (!_stricmp(id, "menu.noattract")) return NaWhy();   // 0.22.20: checks passed, patch not refused
     if (!_stricmp(id, "menu.attracttimer")) return NaWhy();   // 0.22.21: reads through the same update slot
@@ -54986,6 +55041,8 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Bewegung / Anzeige", "Movement / display", "-", "fig_move", kQbGroup, -1, kQcNone, 0, kQbPlayer, 0},
     {"Fliegen", "Flight", "cheat.flight", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     {"Flug-Tempo", "Flight speed", "cheat.speed", "", kQbValue, -1, kQcNone, kQvSpeed, kQbPlayer, 0},
+    // 0.23.19 (TRB1, M30 d): under Fliegen - in flight the D-pad does not switch the flashlight
+    {"Taschenlampe", "Flashlight", "lara.flashlight", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     // 0.22.55 (owner 2026-11-15): under Fliegen, default off ([Cheat] FlightKeepOnLoad)
     {"Fliegen nach Kapitel-Laden beibehalten", "Keep flying after chapter load", "flight.keep", "", kQbBool, -1, kQcNone, 0,
      kQbPlayer, 0},
@@ -56505,6 +56562,8 @@ const QbHelp kQbHelp[] = {
     {"lamp.preset", "wide", "Reichweite 50000, St\303\244rke 8: dunkler Raum|Range 50000, power 8: a dark room"},
     // 0.22.82 (LL1)
     {"lamp.on", "*", "Taschenlampe an, ihr Punktlicht in Lampenfarbe|Flashlight on, its point light in the lamp colour"},
+    {"lara.flashlight", "*", "Taschenlampe an / aus, auch im Flug (D-Pad geht dort nicht)|Flashlight on / off, also in "
+                             "flight (the D-pad does not work there)"},   // 0.23.19 (TRB1 M30 d)
     {"lamp.spot", "*", "Aus = nur die Lampe, Kegel dunkel|Off = the lamp only, the cone dark"},
     // 0.23.18 (LMP1): live 2026-12-09 the game moved the light back in 119 of 120 frames
     {"lamp.height", "*", "Wirkt nicht: das Spiel setzt die Lage jedes Bild neu|No effect: the game sets the light's place "
@@ -61265,8 +61324,12 @@ const DvCheck kPosChecks[] = {
 };
 bool g_posOk = false;
 const char *g_posWhy = "not checked";
-struct PosRow { char name[40], unit[48], saved[24]; float p[3], yaw, shift[3], origin[3]; };
+// 0.23.19 (TRB1, M30 c): flight = the 8th field "flight=1|0" (pos.save writes it; 1 = Lara flew, cheatMode byte), -1 =
+// a line of an older TruMenu without it (pos.go then leaves the flight as it is); older TruMenus read 7 fields only
+struct PosRow { char name[40], unit[48], saved[24]; float p[3], yaw, shift[3], origin[3]; int flight; };
 const int kPosMax = 64;
+const float kPosGroundMax = 2000.0f;         // 0.23.19 (M30 b): ground deeper than this below a pos.go target = no ground
+int PosGroundBelow(const float *p, float *depth);   // 0.23.19 (M30 b), after MdProbe (section "0.22.60 motion data")
 void PosPath(char *o, size_t n) { Out(o, n, "%sTruMenu.positions.txt", g_exeDir); }
 int PosLoad(PosRow *rows, int max) {
     char path[MAX_PATH];
@@ -61278,15 +61341,17 @@ int PosLoad(PosRow *rows, int max) {
     while (n < max && fgets(line, sizeof(line), f)) {
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
         PosRow r = {};
-        char *context = nullptr, *field[7] = {};
+        r.flight = -1;
+        char *context = nullptr, *field[8] = {};
         int k = 0;
-        for (char *t = strtok_s(line, "|\r\n", &context); t && k < 7; t = strtok_s(nullptr, "|\r\n", &context)) field[k++] = t;
+        for (char *t = strtok_s(line, "|\r\n", &context); t && k < 8; t = strtok_s(nullptr, "|\r\n", &context)) field[k++] = t;
         if (k < 6) continue;
         strncpy_s(r.name, sizeof(r.name), field[0], _TRUNCATE);
         strncpy_s(r.unit, sizeof(r.unit), field[1], _TRUNCATE);
         if (!ParseFloats(field[2], r.p, 3) || !ParseFloats(field[4], r.shift, 3) || !ParseFloats(field[5], r.origin, 3)) continue;
         r.yaw = static_cast<float>(atof(field[3]));
         if (k >= 7) strncpy_s(r.saved, sizeof(r.saved), field[6], _TRUNCATE);
+        if (k >= 8 && !strncmp(field[7], "flight=", 7)) r.flight = atoi(field[7] + 7) ? 1 : 0;   // 0.23.19 (M30 c)
         rows[n++] = r;
     }
     fclose(f);
@@ -61342,15 +61407,18 @@ bool RunPosSave(const char *arg, char *o, size_t n) {
     FILE *f = nullptr;
     if (fopen_s(&f, path, "a") || !f) { Out(o, n, "cannot write %s", path); return false; }
     if (fresh) fprintf(f, "# TruMenu positions (0.17 pos.save): name|unit|live x y z|yaw|unit shift P|unit origin V|saved"
-                          " - pos.go converts with the unit's shift then and now (the unit must be loaded)\n");
-    fprintf(f, "%s|%s|%.2f %.2f %.2f|%.5f|%.3f %.3f %.3f|%.3f %.3f %.3f|%04d-%02d-%02d %02d:%02d:%02d\n", name, unit, p[0],
-            p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2], t.wYear, t.wMonth, t.wDay,
-            t.wHour, t.wMinute, t.wSecond);
+                          "|flight=1/0 (0.23.19) - pos.go converts with the unit's shift then and now (the unit must be "
+                          "loaded) and switches the flight on for flight=1\n");
+    DWORD cheat = 0;                         // 0.23.19 (TRB1, M30 c): Lara flies = the cheatMode byte (cheat.flight)
+    const int flight = ReadDword(kCheatMode, &cheat) && (cheat & 0xff) ? 1 : 0;
+    fprintf(f, "%s|%s|%.2f %.2f %.2f|%.5f|%.3f %.3f %.3f|%.3f %.3f %.3f|%04d-%02d-%02d %02d:%02d:%02d|flight=%d\n", name, unit,
+            p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2], t.wYear, t.wMonth, t.wDay,
+            t.wHour, t.wMinute, t.wSecond, flight);
     fclose(f);
-    Log(1, "pos.save %s: unit %s, live %.1f %.1f %.1f, yaw %.3f, shift P %.1f %.1f %.1f, origin V %.1f %.1f %.1f (src=%s)",
-        name, unit, p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2],
+    Log(1, "pos.save %s: unit %s, live %.1f %.1f %.1f, yaw %.3f, shift P %.1f %.1f %.1f, origin V %.1f %.1f %.1f, flight %d "
+           "(src=%s)", name, unit, p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2], flight,
         ShotSource("pos.save"));
-    Out(o, n, "pos.save %s (%s %.0f %.0f %.0f)", name, unit, p[0], p[1], p[2]);
+    Out(o, n, "pos.save %s (%s %.0f %.0f %.0f%s)", name, unit, p[0], p[1], p[2], flight ? ", in flight" : "");
     return true;
 }
 void ValPosList(char *o, size_t n) {
@@ -61361,6 +61429,40 @@ void ValPosList(char *o, size_t n) {
     LabelAdd(o, n, &used, "%d position(s)%s", k, k ? ":" : " (pos.save <name>)");
     for (int i = 0; i < k; ++i)
         LabelAdd(o, n, &used, " %s [%s] %.0f %.0f %.0f;", rows[i].name, rows[i].unit, rows[i].p[0], rows[i].p[1], rows[i].p[2]);
+}
+// 0.23.19 (TRB1, M30 b / c; owner 2026-11-29 23:10, docs\Pakete-2811.md M30): before pos.go writes the position. Found
+// 2026-11-29 (TruMenu_portback.log): pos.go gitter_taschenlampe worked, but "cheat.flight 0" there started a fall at
+// once and Lara ended up in the unit's end area - the target had no ground under it.
+// (b) the ground below the target: the 0.22.60 segment query (MdProbe 0x493330, game thread) from 50 units above the
+//     target 20000 down; no hit or a hit deeper than kPosGroundMax = no ground -> the flight is switched on (cheat.flight
+//     1, the same runner as the bar row) or kept, the answer says "no ground below". Query off (its byte checks failed)
+//     = "ground not checked", nothing else changes.
+// (c) a position saved in flight (flight=1) switches the flight on. A position saved on foot (flight=0) never switches
+//     it off (a flight off far from the collision body pulls Lara back, FL1) - the answer says it stays on.
+// Writes nothing but what cheat.flight 1 writes; one part of the pos.go log line / answer.
+void PosGoFlight(const PosRow &r, const float *target, char *o, size_t n) {
+    o[0] = 0;
+    DWORD cheat = 0;
+    const bool flying = ReadDword(kCheatMode, &cheat) && (cheat & 0xff) != 0;
+    float depth = -1.0f;
+    const int ground = PosGroundBelow(target, &depth);   // 1 ground, 0 none, -1 not checked
+    char groundText[80];
+    if (ground > 0) Out(groundText, sizeof(groundText), "ground %.0f below", static_cast<double>(depth));
+    else if (!ground && depth >= 0.0f) Out(groundText, sizeof(groundText), "no ground below (next hit %.0f down)",
+                                           static_cast<double>(depth));
+    else if (!ground) Out(groundText, sizeof(groundText), "no ground below");
+    else Out(groundText, sizeof(groundText), "ground not checked (0.22.60 query off)");
+    const bool want = r.flight == 1 || ground == 0;
+    if (!want || flying) {
+        Out(o, n, " - %s%s%s", groundText, ground == 0 ? " - cheat.flight 1 kept" : "",
+            r.flight == 0 && flying ? "; saved on foot, flight stays on (cheat.flight 0 by hand)" : "");
+        return;
+    }
+    char answer[160];
+    const bool on = RunCheat("1", answer, sizeof(answer));
+    const char *why = r.flight == 1 ? "saved in flight" : "no ground";
+    if (on) Out(o, n, " - %s - %s: cheat.flight 1 switched on", groundText, why);
+    else Out(o, n, " - %s - %s, but cheat.flight 1 refused: %s", groundText, why, answer);
 }
 // game thread (queued): pos.go <name> | last
 bool RunPosGo(const char *arg, char *o, size_t n) {
@@ -61398,12 +61500,14 @@ bool RunPosGo(const char *arg, char *o, size_t n) {
     }
     float target[3];
     for (int i = 0; i < 3; ++i) target[i] = r.p[i] - r.shift[i] + shift[i];
-    if (!SetPlayerPosition(player, target, "pos.go")) { Out(o, n, "write failed"); return false; }
+    char flightNote[200];
+    PosGoFlight(r, target, flightNote, sizeof(flightNote));   // 0.23.19 (TRB1, M30 b / c): before the write, as pos.portal
+    if (!SetPlayerPosition(player, target, "pos.go")) { Out(o, n, "write failed%s", flightNote); return false; }
     SetYaw(player, r.yaw);
     Log(1, "pos.go %s: unit %s (Lara was in %s), saved %.1f %.1f %.1f with shift %.1f %.1f %.1f, shift now %.1f %.1f %.1f "
-           "-> %.1f %.1f %.1f, yaw %.3f", r.name, r.unit, lara[0] ? lara : "-", r.p[0], r.p[1], r.p[2], r.shift[0], r.shift[1],
-        r.shift[2], shift[0], shift[1], shift[2], target[0], target[1], target[2], r.yaw);
-    Out(o, n, "pos.go %s: Lara at %.0f %.0f %.0f (%s)%s", r.name, target[0], target[1], target[2], r.unit,
+           "-> %.1f %.1f %.1f, yaw %.3f%s", r.name, r.unit, lara[0] ? lara : "-", r.p[0], r.p[1], r.p[2], r.shift[0], r.shift[1],
+        r.shift[2], shift[0], shift[1], shift[2], target[0], target[1], target[2], r.yaw, flightNote);
+    Out(o, n, "pos.go %s: Lara at %.0f %.0f %.0f (%s)%s%s", r.name, target[0], target[1], target[2], r.unit, flightNote,
         g_unAfterPosGo ? " - unit.posgo: unit.here follows" : "");
     UnAfterPosGo(r.name);                    // 0.22.76 (B1): unit.posgo - unit.here once she has settled
     return true;
@@ -67307,6 +67411,18 @@ bool MdProbe(const float *a, const float *b, float *hit, DWORD ignore = 0, DWORD
         return false;
     }
     return true;
+}
+// 0.23.19 (TRB1, M30 b): the ground below a pos.go target (game thread) - the same segment as fall.box (50 units above,
+// 20000 down). 1 = ground within kPosGroundMax (*depth = target z - hit z), 0 = none (*depth -1) or deeper (*depth = it),
+// -1 = the query is off (its byte checks failed or an access fault switched it off; MdTick logged it once)
+int PosGroundBelow(const float *p, float *depth) {
+    *depth = -1.0f;
+    if (!g_mdProbeOk) return -1;
+    const float a[3] = {p[0], p[1], p[2] + 50.0f}, b[3] = {p[0], p[1], p[2] - 20000.0f};
+    float hit[3];
+    if (!MdProbe(a, b, hit)) return g_mdProbeOk ? 0 : -1;
+    *depth = p[2] - hit[2];
+    return *depth <= kPosGroundMax ? 1 : 0;
 }
 // the arc of the current flight: from the latest call (p0, v0, g) on, 2 frames per point, the query along each piece
 void MdArcBuild() {
