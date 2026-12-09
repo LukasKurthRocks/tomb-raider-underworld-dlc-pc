@@ -11893,6 +11893,60 @@ def check_02320():
                          len(degs) - 1)
 
 
+def check_02321():
+    """0.23.21 (TRB1b, workspace docs/Befund-TRB1b-0912.md): kVersion starts with 0.23.21 TRB1b and keeps 0.23.20 TL1.
+    joint.set: an instance without an uber state goes through JtPlacedPart (after g_mbOk and the TruLink groups multi /
+    uber, tlobj::Multi, the link whose graph watches the joint = JtAt + JtWatches on condition 14 / 15); a runtime id
+    that is not found gets the "change with every load" hint; the answer names the object (JtObjName). Targets rows:
+    PzNewRows calls PzHangTargetRow for a multibody target; PzHangTargetRow is the only joint.set row there, only for a
+    name with "lever" and a part with PzHangLever, the pull of the CURRENT node (PzHangPullIn -> PzHangPull), a tried
+    range without action. PzRefresh: the joint rows' limit 16 has its own count (jointRows), not g_pzPuzzles. README
+    section with TO TEST; no new INI key or item"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.21 (build TRB1b' not in ver and '0.23.21 TRB1b ' not in ver or '0.23.20 TL1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.21 TRB1b part and keep the 0.23.20 TL1 part')
+    run = fn_body(src, 'bool RunJointSet(')
+    i_find, i_part, i_name = (run.find('FindInstance(who, why, sizeof(why))'), run.find('JtPlacedPart(inst, index, &link'),
+                              run.find('JtObjName(inst, objName, sizeof(objName));'))
+    if not (0 <= i_find < i_part < i_name):
+        problems.append('TruMenu.cpp: RunJointSet must resolve a placed id through JtPlacedPart, then name the object')
+    if 'runtime ids (1073741xxx) change with every load' not in run or 'strtoul(who, nullptr, 10) >= 0x40000000UL' not in run:
+        problems.append('TruMenu.cpp: RunJointSet must give the runtime-id hint for a missing 1073741xxx id')
+    pp = fn_body(src, 'DWORD JtPlacedPart(')
+    i_mb, i_need, i_multi = pp.find('if (!g_mbOk)'), pp.find('PzNeed(tlobj::kGrpMulti, tlobj::kGrpUber)'), pp.find(
+        'tlobj::Multi(inst)')
+    if not (0 <= i_mb < i_need < i_multi) or 'JtWatches(lb, jrec)' not in pp or 'JtAt(lb, index, &jrec, &joint)' not in pp:
+        problems.append('TruMenu.cpp: JtPlacedPart must check g_mbOk and the TruLink groups before tlobj::Multi and pick '
+                        'the link that watches the joint')
+    w = fn_body(src, 'bool JtWatches(')
+    if '(cond != 14 && cond != 15)' not in w or 'rec == jrec' not in w:
+        problems.append('TruMenu.cpp: JtWatches must look for condition 14 / 15 on the joint record')
+    for bad in ('WriteBytes(', 'WriteDword(', 'JtWrite(', 'kJtSetLimits', 'VirtualProtect('):
+        for name in ('DWORD JtPlacedPart(', 'bool JtWatches(', 'bool PzHangTargetRow(', 'bool PzHangPullIn('):
+            if bad in fn_body(src, name): problems.append('TruMenu.cpp: %s must not hold %s' % (name.split()[1], bad))
+    nr = fn_body(src, 'void PzNewRows(')
+    if 'if (x && !PzHangTargetRow(r, x, o.intro, o.name, de, kAct)) return;' not in nr:
+        problems.append('TruMenu.cpp: PzNewRows must call PzHangTargetRow under a multibody target row')
+    if '"joint.set' in nr:
+        problems.append('TruMenu.cpp: PzNewRows must not build a joint.set row itself (only PzHangTargetRow)')
+    ht = fn_body(src, 'bool PzHangTargetRow(')
+    for need in ('if (!PzLeverName(name)) return true;', '!PzHangLever(lb)', 'PzHangPullIn(lb, node, &index, &pull)',
+                 'JtWasTried(', 'PzLine(col, arg[0] ? "joint.set" : "", arg)', 'r->act = arg[0] != 0;', '"hang lever: "'):
+        if need not in ht: problems.append('TruMenu.cpp: PzHangTargetRow must hold %r' % need)
+    if 'PzHangPull(b, t, index, target)' not in fn_body(src, 'bool PzHangPullIn('):
+        problems.append('TruMenu.cpp: PzHangPullIn must use PzHangPull')
+    pz = fn_body(src, 'void PzRefresh(')
+    if 'if (c[i].joint ? jointRows >= 16 : g_pzOthers >= 8) continue;' not in pz or 'g_pzPuzzles >= 16' in pz:
+        problems.append('TruMenu.cpp: PzRefresh must cap the joint rows with their own count (jointRows)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.21 - TRB1b' not in readme or '\n### TO TEST 0.23.21' not in readme:
+        problems.append('README.md: section "## 0.23.21 - TRB1b ..." with "### TO TEST 0.23.21" missing')
+    return problems, 'TRB1b (joint.set by the placed id of a multibody object -> the part that watches the joint, ' \
+                     'runtime-id hint, object named; Targets "Pull down (solve)" with the placed id; joint rows own cap)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -13956,6 +14010,10 @@ def main(argv):
     for p in cproblems320: print('Q02320 %s' % p)
     if not cproblems320: print('ok: 0.23.20 %s' % csummary320)
     problems += cproblems320
+    cproblems321, csummary321 = check_02321()   # 0.23.21 (TRB1b)
+    for p in cproblems321: print('Q02321 %s' % p)
+    if not cproblems321: print('ok: 0.23.21 %s' % csummary321)
+    problems += cproblems321
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

@@ -2973,6 +2973,58 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.21 - TRB1b: hang levers by their placed id, joint rows not cut by the target rows (2026-12-09)
+
+Built on 0.23.20 into the workspace folder `local_results/trb1b_0912/build` (not installed; md5 of `TruMenu.asi`
+`df2e5ade99f8d4a7e6521a975ac647e0`, 3 562 496 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. Follows the 0.23.19 live test of 2026-12-09
+14:13 - 14:15 (the hang lever rows of M26). Found there (TruMenu.log of the run, TruLink `obj.info` / `puzzle.list`):
+
+- The goo pit lever `dlc1_uo_goo_pit_lever` **is a hang lever** (2026-11-29: `[Hang]` lines, Lara hangs on it, its
+  weight pulls rail joint 0 into [-316.06, -154.87) of the limits [-158.03, 0]: Initial -> at_bottom -> locked). The
+  "puzzle plates" Lara stood on in the test were `dlc1_uo_dragon_slider` (the sliding dragon tiles): the test's runtime
+  id 1073741940 was the lever on 2026-11-29 and that slider on 2026-12-09 - runtime ids (1073741xxx) are given out
+  again with every load.
+- The lever's **placed id** (10711 / 10713 / 10715 / 10717, stable) has no uber state: it is a multibody placed
+  instance (`obj.info 10713`: `multibody X ... 3 link(s)`, link 0 = the part with the uber state and the rail joint, on
+  2026-12-09 intro 1073741957). So `joint.set 10713 0 -156.45` answered `10713 has no uber state`.
+- Chapters -> Puzzles nearby showed no joint object at all in `dlc_dungeon`: the Targets rows (40 there) counted the
+  same counter as the joint rows' limit of 16, so every joint object was skipped and only 8 "(event)" rows were left.
+
+Changes (core, section "0.23.21 (TRB1b, M26)" after the 0.23.19 hang lever section):
+
+- **`joint.set <placed id> <index> <value>`**: an instance without an uber state whose slot holds a multibody object
+  is resolved to the part (link) whose graph has a joint-range transition (condition 14 / 15) on that joint; log line
+  `joint.set 10713: placed multibody instance -> part 0 (intro 1073741957) watches joint 0`. The answer names the
+  object: `joint.set 10713 -> part 0 1073741957 dlc1_uo_goo_pit_lever joint 0 (rail): 0.00 -> -156.45, node Initial -
+  the game decides (TruMenu.log)`. No part watches the joint: `... has no uber state - a placed multibody object, parts
+  1073741957 / 1073741958 / 1073741959: none watches joint 1 (joint.set <part id> drives one anyway)`. A runtime id
+  that is not there: the old "not found" text plus `- runtime ids (1073741xxx) change with every load: take the placed
+  id (puzzle.list Targets / obj.info) or the id uber.dump shows now`.
+- **Chapters -> Puzzles nearby -> Targets -> `dlc1_uo_goo_pit_lever 10713`**: the state says `hang lever: <node of
+  the part>`; under it the row **"Pull down (solve)"** runs `joint.set <placed id> <index> <target>` (`joint.set 10713 0
+  -156.45`), right twice (confirm text "Pull the lever down"), an action row (gone with "Actions (cheats)" off); a
+  tried range says `range not armed here (tried)`, a part in another node `no pull in 'locked'` (list only).
+  `puzzle.list` (TruLink) shows the action with the placed id - the same line works in every session.
+- **Joint rows**: their limit of 16 objects has its own count; the header count `Puzzles nearby (n)` is as before.
+- The 0.23.19 "Pull down (solve)" row under "Joint ranges" stays (it runs with the runtime id of this session).
+- Checker `check_02321`.
+
+Module / plugin missing: all of it is in the core (module plan "puzzles & world", not a module file yet). The placed id
+needs the 0.22.55 multibody checks and the TruLink 0.5 groups multi / uber (else `joint.set 10713` answers `... has no
+uber state - multibody parts off (<reason>)`, nothing written); the Targets row needs the same as the Targets list.
+No new INI key, no new file, no new start line, no new item.
+
+### TO TEST 0.23.21
+
+(Claude alone over TruLink, workspace `docs\Befund-TRB1b-0912.md` section "Testanleitung")
+
+- [ ] `dlc_dungeon` near a goo pit lever (`menu cp.jump dlc_dungeon 9471`: Lara ~10 m from lever 10713 on 2026-12-09):
+      `puzzle.list` shows Targets `dlc1_uo_goo_pit_lever 10713 hang lever: Initial` and `Pull down (solve)` with
+      `joint.set 10713 0 -156.45`; "Joint ranges" lists joint objects again.
+- [ ] `menu joint.set 10713 0 -156.45`: answer `10713 -> part 0 ...`; after ~6 s the part is `locked`, its gate
+      `dlc1_uo_goo_pit_gate` closed, one bolt of `dlc1_uo_dungeon_final_gate` `solved`.
+- [ ] `menu joint.set 1073741999 0 0` (no such id): the runtime-id hint.
+
 ## 0.23.20 - TL1: panel skip list fix, game.status, wait.state, broadcast to TruLink, pad.ring (2026-12-09)
 
 Built on 0.23.19 into the workspace folder `local_results/tl1_0912/build` (not installed; md5 of `TruMenu.asi`
