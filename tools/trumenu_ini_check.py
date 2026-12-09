@@ -9171,10 +9171,23 @@ def check_02288():
     if 'if (SkIdle(t) || t.start > now) return false;' not in fn_body(src, 'bool SkRunning('):
         problems.append('SK1: SkRunning must refuse FLT_MAX and a start after now')
     jump = fn_body(src, 'int SkJumpPass(')
-    for need in ('const float to = now - t.dur - 0.01f;', 'check != t.start', 'SkWriteFloat(at + 0x0c, to)',
-                 'const char *panel = SkPanelNow(t, now);'):
+    # (SK2b): start = last evaluation - duration + kSkEndEps (SkEndStart), so the done test 0x4be0d0 lets the end
+    # branch of 0x4cdbb0 run once; up to SK2 now - duration - 0.01 (the update skipped it, frozen panel)
+    sk2b = 'const float to = SkEndStart(at, t, now);' in jump
+    for need in (('const float to = SkEndStart(at, t, now);' if sk2b else 'const float to = now - t.dur - 0.01f;'),
+                 'check != t.start', 'SkWriteFloat(at + 0x0c, to)', 'const char *panel = SkPanelNow(t, now);'):
         if need not in jump:
             problems.append('SK1: SkJumpPass misses %r' % need)
+    if sk2b:
+        end = fn_body(src, 'float SkEndStart(')
+        for need in ('SkRaw(at + 0x10, &last, 4)', 'return last - t.dur + kSkEndEps;'):
+            if need not in end:
+                problems.append('SK2b: SkEndStart misses %r' % need)
+        for need in ('const float kSkEndEps = 0.004f;', '{0x005a85ca, "e8015bf1ff 84c0 0f8586000000"}',
+                     '{0x004be12a, "d90424 d8610c d94108 ded9"}', 'if (!SkEndCheck()) return false;',
+                     'SkEndWatchAdd(at, to, panel);'):
+            if need not in src:
+                problems.append('SK2b: missing %r' % need)
     # 0.22.89 (F8 5): SkArmTick also from SkPresentTick on the pad thread (check_02289)
     if src.count('SkWriteFloat(') != 2 or src.count('SkJumpPass(') != 2 or src.count('SkArmTick(') != 3:
         problems.append('SK1: SkWriteFloat only in SkJumpPass, SkJumpPass only from SkArmTick, SkArmTick only from SkTick '

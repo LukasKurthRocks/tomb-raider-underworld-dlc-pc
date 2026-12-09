@@ -43535,7 +43535,8 @@ bool RunLpPreset(const char *arg, char *o, size_t n) {
 //     a timeline without loop runs a line at most every 250 ms (address, duration, start, now, rest, first / last key,
 //     panel name) - so the script's fixed waits can be measured against the slide (whether time is saved: live).
 //   [Menu] SkipPanelAnim (menu.skippanel): pad A / Enter (menu and ring closed, game window in front) while a panel
-//     timeline runs -> its start := now - duration - 0.01 (the game's own end path at the next update); the press stays
+//     timeline runs -> its start := (+0x10 last evaluation) - duration + 0.004 (SK2b; up to SK2 now - duration - 0.01,
+//     which the update's done test 0x4be0d0 skipped - frozen panel); the game's own end path at the next update; the press stays
 //     armed 500 ms, so the closing slide the confirm itself starts is jumped too (the delay is logged). A panel timeline:
 //     duration 4.0, no loop, not paused, start <= now <= start + duration, first / last key equal (+-0.002) to one of
 //     the six slide pairs in one component (x, y or z - which one holds y is not proven, the log names it). Written only
@@ -43620,6 +43621,7 @@ bool SkWriteFloat(DWORD at, float v) {
         return false;
     }
 }
+bool SkEndCheck();                               // (SK2b), below SkWalk: the update's done test 0x4be0d0
 bool SkCheck() {
     if (g_skChecked) return g_skChecked > 0;
     g_skChecked = -1;
@@ -43629,6 +43631,7 @@ bool SkCheck() {
         Log(0, "[PanelSkip] 0.22.88: disabled - %s; SkipPanelAnim / PanelAnimLog do nothing", g_skWhy);
         return false;
     }
+    if (!SkEndCheck()) return false;             // (SK2b)
     g_skChecked = 1;
     Out(g_skWhy, sizeof(g_skWhy), "ok");
     Log(1, "[PanelSkip] 0.22.88: %d byte checks ok (update 0x5a85b0, list walk 0x5abeb4, evaluation 0x4cdbb0); no hook, "
@@ -43790,6 +43793,61 @@ void SkLogPass(float now) {                      // PanelAnimLog: start / runnin
     for (int i = g_skTrackN - 1; i >= 0; --i)
         if (!g_skTrack[i].seen) SkTrackEnd(i, now, "gone from the list");
 }
+// ---- (SK2b, live 2026-12-09 21:48:48: the panel froze at about 26 % after a jump) ----
+// The update 0x5a85b0 asks 0x4be0d0 (ecx = the timeline) first and skips the timeline - no evaluation, nothing handed to
+// the targets - when (+0x10 the time of its last evaluation) - (+0x0c start) > (+0x08 duration), not looped, not paused
+// (0x4be12a .. 0x4be14c). Only the evaluation 0x4cdbb0 hands the last key to the targets (0x4cdc3c .. 0x4cdc56, out at
+// 0x4cdbfe .. 0x4cdc19 when now - start > duration). Up to SK2 the jump wrote start = now - duration - 0.01: +0x10 was
+// already that frame's now, so 0x4be0d0 said "done" before 0x4cdbb0 ever saw the end - the targets kept the value of
+// the last frame before the press. Now start = last - duration + kSkEndEps (last = +0x10, now if it is not a time of
+// this run): 0x4be0d0 sees (duration - eps) = not done, the next evaluation (now advanced by a frame > eps) takes the
+// end branch and writes the last key; the frame after, 0x4be0d0 ends it as the game's own finish.
+const float kSkEndEps = 0.004f;                  // > the float step of the UI clock below 8192 s (0.0005), < one frame
+const DWORD kSkEndWatchMs = 1000;                // a jumped timeline whose end branch did not run within this: one line
+const ChCheck kSkEndChecks[] = {
+    {0x005a85ca, "e8015bf1ff 84c0 0f8586000000"},          // update: call 0x4be0d0, done -> skip the evaluation
+    {0x004be12a, "d90424 d8610c d94108 ded9"},              // 0x4be0d0: (+0x10 - start) against duration
+};
+float SkEndStart(DWORD at, const SkTl &t, float now) {
+    float last = now;
+    if (!SkRaw(at + 0x10, &last, 4) || !(last >= t.start) || last > now) last = now;
+    return last - t.dur + kSkEndEps;
+}
+struct SkEndWatch { DWORD at, since; float start; const char *panel; };
+SkEndWatch g_skEnd[8];
+int g_skEndN = 0;
+void SkEndWatchAdd(DWORD at, float start, const char *panel) {
+    if (g_skEndN >= 8) return;
+    g_skEnd[g_skEndN++] = SkEndWatch{at, GetTickCount(), start, panel};
+}
+// read only, any tick: one line per jumped timeline - the end branch ran (+0x10 - start > duration, or the +0x21 reset
+// -FLT_MAX), it was started again, or neither within kSkEndWatchMs
+void SkEndWatchTick() {
+    for (int i = g_skEndN - 1; i >= 0; --i) {
+        const SkEndWatch w = g_skEnd[i];
+        float start = 0.0f, last = 0.0f, dur = 0.0f;
+        const bool read = SkRaw(w.at + 0x0c, &start, 4) && SkRaw(w.at + 0x10, &last, 4) && SkRaw(w.at + 0x08, &dur, 4);
+        const bool reset = read && start < -1.0e30f, moved = read && !reset && start != w.start;
+        const bool reached = reset || (read && !moved && last - start > dur);
+        const bool late = GetTickCount() - w.since > kSkEndWatchMs;
+        if (read && !reached && !moved && !late) continue;
+        g_skEnd[i] = g_skEnd[--g_skEndN];
+        const char *what = !read ? "not readable any more" : reached ? "reached its end value (0x4cdbb0 end branch ran, "
+                           "the last key went to the targets)" : moved ? "was started again before its end branch ran" :
+                           "did NOT reach its end branch (the update skipped it - frozen picture)";
+        Log(1, "[PanelSkip] (SK2b) tl 0x%08lx %s %s: start %.3f, +0x10 last evaluation %.3f, duration %.2f, %lu ms after "
+            "the jump", w.at, w.panel, what, SkD(start), SkD(last), SkD(dur), GetTickCount() - w.since);
+    }
+}
+bool SkEndCheck() {                              // once, from SkCheck: the done test the jump has to pass
+    for (const ChCheck &c : kSkEndChecks) {
+        if (HexBytesAt(c.at, c.hex)) continue;
+        Out(g_skWhy, sizeof(g_skWhy), "bytes differ at 0x%08lx (SK2b done test)", c.at);
+        Log(0, "[PanelSkip] (SK2b): disabled - %s; SkipPanelAnim / PanelAnimLog do nothing", g_skWhy);
+        return false;
+    }
+    return true;
+}
 // game thread only: jump every running slide timeline to its end; returns the number jumped, *running = the running
 // vec3 timelines seen
 int SkJumpPass(float now, const char *by, DWORD afterMs, int *running) {
@@ -43801,7 +43859,7 @@ int SkJumpPass(float now, const char *by, DWORD afterMs, int *running) {
         ++*running;
         const char *panel = SkPanelNow(t, now);
         if (!panel) return;
-        const float to = now - t.dur - 0.01f;
+        const float to = SkEndStart(at, t, now);   // (SK2b) was now - duration - 0.01: the update skipped it, no end value
         float check = 0.0f;
         if (!SkRaw(at + 0x0c, &check, 4) || check != t.start) return;   // moved meanwhile: leave it
         if (!SkWriteFloat(at + 0x0c, to)) {
@@ -43810,6 +43868,7 @@ int SkJumpPass(float now, const char *by, DWORD afterMs, int *running) {
         }
         ++jumped;
         InterlockedIncrement(&g_skJumps);
+        SkEndWatchAdd(at, to, panel);                // (SK2b): did the end branch run on the next update?
         const int i = SkFind(at);
         if (i >= 0) {
             g_skTrack[i].seenStart = to;
@@ -43892,6 +43951,7 @@ void SkTick() {                                  // game thread (PadHook, every 
         g_skVia = "pad hook";
         if (InterlockedExchange(&g_skPress, 0) && g_skWant) SkArm(now);
         if (g_skArmed) SkArmTick(now);
+        if (g_skEndN) SkEndWatchTick();          // (SK2b): read only
     } else {
         InterlockedExchange(&g_skPress, 0);
     }
@@ -43916,6 +43976,7 @@ void SkPresentTick() {
             g_skVia = "present";
             if (InterlockedExchange(&g_skPress, 0) && g_skWant) SkArm(now);
             if (g_skArmed) SkArmTick(now);
+            if (g_skEndN) SkEndWatchTick();      // (SK2b): read only
         } else {
             static int lines = 0;
             if (g_skPress && ++lines <= 4)
