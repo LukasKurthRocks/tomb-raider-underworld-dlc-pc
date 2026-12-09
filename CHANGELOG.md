@@ -5,7 +5,8 @@
 ## Fork branch `windows` — unreleased (no kit; personal Windows rebuild, see the notice in the README)
 
 Not a release of the port. This section lists what the fork's branch `windows` adds on top of B138; everything below
-it is the original project's changelog, unchanged (up to B270). In this section "played" means the fork's owner ran it
+it is the original project's changelog, unchanged (up to B270, plus the converter section of upstream #50). In this section
+"played" means the fork's owner ran it
 on one Windows PC. Details and numbers: [docs/WINDOWS_REBUILD.md](docs/WINDOWS_REBUILD.md) (findings 1-49),
 [docs/DLC2.md](docs/DLC2.md), overview [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
@@ -734,9 +735,16 @@ on one Windows PC. Details and numbers: [docs/WINDOWS_REBUILD.md](docs/WINDOWS_R
 | 2026-12-08 | Checker `tools/trumenu_ini_check.py`: the older checks (0.21.6 - 0.23.8) read kVersion only up to its first source line, but since 0.23.10 kVersion spans several lines - 93 false "kVersion must ..." lines and one false "17p / 17s" line (the history in the later lines counted as shown strings). New shared helpers `version_stmt` / `version_src` (the whole statement, raw, plus `version_text`); every check still tests its own text. Problem lines 98 -> 4 (left: `check_02244` key count formula ends at 0.23.5, `check_02287` / `check_02289` still want the level lock that 0.22.96 removed from `snd.list` / `snd.play` / `snd.stop`); negative test with a copy without the 0.21.8 part: only `Q0218` red |
 | 2026-12-08 | Checker `tools/trumenu_ini_check.py`, the last 4 problem lines: `check_02287` / `check_02289` now want the 0.22.96 notes "also in the main menu" / "no level lock" in `RunTsList` / `RunTsPlay` / `RunTsStop` and no `InLevel()` test there (0.22.96 dropped the level lock on purpose); `check_02244` counts kOpts (core + module tables) as the 415 keys of 0.22.90 plus a kept table `KOPTS_CHANGES` of the keys added / dropped per version 0.22.97 - 0.23.15 (read from the version commits; the old formula had missed 0.22.97 - 0.23.4 and ended at 0.23.5) and names a listed key that is missing or a dropped one that is back. Problem lines 4 -> 0; negative tests 11 of 11 red / green as wanted |
 | 2026-12-08 | TruMenu 0.23.16 (B16, built into the workspace, not installed, not played), five parts the owner released for the next build, one commit each. **TMS2**: every INI write of TruMenu.cpp is spelled `TmIniWrite(` (`WritePrivateProfileStringA(` only in `TmIniWrite` / `SettingsFlush`); the `[Debug] Persist` gate is gone from the display switches (layers, NavDraw, names, flat, ints, P5 styles, draw distance, hidden checkpoints), so they follow `[Menu] KeepSettingsOnClose` (live 0.23.15: `dbg.collect 1` did not reach the INI with `Persist=0`); `[Cheats] State` is a cheat key (`kTmCheat`, follows `KeepCheatsOnClose`); both Persist keys only read, one log line per start. **NM1**: `[Sound] HistoryLog` -> `[Sound] SoundStartLog` (old name read while the new one is missing, never written). **DS2**: switch sets Test cheats (+ `adren.keep`, `power.infinite`, `arachno.on`; `time.scale` / `time.pause` unticked) and Explore (+ `dbg.uber`, `dbg.enemies` unticked; `draw.markup`, `dbg.triggers`, `overlay.position` unticked); a ticked member whose row is grey (TruShadowPower missing) is skipped. **ST2C**: page Configured foldable per page and top category, `<page> -> <category>`, session only. **SND2**: A/B rows landing (22711 / 22713), short voice sounds (26183), calls (22714), badwater 22709 gone, a note row. Checker `check_02316`; older rules read `TmIniWrite(` |
+| 2026-12-09 | Converter (from upstream #50, offline, nothing built or installed): the DLC-new Symbol rule from `docs/data/dlc_symbol_shift.json` (Xbox max 16348, PC max 16828, shift 480, fixed pair 16348 -> 10718); `DLC_SYM_SHIFT` / `PC_SYM_MAX` removed, the fork's calibration / twins / placeholder steps unchanged after upstream's checks. On the fork's map `DlcIds.sym` changes only at Xbox 16348 (16828 -> 10718, 1 of 65 536); one conversion run: 300 / 300 DRMs byte-identical; `symbol_twins.py check` / `script_symbol_rules.py check` ok. Finding 29 addendum, `docs/FINDINGS.md` (upstream line) |
 
 State of DLC 1 against B138 (offline): 46 of 133 DRMs fully identical, sections script 99.2 %, DTP 98.7 %, shader
 97.7 %, mesh 99.1 %, material 90.4 %. Not done: shader translator (B72-B89), later layers up to B138.
+
+## Converter — Dec 2026 (no build change)
+
+| Area | Change | Status |
+|---|---|---|
+| Symbols | `tools/dlc_generic.py` takes the DLC-new Symbol rule from `docs/data/dlc_symbol_shift.json` (Xbox max 16348, PC max 16828, shift 480, fixed pair 16348 -> 10718) instead of the learned map's maxima, so the project and the community fork write the same DLC Symbol values. Same output as before on our map | Offline: `DlcIds.sym` equal on all 65 536 values; a map without 16348 now gives the same table (before: 49 186 values one higher, plus 16348 itself; on the fork's map also one guessed base Symbol that had taken PC 10718, which now gets 40000 + Xbox id, as two Xbox Symbols must not share one PC name) |
 
 ## B270 — Nov 2026 (release build `B270_acqua`; kit not published)
 

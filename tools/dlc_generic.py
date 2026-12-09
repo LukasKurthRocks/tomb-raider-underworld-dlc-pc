@@ -3,7 +3,8 @@
 DlcIds(t, xid) -> PC id      (one deterministic table for every agent: work/generic/dlc_idmap.json)
   t == 11 (object ids)  : name-based object remap (objlists.py; base objects -> PC id, 822..1045 identity)
   t == 100 (Symbols u16): base map (generic_symbols) ; else consistent-span interpolation ; else
-                          Xbox ids above the Xbox base maximum are shifted by (PC max - Xbox max) ;
+                          Xbox ids above the Xbox base maximum are shifted by (PC max - Xbox max), fixed
+                          numbers from docs/data/dlc_symbol_shift.json (16348 / 16828 / 480) ;
                           remaining unmapped base-range symbols use the nearest lower neighbour's offset
   other types           : base id map (generic_ids, Xbox<->PC pairs incl. patch.000/TitleUpdate) ;
                           DLC-new ids keep their Xbox value unless it collides with any PC section id of
@@ -62,11 +63,7 @@ class DlcIds:
             json.dump({'rule': __doc__.split('\n\n')[1], 'new': {str(t): {str(a): b for a, b in sorted(v.items())} for t, v in self.new.items()},
                        'sym_info': self.sym_info}, open(table_path, 'w'))
 
-    PC_SYM_MAX = 16828       # largest PC symbol seen anywhere (patch.000 generalbank script names)
-    # Shift for DLC-new symbols. The rule pc_max - xs_max gives 16828 - 16347 = 481, but every DLC-new symbol in
-    # B138 is shifted by 480 (8006 script words differ by exactly +1 with 481; docs/WINDOWS_REBUILD.md finding 29).
-    # None = use the rule.
-    DLC_SYM_SHIFT = 480
+    SYM_SHIFT = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'data', 'dlc_symbol_shift.json')
     SYM_CALIBRATION = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'data',
                                    'b138_symbol_calibration.json')
     SYM_TWINS = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'docs', 'data', 'symbol_twins.json')
@@ -74,7 +71,16 @@ class DlcIds:
                                    'symbol_placeholder_evidence.json')
 
     def _sym_setup(self):
-        m = self.base.get(SYM, {})
+        """the DLC-new Symbol rule uses the fixed numbers of docs/data/dlc_symbol_shift.json, not the learned map's maxima:
+        a rebuilt map that lacks its top pair would otherwise move every DLC-new Symbol by one"""
+        with open(self.SYM_SHIFT, encoding='utf-8') as f: fx = json.load(f)
+        if fx['pc_max'] - fx['xbox_max'] != fx['shift']: sys.exit('%s: pc_max - xbox_max != shift' % self.SYM_SHIFT)
+        m = self.base.setdefault(SYM, {})
+        for a, b in fx['fixed_pairs'].items():
+            if m.setdefault(int(a), b) != b:
+                sys.exit('%s: base map has Symbol %s -> %d, the fixed pair says %d' % (self.SYM_SHIFT, a, m[int(a)], b))
+        if max(m) > fx['xbox_max']:
+            sys.exit('%s: base map has Xbox Symbol %d above xbox_max %d' % (self.SYM_SHIFT, max(m), fx['xbox_max']))
         # Symbols missing from the learned map, calibrated on B138 (docs/data/b138_symbol_calibration.json, findings 33,
         # 35): used for exact lookups only - NOT as neighbours for guessing other symbols (as map entries they shifted
         # the guesses of further unmapped symbols: 86 new differences). TRUDLC_SYM_EXTRA = another JSON
@@ -130,8 +136,8 @@ class DlcIds:
         # taken 3181 = the twin of Xbox 3012)
         # (entries shadowed by a twin never act and are left out)
         self.sused |= {b for a, b in self.sym_extra.items() if a not in self.sym_twins}
-        self.xs_max = max(m); self.ps_max = max(max(m.values()), self.PC_SYM_MAX)
-        self.sym_shift = self.DLC_SYM_SHIFT if self.DLC_SYM_SHIFT is not None else self.ps_max - self.xs_max
+        self.xs_max = fx['xbox_max']; self.ps_max = fx['pc_max']
+        self.sym_shift = self.ps_max - self.xs_max
         self.sym_info = dict(mapped=len(m), xbox_max=self.xs_max, pc_max=self.ps_max, shift=self.sym_shift,
                              collision_base=40000, extra_entries=len(self.sym_extra))
         if self.sym_twins: self.sym_info.update(twin_entries=len(self.sym_twins), extra_dropped=self.sym_extra_dropped)

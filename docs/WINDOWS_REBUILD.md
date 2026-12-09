@@ -410,6 +410,24 @@ basis for converting DLC 2 (*Lara's Shadow*) with the same pipeline.
      B138, `dlc_generic.DlcIds` now has `DLC_SYM_SHIFT = 480` (measured; `None` restores the rule). Only Convert
      uses `sym()`, so the rerun starts at Convert.
    * Smaller remaining deltas (+83, -39939, -334, -337, -1, -12 ...) are other id kinds, to look at after this run.
+   * **Addendum 2026-12-08: the rule is not 481 - our map is short of one Symbol.** The rule gives 481 only with our
+     rebuilt `work/generic/idmap.json`: type 100 there has 7 500 pairs and Xbox max **16347**; Xbox Symbol **16348**
+     (-> PC **10718**) is missing, also from the calibration, the twins and the placeholders. Upstream's map has 13 799
+     pairs including 16348, so the same rule gives 16828 - 16348 = **480** (upstream `dlc_idmap.json` sym_info:
+     xbox_max 16348, pc_max 16828, shift 480, handed over 2026-12-08). Measured in kits: **B270 uses 480** (38 220
+     script halves of DLC 1 + DLC 2 at kit - Xbox = +480, none at +481) and B138 again 480 (7 136 halves, none at +481);
+     the fork (480) equals B270 in every Symbol half. `DLC_SYM_SHIFT = 480` stays right. Xbox 16348 occurs in no DLC
+     script, so `sym(16348)` (fork 16828, upstream 10718) changes no measured DLC word; other section kinds not
+     checked. Agreed direction with upstream: the three numbers (Xbox max 16348, PC max 16828, shift 480) fixed in
+     `docs/data` instead of derived from a learned map, plus the pair 16348 -> 10718. The "upstream rule = 481" in our
+     later notes on the generalbank chain came from running upstream's code on our map.
+   * **Addendum 2026-12-09: fixed in `docs/data` (from upstream #50).** `tools/dlc_generic.py` reads Xbox max 16348,
+     PC max 16828, shift 480 and the pair 16348 -> 10718 from `docs/data/dlc_symbol_shift.json`; `DLC_SYM_SHIFT` and
+     `PC_SYM_MAX` are gone. A map that disagrees (16348 -> another PC Symbol, an Xbox Symbol above 16348) stops the
+     converter. Offline on our map: `DlcIds.sym` differs from the old `DLC_SYM_SHIFT = 480` code in exactly 1 of
+     65 536 values (Xbox 16348: 16828 -> 10718); one conversion run of both packs writes the same 300 DRMs byte for
+     byte (same Symbol statistics, 40 364 script halves at +480 as before); `tools/symbol_twins.py check` and
+     `tools/script_symbol_rules.py check` pass unchanged (6 147 / 2 entries).
    * **Result with shift 480** (chain Convert -> Media -> Audio -> 2b fixes -> comparisons, tools called directly,
      log `logs/Manual_SymShift480_20261027_233600.log`, 23:36-00:20): **script sections identical 4 917 -> 5 899 of
      6 184 (79.5 % -> 95.4 %)**; differing script words 9 580 in 86 DRMs -> **2 593 in 49 DRMs**; +1 deltas in the
