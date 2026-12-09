@@ -65455,12 +65455,26 @@ DWORD HnPopupClass() {
     DWORD mgr = 0, id = 0;
     return ReadDword(kPopupMgr, &mgr) && mgr && ReadDword(mgr + 4, &id) ? id : 0;
 }
-// the script id of a ScriptUIScreen: +0x240 = its NsUIScreen (script object), [[so+8]+8] = the section bytes, +0x14 = id
-DWORD HnScreenClass(DWORD screen) {
-    DWORD so = 0, type = 0, root = 0;
-    WORD id = 0;
-    return ReadDword(screen + 0x240, &so) && so && ReadDword(so + 8, &type) && type && ReadDword(type + 8, &root) &&
-           root && ReadWord(root + 0x14, &id) ? id : 0;
+// 0.23.24 (HN2, E10 A as the start value - the owner has not decided yet): the class of a pausing screen by its
+// ScriptType (ScreenScriptType, GR3) against the resident ScriptType of the popup class / 23339 (S5ScriptObject).
+// Before, a WORD read at root +0x14: the ScriptType ctor writes its own pointer there (0x57850f mov [eax+0x14], esi), so
+// class 9 / 23339 never matched and every hint stopped the game although hints.nofreeze was on (workspace
+// docs\Befund-HN2-0612.md, Befund-HN3-0812.md, Befund-HN2-0912.md). 0 = no script screen or another script.
+DWORD HnScreenClass(DWORD screen, DWORD popup) {
+    const DWORD type = ScreenScriptType(screen);
+    if (!type) return 0;
+    if (popup && type == S5ScriptObject(popup)) return popup;
+    if (type == S5ScriptObject(kUsScript)) return kUsScript;
+    return 0;
+}
+// 0.23.24 (HN2): once per screen that still stops the game while the hook is in - the next test names the screen
+DWORD g_hnLastStop = 0;
+void HnNoteStop(DWORD screen, DWORD cls, DWORD popup) {
+    if (screen == g_hnLastStop) return;
+    g_hnLastStop = screen;
+    Log(1, "[Hints] pausing screen 0x%08lx (script type 0x%08lx, class %lu; popup class %lu = type 0x%08lx, 23339 = type "
+           "0x%08lx) stops the game as the original", screen, ScreenScriptType(screen), cls, popup,
+        popup ? S5ScriptObject(popup) : 0, S5ScriptObject(kUsScript));
 }
 void HnNoteSkip(DWORD screen, DWORD cls, const char *what) {
     if (screen == g_hnLastSkip) return;
@@ -65500,7 +65514,9 @@ bool __cdecl HnPauseQuery() {
         if (!ReadDword(vis + 4, &scr) || !ReadDword(vis, &next)) return false;
         vis = next;
         if (!scr || !ReadByte(scr + 0x234, &pauses) || !pauses || !UiStackHas(scr)) continue;
-        if (HnSkipScreen(scr, HnScreenClass(scr), popup)) continue;
+        const DWORD cls = HnScreenClass(scr, popup);   // 0.23.24 (HN2): by the ScriptType
+        if (HnSkipScreen(scr, cls, popup)) continue;
+        HnNoteStop(scr, cls, popup);
         return true;
     }
     return false;
@@ -65534,10 +65550,12 @@ void HnTick() {
         return;
     }
     InterlockedExchange(&g_hnOn, want ? 1 : 0);
-    Log(1, "[Hints] NoFreeze %ld / UnlockScreen %ld / golden.hold 0 %ld: 0x%08lx call %s (popup class %lu; the pause menu, "
-           "the PDA and every other pausing screen stop the game as before)", static_cast<LONG>(g_hnWant),
-        static_cast<LONG>(g_hnUsWant), static_cast<LONG>(g_hnUnlockWant), kHnCall,
-        want ? "HnPauseQuery" : "0x5a9b40 (original)", HnPopupClass());
+    const DWORD popup = HnPopupClass();          // 0.23.24 (HN2): the class and its ScriptType (0 = not resident now)
+    Log(1, "[Hints] NoFreeze %ld / UnlockScreen %ld / golden.hold 0 %ld: 0x%08lx call %s (popup class %lu by its "
+           "ScriptType 0x%08lx, 23339 by 0x%08lx; the pause menu, the PDA and every other pausing screen stop the game "
+           "as before)", static_cast<LONG>(g_hnWant), static_cast<LONG>(g_hnUsWant), static_cast<LONG>(g_hnUnlockWant),
+        kHnCall, want ? "HnPauseQuery" : "0x5a9b40 (original)", popup, popup ? S5ScriptObject(popup) : 0,
+        S5ScriptObject(kUsScript));
 }
 void ValHintsNoFreeze(char *o, size_t n) {
     Out(o, n, "%d%s", g_hnOn && g_hnWant ? 1 : 0, g_hnSkips ? " (popups seen)" : "");
