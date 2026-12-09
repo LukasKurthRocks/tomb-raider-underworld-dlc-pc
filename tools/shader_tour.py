@@ -22,12 +22,29 @@ Modes (from the repository root):
       every material of GROUPS -> the tree files (file name -> first tree that has it, trees in the given order =
       later trees win, as in a profile) that contain a type-10 section with that id; unit DRMs: terrain draws of it
   ../bin/pyt -t 600 tools/shader_tour.py report [--intros F] [--mats F] [--near N] [--max N] [--only KEY,KEY]
+                                                [--with-triggers] [--xbox-names]
       per group: files, objects, placing units with intro ids / positions (or of the SPAWNERS), terrain draws
-      (largest first, centre + nearest intros)
+      (largest first, centre + nearest intros that are no triggers)
   ../bin/pyt -t 120 tools/shader_tour.py files                      tree file -> groups it carries
-  ../bin/pyt -t 120 tools/shader_tour.py list UNIT [REGEX]          intros of a unit (names matching REGEX)
-  ../bin/pyt -t 120 tools/shader_tour.py near UNIT X Y Z [N]        the N intros nearest to a data position
+  ../bin/pyt -t 120 tools/shader_tour.py list UNIT [REGEX]          intros of a unit (names matching REGEX), marked
+  ../bin/pyt -t 120 tools/shader_tour.py near UNIT X Y Z [N]        the N intros nearest to a data position (no triggers)
   ../bin/pyt -t 600 tools/shader_tour.py portals UNIT.drm [...]     StreamUnitPortal names (neighbour units)
+
+Object names (all modes, also tools/unit_start_report.py): the unit DRMs read here are converted PC DRMs, whose intro
+object ids (+0x50) are PC ids - the converter renumbers the 821 base objects by name, DLC objects (>= 822) keep their
+id (docs/ENGINE.md, row "Object id fields in DTPs"). So names come from work/generic/lists/pc_objectlist.txt for
+ids < 822 and dlc_pack11_objectlist.txt for ids >= 822; this is the same list the converted trees ship
+(mods/tr8/pc-w/objectlist.txt of dlc2_asm_stage2b, asm_stage2b and the B270 kit: 0 of 1045 ids differ). Before
+2026-12-09 every id was named from the Xbox list, which is wrong for 786 of the 821 base ids (PC 85 triggervolume
+was printed as ping_map_icon_lara, PC 83 checkpoint as pr_grenade). `--xbox-names` brings the old naming back;
+such names carry the mark `[xbox?]` (not proven for PC ids), an id in no list prints as `?<id>`.
+
+Tour targets: an intro whose PC object name contains `checkpoint` (save point: touching it saves) or `trigger`
+(triggervolume, triggerplane, soundtriggervolume, fire / slowfire / deathfire triggervolume: a script or sound fires
+when Lara enters it) is a trigger, not a place to look at - `player.goto` into it can run its script or an autosave.
+`report` and `near` leave triggers out of the "near" targets; `--with-triggers` keeps them (the old behaviour),
+marked `!checkpoint` / `!trigger`. Other volumes (watervolume, soundvolume, swooshvolume) stay in, marked `~volume`.
+`list` marks every intro the same way.
 """
 import sys, os, struct, json, collections
 import numpy as np
@@ -35,8 +52,11 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import drm_write as DW, drm_reloc as R, unit_ids as U, terrain_convert as TC
 
 OUTDIR = 'work/shader_tour'
-OBJLIST = 'work/generic/lists/dlc_pack11_objectlist.txt'
+OBJLIST = 'work/generic/lists/dlc_pack11_objectlist.txt'   # Xbox DLC 2 list: right for ids >= 822 only
+PC_OBJLIST = 'work/generic/lists/pc_objectlist.txt'         # PC base list: ids < 822 of PC unit DRMs
 OBJDAT = 'work/generic/lists/dlc_pack11_objlist.dat'
+DLC_FIRST_ID = 822                                          # first DLC object id (base ids 1..821 differ Xbox / PC)
+XBOX_NAMES = '--xbox-names' in sys.argv                     # old naming (every id from the Xbox list), marked
 
 # (key, label, tree, [material ids]) - tree = the first test tree that has the translation
 GROUPS = [
@@ -114,12 +134,67 @@ def secdicts(D):
     return [dict(type=s.type, data=s.data, reloc=s.reloc, size=len(s.data)) for s in D.sections]
 
 
-def objnames(path=OBJLIST):
+def read_objectlist(path):
     d = {}
     for l in open(path, encoding='utf8', errors='ignore'):
         p = l.strip().split(',', 1)
         if len(p) == 2 and p[0].isdigit(): d[int(p[0])] = p[1]
     return d
+
+
+class ObjNames(dict):
+    """id -> name for the object ids of PC unit DRMs (see the module doc); missing ids give '?<id>'."""
+
+    def __missing__(self, oid):
+        return '?%d' % oid
+
+    def get(self, oid, default=None):
+        return self[oid]
+
+
+def objnames(xbox=None):
+    """PC names: pc_objectlist.txt for ids < 822, the DLC list for 822.. . xbox=True (or --xbox-names): the old
+    naming from the Xbox list for every id, base ids marked `[xbox?]`."""
+    if xbox is None: xbox = XBOX_NAMES
+    xl = read_objectlist(OBJLIST)
+    d = ObjNames()
+    if xbox:
+        for k, v in xl.items(): d[k] = v if k >= DLC_FIRST_ID else v + '[xbox?]'
+        return d
+    d.update({k: v for k, v in read_objectlist(PC_OBJLIST).items() if k < DLC_FIRST_ID})
+    d.update({k: v for k, v in xl.items() if k >= DLC_FIRST_ID})
+    return d
+
+
+def fires(name):
+    """'checkpoint' / 'trigger' when an intro of this object runs a script or a save when Lara enters it, 'volume'
+    for other volumes (watervolume, soundvolume, ...), '' else. Name based (PC object name, see the module doc)."""
+    n = name.lower().replace('[xbox?]', '')
+    if 'checkpoint' in n: return 'checkpoint'
+    if 'trigger' in n: return 'trigger'
+    if n.endswith('volume') and not n.startswith('sa_'): return 'volume'
+    return ''
+
+
+def mark(name):
+    """name with its trigger mark: `!trigger` / `!checkpoint` (fires), `~volume`, nothing for the rest."""
+    f = fires(name)
+    if f in ('checkpoint', 'trigger'): return '%s !%s' % (name, f)
+    if f: return '%s ~%s' % (name, f)
+    return name
+
+
+def tour_target(y, with_triggers=False):
+    """may `player.goto` use this intro as a place to look from? no for all-zero positions and (by default) triggers."""
+    if not any(y['pos']): return False
+    return with_triggers or fires(y['name']) not in ('checkpoint', 'trigger')
+
+
+def rename(I, names):
+    """recompute the stored intro names of an intros.json (older files hold the Xbox names) from the object ids."""
+    for u in I.values():
+        for y in u['intros']: y['name'] = names[y['obj']]
+    return I
 
 
 def terrain_draws(s, mids):
@@ -311,8 +386,12 @@ def cmd_report(argv):
     near = int(argv[argv.index('--near') + 1]) if '--near' in argv else 3
     maxn = int(argv[argv.index('--max') + 1]) if '--max' in argv else 3
     only = set(argv[argv.index('--only') + 1].split(',')) if '--only' in argv else None
-    I = json.load(open(fi)); M = json.load(open(fm))
+    wt = '--with-triggers' in argv
     names = objnames(); byname = {v.lower(): k for k, v in names.items()}
+    I = rename(json.load(open(fi)), names); M = json.load(open(fm))
+    print('names: %s; near targets: %s' % (
+        'Xbox list for every id (old, base ids marked [xbox?])' if XBOX_NAMES else 'PC ids (pc_objectlist < 822, DLC list 822..)',
+        'triggers included, marked !trigger / !checkpoint' if wt else 'without triggers / checkpoints (--with-triggers keeps them)'))
     import objlists as O
     recs, _ = O.read_objlist(open(OBJDAT, 'rb').read(), 'be')
     loaders = collections.defaultdict(list)
@@ -342,10 +421,10 @@ def cmd_report(argv):
                         nb = []
                         if u:
                             nb = sorted(((float(np.linalg.norm(np.array(y['pos']) - c)), y) for y in u['intros']
-                                         if any(y['pos'])), key=lambda q: q[0])[:near]
+                                         if tour_target(y, wt)), key=lambda q: q[0])[:near]
                         print('      draw mat %d %5d verts centre (%.0f %.0f %.0f) size (%.0f %.0f %.0f)  near: %s' % (
                             t['mat'], t['nv'], *c, *(np.array(t['hi']) - np.array(t['lo'])),
-                            '; '.join('%s %d (%.0f)' % (y['name'], y['uid'], dd) for dd, y in nb)))
+                            '; '.join('%s %d (%.0f)' % (mark(y['name']), y['uid'], dd) for dd, y in nb)))
                 continue
             oid = byname.get(n.lower())
             print('  object %s id %s: loaded by %s' % (n, oid, ', '.join(sorted(set(loaders.get(oid, [])))) or '-'))
@@ -361,9 +440,9 @@ def cmd_report(argv):
                     for x in hits[:maxn]:
                         p = np.array(x['pos'])
                         nb = sorted(((float(np.linalg.norm(np.array(y['pos']) - p)), y) for y in u['intros']
-                                     if y['uid'] != x['uid'] and any(y['pos'])), key=lambda t: t[0])[:near]
+                                     if y['uid'] != x['uid'] and tour_target(y, wt)), key=lambda t: t[0])[:near]
                         print('      intro %6d pos %s   near: %s' % (x['uid'], x['pos'], '; '.join(
-                            '%s %d (%.0f)' % (y['name'], y['uid'], dd) for dd, y in nb)))
+                            '%s %d (%.0f)' % (mark(y['name']), y['uid'], dd) for dd, y in nb)))
                     if len(hits) > maxn: print('      ... %d more: %s' % (len(hits) - maxn, ' '.join(
                         str(x['uid']) for x in hits[maxn:])))
             if not shown: print('    no intro (of it or a known spawner) in any indexed unit')
@@ -386,12 +465,16 @@ SPAWNERS = {
 
 
 def cmd_near(argv):
-    """near UNIT X Y Z [N] [--intros F]: the N intros of UNIT nearest to a position (e.g. a TruMenu overlay value)."""
+    """near UNIT X Y Z [N] [--intros F] [--with-triggers]: the N intros of UNIT nearest to a position (e.g. a TruMenu
+    overlay value); triggers / checkpoints left out unless --with-triggers."""
     fi = argv[argv.index('--intros') + 1] if '--intros' in argv else os.path.join(OUTDIR, 'intros.json')
     a = [x for x in argv if not x.startswith('--') and x != fi]
-    I = json.load(open(fi)); u = I[a[0]]; p = np.array([float(x) for x in a[1:4]]); n = int(a[4]) if len(a) > 4 else 10
-    for dd, y in sorted(((float(np.linalg.norm(np.array(y['pos']) - p)), y) for y in u['intros']), key=lambda q: q[0])[:n]:
-        print('%8.0f  intro %6d %-40s pos %s' % (dd, y['uid'], y['name'], y['pos']))
+    wt = '--with-triggers' in argv
+    I = rename(json.load(open(fi)), objnames()); u = I[a[0]]
+    p = np.array([float(x) for x in a[1:4]]); n = int(a[4]) if len(a) > 4 else 10
+    for dd, y in sorted(((float(np.linalg.norm(np.array(y['pos']) - p)), y) for y in u['intros']
+                         if wt or fires(y['name']) not in ('checkpoint', 'trigger')), key=lambda q: q[0])[:n]:
+        print('%8.0f  intro %6d %-40s pos %s' % (dd, y['uid'], mark(y['name']), y['pos']))
     return 0
 
 
@@ -428,10 +511,10 @@ def cmd_list(argv):
     import re
     fi = argv[argv.index('--intros') + 1] if '--intros' in argv else os.path.join(OUTDIR, 'intros.json')
     a = [x for x in argv if not x.startswith('--') and x != fi]
-    I = json.load(open(fi)); rx = re.compile(a[1]) if len(a) > 1 else None
+    I = rename(json.load(open(fi)), objnames()); rx = re.compile(a[1]) if len(a) > 1 else None
     for y in I[a[0]]['intros']:
         if rx is None or rx.search(y['name']):
-            print('intro %6d obj %4d %-44s pos %s' % (y['uid'], y['obj'], y['name'], y['pos']))
+            print('intro %6d obj %4d %-44s pos %s' % (y['uid'], y['obj'], mark(y['name']), y['pos']))
     return 0
 
 

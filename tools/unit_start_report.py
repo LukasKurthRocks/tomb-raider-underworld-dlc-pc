@@ -2,13 +2,17 @@
 dlc_yggdrasil_end'), read-only.
 
 For each unit DRM: its stream portals (StreamUnitPortal records, tools/unit_ids.level_info; destination unit name,
-the plane through the portal points) and every intro (object name from the DLC object list, unique id, data position,
+the plane through the portal points) and every intro (object name for the PC object id, unique id, data position,
 the raw u16 / u32 words of the 0x90-byte record that are not position floats), with the side of each portal plane the
 intro lies on (+ = side of the plane normal). Names matching --grep (default: checkpoint|start|save|trigger|wall|
 portal|marker|lara|player|break|spawn) are printed; --all prints every intro.
 
+Names and marks are those of tools/shader_tour.py (see its module doc): PC ids < 822 from pc_objectlist.txt, DLC ids
+from the DLC list; `!trigger` / `!checkpoint` = entering it runs a script / a save, `~volume` = other volume;
+`--xbox-names` = the old naming from the Xbox list (base ids marked `[xbox?]`, wrong for PC ids).
+
 Usage (from the repository root):
-  ../bin/pyt -t 600 tools/unit_start_report.py UNIT.drm [UNIT.drm ...] [--all] [--grep REGEX]
+  ../bin/pyt -t 600 tools/unit_start_report.py UNIT.drm [UNIT.drm ...] [--all] [--grep REGEX] [--xbox-names]
 """
 import sys, os, struct, re, collections
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -37,7 +41,7 @@ def side(p, pl):
 
 
 def main(argv):
-    show_all = '--all' in argv; argv = [a for a in argv if a != '--all']
+    show_all = '--all' in argv; argv = [a for a in argv if a not in ('--all', '--xbox-names')]
     rx = DEF
     if '--grep' in argv:
         k = argv.index('--grep'); rx = argv[k + 1]; del argv[k:k + 2]
@@ -60,7 +64,7 @@ def main(argv):
             extra = struct.unpack_from('<4H', d, o + 0x50)
             tail = struct.unpack_from('<8I', d, o + 0x70)
             print('   intro %6d obj %4d %-34s pos (%8.1f %8.1f %8.1f) [%s] +0x50 %s +0x70 %s' % (
-                it['uid'], it['obj'], it['name'], *it['pos'], sides, extra, ' '.join('%x' % t for t in tail)))
+                it['uid'], it['obj'], ST.mark(it['name']), *it['pos'], sides, extra, ' '.join('%x' % t for t in tail)))
         print('   objects:', ', '.join('%s %d' % kv for kv in sorted(cnt.items())))
 
 
