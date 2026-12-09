@@ -2973,6 +2973,64 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.23 - TRB5: custom checkpoints `ccp.save` / `ccp.go`, page Checkpoints "Own checkpoints" (2026-12-09)
+
+Built on 0.23.22 into the workspace folder `local_results/trb5_0912/build` (not installed; md5 and size in the
+workspace `docs\Befund-TRB5-0912.md`; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been
+played. Why (M16, owner 2026-11-29): named spots right before test places - the hall of the trigger load (prologue /
+Lv3), the dragon puzzle and the engine room right before solving, the wall / vein in the goo room - as rows of the page
+Checkpoints instead of playing there again. 0.17 `pos.save` / `pos.go` (with the 0.23.19 ground / flight rule) already
+keep the place; what was missing: the unit and checkpoint with it, a jump from another unit in one step, and a named
+list on the Checkpoints page.
+
+Changes (core, section "0.23.23 custom checkpoints" after `pos.goload`; the module plan puts the jumps into "Flight &
+movement" and the checkpoints into "Level & units" - both modules are still core today):
+
+- **`ccp.save [name]`**: `pos.save ccp_<name>` (place, yaw, unit shift, flight - the 0.17 / 0.23.19 line in
+  `TruMenu.positions.txt`), then one line `name|unit|cp|position|saved` in **`TruMenu.checkpoints.txt`** next to
+  `tru.exe`: Lara's stream unit and the active checkpoint (intro id of the loaded units' active checkpoint, the 0.17
+  `dbg.cpgo active` rule; `0` = none found). No name = `cp<hhmmss>`; characters other than letters, digits, `_` and `-`
+  become `_`; at most 32 characters. The newest line of a name wins (as `pos.go`); the file can be edited by hand.
+- **`ccp.go <name> [cp]`**: one shortcut in the form of `cp.jump`: `save.backup kapitel`, `unit.go <unit>` (main menu:
+  `level.start <unit> 0`, the `cp.jump` rule), `wait.unit <unit>`, with `cp` (or when the position line is missing)
+  `player.goto <checkpoint>`, then `pos.go ccp_<name>`; when flight was off and the position was saved on foot,
+  `cheat.flight 0 ifon` ends it. A debug jump: no story value is set (the save-based form of M16 - the game's own save +
+  `save.import` - stays open). Refused with the reason: unknown name, level change pending, unit not in the level list /
+  without a `.drm`, neither position nor checkpoint, main menu without a verified mission start.
+- **`ccp.list`** (info): the entries with unit, checkpoint and position name.
+- Bar: page **Checkpoints**, after "All markers off / on": a label `-- Own checkpoints (n)`, **"Save here (ccp.save)"**
+  (right = save with a time name; a name only over TruLink / the command line: `ccp.save <name>`), then one row per name,
+  newest first, at most 10: `* <name> [<unit> CP <id>]`, right twice within 3 s = `ccp.go <name>` (footer "backup, may
+  load the unit"). Help rows for both kinds. `ccp.go` is in the danger list of the quick command line (asks twice).
+- Checker `check_02323`; `check_02322` accepts the later version part.
+
+Module / plugin missing: nothing here depends on a module or another plugin. When the 0.17 position byte checks fail
+(`g_posOk` false), the label says `off: pos.save check`, the rows are grey and refuse with that reason; `ccp.save` /
+`ccp.go` answer `disabled: pre-check failed (...)`. No line at the start; one TruMenu.log line per save / go; no game
+memory is written by the new code (the steps are the existing items).
+
+M36 (page Exe patches in the order address - short name - technical part, long text in the footer) was built in 0.22.78
+(B3) and is unchanged here: `QbExeRows` (name = first site address + `+n` more sites + the short name, state column,
+id + `A/B` column), `ExpHelp` / `ExpWrap` (title, origin, need, sites, A/B or why display only in up to four footer
+lines). Its test (workspace `docs\Testanleitung-02278-0212.md` E1 - E6) has not been played yet.
+
+### TO TEST 0.23.23
+
+(Claude alone over TruLink, workspace `docs\Befund-TRB5-0912.md` section "Testanleitung" TRB5 T1 - T7)
+
+- [ ] `menu ccp.list` before anything: `0 custom checkpoint(s) (ccp.save <name>)`; page Checkpoints shows
+      `-- Own checkpoints (0)` and "Save here".
+- [ ] In a level: `menu ccp.save test_a` -> answer with unit, CP id and the `pos.save ccp_test_a (...)` part;
+      `TruMenu.checkpoints.txt` has the header and one line; `TruMenu.positions.txt` a line `ccp_test_a`.
+- [ ] Page Checkpoints: row `* test_a [<unit> CP <id>]`; right once = "right again!", right again = the shortcut runs
+      (`shortcut 'ccp test_a (<unit>)' started`); Lara at the saved place and yaw.
+- [ ] From another unit (e.g. after `unit.go` / a level load elsewhere): `menu ccp.go test_a` -> backup, unit loaded,
+      Lara at the place; flight state as before (saved on foot = flight off at the end).
+- [ ] `menu ccp.go test_a cp`: Lara first at the checkpoint, then at the place.
+- [ ] `menu ccp.go nix` -> `no custom checkpoint 'nix' (1 in TruMenu.checkpoints.txt)`; `menu ccp.go test_a x` -> usage.
+- [ ] Page Exe patches (M36 of 0.22.78): rows start with the address (`0x85e4ac  ...`), state and `B274  A/B` on the
+      right, the long text in the footer of the selected row.
+
 ## 0.23.22 - FRM1: slow frames to the log, `[Frame] SlowMs` (2026-12-09)
 
 Built on 0.23.21 into the workspace folder `local_results/frm1_0912/build` (not installed; md5 of `TruMenu.asi`

@@ -11963,7 +11963,7 @@ def check_02322():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.22 (build FRM1' not in ver or '0.23.21 TRB1b ' not in ver:
+    if 'TruMenu 0.23.22 (build FRM1' not in ver and '0.23.22 FRM1 ' not in ver or '0.23.21 TRB1b ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.22 FRM1 part and keep the 0.23.21 TRB1b part')
     for need in ('{"Frame", "SlowMs", "50", ', '{"Frame", "SpikeLog", "1", ', '{"Frame", "SpikeMaxPerSecond", "2", '):
         if need not in src: problems.append('TruMenu.cpp: kOpts must hold %r' % need)
@@ -12037,6 +12037,82 @@ def check_02322():
     return problems, 'FRM1 ([Frame] SlowMs 50 / SpikeLog 1 / SpikeMaxPerSecond 2; slow frame lines with main state, ' \
                      'cinematic and module Pad\'s word, per-second limit, 10 s summary only with slow frames; 3 items, ' \
                      '3 rows, 3 help rows; no game writes)'
+
+
+def check_02323():
+    """0.23.23 (TRB5, workspace docs/Befund-TRB5-0912.md, M16): kVersion starts with 0.23.23 TRB5 and keeps 0.23.22 FRM1.
+    Custom checkpoints: TruMenu.checkpoints.txt next to tru.exe (CcpPath), five fields "name|unit|cp|position|saved".
+    ccp.save: pos.save first (RunPosSave with "ccp_<name>"), then Lara's unit and the active checkpoint (CcpActiveCp over
+    CpCollect), one line appended; refused while g_posOk is false. ccp.go: the level-change check before the steps;
+    CcpGoSteps in the order save.backup kapitel, unit.go / level.start (the cp.jump main-menu rule), wait.unit, [player.goto
+    <cp>], pos.go <position>, cheat.flight 0 ifon only when flight was off and the position was saved on foot; one
+    ShortcutStart. No game write in the new functions (only the two text files). Items ccp.save / ccp.list / ccp.go,
+    ccp.go in kCmdDanger. Page Checkpoints: QbCpPageRows calls QbCcpRows before the nearest checkpoints; QbCcpRows reads
+    the file at most once a second, one row per name (the newest), at most kCcpRowsMax; QbSpecialAct: kQdCcp asks twice
+    (QbConfirm) before ccp.go, kQdCcpSave runs ccp.save; help rows for both. README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.23 (build TRB5' not in ver and '0.23.23 TRB5 ' not in ver or '0.23.22 FRM1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.23 TRB5 part and keep the 0.23.22 FRM1 part')
+    if 'Out(o, n, "%sTruMenu.checkpoints.txt", g_exeDir);' not in fn_body(src, 'void CcpPath('):
+        problems.append('TruMenu.cpp: CcpPath must name TruMenu.checkpoints.txt next to tru.exe')
+    app = fn_body(src, 'bool CcpAppend(')
+    if '"%s|%s|%ld|%s|%04d-%02d-%02d %02d:%02d:%02d\\n"' not in app or 'fopen_s(&f, path, "a")' not in app:
+        problems.append('TruMenu.cpp: CcpAppend must append "name|unit|cp|position|saved"')
+    sv = fn_body(src, 'bool RunCcpSave(')
+    i_ok, i_pos, i_unit, i_cp, i_app = (sv.find('if (!g_posOk)'), sv.find('RunPosSave(pos, answer, sizeof(answer))'),
+                                        sv.find('PosLaraUnit(unit, sizeof(unit));'), sv.find('CcpActiveCp();'),
+                                        sv.find('CcpAppend(name, unit, cp, pos, o, n)'))
+    if not (0 <= i_ok < i_pos < i_unit < i_cp < i_app) or 'Out(pos, sizeof(pos), "ccp_%s", name);' not in sv:
+        problems.append('TruMenu.cpp: RunCcpSave must check g_posOk, pos.save "ccp_<name>", then unit, checkpoint, append')
+    if 'if (rows[i].active) return rows[i].intro;' not in fn_body(src, 'long CcpActiveCp('):
+        problems.append('TruMenu.cpp: CcpActiveCp must take the active checkpoint of CpCollect')
+    go = fn_body(src, 'bool RunCcpGo(')
+    i_find, i_pend, i_steps, i_start = (go.find('CcpFind(name, &r, &count)'), go.find('LevelChangePending(why, sizeof(why))'),
+                                        go.find('CcpGoSteps(r, words == 2'), go.find('ShortcutStart(steps, title, o, n)'))
+    if not (0 <= i_find < i_pend < i_steps < i_start):
+        problems.append('TruMenu.cpp: RunCcpGo must find the entry, check a pending level change, build the steps, start')
+    st = fn_body(src, 'bool CcpGoSteps(')
+    order = [st.find(x) for x in ('"save.backup kapitel;%s %s%s;wait.unit %s"', '";player.goto %ld"', '";pos.go %s"',
+                                  '";cheat.flight 0 ifon"')]
+    if not all(0 <= a < b for a, b in zip(order, order[1:])):
+        problems.append('TruMenu.cpp: CcpGoSteps must chain backup, unit.go / level.start, wait.unit, player.goto, pos.go, '
+                        'flight off')
+    for need in ('state == 10', '!g_missionOk || !g_experimental || !g_outfitRuleOk', 'menu ? "level.start" : "unit.go"',
+                 'if (!flying && !(havePos && p.flight == 1))', 'UnitNameNoDrm(r.unit)'):
+        if need not in st: problems.append('TruMenu.cpp: CcpGoSteps must hold %r' % need)
+    for name in ('void CcpPath(', 'int CcpLoad(', 'bool CcpFind(', 'bool CcpPosRow(', 'long CcpActiveCp(', 'void CcpCleanName(',
+                 'bool CcpAppend(', 'bool RunCcpSave(', 'void ValCcpList(', 'bool CcpGoSteps(', 'bool RunCcpGo(',
+                 'int QbCcpRows('):
+        body = fn_body(src, name)
+        if not body: problems.append('TruMenu.cpp: %s missing' % name.split()[1])
+        for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'WritePrivateProfileString', 'SetPlayerPosition('):
+            if bad in body: problems.append('TruMenu.cpp: %s must not hold %s' % (name.split()[1], bad))
+    for need in ('{"ccp.save", "action", ', 'ValCcpList, RunCcpSave}', '{"ccp.list", "info", ', '{"ccp.go", "action", ',
+                 'false, ValShortcut, RunCcpGo}', '{"ccp.go", "Sicherung, '):
+        if need not in src: problems.append('TruMenu.cpp: %r missing' % need)
+    cp = fn_body(src, 'int QbCpPageRows(')
+    i_all, i_ccp, i_near = (cp.find('add(kQdCpAll,'), cp.find('n += QbCcpRows(v + n, d + n, max - n, de);'),
+                            cp.find('for (int i = 0; i < g_cpRowN && i < 14 && n < max; ++i)'))
+    if not (0 <= i_all < i_ccp < i_near):
+        problems.append('TruMenu.cpp: QbCpPageRows must call QbCcpRows after "All markers" and before the nearest ones')
+    rows = fn_body(src, 'int QbCcpRows(')
+    for need in ('GetTickCount() - readAt > 1000', 'newer = !_stricmp(rows[j].name, r.name);', 'shown < kCcpRowsMax',
+                 'add(kQdCcpSave,', 'add(kQdCcp,'):
+        if need not in rows: problems.append('TruMenu.cpp: QbCcpRows must hold %r' % need)
+    act = src[src.find('    case kQdCcp:                             // 0.23.23'):]
+    act = act[:act.find('return;\n    case kQdCp:')]
+    if 'QbConfirm(key, q.arg,' not in act or act.find('QbConfirm(') > act.find('QbRun("Checkpoints", "own go", q.arg, "ccp.go"'):
+        problems.append('TruMenu.cpp: QbSpecialAct kQdCcp must ask twice (QbConfirm) before ccp.go')
+    if 'QbRun("Checkpoints", "own save",' not in src or 'case kQdCcpSave: t = de ?' not in src or 'case kQdCcp: t = de ?' not in src:
+        problems.append('TruMenu.cpp: the kQdCcpSave action and the two help rows are missing')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.23 - TRB5' not in readme or '\n### TO TEST 0.23.23' not in readme:
+        problems.append('README.md: section "## 0.23.23 - TRB5 ..." with "### TO TEST 0.23.23" missing')
+    return problems, 'TRB5 (M16 custom checkpoints: ccp.save / ccp.list / ccp.go, TruMenu.checkpoints.txt, backup + ' \
+                     'unit.go + wait.unit + pos.go as one shortcut, page Checkpoints "Own checkpoints", right twice; ' \
+                     'no game writes)'
 
 
 def check_02283():
@@ -14110,6 +14186,10 @@ def main(argv):
     for p in cproblems322: print('Q02322 %s' % p)
     if not cproblems322: print('ok: 0.23.22 %s' % csummary322)
     problems += cproblems322
+    cproblems323, csummary323 = check_02323()   # 0.23.23 (TRB5)
+    for p in cproblems323: print('Q02323 %s' % p)
+    if not cproblems323: print('ok: 0.23.23 %s' % csummary323)
+    problems += cproblems323
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
