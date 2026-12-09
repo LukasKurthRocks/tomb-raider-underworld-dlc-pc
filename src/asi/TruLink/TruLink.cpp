@@ -472,35 +472,108 @@ bool ParseNumber(const char *s, DWORD *value) {
 }
 
 // address: hex ("e7f144", "0xe7f144") or a name - player (the player instance [0xe7f094]), gametracker (0xe7f088),
-// cheat (0xe7f144), camera (current camera [0xe80534]), cameramgr (0xe804f0), playerstate ([0xfadb58]) - with an
-// optional "+hex" offset, e.g. player+0x20
-bool ParseAddress(const char *s, DWORD *value, char *err, size_t errSize) {
-    char base[64];
-    strncpy_s(base, sizeof(base), s, _TRUNCATE);
-    DWORD offset = 0;
-    char *plus = strchr(base, '+');
-    if (plus) {
-        *plus = 0;
-        if (!ParseHex(plus + 1, &offset)) { _snprintf_s(err, errSize, _TRUNCATE, "bad offset '%s'", plus + 1); return false; }
-    }
-    DWORD v = 0;
+// cheat (0xe7f144), camera (current camera [0xe80534]), cameramgr (0xe804f0), playerstate ([0xfadb58]) - with
+// optional "+hex" / "-hex" offsets, e.g. player+0x20.
+// 0.5.5 (TRB4 part 3): pointer chains - "[x]" is the dword at x, nested up to 8 levels, every term may be followed by
+// offsets: [[0xad75e4]+0x15a], [player+0x2d0]+0x10, [[camera]+8]-4. Each [..] is a guarded dword read of the tru.exe
+// image or private memory (as read32 without force); an unreadable or 0 pointer stops with the step that failed. The
+// steps of the last parse stay in g_chain for the addr command and the log (LogLevel 2). No blanks inside a chain.
+const int kChainMax = 8;
+struct ChainStep {
+    DWORD at, value;
+};
+ChainStep g_chain[kChainMax];
+int g_chainN = 0;
+
+bool ParseChainExpr(const char *&p, DWORD *value, char *err, size_t errSize, int depth);
+
+// a name or a hex number up to the next + - [ ] or the end
+bool ParseChainAtom(const char *&p, DWORD *value, char *err, size_t errSize) {
+    char word[48];
+    size_t n = 0;
+    while (*p && !strchr("+-[]", *p) && n + 1 < sizeof(word)) word[n++] = *p++;
+    word[n] = 0;
+    if (!n) { _snprintf_s(err, errSize, _TRUNCATE, "missing address before '%s'", p); return false; }
     struct { const char *name; DWORD address; bool pointer; } const names[] = {
         {"player", kPlayerPtr, true}, {"gametracker", kGameTracker, false}, {"cheat", kCheatMode, false},
         {"camera", kCurrentCamera, true}, {"cameramgr", kCameraManager, false}, {"playerstate", kPlayerState, true}};
-    bool named = false;
-    for (const auto &n : names) {
-        if (_stricmp(base, n.name)) continue;
-        named = true;
-        v = n.address;
-        if (n.pointer && !Read32(n.address, &v)) {
-            _snprintf_s(err, errSize, _TRUNCATE, "cannot read the %s pointer at 0x%08lx", n.name, n.address);
+    for (const auto &nm : names) {
+        if (_stricmp(word, nm.name)) continue;
+        DWORD v = nm.address;
+        if (nm.pointer && !Read32(nm.address, &v)) {
+            _snprintf_s(err, errSize, _TRUNCATE, "cannot read the %s pointer at 0x%08lx", nm.name, nm.address);
             return false;
         }
-        if (n.pointer && !v) { _snprintf_s(err, errSize, _TRUNCATE, "%s pointer is 0 (not in game?)", n.name); return false; }
+        if (nm.pointer && !v) { _snprintf_s(err, errSize, _TRUNCATE, "%s pointer is 0 (not in game?)", nm.name); return false; }
+        *value = v;
+        return true;
     }
-    if (!named && !ParseHex(base, &v)) { _snprintf_s(err, errSize, _TRUNCATE, "bad address '%s'", s); return false; }
-    *value = v + offset;
+    if (!ParseHex(word, value)) { _snprintf_s(err, errSize, _TRUNCATE, "bad address '%s'", word); return false; }
     return true;
+}
+
+// "[" expr "]" (the dword there) or an atom
+bool ParseChainTerm(const char *&p, DWORD *value, char *err, size_t errSize, int depth) {
+    if (*p != '[') return ParseChainAtom(p, value, err, errSize);
+    if (depth >= kChainMax) { _snprintf_s(err, errSize, _TRUNCATE, "more than %d [..] levels", kChainMax); return false; }
+    ++p;
+    DWORD inner = 0;
+    if (!ParseChainExpr(p, &inner, err, errSize, depth + 1)) return false;
+    if (*p != ']') { _snprintf_s(err, errSize, _TRUNCATE, "missing ']' at '%s'", p); return false; }
+    ++p;
+    DWORD v = 0;
+    if (!Read32(inner, &v)) {
+        _snprintf_s(err, errSize, _TRUNCATE, "chain step %d: [0x%08lx] not readable (tru.exe image / private memory only)",
+                    g_chainN + 1, inner);
+        return false;
+    }
+    if (g_chainN < kChainMax) g_chain[g_chainN++] = {inner, v};
+    if (!v) { _snprintf_s(err, errSize, _TRUNCATE, "chain step %d: [0x%08lx] = 0 (null pointer)", g_chainN, inner); return false; }
+    *value = v;
+    return true;
+}
+
+// term, then any number of +hex / -hex offsets
+bool ParseChainExpr(const char *&p, DWORD *value, char *err, size_t errSize, int depth) {
+    if (!ParseChainTerm(p, value, err, errSize, depth)) return false;
+    while (*p == '+' || *p == '-') {
+        const char sign = *p++;
+        char num[16];
+        size_t n = 0;
+        while (*p && !strchr("+-[]", *p) && n + 1 < sizeof(num)) num[n++] = *p++;
+        num[n] = 0;
+        DWORD offset = 0;
+        if (!ParseHex(num, &offset)) { _snprintf_s(err, errSize, _TRUNCATE, "bad offset '%c%s'", sign, num); return false; }
+        *value = sign == '+' ? *value + offset : *value - offset;
+    }
+    return true;
+}
+
+bool ParseAddress(const char *s, DWORD *value, char *err, size_t errSize) {
+    g_chainN = 0;
+    const char *p = s;
+    DWORD v = 0;
+    if (!ParseChainExpr(p, &v, err, errSize, 0)) return false;
+    if (*p) { _snprintf_s(err, errSize, _TRUNCATE, "unexpected '%s' in '%s'", p, s); return false; }
+    *value = v;
+    if (g_chainN) Log(2, "address %s = 0x%08lx (%d pointer step(s))", s, v, g_chainN);
+    return true;
+}
+
+// addr <expr>: the address an expression gives, with every pointer step
+void CmdAddr(char **tok, int count) {
+    if (count < 2) { g_out.Add("err usage: addr <addr>   e.g. addr [[0xad75e4]+0x15a]\n"); return; }
+    char err[160];
+    DWORD address = 0;
+    if (!ParseAddress(tok[1], &address, err, sizeof(err))) {
+        g_out.Add("err %s", err);
+        for (int i = 0; i < g_chainN; ++i) g_out.Add("%s[0x%08lx]=0x%08lx", i ? " " : " (steps: ", g_chain[i].at, g_chain[i].value);
+        g_out.Add("%s\n", g_chainN ? ")" : "");
+        return;
+    }
+    g_out.Add("ok 0x%08lx %s", address, tok[1]);
+    for (int i = 0; i < g_chainN; ++i) g_out.Add(" [0x%08lx]=0x%08lx", g_chain[i].at, g_chain[i].value);
+    g_out.Add("\n");
 }
 
 // ---- answers ----
@@ -579,7 +652,9 @@ void CmdHelp() {
               "                              action (run it with menu <item> <argument>)\n"
               "log <0-3>                    TruLink.log level\n"
               "quit                          close the connection\n"
-              "addr: hex or player | gametracker | cheat | camera | cameramgr | playerstate, optional +hexoffset\n"
+              "addr: hex or player | gametracker | cheat | camera | cameramgr | playerstate, optional +hex / -hex offsets;\n"
+              "      [x] = the dword at x (pointer chain, up to 8 levels, no blanks): read [[0xad75e4]+0x15a] 1\n"
+              "addr <addr>                   the address an expression gives + every pointer step [at]=value\n"
               ".\n");
 }
 
@@ -3138,6 +3213,7 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "write.undo")) CmdWriteUndo(tok, count, force);             // 0.5.5 (TRB4 1)
     else if (!_stricmp(cmd, "write.journal")) CmdWriteJournal(tok, count);
     else if (!_stricmp(cmd, "hold")) CmdHold(tok, count, force);                         // 0.5.5 (TRB4 2)
+    else if (!_stricmp(cmd, "addr")) CmdAddr(tok, count);                                // 0.5.5 (TRB4 3)
     else if (!_stricmp(cmd, "player")) CmdPlayer();
     else if (!_stricmp(cmd, "camera")) CmdCamera(tok, count);
     else if (!_stricmp(cmd, "post")) CmdPost(tok, count);
