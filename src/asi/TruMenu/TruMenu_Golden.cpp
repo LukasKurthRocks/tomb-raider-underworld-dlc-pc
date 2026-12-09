@@ -1781,6 +1781,8 @@ void HbCopyText(const char *src, size_t len, char *o, size_t n) {
     size_t w = 0;
     for (size_t i = 0; i < len && w + 1 < n; ++i) {
         if (src[i] == '\\' && i + 1 < len && src[i + 1] == 'n') { o[w++] = '\n'; ++i; continue; }
+        // 0.23.28 (HN5): "\e" = ESC, the game's colour switch (text between two ESC in the ESC colour 0x47760e)
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == 'e') { o[w++] = '\x1b'; ++i; continue; }
         o[w++] = src[i];
     }
     while (w && o[w - 1] == ' ') --w;
@@ -1806,9 +1808,17 @@ bool RunHintShow(const char *arg, char *o, size_t n) {
     LONG style = 1, sec = -1;
     char text[256] = "", err[160] = "";
     HbParse(arg ? arg : "", text, sizeof(text), &style, &sec);
-    if (!text[0]) { Out(o, n, "hint.show <text> [style 1 modal | 2 top right] [seconds 1 .. 60]; \\n = new line"); return true; }
+    if (!text[0]) {
+        Out(o, n, "hint.show <text> [style 1 modal | 2 top right] [seconds 1 .. 60; 1 0 = modal, kept until accept]; "
+            "\\n = new line, \\e = ESC (colour on / off)");
+        return true;
+    }
     if (g_hb.style) { Out(o, n, "hint.show: our hint is still up - hint.text changes it, hint.close closes it"); return true; }
     if (HbRefused(o, n)) return true;
+    // 0.23.28 (HN5, owner 2026-12-09 21:00 "lass die ganz da bitte"): style 1 with 0 seconds = no time at all, the core's
+    // AutoHideMs leaves our node, accept closes it (independent of [Hints] AutoHideZero)
+    const bool keep = style == 1 && sec == 0;
+    InterlockedExchange(&g_haKeepBench, keep ? 1 : 0);
     if (sec == 0 || sec > 60) sec = style == 2 ? 8 : -1;
     if (style == 2 && sec < 0) sec = 8;
     const DWORD bytes = UstPopupSection(err, sizeof(err));
@@ -1833,8 +1843,11 @@ bool RunHintShow(const char *arg, char *o, size_t n) {
     g_hb.since = GetTickCount();
     Log(1, "[HintBench] hint.show: popup 8:9 '%s' added (0x4cdee0), style %ld (%s), time %s; text '%s'; hints.nofreeze %ld",
         kHbName, style, style == 1 ? "modal, like DLC 2" : "top right, like the main game",
-        sec < 0 ? "-1 = until accept (hints.autohide with nofreeze)" : "seconds as asked", text, static_cast<LONG>(g_hnWant));
-    Out(o, n, "hint.show: '%s' style %ld, %s (hint.state)", kHbName, style, sec < 0 ? "until accept" : "timed");
+        keep ? "-1 kept until accept (0: no hints.autohide)"
+             : (sec < 0 ? "-1 = until accept (hints.autohide with nofreeze)" : "seconds as asked"),
+        text, static_cast<LONG>(g_hnWant));
+    Out(o, n, "hint.show: '%s' style %ld, %s (hint.state)", kHbName, style,
+        keep ? "kept until accept (no time)" : (sec < 0 ? "until accept (hints.autohide with nofreeze)" : "timed"));
     return true;
 }
 // the node hint.text / hint.close / hint.state act on: an argument names one, else ours, else the first in the list
@@ -1966,6 +1979,7 @@ void HbTick() {
     }
     if (node || now - g_hb.since < 2000) return;
     Log(1, "[HintBench] our hint is gone (%lu ms after the add, %lu text changes)", now - g_hb.since, g_hb.texts);
+    InterlockedExchange(&g_haKeepBench, 0);  // 0.23.28 (HN5)
     HbModeRestore("popup gone");
     g_hb = HbState{};
 }

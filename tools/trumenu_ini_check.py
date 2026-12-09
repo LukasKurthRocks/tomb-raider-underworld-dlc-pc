@@ -5400,6 +5400,7 @@ KOPTS_CHANGES = (
     ('0.23.25', ('Saves:ContinueColorDlc1', 'Saves:ContinueColorDlc2', 'Saves:ContinueRingTint',
                  'Saves:ContinueRingCentreOnly', 'Saves:ContinueRingDlc1', 'Saves:ContinueRingDlc2'), ()),
     ('0.23.26', ('Golden:LoadMenu', 'Golden:LoadMenuRows6', 'Golden:PdaAmmo'), ()),
+    ('0.23.28', ('Hints:AcceptCloses',), ()),
 )
 
 
@@ -10587,7 +10588,8 @@ def check_02303():
     skip = fn_body(core, 'bool HnSkipScreen(')
     if not 0 <= skip.find('HnUnlockOwner(') < skip.find('g_hnWant && popup'):
         problems.append('TruMenu.cpp: HnSkipScreen must ask the unlock owner first')
-    if 'HaUnlockNode(node)' not in fn_body(core, 'void HaPopupTick('):
+    # 0.23.28 (HN5): the -1 nodes are handled in HaUntilAcceptNode (called from HaPopupTick)
+    if 'HaUnlockNode(node)' not in fn_body(core, 'void HaPopupTick(') + fn_body(core, 'void HaUntilAcceptNode('):
         problems.append('TruMenu.cpp: HaPopupTick must leave the unlock popup node alone')
     for val, need in (('kQvUnlockStyle', ' ? 4'),):              # 0.23.4 (GR2): kQvUnlockPause gone
         if 'val == %s%s' % (val, need) not in fn_body(core, 'int QbValueCount('):
@@ -12422,6 +12424,59 @@ def check_02327():
     return problems, 'HB2 (hint bench in module Golden: hint.show / hint.text / hint.close / hint.state; shared popup ' \
                      'path; text through the popup\'s own text function under byte checks; close through HaNodeSet; ' \
                      'no new INI key; with GS8 in one build)'
+
+
+def check_02328():
+    """0.23.28 (HN5, workspace docs/Befund-HN5-0912.md): kVersion starts with 0.23.28 HN5 and keeps 0.23.27 HB2.
+    [Hints] AcceptCloses (default 1) with item hints.acceptcloses, bar row, help row and read in ReadOptions;
+    HaPopupTick hands -1 nodes to HaUntilAcceptNode (AutoHideMs or the bench's keep) and timed nodes to HaTimedNode,
+    sweeps the table at the end; HaAcceptCheck closes only after the flag +0x50 went 1 -> 0, never with another pausing
+    screen up or after a gap, only with AcceptCloses; HaAcceptClose writes only through HaNodeWrite; HaPromptFlag /
+    HaOtherPauses read only; HaOwnTimeNote logs a node with the game's own time; module Golden sets g_haKeepBench for
+    hint.show ... 1 0 and clears it when the bench hint is gone. README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.28 (build HN5' not in ver and '0.23.28 HN5 ' not in ver or '0.23.27 HB2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.28 HN5 part and keep the 0.23.27 HB2 part')
+    for need in ('{"Hints", "AcceptCloses", "1", ', '{"hints.acceptcloses", "bool", ', '"hints.acceptcloses", "",',
+                 '{"hints.acceptcloses", "", ', 'OptInt(ini, "Hints", "AcceptCloses")',
+                 'volatile LONG g_haKeepBench = 0;', 'const char kHaBenchName[] = "trumenu_hint";'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (HN5)' % need)
+    tick = fn_body(src, 'void HaPopupTick(')
+    for need in ('HaUntilAcceptNode(node, &now, ms);', 'HaTimedNode(node, time, &now);', 'HaTimedSweep();'):
+        if need not in tick: problems.append('TruMenu.cpp: HaPopupTick must hold %r' % need)
+    until = fn_body(src, 'void HaUntilAcceptNode(')
+    for need in ('HaUnlockNode(node)', 'g_haKeepBench && HaIsBench(node)', 'HaNodeSet(node, *now, ms);',
+                 'HaTimedAdd(node);'):
+        if need not in until: problems.append('TruMenu.cpp: HaUntilAcceptNode must hold %r' % need)
+    check = fn_body(src, 'void HaAcceptCheck(')
+    for need in ('flag == 1', 'flag != 0 || !t.modal', 'kHaAcceptGapMs', 'HaOtherPauses()', '!g_haAccept',
+                 'HaAcceptClose(t.node, *now);'):
+        if need not in check: problems.append('TruMenu.cpp: HaAcceptCheck must hold %r' % need)
+    if check.find('HaOtherPauses()') > check.find('HaAcceptClose(') or check.find('!g_haAccept') > check.find('HaAcceptClose('):
+        problems.append('TruMenu.cpp: HaAcceptCheck must test the pause and AcceptCloses before closing')
+    close = fn_body(src, 'void HaAcceptClose(')
+    if 'HaNodeWrite(node, now, 0, &shown, &t)' not in close or "[Hints] accept on a timed hint '%s' - closed now" not in close:
+        problems.append('TruMenu.cpp: HaAcceptClose must write through HaNodeWrite and log the accept line')
+    for name in ('int HaPromptFlag(', 'bool HaOtherPauses(', 'void HaOwnTimeNote(', 'bool HaIsBench('):
+        body = fn_body(src, name)
+        for bad in ('WriteBytes', 'WriteDword', 'VirtualProtect', 'float *>', 'HaNodeSet', 'HaNodeWrite'):
+            if bad in body: problems.append('TruMenu.cpp: %s must not write (%s)' % (name, bad))
+    if 'HaNodeWrite(node, now, ms, &shown, &t)' not in fn_body(src, 'void HaNodeSet('):
+        problems.append('TruMenu.cpp: HaNodeSet must write through HaNodeWrite')
+    hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'extern volatile LONG g_haKeepBench;' not in hdr:
+        problems.append('TruMenu_Module.h: extern g_haKeepBench missing (HN5)')
+    gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    if 'const bool keep = style == 1 && sec == 0;' not in fn_body(gold, 'bool RunHintShow(') or \
+            'InterlockedExchange(&g_haKeepBench, 0);' not in fn_body(gold, 'void HbTick('):
+        problems.append('TruMenu_Golden.cpp: RunHintShow must set g_haKeepBench for 1 0, HbTick clear it (HN5)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.28 - HN5' not in readme or '\n### TO TEST 0.23.28' not in readme:
+        problems.append('README.md: section "## 0.23.28 - HN5 ..." with "### TO TEST 0.23.28" missing')
+    return problems, 'HN5 (accept closes a modal hint TruMenu timed: flag +0x50 1 -> 0, pause excluded, [Hints] ' \
+                     'AcceptCloses; hint_05 own-time line; hint.show ... 1 0 keeps the bench hint until accept)'
 
 
 def check_02283():
@@ -14515,6 +14570,10 @@ def main(argv):
     for p in cproblems327: print('Q02327 %s' % p)
     if not cproblems327: print('ok: 0.23.27 %s' % csummary327)
     problems += cproblems327
+    cproblems328, csummary328 = check_02328()   # 0.23.28 (HN5)
+    for p in cproblems328: print('Q02328 %s' % p)
+    if not cproblems328: print('ok: 0.23.28 %s' % csummary328)
+    problems += cproblems328
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

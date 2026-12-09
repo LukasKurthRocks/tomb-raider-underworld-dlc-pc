@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.27 (build HB2 2026-12-09, hint bench: hint.show <text> [1|2] [s] adds a real "
+const char *const kVersion = "TruMenu 0.23.28 (build HN5 2026-12-09, hints: accept on a modal hint whose time TruMenu "
+    "set closes the box at once ([Hints] AcceptCloses, hints.acceptcloses; the 8:9 flag +0x50 1 -> 0 = func 9 ran, the "
+    "pause menu excluded), one line for a hint with the game's own time (hint_05), hint.show <text> 1 0 = modal and kept "
+    "until accept; before: 0.23.27 HB2 2026-12-09, hint bench: hint.show <text> [1|2] [s] adds a real "
     "hint popup 8:9 'trumenu_hint', hint.text changes the text of the open hint (the popup's own text function), "
     "hint.close / hint.state (module Golden, sub-module HintBench); before: 0.23.26 GS8 2026-12-09, golden.hud "
     "recognises the HUD name of kind 5 in "
@@ -1444,6 +1447,11 @@ const OptDef kOpts[] = {
     {"Hints", "Countdown", "1", "0.23.24 (HN4, hints.countdown): 1 = a hint that hides itself after a time shows the time "
                                 "left (TruMenu overlay, top centre;\nonly with NoFreeze=1 and a time); 0 = off"},
     {"Hints", "CountdownStyle", "0", "0.23.24 (HN4): 0 = bar and seconds, 1 = seconds only, 2 = bar only"},
+    {"Hints", "AcceptCloses", "1", "0.23.28 (HN5, hints.acceptcloses): 1 = accept on a modal hint (the DLC 2 box with "
+                                   "\"press A\") whose time TruMenu set\ncloses the box at once (time -> now, as "
+                                   "hint.close); 0 = accept hides only the prompt line, the box goes after its time.\n"
+                                   "Only with NoFreeze=1; top-right hints and hints with the game's own time are not "
+                                   "touched"},
     {"Modules", "HideOff", "0", "0.23.1 (MOD1, menu.modules): the quick-bar rows of a module that is off ([Modules] <Name>=0 or "
                                 "not built in): 1 = hidden,\n0 = greyed with the reason; its commands answer \"module <Name> "
                                 "off: <reason>\" either way"},
@@ -49421,6 +49429,8 @@ void ValHintsUnlockScreen(char *o, size_t n);
 bool RunHintsUnlockScreen(const char *arg, char *o, size_t n);
 void ValHintsCountdown(char *o, size_t n);   // 0.23.24 (HN4), section "[Hints] Countdown"
 bool RunHintsCountdown(const char *arg, char *o, size_t n);
+void ValHintsAcceptCloses(char *o, size_t n);   // 0.23.28 (HN5), section "[Hints] AcceptCloses"
+bool RunHintsAcceptCloses(const char *arg, char *o, size_t n);
 void ValWeaponValues(char *o, size_t n);     // 0.23.0 (GI1), section "weapon values"
 bool RunWeaponValues(const char *arg, char *o, size_t n);
 void ValSndReset(char *o, size_t n);        // 0.22.54, below (next to ReadOptions)
@@ -50578,6 +50588,10 @@ const Item kItems[] = {
     {"hints.countdown", "bool", "0.23.24 (HN4) [Hints] Countdown: 1 = a hint that hides itself after a time shows the time "
                                 "left (TruMenu overlay, top centre; [Hints] CountdownStyle 0 bar + seconds, 1 seconds, 2 "
                                 "bar); only with hints.nofreeze 1; 0 = off", false, ValHintsCountdown, RunHintsCountdown},
+    {"hints.acceptcloses", "bool", "0.23.28 (HN5) [Hints] AcceptCloses: 1 = accept on a modal hint (DLC 2 box) whose time "
+                                   "TruMenu set closes the box at once; 0 = accept hides only the prompt line, the box "
+                                   "goes after hints.autohide; only with hints.nofreeze 1", false, ValHintsAcceptCloses,
+     RunHintsAcceptCloses},
     {"weapon.values", "action", "0.23.0 [<name>] [raw]: the values of the loaded weapons (tuning T / T2 of the object data "
                                 "+0xe0 / +0x1bc, projectile P +0x1c / +0x88) - pellets, clip, ammo, fire pause, damage, "
                                 "range, lock-on range, akimbo, noise; raw = the words of T and P into the log (read only)",
@@ -55751,6 +55765,9 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.23.24 (HN4, owner 2026-12-09 14:16): the time left above the hint
     {"Hinweise: Restzeit anzeigen", "Hints: show the time left", "hints.countdown", "", kQbBool, -1, kQcNone, 0, kQbPlayer,
      0},
+    // 0.23.28 (HN5, owner 2026-12-09 20:53): accept closes the running hint at once
+    {"Hinweise: Best\303\244tigen schlie\303\237t sofort", "Hints: accept closes at once", "hints.acceptcloses", "",
+     kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     {"Positions-Anzeige", "Position overlay", "overlay.position", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Lara-drin-Zeile", "Lara-in line", "overlay.larain", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Blickrichtung + Kamera", "Facing + camera", "overlay.facing", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // 0.22.83
@@ -57593,6 +57610,9 @@ const QbHelp kQbHelp[] = {
     // 0.23.24 (HN4)
     {"hints.countdown", "", "Restzeit oben in der Mitte, solange der Hinweis l\303\244uft|Time left at the top centre while "
                             "the hint runs"},
+    // 0.23.28 (HN5)
+    {"hints.acceptcloses", "", "A schlie\303\237t den Kasten sofort, nicht nur die Knopf-Zeile|A closes the box "
+                               "at once, not only the button line"},
     {"weapon.give", "*", "Rechts = geben (wie PDA), links = wegnehmen|Right = give (as the PDA), left = take it"},
     {"gear.give", "*", "Rechts = geben; wegnehmen: kein Spiel-Weg bekannt|Right = give; take: no game path known"},
     TRUMENU_MODULE_HELP("Golden"),           // 0.23.1 (MOD1): golden.* (6 rows) - TruMenu_Golden.cpp kGoldenHelp
@@ -66217,22 +66237,35 @@ unsigned __int64 HaNow() {
         return 0;
     }
 }
-// one node waiting for accept: its time from -1 to "now + AutoHideMs" in the game's own units
-void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms) {
-    DWORD lo = 0, hi = 0, name = 0, obj = 0;
-    char text[48] = "?";
-    if (!ReadDword(node + 8, &lo) || !ReadDword(node + 0xc, &hi)) return;
-    if (ReadDword(node + 0x14, &name) && name) ReadString(name, text, sizeof(text));
-    ReadDword(node + 0x18, &obj);
+// a node's name (+0x14), "?" when not readable
+void HaNodeName(DWORD node, char *text, size_t n) {
+    DWORD name = 0;
+    if (!ReadDword(node + 0x14, &name) || !name || !ReadString(name, text, n)) strncpy_s(text, n, "?", _TRUNCATE);
+}
+// 0.23.28 (HN5): the node time = shown + ms in the game's own units (seconds since its start); false = not written
+bool HaNodeWrite(DWORD node, unsigned __int64 now, LONG ms, double *shown, float *t) {
+    DWORD lo = 0, hi = 0;
+    if (!ReadDword(node + 8, &lo) || !ReadDword(node + 0xc, &hi)) return false;
     const unsigned __int64 start = (static_cast<unsigned __int64>(hi) << 32) | lo;
-    const double shown = now > start ? static_cast<double>(now - start) * 0.001 : 0.0;
-    const float t = static_cast<float>(shown + ms / 1000.0);
+    *shown = now > start ? static_cast<double>(now - start) * 0.001 : 0.0;
+    *t = static_cast<float>(*shown + ms / 1000.0);
     __try {
-        *reinterpret_cast<volatile float *>(node + 0x10) = t;
+        *reinterpret_cast<volatile float *>(node + 0x10) = *t;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         InterlockedIncrement(&g_ownExceptions);
-        return;
+        return false;
     }
+    return true;
+}
+// one node waiting for accept: its time from -1 to "now + AutoHideMs" in the game's own units
+void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms) {
+    DWORD obj = 0;
+    char text[48] = "?";
+    double shown = 0.0;
+    float t = 0.0f;
+    if (!HaNodeWrite(node, now, ms, &shown, &t)) return;
+    HaNodeName(node, text, sizeof(text));
+    ReadDword(node + 0x18, &obj);
     InterlockedIncrement(&g_haSet);
     Log(1, "[Hints] AutoHideMs %ld: popup '%s' (node 0x%08lx, screen object 0x%08lx, shown %.2f s) time -1 -> %.2f s - "
            "the game's popup tick 0x4ccf20 closes it then (0x7a5160, script vt 3)", ms, text, node, obj, shown,
@@ -66264,8 +66297,166 @@ bool HcNote(DWORD node, unsigned __int64 now, DWORD timeBits) {
     InterlockedExchange(&g_hcStamp, static_cast<LONG>(GetTickCount()));
     return true;
 }
+// ---- 0.23.28 (HN5, owner 2026-12-09 20:53): [Hints] AcceptCloses - accept closes a hint that TruMenu timed ----
+// Live 2026-12-09 20:51 (DLC 2, hint_20, AutoHideMs 6000, NoFreeze 1): the A press reached the hint - its line "press A
+// to continue" went away - but the box stayed until the time ran out. The popup class 8:9 (generalbank 9, workspace
+// local_results\gs7_0612\gb_9.txt): f8 (the modal form) shows the prompt m84 ((8,92) f3) and sets the flag member
+// +0x50 = 1; accept = func 9 (vt 14): if +0x50, the prompt m84 (8,92) f4 = hidden, f91 = off the UI stack, +0x50 = 0.
+// It neither hides the box (m0 / m1) nor takes the node out - only vt 3 (func 3: f7 hide, uipopupmgr f7 0x4ceaf0) does,
+// from the popup tick 0x4ccf20 once the node time ran out. In the original the time is -1: the box stays until the
+// level script's uipopupmgr f8 (stage change). TruMenu: a node it timed (HaPopupTick) whose flag went 1 -> 0 gets
+// time = now, the popup tick calls vt 3 on the next frame (as hint.close). Not an accept: the pause menu (func 7
+// 'paused' also sets +0x50 = 0 and hides the box) - another pausing screen up, or TruMenu did not look for more than
+// 250 ms (no tick while paused) = left as it is. Top-right hints (form 04000000) never run f8: the flag stays 0.
+volatile LONG g_haAccept = 1;                  // [Hints] AcceptCloses
+// 0.23.28 (HN5, owner 2026-12-09 21:00 "lass die ganz da bitte"): hint.show ... 0 (module Golden, HintBench) = our
+// bench hint keeps -1 (no AutoHideMs) and goes on accept; set by module Golden (TruMenu_Module.h)
+volatile LONG g_haKeepBench = 0;
+const char kHaBenchName[] = "trumenu_hint";     // module Golden's bench node (kHbName)
+const DWORD kHaAcceptGapMs = 250;
+struct HaTimed {
+    DWORD node, flagAt;                        // the node / GetTickCount of the last look with the flag 1
+    BYTE modal, done, seen;                    // flag 1 seen / decided / seen in this tick's walk
+};
+HaTimed g_haTimed[8] = {};
+DWORD g_haOwnLast = 0;                         // the last node with the game's own time that got its line
+HaTimed *HaTimedFind(DWORD node) {
+    for (HaTimed &t : g_haTimed)
+        if (t.node == node) return &t;
+    return nullptr;
+}
+// a node TruMenu timed (or keeps): accept closes it; an old entry at the same address starts afresh
+void HaTimedAdd(DWORD node) {
+    HaTimed *t = HaTimedFind(node);
+    if (!t) {
+        for (HaTimed &free : g_haTimed) {
+            if (free.node) continue;
+            t = &free;
+            break;
+        }
+    }
+    if (!t) return;
+    *t = HaTimed{};
+    t->node = node;
+    t->seen = 1;
+}
+// the 8:9 flag member (screen object +0xc = instance data, +0x50): 1 = f8 ran, the prompt is up; -1 = not readable
+int HaPromptFlag(DWORD node) {
+    DWORD obj = 0, data = 0;
+    BYTE flag = 0;
+    if (!ReadDword(node + 0x18, &obj) || !obj || !ReadDword(obj + 0xc, &data) || !data || !ReadByte(data + 0x50, &flag))
+        return -1;
+    return flag;
+}
+// a screen that stops the game and is neither a hint popup nor 23339 (the pause menu, the PDA)
+bool HaOtherPauses() {
+    const DWORD popup = HnPopupClass();
+    DWORD end = 0, vis = 0;
+    if (!ReadDword(kUiListEnd, &end) || !ReadDword(kUiVisibleHead, &vis)) return false;
+    for (int i = 0; vis && vis != end && i < 256; ++i) {
+        DWORD scr = 0, next = 0;
+        BYTE pauses = 0;
+        if (!ReadDword(vis + 4, &scr) || !ReadDword(vis, &next)) return false;
+        vis = next;
+        if (!scr || !ReadByte(scr + 0x234, &pauses) || !pauses || !UiStackHas(scr)) continue;
+        const DWORD cls = HnScreenClass(scr, popup);
+        if (cls && (cls == popup || cls == kUsScript)) continue;
+        return true;
+    }
+    return false;
+}
+void HaAcceptClose(DWORD node, unsigned __int64 now) {
+    char text[48] = "?";
+    double shown = 0.0;
+    float t = 0.0f;
+    if (!now || !HaNodeWrite(node, now, 0, &shown, &t)) return;
+    HaNodeName(node, text, sizeof(text));
+    Log(1, "[Hints] accept on a timed hint '%s' - closed now (node 0x%08lx, shown %.2f s; flag +0x50 1 -> 0 = 8:9 func 9 / "
+           "vt 14 ran; the popup tick calls vt 3 next frame)", text, node, shown);
+}
+// the flag of a node TruMenu timed: 1 -> 0 while nothing else stops the game = the player accepted it
+void HaAcceptCheck(HaTimed &t, unsigned __int64 *now) {
+    if (t.done) return;
+    const int flag = HaPromptFlag(t.node);
+    const DWORD tick = GetTickCount();
+    if (flag == 1) {
+        t.modal = 1;
+        t.flagAt = tick;
+        return;
+    }
+    if (flag != 0 || !t.modal) return;
+    t.done = 1;
+    char text[48] = "?";
+    HaNodeName(t.node, text, sizeof(text));
+    if (tick - t.flagAt > kHaAcceptGapMs || HaOtherPauses()) {
+        Log(1, "[Hints] '%s': flag +0x50 1 -> 0 with %s - not an accept (pause menu 'paused', 8:9 func 7), the time "
+               "stays", text, tick - t.flagAt > kHaAcceptGapMs ? "no look for > 250 ms" : "another pausing screen up");
+        return;
+    }
+    if (!g_haAccept) {
+        Log(1, "[Hints] accept on a timed hint '%s' - AcceptCloses 0: the box stays until its time", text);
+        return;
+    }
+    if (!*now) *now = HaNow();
+    HaAcceptClose(t.node, *now);
+}
+// 0.23.28 (HN5): a node that already had a time when TruMenu saw it (hint_05 in dlc_level2_start: 10 s from the level
+// script, +0x16b0 op03 10) - AutoHideMs leaves it; one line per node
+void HaOwnTimeNote(DWORD node, DWORD timeBits) {
+    if (node == g_haOwnLast) return;
+    g_haOwnLast = node;
+    char text[48] = "?";
+    float t = 0.0f;
+    memcpy(&t, &timeBits, sizeof(t));
+    HaNodeName(node, text, sizeof(text));
+    Log(1, "[Hints] popup '%s' (node 0x%08lx) has the game's own time %.2f s - AutoHideMs leaves it (only -1 = until "
+           "accept is timed), accept does not close it early", text, node, static_cast<double>(t));
+}
+bool HaIsBench(DWORD node) {
+    char text[48] = "";
+    HaNodeName(node, text, sizeof(text));
+    return !strcmp(text, kHaBenchName);
+}
+// a node with -1: AutoHideMs, or kept until accept (the bench's hint.show ... 0); module Golden's unlock popup is its own
+void HaUntilAcceptNode(DWORD node, unsigned __int64 *now, LONG ms) {
+    if (HaUnlockNode(node)) return;
+    if (g_haKeepBench && HaIsBench(node)) {
+        HaTimed *t = HaTimedFind(node);
+        if (!t) {
+            HaTimedAdd(node);
+            t = HaTimedFind(node);
+            Log(1, "[Hints] bench hint '%s' (node 0x%08lx) kept until accept (hint.show ... 0: no AutoHideMs)",
+                kHaBenchName, node);
+        }
+        if (!t) return;
+        t->seen = 1;
+        HaAcceptCheck(*t, now);
+        return;
+    }
+    if (!*now) *now = HaNow();
+    if (!*now) return;
+    HaNodeSet(node, *now, ms);
+    HaTimedAdd(node);
+}
+// a node with a time: ours -> watch for accept; the game's own -> one line
+void HaTimedNode(DWORD node, DWORD time, unsigned __int64 *now) {
+    HaTimed *t = HaTimedFind(node);
+    if (!t) {
+        HaOwnTimeNote(node, time);
+        return;
+    }
+    t->seen = 1;
+    HaAcceptCheck(*t, now);
+}
+// entries whose node was not in this tick's walk are gone (closed, or the level script's f8)
+void HaTimedSweep() {
+    for (HaTimed &t : g_haTimed) {
+        if (!t.seen) t = HaTimed{};
+        t.seen = 0;
+    }
+}
 // game thread, every frame (HnTick): the nodes of the popup manager that wait for accept; 0.23.24 (HN4): the first
-// node with a time feeds the countdown
+// node with a time feeds the countdown; 0.23.28 (HN5): accept closes a node TruMenu timed
 void HaPopupTick() {
     const LONG ms = g_haMs;
     if (!g_hnOn || !g_hnWant || ms <= 0 || !HaOk()) return;
@@ -66276,15 +66467,19 @@ void HaPopupTick() {
     for (int i = 0; node && node != head && i < 32; ++i) {
         DWORD next = 0, time = 0;
         if (!ReadDword(node, &next) || !ReadDword(node + 0x10, &time)) return;
-        if (time == kHaUntilClosed && !HaUnlockNode(node)) {
-            if (!now) now = HaNow();
-            if (now) HaNodeSet(node, now, ms);
-        } else if (g_hcOn && !counted && time != kHaUntilClosed) {
+        if (time == kHaUntilClosed) {
+            HaUntilAcceptNode(node, &now, ms);
+            node = next;
+            continue;
+        }
+        HaTimedNode(node, time, &now);
+        if (g_hcOn && !counted) {
             if (!now) now = HaNow();
             counted = now && HcNote(node, now, time);
         }
         node = next;
     }
+    HaTimedSweep();
 }
 bool HcWantsDraw() {                           // render thread
     return g_hcOn && g_hcLeftMs > 0 && GetTickCount() - static_cast<DWORD>(g_hcStamp) < 300;
@@ -66321,6 +66516,20 @@ bool RunHintsCountdown(const char *arg, char *o, size_t n) {
            "time)", on ? 1 : 0, on ? 1 : 0, static_cast<LONG>(g_hcStyle));
     Out(o, n, "hints.countdown %d (1 = the time left of a hint that hides itself, top centre; [Hints] Countdown=%d "
         "written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
+    return true;
+}
+// 0.23.28 (HN5): hints.acceptcloses / [Hints] AcceptCloses
+void ValHintsAcceptCloses(char *o, size_t n) {
+    Out(o, n, "%d%s", g_haAccept ? 1 : 0, g_haAccept && !g_hnWant ? " (waits for hints.nofreeze)" : "");
+}
+bool RunHintsAcceptCloses(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_haAccept != 0);
+    InterlockedExchange(&g_haAccept, on ? 1 : 0);
+    IniKeepInt("Hints", "AcceptCloses", on ? 1 : 0);
+    Log(1, "[Hints] hints.acceptcloses %d: [Hints] AcceptCloses=%d written (accept on a modal hint with TruMenu's time "
+           "closes the box at once; only with hints.nofreeze 1)", on ? 1 : 0, on ? 1 : 0);
+    Out(o, n, "hints.acceptcloses %d (1 = accept closes a running hint at once, 0 = the box stays until its time; "
+        "[Hints] AcceptCloses=%d written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
     return true;
 }
 // 0.23.1 (MOD1): UsAutoHide (screen 23339 hidden after AutoHideMs with [Hints] UnlockScreen) is in TruMenu_Golden.cpp
@@ -83571,6 +83780,7 @@ void ReadOptions(const char *dir) {
     {                                                                                          // 0.23.0 (GI1)
         InterlockedExchange(&g_haZeroOk, OptInt(ini, "Hints", "AutoHideZero") != 0 ? 1 : 0);   // 0.23.24 (HN2 F1)
         InterlockedExchange(&g_hcOn, OptInt(ini, "Hints", "Countdown") != 0 ? 1 : 0);          // 0.23.24 (HN4)
+        InterlockedExchange(&g_haAccept, OptInt(ini, "Hints", "AcceptCloses") != 0 ? 1 : 0);   // 0.23.28 (HN5)
         const int style = OptInt(ini, "Hints", "CountdownStyle");
         InterlockedExchange(&g_hcStyle, style < 0 || style > 2 ? 0 : style);
         const int ms = OptInt(ini, "Hints", "AutoHideMs");

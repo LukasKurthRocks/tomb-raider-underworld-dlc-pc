@@ -2973,6 +2973,50 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.28 - HN5: accept closes a running DLC 2 hint at once (2026-12-09)
+
+Built on 0.23.27 (MRG1) into the workspace folder `local_results/hn5_0912/build` (not installed; md5 and size in the
+workspace `docs\Befund-HN5-0912.md`; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been
+played.
+
+Why (owner's live test 2026-12-09 20:51, DLC 2 `hint_20`, `hints.nofreeze 1`, `hints.autohide 6000`): A reached the
+hint - its line "press A to continue" went away - but the box stayed until the time ran out. The popup class 8:9
+(generalbank 9) explains it: f8 (the modal form) shows the prompt (member +0x54, `(8,92)` f3) and sets the flag member
++0x50 = 1; accept is func 9 (vt 14): when +0x50 is set it hides the prompt (`(8,92)` f4), takes the screen off the UI
+stack (f91) and sets +0x50 = 0 - it neither hides the box nor takes the popup node out. Only vt 3 (func 3: hide,
+`uipopupmgr` f7 = node out) does that, from the popup tick 0x4ccf20 when the node time ran out; a node with time -1 is
+skipped there (0x4ccf6e: `fld [0x841130]` = -1.0, `fcomp [edi+0x10]`, equal = next node). In the original the time is -1
+and the game stops, so the box stays until the level script moves on (`uipopupmgr` f8).
+
+| Part | What it does |
+|---|---|
+| `[Hints] AcceptCloses` (default 1), `hints.acceptcloses`, bar row Character -> Movement / display -> **Hints: accept closes at once** | a node whose time TruMenu set (`hints.autohide`) is watched: its flag +0x50 went 1 -> 0 while no other pausing screen is up and TruMenu looked within 250 ms = the player accepted it -> node time = now, the game closes it on the next frame (as `hint.close`). Line `[Hints] accept on a timed hint '<name>' - closed now`. The pause menu also sets +0x50 = 0 (8:9 func 7 'paused') - then a line `... not an accept`, the time stays. 0 = accept hides only the prompt line (as 0.23.27). Grey with the reason while `hints.nofreeze` is 0 (no time then) |
+| hint with the game's own time | `hint_05` in `dlc_level2_start` has 10 s from the level script (+0x16b0 `op03 10`), so `hints.autohide` never touched it and it had no `AutoHideMs` line. Now one line `[Hints] popup 'hint_05' (node ..) has the game's own time 10.00 s - AutoHideMs leaves it ...`; accept does not close it early (as the original) |
+| `hint.show <text> 1 0` (module Golden, HintBench) | modal bench hint with no time at all: `hints.autohide` leaves it (independent of `[Hints] AutoHideZero`), the world keeps running (`hints.nofreeze 1`), accept closes it (AcceptCloses). Line `[Hints] bench hint 'trumenu_hint' (node ..) kept until accept` |
+| `\e` in `hint.show` / `hint.text` | ESC, the game's colour switch: text between two ESC is drawn in the ESC colour (0x47760e, light blue `63d1f7`; owner's live test 21:04 with a hand-typed ESC). TruMenu does not change that colour here (a gold colour = workspace finding, open question) |
+
+Not touched: top-right hints (main game, DLC 1; form word `04000000`) never run f8, their flag stays 0, so AcceptCloses
+never fires for them; `hints.autohide` only changes nodes with time -1. The countdown (0.23.24) still shows for every
+node with a time (read only, no write), also for a top-right hint with its own time (open question in the workspace
+finding). Whether A also reaches Lara (a jump) while the modal box is up is not known from the code (TO TEST).
+
+### TO TEST 0.23.28
+
+- [ ] start: `menu hints.acceptcloses` answers `1`; the bar row "Hints: accept closes at once" is on
+- [ ] `menu hints.nofreeze 1`, `menu hint.show HN5 T2`, then A (pad or `menu pad.press A`): the whole box goes at once;
+  `TruMenu.log` `[Hints] accept on a timed hint 'trumenu_hint' - closed now`; note whether Lara jumps
+- [ ] DLC 2 `dlc_level2_start`, the real `hint_20`: A closes the box at once, the same line with `'hint_20'`
+- [ ] `hint_05` (the 10 s hint): one `has the game's own time 10.00 s` line; A hides only the prompt, the box goes after
+  10 s
+- [ ] `menu hint.show HN5 T5`, pause menu open / close while the box is up: a `not an accept` line, the box goes after
+  its time
+- [ ] `menu hints.acceptcloses 0`, `menu hint.show HN5 T6`, A: only the prompt line goes, the box after the time; then
+  `menu hints.acceptcloses 1`
+- [ ] `menu hint.show Bleibt 1 0`: modal box, the world runs, no countdown, it stays (wait 20 s), A closes it
+- [ ] `menu hint.show Oben rechts 2 5`: top right, no accept line, gone after 5 s
+- [ ] `menu hints.nofreeze 0`: the row is grey with the reason
+- [ ] `menu hint.show Normal\n\eFarbig\e 1 0`: the second line light blue
+
 ## 0.23.27 - HB2: hint bench - show, change and close a real game hint on command (2026-12-09)
 
 Built on 0.23.25 (0.23.26 is a parallel build; the two are merged afterwards) into the workspace folder

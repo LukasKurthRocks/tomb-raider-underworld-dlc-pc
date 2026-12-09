@@ -204,6 +204,8 @@ extern volatile LONG g_hnWant;                // [Hints] NoFreeze (the popup cla
 bool HaOk();                                  // [Hints] AutoHideMs byte checks (popup tick 0x4ccf20)
 unsigned __int64 HaNow();                     // the popup manager's clock (0x597f70)
 void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);   // a popup node's time -1 -> shown + ms (the game closes it)
+// 0.23.28 (HN5): 1 = the bench hint "trumenu_hint" keeps -1 (no AutoHideMs) and goes on accept (hint.show ... 0)
+extern volatile LONG g_haKeepBench;
 // the unlock message's screens decide themselves whether they stop the game: 1 = ours, runs; 0 = ours, stops (as the
 // original); -1 = not ours (the core's [Hints] rules apply). screen = ScriptUIScreen (0 = unknown), scriptObj = its
 // script object (popup node +0x18 / ScriptUIScreen +0x240), cls = its script id (0 = unknown). Set by module Golden.
