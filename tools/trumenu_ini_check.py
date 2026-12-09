@@ -5407,6 +5407,7 @@ KOPTS_CHANGES = (
                  'Golden:UnlockBoxHold', 'Golden:UnlockBoxImageId'), ()),
     ('0.23.32', ('Hints:AcceptClosesTimed', 'Hints:AcceptNoJump'), ()),   # (HN5b), version set by MRG3
     ('0.23.32', ('Saves:ContinueIconColour',), ()),   # (RNG2) the Continue symbol colour, version set by MRG3
+    ('0.23.32', ('Menu:MouseHoverSelects',), ()),   # (CUR2), version set by MRG3
 )
 
 
@@ -12670,16 +12671,37 @@ def check_02329():
                  'kGcActiveSite = 0x004b2360, kGcXSite = 0x004b1fa3, kGcYSite = 0x004b1fc0',
                  'kGcActiveFn = 0x00482740, kGcXFn = 0x0059a860, kGcYFn = 0x0059a870'):
         if need not in sec: problems.append('TruMenu.cpp: menu.hidegamecursor section must hold %r' % need)
-    if sec.count('    {0x00') != 7:
-        problems.append('TruMenu.cpp: kGcChecks must have 7 byte checks (%d)' % sec.count('    {0x00'))
+    gc_tab = section(sec, 'const DvCheck kGcChecks[] = {', '};')   # (CUR2) only the CUR1 table, kGcDrawChecks follows
+    if gc_tab.count('    {0x00') != 7:
+        problems.append('TruMenu.cpp: kGcChecks must have 7 byte checks (%d)' % gc_tab.count('    {0x00'))
     chk = fn_body(src, 'void GcCheck(')
     if 'DvChecks(kGcChecks' not in chk or chk.find('DvChecks(kGcChecks') > chk.find('GcRel32(kGcActiveSite, 0xe9'):
         problems.append('TruMenu.cpp: GcCheck must write the sites only after DvChecks(kGcChecks')
     for need in ('GcRel32(kGcActiveSite, 0xe9, &GcIsActive)', 'GcRel32(kGcXSite, 0xe8, &GcMouseX)',
                  'GcRel32(kGcYSite, 0xe9, &GcMouseY)'):
         if need not in chk: problems.append('TruMenu.cpp: GcCheck must hold %r' % need)
-    if src.count('GcRel32(') != 4:
-        problems.append('TruMenu.cpp: GcRel32 only in GcCheck (3 calls + definition)')
+    if src.count('GcRel32(') != 7:
+        problems.append('TruMenu.cpp: GcRel32 only in GcCheck / GcDrawCheck (3 + 3 calls + definition)')
+    # (CUR2) the pointer's real draw path 0x4832a0 and [Menu] MouseHoverSelects
+    drw = fn_body(src, 'void GcDrawCheck(')
+    if 'DvChecks(kGcDrawChecks' not in drw or drw.find('DvChecks(kGcDrawChecks') > drw.find('GcRel32('):
+        problems.append('TruMenu.cpp: GcDrawCheck must write its sites only after DvChecks(kGcDrawChecks')
+    for need in ('GcRel32(kGcDrawSite1, 0xe8, &GcDraw)', 'GcRel32(kGcDrawSite2, 0xe8, &GcDraw)',
+                 'GcRel32(kGcHoverSite, 0xe8, &GcEngineActive)'):
+        if need not in drw: problems.append('TruMenu.cpp: GcDrawCheck must hold %r' % need)
+    dtab = section(sec, 'const DvCheck kGcDrawChecks[] = {', '};')
+    if dtab.count('    {0x00') != 6:
+        problems.append('TruMenu.cpp: kGcDrawChecks must have 6 byte checks (%d)' % dtab.count('    {0x00'))
+    for need in ('kGcDrawSite1 = 0x005a4720, kGcDrawSite2 = 0x005a47ef, kGcDrawFn = 0x004832a0',
+                 'kGcHoverSite = 0x005aba0c, kGcButtons = 0x00a02ba8'):
+        if need not in sec: problems.append('TruMenu.cpp: CUR2 draw path must hold %r' % need)
+    if 'reinterpret_cast<GcVoidFn>(kGcDrawFn)()' not in fn_body(src, 'void __cdecl GcDraw(') or \
+            'GcHideNow()' not in fn_body(src, 'void __cdecl GcDraw('):
+        problems.append('TruMenu.cpp: GcDraw must skip only while GcHideNow() and else call 0x4832a0')
+    if 'GcDrawCheck();' not in fn_body(src, 'void GcCheck('):
+        problems.append('TruMenu.cpp: GcCheck must run GcDrawCheck (one log line per start)')
+    for need in ('{"Menu", "MouseHoverSelects", "1", ', 'g_gcHoverSel = OptInt(ini, "Menu", "MouseHoverSelects")'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (CUR2 MouseHoverSelects)' % need)
     for fn, back in (('int __cdecl GcIsActive(', 'reinterpret_cast<GcIntFn>(kGcActiveFn)()'),
                      ('float __cdecl GcMouseX(', 'reinterpret_cast<GcFloatFn>(kGcXFn)()'),
                      ('float __cdecl GcMouseY(', 'reinterpret_cast<GcFloatFn>(kGcYFn)()')):
@@ -12691,7 +12713,8 @@ def check_02329():
     for need in ('{"Menu", "HideGameCursor", "1", ', '{"Menu", "HideGameCursorWay", "3", ',
                  'g_gcHide = OptInt(ini, "Menu", "HideGameCursor")', 'g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay")',
                  '{"menu.hidegamecursor", "bool", ', '"menu.hidegamecursor", "", kQbBool',
-                 '{"menu.hidegamecursor", "", "', 'if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced) return GcRowWhy();',
+                 '{"menu.hidegamecursor", "", "',
+                 'if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced && !g_gcDrawPlaced) return GcRowWhy();',
                  'TmIniWrite("Menu", "HideGameCursor"'):
         if need not in src: problems.append('TruMenu.cpp: %r missing (menu.hidegamecursor)' % need)
     # 2 camera in pos.save / pos.go

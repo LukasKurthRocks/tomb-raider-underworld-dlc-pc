@@ -440,12 +440,17 @@ const OptDef kOpts[] = {
                                 "closed (WM_SETCURSOR in the\nclient area answered with none - for pad play; the game "
                                 "memory is not touched); 0 = the game's cursor as before"},
     {"Menu", "HideGameCursor", "1", "0.23.29 (menu.hidegamecursor): 1 = the game's own UI mouse pointer (the blue arrow "
-                                    "its menu scripts place) is not drawn:\nthe scripts are told there is no mouse; the "
+                                    "drawn by 0x4832a0) is not drawn (CUR2):\nthe draw is skipped and the scripts are "
+                                    "told there is no mouse (HideGameCursorWay); the "
                                     "menus' hover / click code keeps the real mouse; 0 = as the game does (shot.save\n"
                                     "clean hides it for the picture either way)"},
     {"Menu", "HideGameCursorWay", "3", "0.23.29: how menu.hidegamecursor hides it - bit 1 = the scripts' 'mouse active' "
                                        "answers no, bit 2 = the scripts'\nmouse position lies outside the picture; 3 = "
-                                       "both (for a live A/B test: 1 or 2 alone)"},
+                                       "both (for a live A/B test: 1 or 2 alone); CUR2: the pointer's draw is\nskipped "
+                                       "in any case, 0 = the scripts keep the real mouse"},
+    {"Menu", "MouseHoverSelects", "1", "CUR2: 1 = a mouse resting over a menu entry selects it (as the game does); 0 = "
+                                       "only a moving mouse (the last 0.3 s)\nor a mouse button selects, a resting "
+                                       "mouse leaves the pad / key choice alone"},
     {"Menu", "BlockGameInput", "1", "1 = while the menu is open the game gets no keyboard: its DirectInput keyboard reads "
                                     "no key events (a key the game\nsaw going down is released once, a key still held "
                                     "at the close stays away until released) and key messages go to\nthe menu only; 0 = "
@@ -39964,10 +39969,11 @@ typedef float(__cdecl *GcFloatFn)();
 bool GcHideNow() {
     return g_gcHide || static_cast<LONG>(g_gcForceUntil - static_cast<LONG>(GetTickCount())) > 0;
 }
+int GcHoverFilter(int active);               // CUR2, below
 int __cdecl GcIsActive() {                   // game thread (script native 0x3b): mouse on && moved
     InterlockedIncrement(&g_gcActiveCalls);
     if ((g_gcWay & 1) && GcHideNow()) { InterlockedIncrement(&g_gcHidden); return 0; }
-    return reinterpret_cast<GcIntFn>(kGcActiveFn)();
+    return GcHoverFilter(reinterpret_cast<GcIntFn>(kGcActiveFn)());   // CUR2: MouseHoverSelects 0
 }
 float __cdecl GcMouseX() {
     InterlockedIncrement(&g_gcPosCalls);
@@ -39978,11 +39984,87 @@ float __cdecl GcMouseY() {
     if ((g_gcWay & 2) && GcHideNow()) return kGcOff;
     return reinterpret_cast<GcFloatFn>(kGcYFn)();
 }
+// ---- 0.23.31+ (CUR2) the pointer's real draw path, [Menu] MouseHoverSelects ----
+// Live 2026-12-09 22:28 with 0.23.31: the blue pointer stayed in the main menu although the scripts were told "no mouse"
+// (active 1190, hidden 1190, position 0). Read in tru.exe (tools/pe_abs_uses.py on 0x8904cc, pe_callers.py, pe_dis.py):
+//   * 0x4832a0 draws it: fades its alpha 0xa02bc0 up while "moved" 0xa02bbc is set and down to 0 otherwise (0.2 per
+//     time unit [0xe7f194], 0x8415e0), returns without drawing at alpha 0, else reads x / y 0x8904cc / 0x8904d0
+//     (0x48332b), clears the moved word 0x9ef350, loads its picture once into 0xa02bb8 via 0x54f430 with the id
+//     [[0xe7ee50] + 8] (GlobalInfo) and draws it through that object's vtable +0x1c (size 0.03 x 0.04 of the
+//     screen, 0x844c34 / 0x844c38, depth 0x844c3c, colour 1 1 1 alpha). Not a script, not a uibitmap, not D3D.
+//   * its only callers: the UI render pass 0x5a4340 at 0x5a4720 and 0x5a47ef (after the screens draw, 0x477360).
+// HideGameCursor 1 (or a clean shot): both calls go to GcDraw, which skips the draw (the fade state stays, so the
+// pointer comes back as before at 0). The engine hover / click (0x5ab9e0) never depends on the draw.
+// [Menu] MouseHoverSelects 0: the engine's "mouse active" test of the UI input pass (call 0x482740 at 0x5aba0c) and
+// the scripts' native 0x3b say "active" only while the UI mouse moved within kGcRestMs or a mouse button is down /
+// clicked (button table 0xa02ba8, 0x4828b0 down = 0xa, 0x4828d0 up = 0); a resting mouse selects nothing. 1 = as before.
+const DvCheck kGcDrawChecks[] = {
+    {0x005a4720, "e87bebedff"},                                                  // UI pass: call 0x4832a0
+    {0x005a47ef, "e8aceaedff"},                                                  // UI pass: call 0x4832a0
+    {0x004832a0, "d9ee 83ec18 803dbc2ba00000"},                                  // drawer: fldz, test moved
+    {0x0048332b, "d905cc048900 a1b82ba000"},                                     // drawer: fld x, its picture
+    {0x005aba0c, "e82f6dedff 84c0"},                                             // UI input: call 0x482740, test al
+    {0x004828b0, "8b442404 8a0d7b2ba000 c70485a82ba0000a000000"},                 // button down: table 0xa02ba8
+};
+const DWORD kGcDrawSite1 = 0x005a4720, kGcDrawSite2 = 0x005a47ef, kGcDrawFn = 0x004832a0;
+const DWORD kGcHoverSite = 0x005aba0c, kGcButtons = 0x00a02ba8;
+const DWORD kGcMouseX = 0x008904cc, kGcMouseY = 0x008904d0;
+const DWORD kGcRestMs = 300;                 // MouseHoverSelects 0: a mouse at rest this long selects nothing
+volatile LONG g_gcHoverSel = 1;              // [Menu] MouseHoverSelects (default 1)
+volatile LONG g_gcDrawSkips = 0, g_gcRestHeld = 0;
+volatile LONG g_gcLastMove = 0;              // GetTickCount() of the last UI mouse movement seen
+float g_gcLastX = 0.0f, g_gcLastY = 0.0f;   // game thread only (UI input pass, script natives)
+bool g_gcDrawPlaced = false;
+char g_gcDrawWhy[96] = "not checked yet";
+typedef void(__cdecl *GcVoidFn)();
+void __cdecl GcDraw() {                      // render pass (0x5a4340): the pointer's draw
+    if (GcHideNow()) { InterlockedIncrement(&g_gcDrawSkips); return; }
+    reinterpret_cast<GcVoidFn>(kGcDrawFn)();
+}
+bool GcButtonsBusy() {                       // left / right / middle down or a click not yet read
+    const DWORD *buttons = reinterpret_cast<const DWORD *>(kGcButtons);
+    return (buttons[0] | buttons[1] | buttons[2]) != 0;
+}
+bool GcResting() {                           // true = no UI mouse movement for kGcRestMs and no button
+    const float x = *reinterpret_cast<const float *>(kGcMouseX), y = *reinterpret_cast<const float *>(kGcMouseY);
+    const LONG now = static_cast<LONG>(GetTickCount());
+    if (x != g_gcLastX || y != g_gcLastY) {
+        g_gcLastX = x;
+        g_gcLastY = y;
+        InterlockedExchange(&g_gcLastMove, now);
+        return false;
+    }
+    if (GcButtonsBusy()) return false;
+    return static_cast<DWORD>(now - g_gcLastMove) >= kGcRestMs;
+}
+int GcHoverFilter(int active) {              // MouseHoverSelects 0: a resting mouse is "not active"
+    if (!active || g_gcHoverSel || !GcResting()) return active;
+    InterlockedIncrement(&g_gcRestHeld);
+    return 0;
+}
+int __cdecl GcEngineActive() {               // game thread, UI input pass 0x5ab9e0 (call at 0x5aba0c)
+    return GcHoverFilter(reinterpret_cast<GcIntFn>(kGcActiveFn)());
+}
+// ---- end of CUR2 draw path ----
 bool GcRel32(DWORD site, BYTE op, const void *to) {
     BYTE now = 0, b[5] = {op, 0, 0, 0, 0};
     const DWORD rel = reinterpret_cast<DWORD>(to) - (site + 5);
     memcpy(b + 1, &rel, 4);
     return ReadByte(site, &now) && now == op && WriteBytes(site, b, 5);
+}
+void GcDrawCheck() {                         // CUR2: 6 byte checks, then the two draw calls and the hover test
+    DWORD at = 0;
+    if (!DvChecks(kGcDrawChecks, sizeof(kGcDrawChecks) / sizeof(kGcDrawChecks[0]), &at)) {
+        Out(g_gcDrawWhy, sizeof(g_gcDrawWhy), "UI pointer draw code differs at 0x%08lx", at);
+        return;
+    }
+    if (!GcRel32(kGcDrawSite1, 0xe8, &GcDraw) || !GcRel32(kGcDrawSite2, 0xe8, &GcDraw) ||
+        !GcRel32(kGcHoverSite, 0xe8, &GcEngineActive)) {
+        Out(g_gcDrawWhy, sizeof(g_gcDrawWhy), "write of a draw / hover site failed");
+        return;
+    }
+    g_gcDrawPlaced = true;
+    Out(g_gcDrawWhy, sizeof(g_gcDrawWhy), "ok");
 }
 void GcCheck() {                             // start (after M211Check): checks, then the three sites
     DWORD at = 0;
@@ -39995,18 +40077,23 @@ void GcCheck() {                             // start (after M211Check): checks,
         g_gcPlaced = true;
         Out(g_gcWhy, sizeof(g_gcWhy), "ok");
     }
-    Log(g_gcPlaced ? 1 : 0, "0.23.29 menu.hidegamecursor: %s (%d checks; sites 0x4b2360 / 0x4b1fa3 / 0x4b1fc0), [Menu] "
-        "HideGameCursor %ld, HideGameCursorWay %ld", g_gcWhy, static_cast<int>(sizeof(kGcChecks) / sizeof(kGcChecks[0])),
-        static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay));
+    GcDrawCheck();                           // CUR2: own checks, independent of the native sites
+    Log(g_gcPlaced || g_gcDrawPlaced ? 1 : 0, "0.23.29 menu.hidegamecursor: natives %s (%d checks; sites 0x4b2360 / "
+        "0x4b1fa3 / 0x4b1fc0), draw %s (CUR2, %d checks; sites 0x5a4720 / 0x5a47ef / 0x5aba0c), [Menu] HideGameCursor "
+        "%ld, HideGameCursorWay %ld, MouseHoverSelects %ld", g_gcWhy, static_cast<int>(sizeof(kGcChecks) /
+        sizeof(kGcChecks[0])), g_gcDrawWhy, static_cast<int>(sizeof(kGcDrawChecks) / sizeof(kGcDrawChecks[0])),
+        static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay), static_cast<LONG>(g_gcHoverSel));
 }
 void ValHideGameCursor(char *o, size_t n) {
-    if (!g_gcPlaced) { Out(o, n, "off - %s", g_gcWhy); return; }
-    Out(o, n, "%ld (way %ld; script asks: active %ld, hidden %ld, position %ld; clean shots held %ld)",
-        static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay), static_cast<LONG>(g_gcActiveCalls),
-        static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls), static_cast<LONG>(g_gcShotHolds));
+    if (!g_gcPlaced && !g_gcDrawPlaced) { Out(o, n, "off - %s / %s", g_gcWhy, g_gcDrawWhy); return; }
+    Out(o, n, "%ld (way %ld; script asks: active %ld, hidden %ld, position %ld; clean shots held %ld; draws skipped "
+        "%ld [%s]; hover %ld, resting held %ld)", static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay),
+        static_cast<LONG>(g_gcActiveCalls), static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls),
+        static_cast<LONG>(g_gcShotHolds), static_cast<LONG>(g_gcDrawSkips), g_gcDrawPlaced ? "draw ok" : g_gcDrawWhy,
+        static_cast<LONG>(g_gcHoverSel), static_cast<LONG>(g_gcRestHeld));
 }
 bool RunHideGameCursor(const char *arg, char *o, size_t n) {
-    if (!g_gcPlaced) { Out(o, n, "disabled: %s", g_gcWhy); return false; }
+    if (!g_gcPlaced && !g_gcDrawPlaced) { Out(o, n, "disabled: %s / %s", g_gcWhy, g_gcDrawWhy); return false; }
     const bool on = BoolArg(arg, g_gcHide != 0);
     InterlockedExchange(&g_gcHide, on ? 1 : 0);
     if (g_iniPath[0]) TmIniWrite("Menu", "HideGameCursor", on ? "1" : "0", g_iniPath);
@@ -40017,7 +40104,7 @@ bool RunHideGameCursor(const char *arg, char *o, size_t n) {
     Out(o, n, "menu.hidegamecursor %d", on ? 1 : 0);
     return true;
 }
-const char *GcRowWhy() { return g_gcPlaced ? "" : g_gcWhy; }
+const char *GcRowWhy() { return g_gcPlaced || g_gcDrawPlaced ? "" : g_gcWhy; }   // CUR2: either way places it
 // ---- end of 0.23.29 menu.hidegamecursor ----
 
 // ---- 0.21.4 hall02 counter (Lukas live 2026-11-07, docs\Befund-Hall02-Zaehler-Drift-0711.md E2 / E5) ----
@@ -54148,7 +54235,7 @@ const char *RadialWhy(const RadItem &e) {
     }
     if ((!_stricmp(id, "arena.load") || !_stricmp(id, "arena.unload")) && !QlCheck()) return g_qlWhy;   // 0.22.33
     if ((!_stricmp(id, "fix.hall02") || !_stricmp(id, "thrall.scriptval")) && !g_h2Ok) return g_h2Why;   // 0.21.4
-    if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced) return GcRowWhy();   // 0.23.29 (CUR1)
+    if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced && !g_gcDrawPlaced) return GcRowWhy();   // CUR1, CUR2
     if (!_strnicmp(id, "arachno.", 8) || !_strnicmp(id, "cam.", 4)) {   // 0.21: byte checks of the part
         const char *m21Why = M21RadWhy(id);
         if (m21Why[0]) return m21Why;
@@ -84497,8 +84584,9 @@ void ReadOptions(const char *dir) {
     g_freeMouse = OptInt(ini, "Menu", "FreeMouse");
     g_hideCursor = OptInt(ini, "Menu", "HideCursor") ? 1 : 0;   // 0.21.1
     g_gcHide = OptInt(ini, "Menu", "HideGameCursor") ? 1 : 0;   // 0.23.29 (CUR1), default 1
-    g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay") & 3;     // 0.23.29: bits 1 | 2, default 3
-    if (!g_gcWay) g_gcWay = 3;
+    g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay") & 3;     // 0.23.29: bits 1 | 2, default 3; CUR2: 0 = scripts
+                                                                // keep the real mouse, only the draw is skipped
+    g_gcHoverSel = OptInt(ini, "Menu", "MouseHoverSelects") ? 1 : 0;   // CUR2, default 1
     g_cmdFocusButton = static_cast<WORD>(OptInt(ini, "Cmd", "FocusButton"));
     g_cmdKeyboard = OptInt(ini, "Cmd", "Keyboard");
     g_cmdUpHistory = OptInt(ini, "Cmd", "UpOpensHistory");
