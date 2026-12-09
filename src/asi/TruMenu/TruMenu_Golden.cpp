@@ -1772,7 +1772,9 @@ const DWORD kHbTextVtAt = 0x116;            // [[0xe7ee50]+0x116]: the function 
 // flag 0, f7 (box hidden); 'unpaused' only shows the box again (f6), no f8 (workspace local_results\gs7_0612\gb_9.txt
 // func 7 / 8 / 9, docs\Befund-HN5-0912.md section 2). "The box screen left the UI stack" therefore took the pause for an
 // accept and closed the box. Now 1 -> 0 counts only while TruMenu looked within 250 ms (as the core's kHaAcceptGapMs)
-// and no other pausing screen is up (core HaOtherPauses); else one log line and the box / picture stay.
+// and no other pausing screen is up (core HaOtherPauses); else one log line and the box / picture stay. The unlock box
+// itself goes by a pad A (variant C, UstBoxTick): after a pause the flag never comes back; this flag watch is left for
+// the picture fit of a bench hint (hint.image), whose node the core's HN5 closes by the same flag.
 const DWORD kGsAcceptGapMs = 250;
 struct AcceptWatch {
     bool modal, decided;                    // flag 1 seen / its 1 -> 0 decided
@@ -2288,8 +2290,8 @@ bool RunHintImage(const char *full, char *o, size_t n) {
 // left (8:9 f10 = vt 35, m9) with the golden shotgun's HUD texture - only a proven id: [Golden] UnlockBoxImageId, else
 // the HUD symbol's own texture while the golden shotgun is in a slot (logged); none = style 4 and one log line.
 // The node belongs to Golden (UstOwner answers for it, so the core's AutoHideMs / AcceptCloses leave it): accept closes
-// it here (0.23.32 MRG3 A12: the 8:9 flag +0x50 1 -> 0 that is not a pause, GsAcceptStep -> node time now, as
-// golden.close does; until 0.23.31 "its screen seen on the UI stack, then off it", which the pause menu also did).
+// it here (0.23.32 MRG3 A12 C: a pad A after the prompt was up, outside a pausing screen, UstBoxTick -> node time now,
+// as golden.close does; until 0.23.31 "its screen seen on the UI stack, then off it", which the pause menu also did).
 // HUD (workspace docs\Befund-GSU1-0912.md): generalbank 8:37 f16 asks the current weapon name (uigamedata native 0x20 =
 // 0x7a0db0 -> 0x77bd80) and shows one uibitmap member per name (f18 + f4 of class (8,89)): wp_handgun +0x37c,
 // wp_thorhammer +0x388, wp_uzi +0x394, wp_shotgun +0x3a0, wp_dlc_gold_shotgun +0x3ac (m103, file init picture 7036),
@@ -2303,7 +2305,9 @@ const DWORD kHudScript = 37, kHudGolden = 0x3ac, kHudGoldenFileId = 7036;
 const DWORD kGsUiStackHead = 0x00cdc9fc, kGsUiVisibleHead = 0x00cdc9e0, kGsUiListEnd = 0x00cdcc3c;
 struct BoxState {
     bool on, accepted;
-    AcceptWatch accept;                     // 0.23.32 (MRG3 A12): was onStack (the screen seen on the UI stack)
+    // 0.23.32 (MRG3 A12 C): was onStack (the screen seen on the UI stack); now the pad A edges after the prompt was up
+    bool prompt, promptGone;                // the 8:9 flag was 1 once (f8 ran) / it went 0 without our A (noted once)
+    LONG edges, paused;                     // core g_apEdges / g_apPaused, taken when the prompt was first seen
     LONG style;
     DWORD since, imageId;
 };
@@ -2479,6 +2483,34 @@ bool UstBoxOpen(LONG style, const char *why) {
         imageId ? "on" : "off", imageId ? reason : (style == 5 ? "no proven id" : "style 4"), static_cast<LONG>(g_hnOn));
     return true;
 }
+// 0.23.32 (MRG3 A12 C): the A counts only once the game showed the prompt (8:9 f8 set the flag +0x50 = 1, as its own
+// accept needs it); then the core's A counters are taken as the base. A flag back at 0 without our A (pause menu
+// 'paused', or an accept by keyboard, which the pad counters do not see) = one line, the box stays for the pad A
+bool UstBoxPromptSeen() {
+    const int flag = GsPromptFlag(g_hb.screen);
+    if (!g_box.prompt) {
+        if (flag != 1) return false;
+        g_box.prompt = true;
+        g_box.edges = g_apEdges;
+        g_box.paused = g_apPaused;
+        InterlockedExchange(&g_apBoxNode, static_cast<LONG>(g_hb.node));   // HN5b AcceptNoJump arms for it
+        return false;
+    }
+    if (flag == 0 && !g_box.promptGone && g_apEdges == g_box.edges) {   // a pad A comes before the game's func 9
+        g_box.promptGone = true;
+        Log(1, "[Golden] unlock style %ld: the box's A line went away without a pad A (pause menu 'paused' = 8:9 func 7, "
+               "or a key) - the box stays; a pad A outside the pause closes it", g_box.style);
+    }
+    return true;
+}
+// A presses while a pausing screen was up (the pause menu, the PDA): never an accept - one line per press
+void UstBoxPauseNotes() {
+    const LONG paused = g_apPaused;
+    if (paused == g_box.paused) return;
+    Log(1, "[Golden] unlock style %ld: %ld pad A press%s in a pausing screen (pause menu / PDA) - not an accept, the box "
+           "stays", g_box.style, static_cast<LONG>(paused - g_box.paused), paused - g_box.paused == 1 ? "" : "es");
+    g_box.paused = paused;
+}
 // game thread, every frame (GoldenTick, after HbTick): accept closes the box; the box gone = forgotten
 void UstBoxTick() {
     if (!g_box.on) return;
@@ -2486,22 +2518,21 @@ void UstBoxTick() {
     if (!g_hb.style) {
         Log(1, "[Golden] unlock style %ld: the box is gone (%lu ms after the add; %s)", g_box.style, now - g_box.since,
             g_box.accepted ? "after accept" : "its time, hint.close / golden.close or a stage change");
+        InterlockedExchange(&g_apBoxNode, 0);
         g_box = BoxState{};
         return;
     }
     if (!g_hb.screen || !g_hb.node || g_box.accepted) return;
-    // 0.23.32 (MRG3 A12): accept = the flag +0x50 1 -> 0 (8:9 func 9), not "the screen left the UI stack" - the pause
-    // menu does that too (func 7 'paused') and closed the box
-    const char *why = "";
-    const int step = GsAcceptStep(g_box.accept, g_hb.screen, &why);
-    if (step < 0) {
-        Log(1, "[Golden] unlock style %ld: flag +0x50 1 -> 0 with %s - not an accept (pause menu 'paused', 8:9 func 7); "
-               "the box stays (after the pause without its A line, as the game's own hints: %s)", g_box.style, why,
-            g_boxSec ? "it goes after UnlockBoxSec" : "golden.close / hint.close or a stage change");
-        return;
-    }
-    if (step == 0) return;
+    // 0.23.32 (MRG3 A12, variant C): accept = a pad A press (core ApPadTick) after the prompt was up, with no pausing
+    // screen up at the press - not "the screen left the UI stack" (the pause menu did that too, func 7 'paused', and
+    // closed the box) and not the flag +0x50 (the pause clears it as well, and after a pause it never comes back)
+    if (!UstBoxPromptSeen()) return;
+    UstBoxPauseNotes();
+    const LONG edges = g_apEdges;
+    if (edges == g_box.edges) return;
     g_box.accepted = true;
+    InterlockedExchange(&g_apBoxNode, 0);
+    HbPictureBack("accept: pad A");          // (GSU1b) before the node goes, also after a pause
     const unsigned __int64 clock = HaOk() ? HaNow() : 0;
     if (!clock) {
         Log(0, "[Golden] unlock style %ld: accepted after %lu ms, but the popup clock / tick checks failed - the box stays "
@@ -2509,8 +2540,9 @@ void UstBoxTick() {
         return;
     }
     HaNodeSet(g_hb.node, clock, 0);
-    Log(1, "[Golden] unlock style %ld: accepted after %lu ms - flag +0x50 1 -> 0 (8:9 func 9), node 0x%08lx time -> now "
-           "(closes next frame)", g_box.style, now - g_box.since, g_hb.node);
+    Log(1, "[Golden] unlock style %ld: accepted after %lu ms - pad A (%ld press%s since the prompt), node 0x%08lx time -> "
+           "now (closes next frame)", g_box.style, now - g_box.since, static_cast<LONG>(edges - g_box.edges),
+        edges - g_box.edges == 1 ? "" : "es", g_hb.node);
 }
 // the box settings (sub-module UnlockStyle): bools and the colour / id as text
 void ValBoxText(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxText)); }

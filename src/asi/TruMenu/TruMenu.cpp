@@ -1809,6 +1809,7 @@ void CnPadTick(DWORD index, WORD buttons, bool active);   // 0.22.7 [Cine] pad c
 void CnKeyTick();                                         // 0.22.7 [Cine] keyboard keys (render thread)
 void SkPadTick(DWORD index, WORD buttons, bool active);   // 0.22.88 (SK1): the A press (section "0.22.88 (SK1)")
 void HjPadTick(DWORD index, WORD buttons, bool active);   // (HN5b): A on a hint prompt (section "[Hints] AcceptNoJump")
+void ApPadTick(DWORD index, WORD buttons, bool active);   // 0.23.32 (MRG3 A12 C): A presses counted for module Golden
 bool g_qbRunning = false;                    // a bar row runs an item (render thread): src=quick
 int g_qbLang = 1;                            // [Quick] Language: 0 de, 1 en (quick.lang; 0.22.18: default en)
 volatile LONG g_ocOn = 0;                    // 0.17 [Shot] OnCine / shot.oncine (section "---- 0.17 cutscene shots")
@@ -2369,6 +2370,7 @@ int OnPad(DWORD index, bool connected, const PadState *state, BYTE source, WORD 
     CnPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // 0.22.7 [Cine] pad combos
     SkPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // 0.22.88 (SK1): A press
     HjPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // (HN5b): A on a hint prompt
+    ApPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // 0.23.32 (MRG3): A presses
     WORD qbClear = QbPad(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen, &qbInject);
     if (clear) *clear = qbClear;
     if (inject) *inject = qbInject;
@@ -67275,6 +67277,9 @@ void HjArm(DWORD index, DWORD node) {
     HaNodeName(node, g_hjText, sizeof(g_hjText));
     InterlockedExchange(&g_hjArmed, 1);
 }
+// 0.23.32 (MRG3 A12 C): module Golden's unlock box node while it waits for a pad A (0 = none) - after a pause its
+// prompt flag stays 0, so HjPromptNode would not see it and the A that closes the box would reach Lara's jump
+volatile LONG g_apBoxNode = 0;
 // OnPad (PadHook, the game's input poll): A down on a hint prompt arms, A up on that pad disarms
 void HjPadTick(DWORD index, WORD buttons, bool active) {
     if (index > 3) return;
@@ -67285,8 +67290,24 @@ void HjPadTick(DWORD index, WORD buttons, bool active) {
         return;
     }
     if (was || !active || g_hjArmed || !g_hjWant || !g_hjCond || !g_hnOn || !g_hnWant) return;
-    const DWORD node = HjPromptNode();
+    DWORD node = HjPromptNode();
+    if (!node) node = static_cast<DWORD>(g_apBoxNode);   // 0.23.32 (MRG3): module Golden's box, also after a pause
     if (node) HjArm(index, node);
+}
+// 0.23.32 (MRG3 A12, variant C by the coordinator 2026-12-09 22:47): module Golden's unlock box takes the pad A itself.
+// The 8:9 accept flag +0x50 cannot tell the pause menu from an accept (func 7 'paused' clears it too) and after a pause
+// the game never sets it again (no f8, workspace local_results\gs7_0612\gb_9.txt func 7), so the box could neither go
+// by A nor stay apart from the pause. Here: every A rising edge (raw XInput 0x1000, pad.press mixed in) while the pad is
+// the game's (not the menu / ring / bar) counts - into g_apPaused when a pausing screen other than a hint popup / 23339
+// is up (HaOtherPauses: the pause menu, the PDA; an A there is never an accept), else into g_apEdges. Read only.
+volatile LONG g_apEdges = 0, g_apPaused = 0;
+WORD g_apPadPrev[4] = {};
+void ApPadTick(DWORD index, WORD buttons, bool active) {
+    if (index > 3) return;
+    const bool down = (buttons & 0x1000) != 0, was = (g_apPadPrev[index] & 0x1000) != 0;
+    g_apPadPrev[index] = buttons;
+    if (!down || was || !active) return;
+    InterlockedIncrement(HaOtherPauses() ? &g_apPaused : &g_apEdges);
 }
 void ValHintsAcceptNoJump(char *o, size_t n) {
     Out(o, n, "%d%s (%ld kept)", g_hjWant ? 1 : 0, g_hjRefused ? " - refused, see TruMenu.log" :

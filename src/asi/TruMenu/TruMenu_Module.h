@@ -209,6 +209,10 @@ void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);   // a popup node's t
 // 0.23.32 (MRG3 A12): a pausing screen is up that is neither a hint popup nor 23339 (the pause menu, the PDA) - the
 // core's HN5 test for "flag +0x50 1 -> 0 is not an accept"
 bool HaOtherPauses();
+// 0.23.32 (MRG3 A12 C): pad A rising edges seen in PadHook while the pad is the game's - g_apEdges with no other
+// pausing screen up, g_apPaused with one (the pause menu, the PDA: never an accept); counters only, read them as deltas
+extern volatile LONG g_apEdges, g_apPaused;
+extern volatile LONG g_apBoxNode;             // module Golden's box waiting for a pad A (HN5b AcceptNoJump arms for it)
 // 0.23.28 (HN5): 1 = the bench hint "trumenu_hint" keeps -1 (no AutoHideMs) and goes on accept (hint.show ... 0)
 extern volatile LONG g_haKeepBench;
 // 0.23.28b (HN5): the ESC colour 0x47760e (text between two ESC) has one owner at a time; rgb 0x00RRGGBB,
