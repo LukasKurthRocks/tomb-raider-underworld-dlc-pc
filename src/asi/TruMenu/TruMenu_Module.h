@@ -220,6 +220,11 @@ extern volatile LONG g_clOwner;
 DWORD RgBitmap(DWORD inst, DWORD member);
 bool TexLoaded(DWORD id, char *why, size_t n);
 bool BitmapTexture(DWORD bmp, DWORD id, DWORD *old, char *err, size_t n);
+// (GSU1b): size (scale property [B+0x28], setter 0x59c950) and colour (setter 0x5a1180) of a UI bitmap; game thread
+bool BitmapScaleRead(DWORD bmp, float *xyz);
+bool BitmapScaleSet(DWORD bmp, const float *xyz, char *err, size_t n);
+bool BitmapColourRead(DWORD bmp, float *rgba);
+bool BitmapColourSet(DWORD bmp, const float *rgba, char *err, size_t n);
 // the unlock message's screens decide themselves whether they stop the game: 1 = ours, runs; 0 = ours, stops (as the
 // original); -1 = not ours (the core's [Hints] rules apply). screen = ScriptUIScreen (0 = unknown), scriptObj = its
 // script object (popup node +0x18 / ScriptUIScreen +0x240), cls = its script id (0 = unknown). Set by module Golden.

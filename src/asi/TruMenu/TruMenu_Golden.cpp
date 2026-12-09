@@ -1773,6 +1773,10 @@ struct HbState {
     DWORD texts;                            // hint.text calls that went through
     bool imagePending;                      // 0.23.28b (HN5): hint.image on - f10 still to call
     DWORD imageId;                          // 0.23.30 (GSU1): the unlock box's own picture (0 = hint.image's)
+    // (GSU1b): what the picture fit changed on m9 / m10, to put back while our node still exists
+    bool picChanged, picSeen, scaleSaved, colourSaved;
+    DWORD picBmp, frameBmp, picOldId;
+    float scaleOld[3], colourOld[4];
 };
 HbState g_hb = {};
 void HbModeRestore(const char *why) {
@@ -1797,6 +1801,15 @@ LONG g_hbImage = 0;                         // hint.image on: hint.show calls f1
 DWORD g_hbImageId = 0;                      // hint.image <id>: the texture for m9 (0 = the game's picture 76)
 const WORD kHbVtImage = 35;                 // 8:9 func 10
 const DWORD kHbImageMember = 0x60;          // m9 uibitmap
+// (GSU1b, workspace docs\Befund-GSU1b-0912.md): m10 (+0x6c, init 8:9 +0xbf0) is a plain white bitmap (no texture,
+// colour ffffffff, 0.8 x 1.66) behind m9; picture 76 (32 x 128) is opaque black with Lara's outline transparent, so the
+// white shows only as the outline. The HUD picture 7036 (128 x 64, DXT5) is 75 % transparent -> the white ground. m9
+// itself is 0.75 x 2.5 (init +0xf68 / +0xf6c) -> a 2 : 1 picture is squeezed. The fit: m9 to the source's own size,
+// m10 alpha 0; both back (and the texture) once the box screen left the UI stack, on hint.close, never after the node.
+const DWORD kHbFrameMember = 0x6c;          // m10 uibitmap (the white frame)
+const DWORD kHbGamePicture = 76;            // m9's own texture (8:9 init +0xf90)
+const float kHudGoldenInitW = 3.2f, kHudGoldenInitH = 1.5f;   // 8:37 m103 init +0xe9a8 / +0xe9ac (file)
+float g_hbImageW = 0.0f, g_hbImageH = 0.0f; // hint.image <id> <w> <h>: the size asked for (0 = the source's own)
 // "{gold}" / "{rrggbb}" -> ESC (the first colour is kept: one colour for every ESC part), "{/}" -> ESC; else as typed
 void HbBraces(const char *in, char *o, size_t n, DWORD *rgb) {
     size_t w = 0;
@@ -1834,6 +1847,8 @@ void HbColourBack(const char *why) {
     Log(ok ? 1 : 0, "[HintBench] ESC colour back to 63d1f7 (%s)%s%s", why, ok ? "" : " - not written: ", ok ? "" : err);
     g_hbColour = 0;
 }
+void HbPictureFit(DWORD data, DWORD bmp, DWORD oldId, DWORD id);   // (GSU1b), below
+bool HbPictureSize(DWORD id, float *wh, char *src, size_t n);       // (GSU1b), after HudIconId
 // f10 on our hint (m9 + m10 shown), then m9's texture when hint.image <id> asked for one
 bool HbImageShow(DWORD screen, char *err, size_t n) {
     DWORD sid = 0, data = 0, old = 0;
@@ -1844,7 +1859,59 @@ bool HbImageShow(DWORD screen, char *err, size_t n) {
     const DWORD bmp = ReadDword(screen + 0xc, &data) && data ? RgBitmap(data, kHbImageMember) : 0;
     if (!BitmapTexture(bmp, want, &old, err, n)) return false;
     Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu", bmp, old, want);
+    if (want != kHbGamePicture) HbPictureFit(data, bmp, old, want);   // (GSU1b)
     return true;
+}
+// (GSU1b) m9 to the source picture's size, m10 (white frame) alpha 0; what was there is kept for HbPictureBack
+void HbPictureFit(DWORD data, DWORD bmp, DWORD oldId, DWORD id) {
+    char err[96] = "", src[96] = "", size[64] = "kept", frame[64] = "-";
+    float wh[2] = {g_hbImageW, g_hbImageH};
+    if (wh[0] > 0.0f && wh[1] > 0.0f) Out(src, sizeof(src), "hint.image size");
+    else if (!HbPictureSize(id, wh, src, sizeof(src))) wh[0] = 0.0f;
+    if (!g_hb.picChanged) {
+        g_hb.picBmp = bmp;
+        g_hb.picOldId = oldId;
+        g_hb.scaleSaved = BitmapScaleRead(bmp, g_hb.scaleOld);
+    }
+    g_hb.picChanged = true;
+    if (wh[0] > 0.0f && g_hb.scaleSaved) {
+        const float xyz[3] = {wh[0], wh[1], g_hb.scaleOld[2]};
+        if (BitmapScaleSet(bmp, xyz, err, sizeof(err))) Out(size, sizeof(size), "%.2f x %.2f (%s)", wh[0], wh[1], src);
+        else Out(size, sizeof(size), "not set: %s", err);
+    } else if (wh[0] <= 0.0f) {
+        Out(size, sizeof(size), "kept: %s", src);
+    }
+    const DWORD fr = RgBitmap(data, kHbFrameMember);
+    if (fr && !g_hb.colourSaved) {
+        g_hb.frameBmp = fr;
+        g_hb.colourSaved = BitmapColourRead(fr, g_hb.colourOld);
+    }
+    if (fr && g_hb.colourSaved) {
+        const float clear[4] = {g_hb.colourOld[0], g_hb.colourOld[1], g_hb.colourOld[2], 0.0f};
+        Out(frame, sizeof(frame), "%s", BitmapColourSet(fr, clear, err, sizeof(err)) ? "alpha 0" : err);
+    }
+    Log(1, "[HintBench] picture fit (GSU1b): texture %lu, m9 size %s (was %.2f x %.2f); m10 frame %s", id, size,
+        g_hb.scaleSaved ? g_hb.scaleOld[0] : 0.0f, g_hb.scaleSaved ? g_hb.scaleOld[1] : 0.0f, frame);
+}
+// (GSU1b) put m9 / m10 back while our node and its screen still exist (same bitmaps as at the fit); else nothing written
+void HbPictureBack(const char *why) {
+    if (!g_hb.picChanged) return;
+    g_hb.picChanged = false;
+    DWORD screen = 0, data = 0, old = 0;
+    char err[96] = "";
+    const DWORD node = PopupFindNode(kHbName, &screen);
+    const bool alive = node && node == g_hb.node && screen && ReadDword(screen + 0xc, &data) && data &&
+                       RgBitmap(data, kHbImageMember) == g_hb.picBmp;
+    if (!alive) {
+        Log(1, "[HintBench] picture back (%s): our box is gone - nothing written (GSU1b)", why);
+        return;
+    }
+    if (g_hb.scaleSaved) BitmapScaleSet(g_hb.picBmp, g_hb.scaleOld, err, sizeof(err));
+    if (g_hb.picOldId) BitmapTexture(g_hb.picBmp, g_hb.picOldId, &old, err, sizeof(err));
+    if (g_hb.colourSaved && RgBitmap(data, kHbFrameMember) == g_hb.frameBmp)
+        BitmapColourSet(g_hb.frameBmp, g_hb.colourOld, err, sizeof(err));
+    Log(1, "[HintBench] picture back (%s): m9 %.2f x %.2f texture %lu, m10 colour back%s%s (GSU1b)", why,
+        g_hb.scaleOld[0], g_hb.scaleOld[1], g_hb.picOldId, err[0] ? "; " : "", err);
 }
 // "<text> [style 1 | 2] [seconds]": up to two numbers at the end; "\n" in the text = a new line
 bool HbNumber(const char *s, size_t len) {
@@ -2028,6 +2095,7 @@ bool RunHintClose(const char *arg, char *o, size_t n) {
     const unsigned __int64 now = HaNow();
     if (!now) { Out(o, n, "hint.close: the popup clock 0x597f70 did not answer"); return true; }
     HbNodeName(node, name, sizeof(name));
+    if (node == g_hb.node) HbPictureBack("hint.close");   // (GSU1b): before the node goes
     HaNodeSet(node, now, 0);
     Log(1, "[HintBench] hint.close: '%s' (node 0x%08lx) time -> now; the popup tick closes it (vt 3)", name, node);
     Out(o, n, "hint.close: '%s' closes on the next frame", name);
@@ -2059,6 +2127,13 @@ void HbStateText(char *o, size_t n) {
 }
 void ValHintState(char *o, size_t n) { HbStateText(o, n); }
 void HbImagePending(DWORD screen);          // 0.23.28b (HN5), below
+// (GSU1b) the box screen seen on the UI stack and then off it (accept) = put the picture fit back while the node lives
+void HbPictureWatch(DWORD screen) {
+    DWORD ui = 0;
+    if (!screen || !ReadDword(screen + 0x20, &ui) || !ui) return;   // NsUIScreen +0x20
+    if (UiStackHas(ui)) { g_hb.picSeen = true; return; }
+    if (g_hb.picSeen) HbPictureBack("the box screen left the UI stack");
+}
 // game thread, every frame (GoldenTick): put the form word back once our popup took its form; forget it when gone
 void HbTick() {
     if (!g_hb.style) return;
@@ -2076,8 +2151,10 @@ void HbTick() {
         else if (now - g_hb.wroteAt > 1000) HbModeRestore("timeout 1000 ms");
     }
     if (node && g_hb.imagePending && !g_hb.section9) HbImagePending(screen);   // 0.23.28b: after f8 set the form
+    if (node && g_hb.picChanged) HbPictureWatch(screen);                       // (GSU1b)
     if (node || now - g_hb.since < 2000) return;
     Log(1, "[HintBench] our hint is gone (%lu ms after the add, %lu text changes)", now - g_hb.since, g_hb.texts);
+    HbPictureBack("popup gone");             // (GSU1b): only a log line - the node is gone, nothing is written
     InterlockedExchange(&g_haKeepBench, 0);  // 0.23.28 (HN5)
     HbColourBack("our hint is gone");        // 0.23.28b (HN5)
     HbModeRestore("popup gone");
@@ -2097,10 +2174,28 @@ void ValHintImage(char *o, size_t n) {
 }
 DWORD UstBoxImageId(char *why, size_t n);   // 0.23.30 (GSU1), below
 // hint.image on | off | <id> | golden: on = our next hint (and the open one) shows m9 / m10 through f10
-bool RunHintImage(const char *arg, char *o, size_t n) {
-    char err[160] = "";
-    if (!arg || !arg[0]) {
-        Out(o, n, "hint.image on | off | <texture id> | golden - the picture left in our hint (8:9 f10, m9)");
+// (GSU1b) "<word> [w h]": the size after the first word (both > 0 and <= 20, else none); *word gets the first word
+void HbImageArgs(const char *arg, char *word, size_t n) {
+    float w = 0.0f, h = 0.0f;
+    char rest[8] = "";
+    g_hbImageW = g_hbImageH = 0.0f;
+    word[0] = 0;
+    const int got = sscanf_s(arg, "%31s %f %f %7s", word, static_cast<unsigned>(n), &w, &h, rest,
+                             static_cast<unsigned>(sizeof(rest)));
+    if (got == 3 && w > 0.0f && h > 0.0f && w <= 20.0f && h <= 20.0f) { g_hbImageW = w; g_hbImageH = h; }
+}
+bool RunHintImage(const char *full, char *o, size_t n) {
+    char err[160] = "", arg[32] = "";
+    if (!full || !full[0]) {
+        Out(o, n, "hint.image on | off | <texture id> | golden | pda [w h] - the picture left in our hint (8:9 f10, m9)");
+        return true;
+    }
+    HbImageArgs(full, arg, sizeof(arg));
+    // (GSU1b): pda = the PDA weapon page's picture of the golden shotgun (g_pda 3360 m38 +324, class 8:86, image name
+    // "pda_gold_shotgun"); its texture id is not proven (the name is resolved at run time) - refused, nothing guessed
+    if (!_stricmp(arg, "pda")) {
+        Out(o, n, "hint.image pda: no proven texture id - the PDA weapon page 3360 names its picture "
+                  "'pda_gold_shotgun' (m38, class 8:86), the id behind the name is not read yet (nothing guessed)");
         return true;
     }
     // 0.23.30 (GSU1): golden = [Golden] UnlockBoxImageId, else the HUD symbol's own texture (8:37 +0x3ac) while the golden
@@ -2199,6 +2294,29 @@ DWORD HudIconId(DWORD data, DWORD member, DWORD *bmp) {
     char err[96] = "";
     *bmp = RgBitmap(data, member);
     return *bmp && BitmapTexture(*bmp, 0, &id, err, sizeof(err)) ? id : 0;
+}
+// (GSU1b) the size a picture has where the game shows it: the live HUD symbol 8:37 +0x3ac when it carries this texture
+// (its scale property), else for the golden file picture 7036 the HUD init 3.2 x 1.5 (8:37 m103 +0xe9a8 / +0xe9ac);
+// any other id has no proven size (false, m9 keeps its own)
+bool HbPictureSize(DWORD id, float *wh, char *src, size_t n) {
+    char why[96] = "";
+    DWORD bmp = 0;
+    float xyz[3] = {};
+    const DWORD data = HudData(why, sizeof(why));
+    if (data && HudIconId(data, kHudGolden, &bmp) == id && BitmapScaleRead(bmp, xyz) && xyz[0] > 0.0f && xyz[1] > 0.0f) {
+        wh[0] = xyz[0];
+        wh[1] = xyz[1];
+        Out(src, n, "HUD symbol 8:37 +0x3ac live");
+        return true;
+    }
+    if (id == kHudGoldenFileId) {
+        wh[0] = kHudGoldenInitW;
+        wh[1] = kHudGoldenInitH;
+        Out(src, n, "HUD init 8:37 m103");
+        return true;
+    }
+    Out(src, n, "no proven size for texture %lu (hint.image %lu <w> <h>)", id, id);
+    return false;
 }
 // the golden shotgun's picture id: [Golden] UnlockBoxImageId (loaded), else the HUD symbol 8:37 +0x3ac while the weapon
 // is in a slot (logged); 0 = no proven id (why says it)

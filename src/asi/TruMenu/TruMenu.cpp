@@ -36825,6 +36825,77 @@ bool RgReadColour(DWORD bmp, float *rgba) {
     DWORD prop = 0;
     return ReadDword(bmp + 0x34, &prop) && prop && ReadFloats(prop + 0x10, rgba, 4);
 }
+// (GSU1b) a UI bitmap's size and colour through the game's own property setters (workspace docs\Befund-GSU1b-0912.md):
+// script uibitmap f40 = 0x4c5d60 returns [B+0x28] = the scale property B+0xd0 (UIWidget ctor 0x5ad76b; vec3 property
+// ctor 0x5ac710, vtable 0x851f10, value x / y / z / w at +0x10 .. +0x1c; slot 7 = 0x59c950 stores it and calls vf+0x10);
+// init block +0x38 / +0x3c (data +0x34 / +0x38) = scale x / y (ring P14, ENGINE). Colour = the ring's setter 0x5a1180
+// on [B+0x34] (kRgColChecks). Game thread only; every write after the byte checks and under __try.
+const DWORD kBmScaleVt = 0x00851f10, kBmScaleSet = 0x0059c950;
+const DvCheck kBmScaleChecks[] = {
+    {0x00851f10 + 0x1c, "50c95900"},                                  // vec3 property slot 7 = 0x59c950
+    {0x0059c950, "8b542404 d902 d94110"},                             // compares [arg] with +0x10
+    {0x0059c980, "8b02 894110 8b4204 894114 8b4208 894118"},          // stores x / y / z at +0x10 / +0x14 / +0x18
+    {0x004c5d9c, "8b5128"},                                           // uibitmap f40 (0x4c5d60) hands out [B+0x28]
+};
+typedef void(__fastcall *BmVecSetFn)(void *prop, void *edx, const float *v);   // thiscall, ret 4
+int g_bmScaleChk = 0, g_bmColourChk = 0;
+bool BmChecked(int *chk, const DvCheck *c, size_t count, const char *what, char *err, size_t n) {
+    DWORD at = 0;
+    if (*chk == 0) {
+        *chk = DvChecks(c, count, &at) ? 1 : -1;
+        if (*chk < 0) Log(0, "[Bitmap] %s setter: byte check failed at 0x%08lx - nothing written (GSU1b)", what, at);
+    }
+    if (*chk > 0) return true;
+    Out(err, n, "%s setter code differs", what);
+    return false;
+}
+DWORD BmScaleProp(DWORD bmp) {
+    DWORD prop = 0;
+    if (!bmp || !RgIs(bmp, kRgBitmapVt) || !ReadDword(bmp + 0x28, &prop) || !prop) return 0;
+    return RgIs(prop, kBmScaleVt) ? prop : 0;
+}
+bool BitmapScaleRead(DWORD bmp, float *xyz) {
+    const DWORD prop = BmScaleProp(bmp);
+    return prop && ReadFloats(prop + 0x10, xyz, 3);
+}
+bool BitmapScaleSet(DWORD bmp, const float *xyz, char *err, size_t n) {
+    if (!BmChecked(&g_bmScaleChk, kBmScaleChecks, sizeof(kBmScaleChecks) / sizeof(kBmScaleChecks[0]), "scale", err, n))
+        return false;
+    const DWORD prop = BmScaleProp(bmp);
+    float v[4] = {xyz[0], xyz[1], xyz[2], 0.0f};
+    if (!prop || !ReadFloats(prop + 0x1c, v + 3, 1)) {
+        Out(err, n, "bitmap 0x%08lx: no scale property (vtable 0x851f10 at [B+0x28])", bmp);
+        return false;
+    }
+    __try {
+        reinterpret_cast<BmVecSetFn>(kBmScaleSet)(reinterpret_cast<void *>(prop), nullptr, v);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        Out(err, n, "EXCEPTION in 0x59c950 (caught)");
+        return false;
+    }
+    return true;
+}
+bool BitmapColourRead(DWORD bmp, float *rgba) {
+    return bmp && RgIs(bmp, kRgBitmapVt) && RgReadColour(bmp, rgba);
+}
+bool BitmapColourSet(DWORD bmp, const float *rgba, char *err, size_t n) {
+    if (!BmChecked(&g_bmColourChk, kRgColChecks, sizeof(kRgColChecks) / sizeof(kRgColChecks[0]), "colour", err, n))
+        return false;
+    if (!bmp || !RgIs(bmp, kRgBitmapVt)) {
+        Out(err, n, "bitmap 0x%08lx: not a UI bitmap", bmp);
+        return false;
+    }
+    __try {
+        reinterpret_cast<RgSetColourFn>(kRgSetColour)(reinterpret_cast<void *>(bmp), nullptr, rgba[0], rgba[1], rgba[2],
+                                                      rgba[3]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        Out(err, n, "EXCEPTION in 0x5a1180 (caught)");
+        return false;
+    }
+    return true;
+}
 // one private RW region: every 4-aligned 0x8477f4 with the same at +0xc and +0x18 (worker thread, guarded)
 DWORD RgScanRegion(DWORD base, DWORD size, LONG *cands) {
     __try {
