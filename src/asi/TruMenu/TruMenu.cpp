@@ -707,6 +707,9 @@ const OptDef kOpts[] = {
                                              "tinted; 0 = also the second glow 0x8e8"},
     {"Saves", "ContinueRingDlc1", "c0c0c0", "0.23.25 (CL2): glow tint for DLC 1, RGB hex (c0c0c0 = the game's)"},
     {"Saves", "ContinueRingDlc2", "40ff40", "0.23.25 (CL2): glow tint for DLC 2, RGB hex - multiplies the blue texture"},
+    {"Saves", "ContinueIconColour", "1", "(RNG2, save.conticon): 1 = the Continue symbol in the ring centre takes the "
+                                         "colour of the picked DLC's label\n(ContinueColorDlc1 / 2), normal and picked; 0 = "
+                                         "the game's colour"},
     {"Radial", "Enabled", "0", "0.10: 1 = radial menu: hold HoldButtons for HoldMs - a ring of up to 8 entries from "
                                "TruMenu.radial.txt next to tru.exe,\nhow it is used says Mode; a short press opens TruMenu as "
                                "before (at the release when\nHoldButtons = [Menu] ToggleButtons); 0 = TruMenu exactly as 0.9 "
@@ -36611,6 +36614,8 @@ void As3StartTick() {
 void RgForget();                                 // 0.23.25 (CL2) ring glow tint, below
 void RgMenuEntered();
 void RgFollowTarget(int part);
+void RiFollowTarget(int part);                   // (RNG2) the Continue symbol's colour, below
+void RiMenuLeft();
 // every poll (from As2Tick): the menu edge, the label follows the pick
 void As3Tick() {
     if (!g_as3Chk) As3Check();
@@ -36619,6 +36624,7 @@ void As3Tick() {
     if (menu && !g_as3InMenu) As3EnterMenu();
     if (!menu && g_as3InMenu) {
         As3LabelOff("the top main menu was left");
+        RiMenuLeft();                            // (RNG2): back only while the chain still names the same ring
         RgForget();                              // 0.23.25 (CL2): no call - the ring may be freed
     }
     g_as3InMenu = menu;
@@ -36626,6 +36632,7 @@ void As3Tick() {
     As3StartTick();                              // 0.23.11 (RG1)
     const LONG pick = g_as2Pick;
     RgFollowTarget(g_as3On && (pick == 1 || pick == 2) ? static_cast<int>(pick) : 0);   // 0.23.25 (CL2)
+    RiFollowTarget(g_as3On && (pick == 1 || pick == 2) ? static_cast<int>(pick) : 0);   // (RNG2)
     if (!g_as3On || (pick != 1 && pick != 2)) {
         As3LabelOff("no DLC target");
         return;
@@ -37192,6 +37199,177 @@ void ValRgDlc2(char *o, size_t n) { ClValRgb(g_rgRgb[2], o, n); }
 bool RunRgDlc1(const char *arg, char *o, size_t n) { return RgRunColour(1, arg, o, n); }
 bool RunRgDlc2(const char *arg, char *o, size_t n) { return RgRunColour(2, arg, o, n); }
 DWORD RgIniColour(const char *ini, const char *key) { return ClIniColour(ini, key); }
+
+// ---- (RNG2) the Continue symbol in the colour of the picked DLC's label (owner 2026-12-09 22:30 after the live test
+// "ring.tint 6d8 f7c040" + a write to +0x3c: "Text und Icon in der Mitte sind Top"; the ring glow stays as it is).
+// Member 0x6d8 of the ring (white texture 18) has three colour properties (workspace docs/Befund-RNG1-0912.md 2.2):
+// +0x34 normal - setter UIBitmap vtable 0x85211c slot 14 = 0x5a1180, made current while [[B+0x18]+4] = 0 and vf+0xc0
+// is false; +0x3c - slot 15 = 0x59c6d0, made current while vf+0xc0 is true (0x59c723 .. 0x59c734) = the picked centre
+// (live 2026-12-09: picked draws +0x3c, white 1.0 x4); +0x40 - slot 16 = 0x5a1210, made current while [[B+0x18]+4] != 0
+// (0x5a1264 .. 0x5a126d; live grey 0.376 x3) - NOT written here. Both setters store through the property's vf+0x1c and
+// only re-point B+0x1f0 when their state is the current one, so either may be called in any state.
+// [Saves] ContinueIconColour (save.conticon, default 1): DLC 1 / DLC 2 picked = the label colour (ContinueColorDlc1 / 2)
+// in +0x34 and +0x3c, the game's alpha kept. Owner rule: the game's floats are read once per bitmap before our first
+// write; back (target main, switch off, the top main menu left while [[[0xa13f58]+4]+0xc] still names the same ring)
+// only into a property that still holds exactly what we wrote. Another bitmap (the ring rebuilt) = forgotten, no call.
+const DWORD kRiMember = 0x6d8;
+const DWORD kRiSetPicked = 0x0059c6d0;              // UIBitmap vtable slot 15 (0x852158): the +0x3c colour
+const DvCheck kRiChecks[] = {
+    {0x00852158, "d0c65900"},                        // slot 15 = 0x59c6d0
+    {0x0059c6d0, "558bec83e4f083ec1c"},              // its prologue (the same frame as 0x5a1180)
+    {0x0059c6f7, "8b4e3c 8b01 8b401c"},              // property [this+0x3c] vf+0x1c
+    {0x0059c721, "8b16 8b82c0000000"},               // then vf+0xc0 decides B+0x1f0
+    {0x0059c73e, "c21000"},                          // ret 0x10 (thiscall, 4 floats)
+};
+const int kRiProps = 2;                              // 0 = +0x34 normal, 1 = +0x3c picked
+const DWORD kRiPropOff[kRiProps] = {0x34, 0x3c};
+volatile LONG g_riOn = 1;                            // [Saves] ContinueIconColour (save.conticon)
+int g_riChk = 0;                                     // 0 = not checked yet, 1 = ok, -1 = differs (nothing written)
+DWORD g_riBmp = 0;                                   // the 0x6d8 bitmap the saved / written floats belong to
+bool g_riSavedOk[kRiProps] = {};
+float g_riSaved[kRiProps][4] = {};                   // the game's floats before our first write on g_riBmp
+bool g_riMineOk[kRiProps] = {};
+float g_riMine[kRiProps][4] = {};                    // what we wrote last
+int g_riShown = 0;                                   // the part the symbol shows (0 = the game's colour)
+DWORD g_riShownRgb = 0;
+
+// both setters' bytes (kRgColChecks for 0x5a1180, kRiChecks for 0x59c6d0); one line per start
+bool RiChecksOk() {
+    if (g_riChk != 0) return g_riChk > 0;
+    DWORD at = 0;
+    const size_t n1 = sizeof(kRgColChecks) / sizeof(kRgColChecks[0]);
+    const size_t n2 = sizeof(kRiChecks) / sizeof(kRiChecks[0]);
+    const bool ok = DvChecks(kRgColChecks, n1, &at) && DvChecks(kRiChecks, n2, &at);
+    g_riChk = ok ? 1 : -1;
+    if (ok) Log(1, "[Ring] continue symbol: %d + %d byte checks ok (RNG2)", static_cast<int>(n1), static_cast<int>(n2));
+    else Log(0, "[Ring] continue symbol: byte checks FAILED at 0x%08lx - ContinueIconColour writes nothing (RNG2)", at);
+    return ok;
+}
+const char *RiWhy() {                                // bar row / radial: greyed only when the checks failed
+    return RiChecksOk() ? "" : "continue symbol: colour setter code differs (nothing written)";
+}
+bool RiReadProp(DWORD bmp, int prop, float *rgba) {
+    DWORD p = 0;
+    return ReadDword(bmp + kRiPropOff[prop], &p) && p && ReadFloats(p + 0x10, rgba, 4);
+}
+// the symbol's bitmap now: the chain's ring (RgChainInst checks it), its 0x6d8 bitmap (bitmap vtable), +0x34 and +0x3c
+// both set and of the same property class (the class whose vf+0x1c kRgColChecks pins); 0 = nothing to touch
+DWORD RiBitmap() {
+    const DWORD inst = RgChainInst();
+    const DWORD bmp = inst ? RgBitmap(inst, kRiMember) : 0;
+    DWORD p0 = 0, p1 = 0, v0 = 0, v1 = 0;
+    if (!bmp || !ReadDword(bmp + 0x34, &p0) || !p0 || !ReadDword(bmp + 0x3c, &p1) || !p1) return 0;
+    if (!ReadDword(p0, &v0) || !ReadDword(p1, &v1) || !v0 || v0 != v1) return 0;
+    return bmp;
+}
+// game thread: one property through the game's own setter (prop 0 = 0x5a1180, 1 = 0x59c6d0), clamped to 0 .. 1
+bool RiSetProp(DWORD bmp, int prop, const float *rgba) {
+    float c[4];
+    for (int k = 0; k < 4; ++k) {                // the packer 0x474c40 does not clamp (RING-A)
+        c[k] = rgba[k] < 0.0f ? 0.0f : rgba[k] > 1.0f ? 1.0f : rgba[k];
+    }
+    bool fault = false;
+    __try {
+        reinterpret_cast<RgSetColourFn>(prop ? kRiSetPicked : kRgSetColour)(reinterpret_cast<void *>(bmp), nullptr, c[0],
+                                                                            c[1], c[2], c[3]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fault = true;
+        InterlockedIncrement(&g_ownExceptions);
+    }
+    if (fault) return false;
+    memcpy(g_riMine[prop], c, sizeof(c));
+    g_riMineOk[prop] = true;
+    return true;
+}
+// forget without any call (the bitmap may be freed)
+void RiForget() {
+    g_riBmp = 0;
+    g_riShown = 0;
+    g_riShownRgb = 0;
+    for (int k = 0; k < kRiProps; ++k) {
+        g_riSavedOk[k] = false;
+        g_riMineOk[k] = false;
+    }
+}
+// the part's colour into +0x34 and +0x3c; both originals are read first (nothing is written that could not go back)
+bool RiTint(DWORD bmp, int part) {
+    if (bmp != g_riBmp) RiForget();
+    g_riBmp = bmp;
+    for (int k = 0; k < kRiProps; ++k) {
+        if (!g_riSavedOk[k]) g_riSavedOk[k] = RiReadProp(bmp, k, g_riSaved[k]);
+        if (!g_riSavedOk[k]) return false;
+    }
+    for (int k = 0; k < kRiProps; ++k) {
+        float rgba[4];
+        RgArgbToFloats(0xff000000 | g_clRgb[part], rgba);
+        rgba[3] = g_riSaved[k][3];               // the game's alpha stays
+        if (!RiSetProp(bmp, k, rgba)) return false;
+    }
+    return true;
+}
+// back to the game's floats: only a property that still holds exactly what we wrote; returns how many went back
+int RiRestore(DWORD bmp, int *foreign) {
+    int back = 0;
+    *foreign = 0;
+    for (int k = 0; k < kRiProps; ++k) {
+        if (!g_riMineOk[k] || !g_riSavedOk[k]) continue;
+        float now[4];
+        if (!RiReadProp(bmp, k, now) || memcmp(now, g_riMine[k], sizeof(now)) != 0) {
+            ++*foreign;                          // the game or ring.tint changed it: leave it
+            continue;
+        }
+        if (RiSetProp(bmp, k, g_riSaved[k])) ++back;
+    }
+    for (int k = 0; k < kRiProps; ++k) g_riMineOk[k] = false;
+    return back;
+}
+bool RiHasMine() { return g_riMineOk[0] || g_riMineOk[1]; }
+// the symbol back while the chain still names the same ring (menu left, switch off); else forgotten without a call
+void RiBackOrForget(const char *why) {
+    if (g_riBmp && RiHasMine()) {
+        const DWORD bmp = RiBitmap();
+        int foreign = 0;
+        const int back = bmp == g_riBmp ? RiRestore(bmp, &foreign) : 0;
+        Log(1, "[Ring] continue symbol: %s - %s", why, bmp != g_riBmp ? "the ring is gone, forgotten without a call" :
+            back ? "+0x34 / +0x3c back to the game's colour" : foreign ? "changed by someone else, left as it is" :
+            "nothing back");
+    }
+    RiForget();
+}
+// every poll in the top main menu (As3Tick, game thread): part 1 / 2 = that DLC's label colour, 0 = the game's colour
+void RiFollowTarget(int part) {
+    if (!g_riOn || !RiChecksOk()) return;
+    const DWORD bmp = RiBitmap();
+    if (!bmp) return;
+    if (bmp != g_riBmp && g_riBmp) RiForget();   // the game rebuilt the ring: nothing of ours on the new one
+    const DWORD rgb = part ? g_clRgb[part] : 0;
+    if (part == g_riShown && rgb == g_riShownRgb) return;
+    g_riShown = part;                            // also after a failure: not again every poll
+    g_riShownRgb = rgb;
+    if (part == 0) {
+        int foreign = 0;
+        const int back = g_riBmp == bmp ? RiRestore(bmp, &foreign) : 0;
+        Log(1, "[Ring] continue symbol follows main: %d of 2 back%s", back, foreign ? " (changed by someone else, left)" : "");
+        return;
+    }
+    const bool ok = RiTint(bmp, part);
+    Log(1, "[Ring] continue symbol follows %s: 0x6d8 +0x34 / +0x3c %s %06lx (ContinueIconColour 1)", kAsPartTag[part],
+        ok ? "=" : "NOT set to", rgb);
+}
+void RiMenuLeft() { RiBackOrForget("the top main menu was left"); }
+void ValRiOn(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_riOn)); }
+bool RunRiOn(const char *arg, char *o, size_t n) {   // game thread
+    const bool on = BoolArg(arg, g_riOn != 0);
+    InterlockedExchange(&g_riOn, on ? 1 : 0);
+    IniKeepInt("Saves", "ContinueIconColour", on ? 1 : 0);
+    if (!on) RiBackOrForget("ContinueIconColour 0");
+    if (on) g_riShown = 0;                       // tinted at the next poll of the top main menu
+    Log(1, "[Saves] ContinueIconColour %d (src=%s)", on ? 1 : 0, ShotSource("save.conticon"));
+    Out(o, n, "ContinueIconColour %d%s", on ? 1 : 0, on ? " - the Continue symbol takes the picked DLC's label colour" :
+        "");
+    return true;
+}
+// ---- end of (RNG2) continue symbol colour ----
 // ---- end of 0.23.25 ring glow tint ----
 // ---- end of 0.22.90 continue choice ----
 // ======================================================================================================================
@@ -51120,6 +51298,10 @@ const Item kItems[] = {
     {"save.contringcol2", "action", "0.23.29 (CUR1) <rrggbb|name|default|next|prev>: ring glow colour for DLC 2 ([Saves] "
                                     "ContinueRingDlc2); with save.contring on tinted again at the next poll", true,
      ValRgDlc2, RunRgDlc2},
+    // (RNG2): the Continue symbol 0x6d8 in the picked DLC's label colour, normal (+0x34) and picked (+0x3c)
+    {"save.conticon", "bool", "(RNG2) [0|1]: the Continue symbol in the ring centre takes the picked DLC's label colour "
+                              "(save.contcol1 / 2), normal and picked; 0 = the game's colour ([Saves] ContinueIconColour, "
+                              "default 1)", true, ValRiOn, RunRiOn},
     {"ring.find", "action", "0.23.25: find the ring script instance (worker thread, top main menu)", false, ValRingInfo,
      RunRingFind},
     {"ring.info", "info", "0.23.25: ring instance, bitmaps and colour floats of 0x324 / 0x6d8 / 0x6c0 / 0x8e8", false,
@@ -53915,6 +54097,7 @@ const char *RadialWhy(const RadItem &e) {
     if (!_stricmp(id, "save.autopart")) return AsPerPartRowWhy();   // 0.22.90: fixed by the exe (stage tucf.c)
     if (!_stricmp(id, "lamp.preset")) return LmpPresetWhy();   // 0.23.18 (LMP1): the lamp's byte checks failed
     if (!_stricmp(id, "lara.flashlight")) return LmpPresetWhy();   // 0.23.19 (TRB1 M30 d): the same byte checks
+    if (!_stricmp(id, "save.conticon")) return RiWhy();   // (RNG2): the two colour setters' byte checks failed
     if (!_stricmp(id, "pda.basepda")) return S5PdaWhy();   // 0.22.51: greyed while no DLC g_pda is loaded
     if (!_stricmp(id, "menu.noattract")) return NaWhy();   // 0.22.20: checks passed, patch not refused
     if (!_stricmp(id, "menu.attracttimer")) return NaWhy();   // 0.22.21: reads through the same update slot
@@ -57677,6 +57860,7 @@ const QbRow kQbTm[] = {
     {"Ring-Farbe DLC 2 zur\303\274ck", "Ring colour DLC 2 back", "save.contringcol2", "prev", kQbAction, -1, kQcNone, 0,
      kQbWhite, 0},
     {"Ring-T\303\266nung", "Ring tint", "save.contring", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Symbol in DLC-Farbe", "Symbol in DLC colour", "save.conticon", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // (RNG2)
 };
 #define QB_PAGE(de, en, rows, special) {de, en, rows, static_cast<int>(sizeof(rows) / sizeof(rows[0])), special}
 const QbPage kQbPages[] = {
@@ -57766,6 +57950,7 @@ const QbHelp kQbHelp[] = {
     {"save.contringcol1", "*", "Farbe des Ring-Scheins f\303\274r DLC 1|Ring glow colour for DLC 1"},   // 0.23.29 (CUR1)
     {"save.contringcol2", "*", "Farbe des Ring-Scheins f\303\274r DLC 2|Ring glow colour for DLC 2"},
     {"save.contringcentre", "*", "Aus = auch zweiter Schein 0x8e8|Off = also the second glow 0x8e8"},
+    {"save.conticon", "*", "Fortsetzen-Symbol in der Farbe des DLC-Texts|Continue symbol in the DLC text colour"},   // (RNG2)
     {"save.continue", "*", "Letzte Fortsetzen-Entscheidung|Last Continue decision"},
     {"save.dlcmark", "*", "DLC-Marke live / Speicher-Stand (0.22.84)|DLC marker live / save state (0.22.84)"},
     {"save.stage", "*", "Exe-Stufe tucf a / b / c, padshadow, Z\303\244hler Autosave_Other|Exe stage tucf a / b / c, padshadow, Autosave_Other count"},   // 0.22.91
@@ -84552,6 +84737,7 @@ void ReadOptions(const char *dir) {
     g_rgRgb[2] = RgIniColour(ini, "ContinueRingDlc2");
     InterlockedExchange(&g_rgAuto, OptInt(ini, "Saves", "ContinueRingTint") != 0 ? 1 : 0);
     InterlockedExchange(&g_rgCentreOnly, OptInt(ini, "Saves", "ContinueRingCentreOnly") != 0 ? 1 : 0);
+    InterlockedExchange(&g_riOn, OptInt(ini, "Saves", "ContinueIconColour") != 0 ? 1 : 0);   // (RNG2)
     AiReadOptions(ini);                                                              // 0.19 [AI]
     SnReadOptions(ini);                                                              // 0.20.1 [Sound]
     ArReadOptions(ini);                                                              // 0.21 [Arachno] / [Camera]

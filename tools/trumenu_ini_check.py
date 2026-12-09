@@ -5405,7 +5405,8 @@ KOPTS_CHANGES = (
     ('0.23.29', ('Menu:HideGameCursor', 'Menu:HideGameCursorWay'), ()),
     ('0.23.30', ('Golden:UnlockBoxText', 'Golden:UnlockBoxColour', 'Golden:UnlockBoxImage', 'Golden:UnlockBoxSec',
                  'Golden:UnlockBoxHold', 'Golden:UnlockBoxImageId'), ()),
-    ('HN5b', ('Hints:AcceptClosesTimed', 'Hints:AcceptNoJump'), ()),   # version set by the merge
+    ('0.23.32', ('Hints:AcceptClosesTimed', 'Hints:AcceptNoJump'), ()),   # (HN5b), version set by MRG3
+    ('0.23.32', ('Saves:ContinueIconColour',), ()),   # (RNG2) the Continue symbol colour, version set by MRG3
 )
 
 
