@@ -5409,6 +5409,8 @@ KOPTS_CHANGES = (
     ('0.23.32', ('Saves:ContinueIconColour',), ()),   # (RNG2) the Continue symbol colour, version set by MRG3
     ('0.23.33', ('Saves:ContinueRingGold',), ()),     # (RNG3) the ring glow in the label colour (white texture copy)
     ('0.23.32', ('Menu:MouseHoverSelects',), ()),   # (CUR2), version set by MRG3
+    ('0.23.34', ('Golden:UnlockBoxLayout', 'Golden:UnlockBoxImagePos', 'Golden:UnlockBoxImageSize',
+                 'Golden:UnlockBoxImageAlpha', 'Golden:UnlockBoxImageLayer'), ()),   # (GSU1d) the picture's layout
 )
 
 
@@ -12542,7 +12544,8 @@ def check_02328():
 
 def check_hn5b():
     """(HN5b, live 2026-12-09 22:03: the A that accepted a hint made Lara jump with NoFreeze): [Hints] AcceptNoJump
-    (default 1) and [Hints] AcceptClosesTimed (default 0, HN5 F5) with items, bar rows, help rows and ReadOptions;
+    (default 1) and [Hints] AcceptClosesTimed (default 1 since 0.23.34, HN5 F5 decided by the owner; was 0) with items,
+    bar rows, help rows and ReadOptions;
     condition 152 0x760c40 wrapped once by HjTick (HnTick, game thread) through B1Detour(kHjCond, 6, ...) after both
     byte checks and after B1ActOk read its own check; HjCondHook passes through unless armed and action 52; the
     masked call clears only bit 0x10 of the record and puts it back at once; HjPadTick arms on an A rising edge with a
@@ -12550,7 +12553,8 @@ def check_hn5b():
     AcceptClosesTimed. No version check - the merge sets it."""
     problems = []
     src = read_cpp()
-    for need in ('{"Hints", "AcceptNoJump", "1", ', '{"Hints", "AcceptClosesTimed", "0", ',
+    for need in ('{"Hints", "AcceptNoJump", "1", ', '{"Hints", "AcceptClosesTimed", "1", ',
+                 'volatile LONG g_haTimedAccept = 1;',
                  '{"hints.acceptnojump", "bool", ', '{"hints.acceptclosestimed", "bool", ',
                  '"hints.acceptnojump", "",', '"hints.acceptclosestimed", "",',
                  '{"hints.acceptnojump", "", ', '{"hints.acceptclosestimed", "", ',
@@ -12637,9 +12641,11 @@ def check_02330():
         if need not in hdr: problems.append('TruMenu_Module.h: %r missing (GSU1)' % need)
     import trumenu_sources
     report = '\n'.join(trumenu_sources.report(CPP))
+    # 0.23.34 (GSU1d): at least - later parts add rows (OPTS + 5, ITEMS + 5, ROWS + 1, HELP + 1)
     for kind, rows in (('OPTS', 23), ('ITEMS', 35), ('ROWS', 36), ('HELP', 30)):
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (GSU1)' % (kind, rows))
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (GSU1)' % (kind, rows))
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
     if '\n## 0.23.30 - GSU1' not in readme or '\n### TO TEST 0.23.30' not in readme:
         problems.append('README.md: section "## 0.23.30 - GSU1 ..." with "### TO TEST 0.23.30" missing')
@@ -12886,8 +12892,10 @@ def check_02333():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.33 (build RNG3' not in ver or '0.23.32 MRG3 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.33 (build RNG3" and keep the 0.23.32 MRG3 part')
+    if ('TruMenu 0.23.33 (build RNG3' not in ver and '0.23.33 RNG3 ' not in ver) or '0.23.32 MRG3 ' not in ver:
+        # 0.23.34 (GSU1d): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.33 (build RNG3" or keep its part, and keep '
+                        'the 0.23.32 MRG3 part')
     chk = section(src, 'const DvCheck kRwChecks[] = {', '};')
     for need in ('{0x0084b67c + 0x18, "60c65100"}', '{0x0051c660, "8b413c c3"}',
                  '{0x00527893, "8b4e0c 8b17 8b4218 55 8b29 8bcf ffd0 8b4e0c 8b9504010000"}',
@@ -12935,6 +12943,79 @@ def check_02333():
     if '\n## 0.23.33 - RNG3' not in readme or '\n### TO TEST 0.23.33' not in readme:
         problems.append('README.md: section "## 0.23.33 - RNG3 ..." with "### TO TEST 0.23.33" missing')
     return problems, 'RNG3 (ring glow in the DLC label colour through a white copy of texture 11, ContinueRingGold)'
+
+
+def check_02334():
+    """0.23.34 (GSU1c + GSU1d, workspace docs/Befund-GSU1d-0912.md): the golden box picture from its first frame and its
+    layout.
+    1 kVersion starts with 0.23.34 GSU1d and keeps the 0.23.33 RNG3 part.
+    2 GSU1c: HbImageShow writes m9's texture BEFORE f10 (UsCallVt after BitmapTexture), veils m9 (HbVeil, alpha 0),
+      reads the texture after f10 (a reset logged and set again); HbVeilTick shows m9 only at a later Present
+      (g_dpFrame) with the texture still ours; every write logs the Present number; HbTick calls HbVeilTick;
+      HbPictureBack puts m9's colour / position and m1's position back.
+    3 GSU1d: core WidgetPosRead / WidgetPosSet ([W+0x24], vtable 0x851f10, back pointer +0x24, setter 0x59c950 after the
+      scale checks) and RgTextWidget in TruMenu.cpp + TruMenu_Module.h; kBoxLayouts six rows, default 3;
+      [Golden] UnlockBoxLayout / ImagePos / ImageSize / ImageAlpha / ImageLayer with items, the bar row golden.box.layout,
+      help row, INI read; UstBoxCompose takes the layout's empty lines only with a picture.
+    4 [Hints] AcceptClosesTimed default 1 (owner, HN5 F5).
+    5 KOPTS_CHANGES 0.23.34; README section with TO TEST GSU1c / GSU1d."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.34 (build GSU1d' not in ver or '0.23.33 RNG3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.34 (build GSU1d" and keep the 0.23.33 RNG3 part')
+    gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    show = fn_body(gold, 'bool HbImageShow(')
+    tex, call = show.find('BitmapTexture(bmp, want, &old, err, n)'), show.find('UsCallVt(screen, kHbVtImage')
+    if tex < 0 or call < 0 or tex > call:
+        problems.append('TruMenu_Golden.cpp: HbImageShow must set the texture before f10 (GSU1c)')
+    for need in ('HbVeil(bmp);', 'f10 set the texture back', 'g_dpFrame', 'HbLayoutBefore(data, bmp);'):
+        if need not in show: problems.append('TruMenu_Golden.cpp: HbImageShow must hold %r (GSU1c / GSU1d)' % need)
+    veil = fn_body(gold, 'void HbVeilTick(')
+    for need in ('g_dpFrame', 'frame == g_hb.veilFrame', 'HbPictureAlpha()', 'g_hb.veilLooks < 120'):
+        if need not in veil: problems.append('TruMenu_Golden.cpp: HbVeilTick must hold %r (GSU1c)' % need)
+    if 'if (node && g_hb.veil) HbVeilTick(screen);' not in fn_body(gold, 'void HbTick('):
+        problems.append('TruMenu_Golden.cpp: HbTick must call HbVeilTick (GSU1c)')
+    back = fn_body(gold, 'void HbPictureBack(')
+    for need in ('g_hb.veil = false;', 'WidgetPosSet(g_hb.picBmp, g_hb.posOld', 'BitmapColourSet(g_hb.picBmp, g_hb.picColourOld'):
+        if need not in back: problems.append('TruMenu_Golden.cpp: HbPictureBack must hold %r' % need)
+    prop = fn_body(src, 'DWORD WidgetVecProp(')
+    if 'RgIs(prop, kBmScaleVt)' not in prop or 'RgIs(prop + 0x24, w)' not in prop:
+        problems.append('TruMenu.cpp: WidgetVecProp must check the vec3 vtable and the back pointer (GSU1d)')
+    if 'BmChecked(&g_bmScaleChk, kBmScaleChecks' not in fn_body(src, 'bool WidgetPosSet('):
+        problems.append('TruMenu.cpp: WidgetPosSet must run the scale setter checks first (GSU1d)')
+    for need in ('bool WidgetPosRead(DWORD w, float *xyz);', 'bool WidgetPosSet(DWORD w, const float *xyz, char *err, size_t n);',
+                 'DWORD RgTextWidget(DWORD inst, DWORD member);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (GSU1d)' % need)
+    rows = section(gold, 'const BoxLayout kBoxLayouts[] = {', '};')
+    if rows.count('\n    {"') != 6:
+        problems.append('TruMenu_Golden.cpp: kBoxLayouts must hold six layouts (has %d)' % rows.count('\n    {"'))
+    if 'kBoxLayoutDefault = 3;' not in gold:
+        problems.append('TruMenu_Golden.cpp: the default layout must be 3 (above, owner 23:50)')
+    for need in ('{"Golden", "UnlockBoxLayout", "3", ', '{"Golden", "UnlockBoxImagePos", "", ',
+                 '{"Golden", "UnlockBoxImageSize", "", ', '{"Golden", "UnlockBoxImageAlpha", "-1", ',
+                 '{"Golden", "UnlockBoxImageLayer", "-1", ', '{"golden.box.layout", "action", ',
+                 '{"golden.box.pos", "action", ', '{"golden.box.size", "action", ', '{"golden.box.alpha", "action", ',
+                 '{"golden.box.layer", "action", ', '"golden.box.layout", "",', '{"golden.box.layout", "", ',
+                 'OptInt(ini, "Golden", "UnlockBoxLayout")', 'OptString(ini, "Golden", "UnlockBoxImagePos"',
+                 'UstBoxCompose(arg, sizeof(arg), imageId != 0);'):
+        if need not in gold: problems.append('TruMenu_Golden.cpp: %r missing (GSU1d)' % need)
+    for need in ('{"Hints", "AcceptClosesTimed", "1", ', 'volatile LONG g_haTimedAccept = 1;'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (AcceptClosesTimed default 1)' % need)
+    want = {'Golden:UnlockBoxLayout', 'Golden:UnlockBoxImagePos', 'Golden:UnlockBoxImageSize', 'Golden:UnlockBoxImageAlpha',
+            'Golden:UnlockBoxImageLayer'}
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.34' for k in add}
+    if got != want:
+        problems.append('KOPTS_CHANGES: 0.23.34 must add %s (has %s)' % (sorted(want), sorted(got)))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.34 - GSU1d' not in readme or '\n### TO TEST 0.23.34' not in readme:
+        problems.append('README.md: section "## 0.23.34 - GSU1d ..." with "### TO TEST 0.23.34" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.34', '\n## ')
+        for need in ('GSU1c T1', 'GSU1d T1'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.34 must name %s' % need)
+    return problems, 'GSU1c + GSU1d (golden box picture from the first frame; layout 1 - 6, default 3; AcceptClosesTimed 1)'
 
 
 def check_02283():
@@ -15056,6 +15137,10 @@ def main(argv):
     for p in cproblems333: print('Q02333 %s' % p)
     if not cproblems333: print('ok: 0.23.33 %s' % csummary333)
     problems += cproblems333
+    cproblems334, csummary334 = check_02334()   # 0.23.34 (GSU1c + GSU1d)
+    for p in cproblems334: print('Q02334 %s' % p)
+    if not cproblems334: print('ok: 0.23.34 %s' % csummary334)
+    problems += cproblems334
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

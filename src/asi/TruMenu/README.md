@@ -2973,6 +2973,44 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.34 - GSU1d: golden box picture from its first frame, picture layout 1 - 6, AcceptClosesTimed 1 (2026-12-09)
+
+Built into the workspace folder `local_results/gsu1d_0912/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-GSU1d-0912.md`). Module Golden (sub-modules HintBench / UnlockStyle) plus two core helpers.
+
+| Part | What it does |
+|---|---|
+| GSU1c picture from the first frame | Lara's black-and-white outline (picture 76) flashed before the golden shotgun: until 0.23.33 m9's texture was written **after** 8:9 f10 (log `texture 76 -> 7036` came before the line `f10 ran`, but f10 itself was called first). f10 only shows m9 / m10 ((8,89) f4) and moves the text (m1 f25 / f26) - it sets no texture. Now: texture and size go in while m9 is still hidden, m9 is **veiled** (alpha 0), f10 runs, the texture is read again (a reset by f10 is logged and set again), and m9 becomes visible only at a later Present (>= 150 ms, f10's text move takes 0.1 s) with the texture still ours. Every write logs the Present number (`present N`) |
+| GSU1d `[Golden] UnlockBoxLayout` (default **3**, `golden.box.layout 1 .. 6`, page Golden shotgun -> "Unlock box: picture layout (1 - 6)") | Where style 5 puts the picture: 1 left (as before), 2 right, 3 above (default), 4 below (under the button line), 5 behind (big, 35 %), 6 slightly behind (free left, then behind the text, 60 %). At once on an open box (empty lines for 3 / 4 from the next box) |
+| GSU1d fine values `UnlockBoxImagePos` ("dx dy"), `UnlockBoxImageSize` ("w h"), `UnlockBoxImageAlpha` (-1 / 0 .. 100), `UnlockBoxImageLayer` (-1 / 0 front / 1 behind) | Over the layout's values; `golden.box.pos / size / alpha / layer`, `off` / -1 = the layout's. The layout table's numbers are **starting values** (UI units per pixel not measured) - the live test sets them |
+| Position of a UI widget | New core helpers: `[W+0x24]` = W+0xa0, built by the widget constructor like the scale (0x5ad70a .. 0x5ad75e, same vec3 class 0x851f10, setter slot 7 0x59c950); taken only with that vtable and the property's back pointer to the widget; for m9 (bitmap) and m1 (text) |
+| `[Hints] AcceptClosesTimed` default **1** | The owner decided HN5 F5: DLC 2 hints with their own time run it and end when it is over **or** a button is pressed. The golden box (UnlockBoxSec 0, A closes) and the main game's top-right hints stay as they are |
+
+Not proven (live test): whether the position's z orders m9 against the text (layer), whether empty lines make the box
+grow, and the layout numbers. One log line per box: `layout (GSU1d): before f10 m9 position [B+0x24] reads ...` -
+the m9 values must be its init -4.1 / -7.025 / 0, else the property is not the position.
+
+### TO TEST 0.23.34
+
+- [ ] GSU1c T1 `menu golden.style 5`, `menu golden.box.layout 1`, `menu golden.screen` with `shot.save` in the first 3
+      frames: no frame with Lara's outline; log `texture 76 -> 7036 before f10 (present N, m9 still hidden)`, `picture
+      veil: m9 alpha 0 at present N`, `texture 7036 kept through f10` (or `f10 set the texture back`), `picture shown at
+      present M`
+- [ ] GSU1c T2 the same five times (open, A, open): never the outline; `picture back (accept: pad A)` each time
+- [ ] GSU1d T1 log line `before f10 m9 position [B+0x24] reads -4.100 -7.025 0.000` (= the property is the position)
+- [ ] GSU1d T2 box up (style 5), `menu golden.box.layout 1` .. `6` one after the other, a photo each: picture moves at
+      once; 1 left as 0.23.33, 2 right of the text, 3 above, 4 below, 5 big behind at 35 %, 6 from the left behind the
+      text at 60 %
+- [ ] GSU1d T3 for a layout that sits wrong: `menu golden.box.pos <dx dy>` / `golden.box.size <w h>` until it sits;
+      note the numbers (they go into the layout table)
+- [ ] GSU1d T4 layout 5 and 6: text readable over / under the picture; `menu golden.box.layer 0` / `1` swaps (if not:
+      z does not order them - note it)
+- [ ] GSU1d T5 layout 3 and 4 with a new box (golden.close, golden.screen): the box is taller (empty lines), the picture
+      inside the box
+- [ ] GSU1d T6 A closes the box; a second box starts clean (`picture back ... m9 ... m10 colour back`)
+- [ ] HN5 F5 T1 DLC 2 hint with its own time (hint_05, 10 s) with NoFreeze: A closes it at once, waiting closes it
+      after its time; the golden box stays until A; main game top-right hints unchanged
+
 ## 0.23.33 - RNG3: the Continue ring glow in the DLC label colour (white copy of texture 11) (2026-12-09)
 
 Built into the workspace folder `local_results/rng3_0912/build` (not installed, not played; md5 and size in the
