@@ -318,6 +318,7 @@ bool UstBusy();
 bool UstRuns(bool popup);
 LONG UstHoldNow();                           // 0.23.7 (GR3): golden.hold
 void UstTick();
+void HbTick();                               // 0.23.27 (HB2): sub-module HintBench
 // the relic bit 0 -> 1: the message only at the first unlock (owner 17:16: a pickup in a new game shows none)
 void GoldenPickup() {
     InterlockedExchange(&g_goldenDeclined, 0);
@@ -359,6 +360,7 @@ void GoldenTick() {
     WnTick();
     UsTick();                                // 0.22.99 (GS7): unlock screen 23339 (request, open, release)
     UstTick();                               // 0.23.3 (UX2): styles 1 / 2 - our hint popup (form word, auto-hide)
+    HbTick();                                // 0.23.27 (HB2): hint.show - form word back, our node followed
     Wp6Tick();                               // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
     PaTick();                                // 0.23.26 (GS8 B4): [Golden] PdaAmmo, once a second, PDA closed
     LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
@@ -1460,11 +1462,12 @@ void UstComposeText(char *o, size_t n) {
 }
 typedef void(__thiscall *UstStrCopyFn)(DWORD *slot, const char *src);
 typedef void(__stdcall *UstPopupAddFn)(DWORD text, DWORD name, float seconds);
-bool UstPopupAdd(const char *text, float seconds, char *err, size_t n) {
+// 0.23.27 (HB2): the name is a parameter - the unlock message ("golden_unlock") and hint.show ("trumenu_hint") share it
+bool PopupAddNamed(const char *text, const char *name, float seconds, char *err, size_t n) {
     DWORD textSlot = 0, nameSlot = 0;
     __try {
         reinterpret_cast<UstStrCopyFn>(kUstStrCopy)(&textSlot, text);
-        reinterpret_cast<UstStrCopyFn>(kUstStrCopy)(&nameSlot, kUstPopupName);
+        reinterpret_cast<UstStrCopyFn>(kUstStrCopy)(&nameSlot, name);
         reinterpret_cast<UstPopupAddFn>(kUstPopupAdd)(textSlot, nameSlot, seconds);   // frees both strings
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         InterlockedIncrement(&g_ownExceptions);
@@ -1472,6 +1475,9 @@ bool UstPopupAdd(const char *text, float seconds, char *err, size_t n) {
         return false;
     }
     return true;
+}
+bool UstPopupAdd(const char *text, float seconds, char *err, size_t n) {
+    return PopupAddNamed(text, kUstPopupName, seconds, err, n);
 }
 void UstModeRestore(const char *why) {
     if (!g_ust.section9) return;
@@ -1483,15 +1489,16 @@ void UstModeRestore(const char *why) {
         GetTickCount() - g_ust.wroteAt);
     g_ust.section9 = 0;
 }
-// our node in the manager's list (name "golden_unlock"), 0 = none
-DWORD UstFindNode(DWORD *screen) {
+// a node in the manager's list by its name (nullptr = the first node), 0 = none; 0.23.27 (HB2): the name is a parameter
+DWORD PopupFindNode(const char *want, DWORD *screen) {
     DWORD mgr = 0, head = 0, node = 0;
     if (!ReadDword(kUstPopupMgr, &mgr) || !mgr || !ReadDword(mgr, &head) || !head || !ReadDword(head, &node)) return 0;
     for (int i = 0; node && node != head && i < 32; ++i) {
         DWORD next = 0, name = 0;
-        char text[24] = "";
+        char text[32] = "";
         if (!ReadDword(node, &next)) return 0;
-        if (ReadDword(node + 0x14, &name) && name && ReadString(name, text, sizeof(text)) && !strcmp(text, kUstPopupName)) {
+        const bool named = ReadDword(node + 0x14, &name) && name && ReadString(name, text, sizeof(text));
+        if (named && (!want || !strcmp(text, want))) {
             ReadDword(node + 0x18, screen);
             return node;
         }
@@ -1499,6 +1506,8 @@ DWORD UstFindNode(DWORD *screen) {
     }
     return 0;
 }
+// our node in the manager's list (name "golden_unlock"), 0 = none
+DWORD UstFindNode(DWORD *screen) { return PopupFindNode(kUstPopupName, screen); }
 // the first sight of our node (UstTick, or the core's pause / auto-hide walk asking UstOwner first)
 void UstNoteNode() {
     if (!g_ust.style || g_ust.node) return;
@@ -1723,6 +1732,249 @@ void UstTick() {
     UstModeRestore("popup gone");
     g_ust = UstState{};
 }
+
+// ---- 0.23.27 (HB2): sub-module HintBench - hint.show / hint.text / hint.close / hint.state (a live test bench) ----
+// owner 2026-12-09: Claude shows, changes and closes a real game hint on command, so the hint switches (hints.nofreeze,
+// hints.autohide, hints.countdown) are tested without walking to a hint. The popup path is the one of the unlock
+// styles 1 / 2 above (PopupAddNamed, UstPopupSection, the form word 8:9 +0x444, PopupFindNode) - not copied. Our node
+// is named "trumenu_hint"; the core's [Hints] rules treat it as any hint (popup class 9, HnPauseQuery), UstOwner
+// answers -1 for it. The text of an open hint: the popup manager hands the text to the new screen with the script
+// function whose id is the word [[0xe7ee50]+0x116] (0x4ccec0 .. 0x4cceee: 0x57b380(obj, entry, 1, &text, 0); 8:9 f4 =
+// m1 uidebugtext f38) - hint.text calls the same function again on the node's screen object (node +0x18), for our
+// hint and the game's alike.
+const char kHbName[] = "trumenu_hint";
+const DWORD kHbTextVtAt = 0x116;            // [[0xe7ee50]+0x116]: the function id 0x4ccdb0 calls with the text
+// the game string of hint.text is NOT freed: the add path frees its text after 0x4ccdb0 (0x4cdeff, 0x596b10), so f38
+// should copy it - not proven live; a few bytes per call stay instead of a pointer that might be kept (HB2 F2)
+struct HbState {
+    DWORD section9, wroteAt;                // 8:9 bytes whose form word hint.show wrote (0 = none) / tick of the write
+    DWORD node, screen, since;              // our node / its screen object / tick of the add
+    LONG style, ms;                         // 1 modal, 2 top right; the time asked for (-1 = until accept)
+    DWORD texts;                            // hint.text calls that went through
+};
+HbState g_hb = {};
+void HbModeRestore(const char *why) {
+    if (!g_hb.section9) return;
+    DWORD v = 0;
+    const bool ours = ReadDword(g_hb.section9 + kUstModeAt, &v) && (v == kUstModeModal || v == kUstModeTopRight);
+    if (ours) UstWriteDword(g_hb.section9 + kUstModeAt, kUstModeOriginal);
+    Log(1, "[HintBench] form word 8:9 +0x444 %s (%s, %lu ms after the add)", ours ? "back to op06 1" : "not ours - left",
+        why, GetTickCount() - g_hb.wroteAt);
+    g_hb.section9 = 0;
+}
+// "<text> [style 1 | 2] [seconds]": up to two numbers at the end; "\n" in the text = a new line
+bool HbNumber(const char *s, size_t len) {
+    if (!len || len > 3) return false;
+    for (size_t i = 0; i < len; ++i)
+        if (s[i] < '0' || s[i] > '9') return false;
+    return true;
+}
+size_t HbCutNumber(const char *text, size_t len, LONG *v) {
+    while (len && text[len - 1] == ' ') --len;
+    size_t start = len;
+    while (start && text[start - 1] != ' ') --start;
+    if (!start || !HbNumber(text + start, len - start)) return 0;
+    *v = atol(text + start);
+    return start;
+}
+void HbCopyText(const char *src, size_t len, char *o, size_t n) {
+    size_t w = 0;
+    for (size_t i = 0; i < len && w + 1 < n; ++i) {
+        if (src[i] == '\\' && i + 1 < len && src[i + 1] == 'n') { o[w++] = '\n'; ++i; continue; }
+        o[w++] = src[i];
+    }
+    while (w && o[w - 1] == ' ') --w;
+    o[w] = 0;
+}
+void HbParse(const char *arg, char *text, size_t n, LONG *style, LONG *sec) {
+    size_t len = strlen(arg);
+    LONG a = 0, b = 0;
+    const size_t cut1 = HbCutNumber(arg, len, &b);
+    const size_t cut2 = cut1 ? HbCutNumber(arg, cut1, &a) : 0;
+    if (cut2 && (a == 1 || a == 2)) { *style = a; *sec = b; len = cut2; }
+    else if (cut1 && (b == 1 || b == 2)) { *style = b; len = cut1; }
+    HbCopyText(arg, len, text, n);
+}
+bool HbRefused(char *o, size_t n) {
+    if (!InLevel()) { Out(o, n, "hint: no level"); return true; }
+    if (g_ust.style || g_ust.section9) { Out(o, n, "hint: the golden unlock popup is up (golden.close first)"); return true; }
+    if (!UstChecksOk()) { Out(o, n, "hint: popup byte checks failed (TruMenu.log [Golden] unlock style)"); return true; }
+    return false;
+}
+void ValHintShow(char *o, size_t n) { Out(o, n, "%s", g_hb.style ? "our hint up" : "none of ours"); }
+bool RunHintShow(const char *arg, char *o, size_t n) {
+    LONG style = 1, sec = -1;
+    char text[256] = "", err[160] = "";
+    HbParse(arg ? arg : "", text, sizeof(text), &style, &sec);
+    if (!text[0]) { Out(o, n, "hint.show <text> [style 1 modal | 2 top right] [seconds 1 .. 60]; \\n = new line"); return true; }
+    if (g_hb.style) { Out(o, n, "hint.show: our hint is still up - hint.text changes it, hint.close closes it"); return true; }
+    if (HbRefused(o, n)) return true;
+    if (sec == 0 || sec > 60) sec = style == 2 ? 8 : -1;
+    if (style == 2 && sec < 0) sec = 8;
+    const DWORD bytes = UstPopupSection(err, sizeof(err));
+    if (!bytes) { Out(o, n, "hint.show: %s", err); return true; }
+    if (!UstWriteDword(bytes + kUstModeAt, style == 1 ? kUstModeModal : kUstModeTopRight)) {
+        Out(o, n, "hint.show: form word 8:9 +0x444 not written");
+        return true;
+    }
+    g_hb = HbState{};
+    g_hb.section9 = bytes;
+    g_hb.wroteAt = GetTickCount();
+    g_hb.style = style;
+    g_hb.ms = sec < 0 ? -1 : sec * 1000;
+    float seconds = static_cast<float>(sec);
+    if (sec < 0) memcpy(&seconds, &kUstUntilAccept, 4);
+    if (!PopupAddNamed(text, kHbName, seconds, err, sizeof(err))) {
+        HbModeRestore("add failed");
+        g_hb = HbState{};
+        Out(o, n, "hint.show: %s", err);
+        return true;
+    }
+    g_hb.since = GetTickCount();
+    Log(1, "[HintBench] hint.show: popup 8:9 '%s' added (0x4cdee0), style %ld (%s), time %s; text '%s'; hints.nofreeze %ld",
+        kHbName, style, style == 1 ? "modal, like DLC 2" : "top right, like the main game",
+        sec < 0 ? "-1 = until accept (hints.autohide with nofreeze)" : "seconds as asked", text, static_cast<LONG>(g_hnWant));
+    Out(o, n, "hint.show: '%s' style %ld, %s (hint.state)", kHbName, style, sec < 0 ? "until accept" : "timed");
+    return true;
+}
+// the node hint.text / hint.close / hint.state act on: an argument names one, else ours, else the first in the list
+DWORD HbTarget(const char *want, DWORD *screen) {
+    if (want && want[0]) return PopupFindNode(want, screen);
+    const DWORD ours = PopupFindNode(kHbName, screen);
+    return ours ? ours : PopupFindNode(nullptr, screen);
+}
+void HbNodeName(DWORD node, char *o, size_t n) {
+    DWORD name = 0;
+    if (!ReadDword(node + 0x14, &name) || !name || !ReadString(name, o, n)) strncpy_s(o, n, "?", _TRUNCATE);
+}
+// the screen's text function (vt [[0xe7ee50]+0x116]) with one game string, as 0x4cceee
+// the method entry as 0x4cce96 .. 0x4cced6 finds it: res = [obj+8] (as 0x4cd1b6), list [[res+8]+0x38], count at
+// list-4, entries 0x1c bytes, [entry]+8 = the word compared with [[0xe7ee50]+0x116]; 0 = none
+DWORD HbTextEntry(DWORD obj, WORD id) {
+    DWORD res = 0, bytes = 0, list = 0, count = 0;
+    if (!ReadDword(obj + 8, &res) || !res || !ReadDword(res + 8, &bytes) || !bytes || !ReadDword(bytes + 0x38, &list) ||
+        !list || !ReadDword(list - 4, &count))
+        return 0;
+    for (DWORD i = 0; i < count && i < 256; ++i) {
+        DWORD proto = 0;
+        WORD w = 0;
+        const DWORD e = list + i * 0x1c;
+        if (ReadDword(e, &proto) && proto && ReadWord(proto + 8, &w) && w == id) return e;
+    }
+    return 0;
+}
+bool HbCallText(DWORD obj, const char *text, char *err, size_t n) {
+    DWORD gi = 0, slot = 0;
+    WORD id = 0;
+    if (!HexBytesAt(0x004ccec0, "0fb79116010000 8b08 83c108 663911") ||
+        !HexBytesAt(0x004cceda, "8b542438 6a00 8d4c2444 51 6a01 50 8bcf 89542450 e88de40a00")) {
+        Out(err, n, "byte checks 0x4ccec0 / 0x4cceda (the add's text call) do not match");
+        return false;
+    }
+    if (!ReadDword(kUstGlobalInfo, &gi) || !gi || !ReadWord(gi + kHbTextVtAt, &id) || !id) {
+        Out(err, n, "text function id [[0xe7ee50]+0x116] not readable");
+        return false;
+    }
+    const DWORD entry = HbTextEntry(obj, id);
+    if (!entry) { Out(err, n, "screen object 0x%08lx has no function %u (the text function of the popup class)", obj, id); return false; }
+    __try {
+        reinterpret_cast<UstStrCopyFn>(kUstStrCopy)(&slot, text);
+        reinterpret_cast<SpCallFn>(0x0057b380)(reinterpret_cast<void *>(obj), entry, 1, reinterpret_cast<DWORD>(&slot), 0);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        Out(err, n, "exception in 0x4a2a90 / 0x57b380 (function %u entry 0x%08lx)", id, entry);
+        return false;
+    }
+    return true;
+}
+void ValHintText(char *o, size_t n) { Out(o, n, "%lu text changes", g_hb.texts); }
+bool RunHintText(const char *arg, char *o, size_t n) {
+    char text[256] = "", err[160] = "", name[32] = "";
+    HbCopyText(arg ? arg : "", arg ? strlen(arg) : 0, text, sizeof(text));
+    if (!text[0]) { Out(o, n, "hint.text <text> - the text of the open hint (ours first, else the first); \\n = new line"); return true; }
+    if (HbRefused(o, n)) return true;
+    DWORD screen = 0;
+    const DWORD node = HbTarget(nullptr, &screen);
+    if (!node || !screen) { Out(o, n, "hint.text: no hint is up (hint.state)"); return true; }
+    HbNodeName(node, name, sizeof(name));
+    if (!PullOk() || !HbCallText(screen, text, err, sizeof(err))) {
+        Log(0, "[HintBench] hint.text: '%s' (node 0x%08lx) not changed - %s", name, node, PullOk() ? err : "puzzle.pull checks failed");
+        Out(o, n, "hint.text: not changed - %s", PullOk() ? err : "script call checks failed (puzzle.pull)");
+        return true;
+    }
+    ++g_hb.texts;
+    Log(1, "[HintBench] hint.text: '%s' (node 0x%08lx, screen object 0x%08lx) text -> '%s' (script vt [[0xe7ee50]+0x116])",
+        name, node, screen, text);
+    Out(o, n, "hint.text: '%s' changed (photo: the box keeps its size)", name);
+    return true;
+}
+void ValHintClose(char *o, size_t n) { ValHintShow(o, n); }
+bool RunHintClose(const char *arg, char *o, size_t n) {
+    char name[32] = "";
+    DWORD screen = 0;
+    const DWORD node = HbTarget(arg, &screen);
+    if (!node) { Out(o, n, "hint.close: no hint%s%s is up", arg && arg[0] ? " " : "", arg ? arg : ""); return true; }
+    if (!HaOk()) { Out(o, n, "hint.close: popup tick byte checks failed ([Hints] AutoHideMs)"); return true; }
+    const unsigned __int64 now = HaNow();
+    if (!now) { Out(o, n, "hint.close: the popup clock 0x597f70 did not answer"); return true; }
+    HbNodeName(node, name, sizeof(name));
+    HaNodeSet(node, now, 0);
+    Log(1, "[HintBench] hint.close: '%s' (node 0x%08lx) time -> now; the popup tick closes it (vt 3)", name, node);
+    Out(o, n, "hint.close: '%s' closes on the next frame", name);
+    return true;
+}
+// open: name, time left (node time - (clock - start) * 0.001, as 0x4ccf82 .. 0x4ccfaa), holds = its UI screen on the stack
+// with +0x234 (what 0x5a9b40 counts); whether the world stops then is the core's [Hints] decision (hints.nofreeze)
+void HbStateText(char *o, size_t n) {
+    DWORD screen = 0, time = 0, lo = 0, hi = 0, ui = 0;
+    char name[32] = "", left[48] = "until accept";
+    BYTE pauses = 0;
+    const DWORD node = HbTarget(nullptr, &screen);
+    if (!node) { Out(o, n, "no hint up (ours: %s)", g_hb.style ? "added, not seen yet" : "none"); return; }
+    HbNodeName(node, name, sizeof(name));
+    ReadDword(node + 0x10, &time);
+    float t = 0.0f;
+    memcpy(&t, &time, 4);
+    const unsigned __int64 now = HaOk() ? HaNow() : 0;
+    if (time != kUstUntilAccept && now && ReadDword(node + 8, &lo) && ReadDword(node + 0xc, &hi)) {
+        const unsigned __int64 start = (static_cast<unsigned __int64>(hi) << 32) | lo;
+        const double shown = now > start ? static_cast<double>(now - start) * 0.001 : 0.0;
+        Out(left, sizeof(left), "%.1f s of %.1f s left", t - shown > 0 ? t - shown : 0.0, static_cast<double>(t));
+    }
+    const bool stack = screen && ReadDword(screen + 0x20, &ui) && ui && UiStackHas(ui);
+    const bool holds = stack && ReadByte(ui + 0x234, &pauses) && pauses;
+    Out(o, n, "open '%s'%s (node 0x%08lx), %s, holds %s (UI stack %s, +0x234 %u), hints.nofreeze %ld",
+        name, !strcmp(name, kHbName) ? " = ours" : "", node, left, holds ? "yes" : "no", stack ? "yes" : "no", pauses,
+        static_cast<LONG>(g_hnWant));
+}
+void ValHintState(char *o, size_t n) { HbStateText(o, n); }
+// game thread, every frame (GoldenTick): put the form word back once our popup took its form; forget it when gone
+void HbTick() {
+    if (!g_hb.style) return;
+    const DWORD now = GetTickCount();
+    DWORD screen = 0;
+    const DWORD node = PopupFindNode(kHbName, &screen);
+    if (node && !g_hb.node) {
+        g_hb.node = node;
+        g_hb.screen = screen;
+        Log(1, "[HintBench] our node 0x%08lx, screen object 0x%08lx (%lu ms after the add)", node, screen, now - g_hb.since);
+    }
+    if (g_hb.section9) {
+        if (g_hb.style == 1 && UstModalRan(screen)) HbModeRestore("f8 ran: modal");
+        else if (g_hb.style == 2 && g_hb.node && now - g_hb.wroteAt > 500) HbModeRestore("top right, 500 ms after the add");
+        else if (now - g_hb.wroteAt > 1000) HbModeRestore("timeout 1000 ms");
+    }
+    if (node || now - g_hb.since < 2000) return;
+    Log(1, "[HintBench] our hint is gone (%lu ms after the add, %lu text changes)", now - g_hb.since, g_hb.texts);
+    HbModeRestore("popup gone");
+    g_hb = HbState{};
+}
+bool HbIsItem(const char *id) { return !_strnicmp(id, "hint.", 5); }
+bool HbItemWhy(const char *, char *why, size_t n) {
+    if (g_ustChecked >= 0) return false;
+    Out(why, n, "HintBench: popup byte checks failed (TruMenu.log [Golden] unlock style)");
+    return true;
+}
 // 0.23.4 (GR2): no [Golden] UnlockHold in TruMenu.ini - the 0.23.3 keys say what the owner had: UnlockPauseBy 1 =
 // the message ran with [Hints] NoFreeze, 0 / 2 (or none) = with [Hints] UnlockScreen (23339, the default style).
 // Neither key = the default 1. One log line; nothing is written (golden.hold writes UnlockHold).
@@ -1814,7 +2066,10 @@ bool UstItemWhy(const char *id, char *why, size_t n) {
     return false;
 }
 bool UstIsItem(const char *id) { return !_strnicmp(id, "golden.style", 12) || !_stricmp(id, "golden.hold"); }
-void GoldenShutdown() { UstModeRestore("shutdown"); }
+void GoldenShutdown() {
+    UstModeRestore("shutdown");
+    HbModeRestore("shutdown");               // 0.23.27 (HB2)
+}
 
 // ---- 0.23.4 (GR2, owner 2026-12-07 20:53 - 21:00): status row, switch rows with their state ----
 // The bar shows a switch row's value = the switch (what golden.pda / golden.hud write); the state of the work behind it
@@ -1934,6 +2189,7 @@ const char *GoldenUnlockWhy() {
 // true + reason = the item's sub-module has no state now (rows greyed, commands refused); cheap (flags only)
 bool GoldenItemWhy(const char *id, char *why, size_t n) {
     if (UstIsItem(id)) return UstItemWhy(id, why, n);   // 0.23.3 (UX2): sub-module UnlockStyle
+    if (HbIsItem(id)) return HbItemWhy(id, why, n);     // 0.23.27 (HB2): sub-module HintBench
     if (GoldenIsLoadMenu(id) && g_lmOk == 0) {
         Out(why, n, "Loading screen: byte checks of the 8:6 manager / menu list failed (TruMenu.log [Golden] loading screen)");
         return true;
@@ -2088,6 +2344,19 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
      RunUstHintSec},
     {"golden.style.state", "info", "0.23.3: unlock style, which switch stops it, our popup (node / screen), form word 8:9 "
                                    "+0x444, byte checks", false, ValUstState, nullptr},
+    // 0.23.27 (HB2): sub-module HintBench - a real game hint on command (live tests of the hint switches)
+    {"hint.show", "action", "0.23.27 hint.show <text> [style 1 modal, 2 top right] [seconds 1 .. 60]: a real hint popup 8:9 "
+                            "'trumenu_hint' through the popup manager (0x4cdee0); style 1 without seconds waits for accept "
+                            "(hints.nofreeze / hints.autohide decide as for any hint); \\n = new line", true, ValHintShow,
+     RunHintShow, kTmSession},
+    {"hint.text", "action", "0.23.27 hint.text <text>: the text of the open hint (ours first, else the game's first) - the "
+                            "popup class's own text function again (id [[0xe7ee50]+0x116], as 0x4cceee)", true, ValHintText,
+     RunHintText, kTmSession},
+    {"hint.close", "action", "0.23.27 hint.close [name]: close the open hint (ours first, else the first; a name picks one) - "
+                             "node time -> now, the game's popup tick closes it (vt 3, as hints.autohide)", true,
+     ValHintClose, RunHintClose, kTmSession},
+    {"hint.state", "info", "0.23.27: the open hint - name, time left, holds (UI stack + 0x234), hints.nofreeze", false,
+     ValHintState, nullptr, kTmReading},
 };
 const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     // 0.23.4 (GR2): every golden row in one collapsible group ([Quick] Closed key "golden"), the status row on top; the
@@ -2144,6 +2413,15 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      -1, kQcNone, 0, kQbWhite, 0},
     {"Ladebildschirm-Men\303\274: Stand", "Loading-screen menu: state", "golden.loadstate", "", kQbInfo, -1, kQcNone, 0,
      kQbWhite, 0},
+    // 0.23.27 (HB2): sub-module HintBench - inside the module's group (a group of its own needs a [Quick] Closed slot
+    // more than g_qbClosed holds, Q02225)
+    {"Hinweis-Werkbank: Stand", "Hint bench: state", "hint.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
+    {"Hinweis-Werkbank: Hinweis zeigen (Text)", "Hint bench: show a hint (text)", "hint.show", "", kQbAction, -1, kQcNone,
+     0, kQbWhite, kQfLine},
+    {"Hinweis-Werkbank: Text \303\244ndern", "Hint bench: change the text", "hint.text", "", kQbAction, -1, kQcNone, 0,
+     kQbWhite, kQfLine},
+    {"Hinweis-Werkbank: Hinweis schlie\303\237en", "Hint bench: close the hint", "hint.close", "", kQbAction, -1, kQcNone,
+     0, kQbWhite, 0},
 };
 const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     // 0.23.0 (GI1)
@@ -2184,6 +2462,11 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
                             "loading screen"},
     {"golden.loadrows", "", "Zeilen-Wort 6 wie die TU (Port-Fix); aus = Datei|Rows word 6 as the TU (port fix); off = "
                             "file"},
+    // 0.23.27 (HB2): sub-module HintBench (at most 60 characters per language)
+    {"hint.show", "", "Text [1 modal, 2 oben rechts] [Sekunden]|Text [1 modal, 2 top right] [seconds]"},
+    {"hint.text", "", "Neuer Text f\303\274r den offenen Hinweis|New text for the open hint"},
+    {"hint.close", "", "Schlie\303\237t den offenen Hinweis (wie Ausblenden)|Closes the open hint (as auto-hide)"},
+    {"hint.state", "", "Nur lesen: Name, Restzeit, h\303\244lt an|Read only: name, time left, holds"},
 };
 const TmSub kGoldenSubs[] = {
     {"Port", "Port: HUD-Name Waffenart 5, Ladebildschirm 6 Zeilen", "Port: HUD name weapon kind 5, loading screen 6 rows"},
@@ -2191,6 +2474,8 @@ const TmSub kGoldenSubs[] = {
      "Unlock: relic, screen 23339, give-back, PDA entry 6, loading-screen entry 6"},
     {"UnlockStyle", "Freischalt-Meldung: Stil 0 - 3 (23339 / wie Hinweis), Anhalten (golden.hold)",
      "Unlock message: style 0 - 3 (23339 / like a hint), hold (golden.hold)"},   // 0.23.3 (UX2), 0.23.4 (GR2)
+    {"HintBench", "Hinweis-Werkbank: hint.show / text / close / state (Test)",
+     "Hint bench: hint.show / text / close / state (test)"},   // 0.23.27 (HB2)
 };
 const TmModule kGoldenModule = {
     "Golden", "Goldene Schrotflinte", "Golden shotgun",
