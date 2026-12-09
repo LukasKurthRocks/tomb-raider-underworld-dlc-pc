@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.32 (build MRG3 2026-12-09, one build of GSU1b (hint box picture: source size, "
+const char *const kVersion = "TruMenu 0.23.33 (build RNG3 2026-12-09, the Continue ring glow in the picked DLC's label "
+    "colour through a white copy of texture 11 ([Saves] ContinueRingGold, save.contringgold; the second glow keeps its "
+    "look); before: 0.23.32 MRG3 2026-12-09, one build of GSU1b (hint box picture: source size, "
     "white frame hidden), HN5b (the A that accepts a hint does not make Lara jump, [Hints] AcceptNoJump / "
     "AcceptClosesTimed), SK2b (panel skip reaches the end value), CUR2 (the blue UI pointer skipped at its draw "
     "0x4832a0, [Menu] MouseHoverSelects), RNG2 (Continue symbol in the DLC colour, [Saves] ContinueIconColour) and "
@@ -720,6 +722,9 @@ const OptDef kOpts[] = {
     {"Saves", "ContinueIconColour", "1", "(RNG2, save.conticon): 1 = the Continue symbol in the ring centre takes the "
                                          "colour of the picked DLC's label\n(ContinueColorDlc1 / 2), normal and picked; 0 = "
                                          "the game's colour"},
+    {"Saves", "ContinueRingGold", "1", "(RNG3, save.contringgold): 1 = the Continue ring glow takes the colour of the picked "
+                                       "DLC's label\n(ContinueColorDlc1 / 2) through a white copy of its texture 11, the "
+                                       "second glow keeps its look; 0 = the game's glow\n(then ContinueRingTint as before)"},
     {"Radial", "Enabled", "0", "0.10: 1 = radial menu: hold HoldButtons for HoldMs - a ring of up to 8 entries from "
                                "TruMenu.radial.txt next to tru.exe,\nhow it is used says Mode; a short press opens TruMenu as "
                                "before (at the release when\nHoldButtons = [Menu] ToggleButtons); 0 = TruMenu exactly as 0.9 "
@@ -36626,6 +36631,9 @@ void RgMenuEntered();
 void RgFollowTarget(int part);
 void RiFollowTarget(int part);                   // (RNG2) the Continue symbol's colour, below
 void RiMenuLeft();
+void RwFollowTarget(int part);                   // (RNG3) the ring glow in the label colour (white texture copy), below
+void RwMenuLeft();
+bool RwOwnsGlow();
 // every poll (from As2Tick): the menu edge, the label follows the pick
 void As3Tick() {
     if (!g_as3Chk) As3Check();
@@ -36635,6 +36643,7 @@ void As3Tick() {
     if (!menu && g_as3InMenu) {
         As3LabelOff("the top main menu was left");
         RiMenuLeft();                            // (RNG2): back only while the chain still names the same ring
+        RwMenuLeft();                            // (RNG3): texture back at the next Present, colours as RNG2
         RgForget();                              // 0.23.25 (CL2): no call - the ring may be freed
     }
     g_as3InMenu = menu;
@@ -36643,6 +36652,7 @@ void As3Tick() {
     const LONG pick = g_as2Pick;
     RgFollowTarget(g_as3On && (pick == 1 || pick == 2) ? static_cast<int>(pick) : 0);   // 0.23.25 (CL2)
     RiFollowTarget(g_as3On && (pick == 1 || pick == 2) ? static_cast<int>(pick) : 0);   // (RNG2)
+    RwFollowTarget(g_as3On && (pick == 1 || pick == 2) ? static_cast<int>(pick) : 0);   // (RNG3)
     if (!g_as3On || (pick != 1 && pick != 2)) {
         As3LabelOff("no DLC target");
         return;
@@ -37138,6 +37148,7 @@ bool RgTintMember(DWORD member, int part) {
 // every poll in the top main menu (As3Tick, game thread): the glow follows the Continue target - once per part change
 void RgFollowTarget(int part) {
     if (!g_rgAuto || g_rgBusy) return;
+    if (RwOwnsGlow()) return;                    // (RNG3): ContinueRingGold replaces this tint of the glow
     const DWORD chain = RgChainInst();           // the game rebuilt the ring (new S): follow it, the saved floats go
     if (chain && chain != static_cast<DWORD>(g_rgInst)) {
         InterlockedExchange(&g_rgInst, static_cast<LONG>(chain));
@@ -37380,6 +37391,440 @@ bool RunRiOn(const char *arg, char *o, size_t n) {   // game thread
     return true;
 }
 // ---- end of (RNG2) continue symbol colour ----
+
+// ---- (RNG3) the Continue ring glow in the picked DLC's label colour (owner 2026-12-09 23:19 after the green glow of
+// 0.23.32: "Das soll Gold sein, wie Text und Symbol."). The glow 0x324 draws texture 11 (flat blue 24 / 86 / 143) times
+// its colour, so no tint gives gold (workspace docs/Befund-RNG1-0912.md). Here a WHITE copy of texture 11 (same size,
+// format, levels and alpha; RGB white) is made on the Present thread and put into the slot the game binds; then 0x324
+// takes the label colour (ContinueColorDlc1 / 2) = the text's colour, and the second glow 0x8e8 (also texture 11, script
+// 7 only - RING-A) keeps its look: its colour times the texture's mean. Target main, switch off, menu left: the game's
+// texture and colours back. Chain (static, tru.exe; workspace docs/Befund-RNG3-0912.md):
+//   hash [0xc56fdc] id 11 -> PCTexture (vtable 0x849b20, ctor 0x515d60) -> +0x20 inner texture (vtable 0x84b67c, ctor
+//   0x523d70: +0x1c width, +0x20 height, +0x24 format, +0x30 kind, 0 = managed) -> +0x3c IDirect3DTexture9 (CreateTexture
+//   device vf+0x5c at 0x5240a7 into &[+0x3c]); the draw binds SetTexture(stage, inner vf+0x18()) (0x527893 .. 0x5278ae),
+//   vf+0x18 = 0x51c660 = mov eax, [ecx+0x3c].
+// References: the copy holds one of its own (created) and one while it sits in the slot (AddRef at the swap, Release on
+// the Present thread when it is taken out). The slot is written only by compare-exchange: the copy goes in only over the
+// game's texture read just before, the game's texture goes back only while the slot still holds our copy.
+const DWORD kRwTexId = 11, kRwGlow = 0x324, kRwSecond = 0x8e8;
+const DWORD kRwPcTexVt = 0x00849b20, kRwInnerVt = 0x0084b67c;
+const DvCheck kRwChecks[] = {
+    {0x0084b67c + 0x18, "60c65100"},                 // inner texture vtable slot 6 = 0x51c660
+    {0x0051c660, "8b413c c3"},                       // mov eax, [ecx+0x3c]; ret = the IDirect3DTexture9
+    {0x00527893, "8b4e0c 8b17 8b4218 55 8b29 8bcf ffd0 8b4e0c 8b9504010000"},   // SetTexture(stage, vf+0x18())
+    {0x00524089, "8b525c 894c241c 8b09 8d7e3c 57"},  // CreateTexture (device vf+0x5c) into &[inner+0x3c]
+    {0x005159e0, "83792000 740a 8b4920"},            // PCTexture slot 7 forwards to the inner texture [+0x20]
+    {0x00515d8e, "c706209b8400"},                    // PCTexture ctor stores vtable 0x849b20
+};
+const float kRwMean[3] = {24 / 255.0f, 86 / 255.0f, 143 / 255.0f};   // texture 11, alpha-weighted mean (RNG1 3.2)
+volatile LONG g_rwOn = 1;                            // [Saves] ContinueRingGold (save.contringgold)
+int g_rwChk = 0;                                     // 0 = not checked yet, 1 = ok, -1 = differs (game thread)
+volatile LONG g_rwWant = 0;                          // game thread -> Present: 1 = the white copy into the slot
+volatile LONG g_rwActive = 0;                        // Present -> game thread: 1 = the slot holds our copy
+volatile LONG g_rwRefused = 0;                       // 1 = no copy (reason in g_rwWhy, logged once) until switched again
+char g_rwWhy[128] = "";
+IDirect3DTexture9 *g_rwWhite = nullptr;              // our copy (Present thread only)
+IDirect3DTexture9 *g_rwSrc = nullptr;                // the game texture it was made from
+IDirect3DDevice9 *g_rwDev = nullptr;                 // the device it was made on
+DWORD g_rwInner = 0;                                 // the inner texture object whose slot holds our copy
+DWORD g_rwOrig = 0;                                  // the game's IDirect3DTexture9 taken out of that slot
+const int kRwMembers = 2;                            // 0 = glow 0x324, 1 = second glow 0x8e8 (game thread from here)
+const DWORD kRwMember[kRwMembers] = {kRwGlow, kRwSecond};
+DWORD g_rwBmp[kRwMembers] = {};
+bool g_rwSavedOk[kRwMembers] = {};
+float g_rwSaved[kRwMembers][4] = {};                 // the game's +0x34 floats before our first write on g_rwBmp
+bool g_rwMineOk[kRwMembers] = {};
+float g_rwMine[kRwMembers][4] = {};                  // what we wrote last
+int g_rwShown = 0;                                   // the part the glows show (0 = the game's colours)
+DWORD g_rwShownRgb = 0;
+DWORD g_rwShownInst = 0;
+
+// byte checks: the texture chain, the hash lookup (kTexChecks) and the colour setter (kRgColChecks); one line per start
+bool RwChecksOk() {
+    if (g_rwChk != 0) return g_rwChk > 0;
+    DWORD at = 0;
+    const size_t n1 = sizeof(kRwChecks) / sizeof(kRwChecks[0]);
+    const size_t n2 = sizeof(kTexChecks) / sizeof(kTexChecks[0]);
+    const size_t n3 = sizeof(kRgColChecks) / sizeof(kRgColChecks[0]);
+    const bool ok = DvChecks(kRwChecks, n1, &at) && DvChecks(kTexChecks, n2, &at) && DvChecks(kRgColChecks, n3, &at);
+    g_rwChk = ok ? 1 : -1;
+    if (ok) {
+        Log(1, "[Ring] gold glow: %d + %d + %d byte checks ok (RNG3)", static_cast<int>(n1), static_cast<int>(n2),
+            static_cast<int>(n3));
+        return true;
+    }
+    Out(g_rwWhy, sizeof(g_rwWhy), "ring glow: texture code differs at 0x%08lx (nothing written)", at);
+    Log(0, "[Ring] gold glow: byte checks FAILED at 0x%08lx - ContinueRingGold writes nothing (RNG3)", at);
+    return false;
+}
+// bar row / radial: greyed with the reason only when the checks failed or no copy could be made
+const char *RwWhy() { return g_rwChk < 0 || g_rwRefused ? g_rwWhy : ""; }
+// the glow belongs to RNG3 (RgFollowTarget leaves it alone) while the switch is on and nothing was refused
+bool RwOwnsGlow() { return g_rwOn && !g_rwRefused && g_rwChk >= 0; }
+
+// ---- Present thread: the white copy and the slot ----
+// the texture object of an id in the hash [0xc56fdc], walked as 0x550d40 does (TexLoaded), 0 = not there
+DWORD RwTexObject(DWORD id) {
+    DWORD t = 0, count = 0, buckets = 0, e = 0;
+    if (!ReadDword(kTexHash, &t) || !t || !RgIs(t, kTexHashVt) || !ReadDword(t + 4, &count) || !count || count > 0x100000 ||
+        !ReadDword(t + 0xc, &buckets) || !buckets || !ReadDword(buckets + (id % count) * 4, &e)) return 0;
+    for (int k = 0; e && k < 4096; ++k) {
+        DWORD key = 0, tex = 0;
+        if (!ReadDword(e + 4, &key)) return 0;
+        if (key == id) return ReadDword(e + 8, &tex) ? tex : 0;
+        if (!ReadDword(e, &e)) return 0;
+    }
+    return 0;
+}
+// texture 11's inner texture object and the IDirect3DTexture9 in its slot, every class checked by its vtable
+bool RwSlot(DWORD *inner, DWORD *d3d, char *why, size_t n) {
+    const DWORD tex = RwTexObject(kRwTexId);
+    DWORD vt = 0, kind = 0;
+    if (!tex) {
+        Out(why, n, "texture 11 is not in the hash [0xc56fdc]");
+        return false;
+    }
+    if (!ReadDword(tex, &vt) || vt != kRwPcTexVt) {
+        Out(why, n, "texture 11 object 0x%08lx has vtable 0x%08lx, not PCTexture 0x849b20", tex, vt);
+        return false;
+    }
+    if (!ReadDword(tex + 0x20, inner) || !*inner || !RgIs(*inner, kRwInnerVt)) {
+        Out(why, n, "texture 11 has no inner texture (vtable 0x84b67c) at +0x20");
+        return false;
+    }
+    if (!ReadDword(*inner + 0x30, &kind) || kind != 0) {
+        Out(why, n, "texture 11 inner kind %lu, not 0 (plain managed texture)", kind);
+        return false;
+    }
+    if (!ReadDword(*inner + 0x3c, d3d) || !*d3d) {
+        Out(why, n, "texture 11 has no IDirect3DTexture9 at inner +0x3c");
+        return false;
+    }
+    return true;
+}
+// one DXT colour block to white, the alpha kept: DXT1 with transparent texels (c0 <= c1) keeps index 3 = transparent,
+// every other block = 4-colour mode with all texels colour 0 (DXT3 / DXT5 colour blocks are always 4-colour)
+void RwWhiteDxtColour(BYTE *b, bool dxt1) {
+    WORD c0 = 0, c1 = 0;
+    DWORD idx = 0, keep = 0;
+    memcpy(&c0, b, 2);
+    memcpy(&c1, b + 2, 2);
+    memcpy(&idx, b + 4, 4);
+    if (!dxt1 || c0 > c1) {
+        c0 = 0xffff;
+        c1 = 0;
+        idx = 0;
+    } else {
+        for (int k = 0; k < 16; ++k) {
+            if (((idx >> (2 * k)) & 3) == 3) keep |= 3u << (2 * k);
+        }
+        c0 = 0xffff;
+        c1 = 0xffff;
+        idx = keep;
+    }
+    memcpy(b, &c0, 2);
+    memcpy(b + 2, &c1, 2);
+    memcpy(b + 4, &idx, 4);
+}
+// one row of texture data to white, the alpha kept (units = pixels, or 4x4 blocks for DXT)
+void RwWhiteRow(BYTE *row, D3DFORMAT f, UINT units) {
+    for (UINT k = 0; k < units; ++k) {
+        if (f == D3DFMT_A8R8G8B8) {
+            reinterpret_cast<DWORD *>(row)[k] |= 0x00ffffff;
+            continue;
+        }
+        if (f == D3DFMT_A4R4G4B4) {
+            reinterpret_cast<WORD *>(row)[k] |= 0x0fff;
+            continue;
+        }
+        if (f == D3DFMT_DXT1) {
+            RwWhiteDxtColour(row + k * 8, true);
+            continue;
+        }
+        RwWhiteDxtColour(row + k * 16 + 8, false);   // DXT3 / DXT5: alpha block first, colour block second
+    }
+}
+bool RwDxt(D3DFORMAT f) { return f == D3DFMT_DXT1 || f == D3DFMT_DXT3 || f == D3DFMT_DXT5; }
+UINT RwUnitBytes(D3DFORMAT f) {
+    if (f == D3DFMT_DXT1) return 8;
+    if (RwDxt(f)) return 16;
+    return f == D3DFMT_A4R4G4B4 ? 2 : 4;
+}
+// copy one mip level of the game's texture into ours and make it white (both managed, so both lockable)
+bool RwCopyLevel(IDirect3DTexture9 *src, IDirect3DTexture9 *dst, UINT level, D3DFORMAT f) {
+    D3DSURFACE_DESC d = {};
+    if (FAILED(src->GetLevelDesc(level, &d))) return false;
+    const bool dxt = RwDxt(f);
+    const UINT units = dxt ? (d.Width + 3) / 4 : d.Width;
+    const UINT rows = dxt ? (d.Height + 3) / 4 : d.Height;
+    const UINT rowBytes = units * RwUnitBytes(f);
+    D3DLOCKED_RECT ls = {}, ld = {};
+    if (FAILED(src->LockRect(level, &ls, nullptr, D3DLOCK_READONLY))) return false;
+    if (FAILED(dst->LockRect(level, &ld, nullptr, 0))) {
+        src->UnlockRect(level);
+        return false;
+    }
+    bool ok = true;
+    __try {
+        for (UINT r = 0; r < rows; ++r) {
+            BYTE *to = static_cast<BYTE *>(ld.pBits) + r * ld.Pitch;
+            memcpy(to, static_cast<const BYTE *>(ls.pBits) + r * ls.Pitch, rowBytes);
+            RwWhiteRow(to, f, units);
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        ok = false;
+        InterlockedIncrement(&g_ownExceptions);
+    }
+    dst->UnlockRect(level);
+    src->UnlockRect(level);
+    return ok;
+}
+// the white copy of the game's texture 11 (same size, format, levels; managed pool)
+bool RwMakeWhite(IDirect3DDevice9 *dev, IDirect3DTexture9 *src, char *why, size_t n) {
+    D3DSURFACE_DESC d = {};
+    if (FAILED(src->GetLevelDesc(0, &d))) {
+        Out(why, n, "texture 11: GetLevelDesc failed");
+        return false;
+    }
+    if (d.Pool != D3DPOOL_MANAGED) {
+        Out(why, n, "texture 11 is not in the managed pool (pool %d)", static_cast<int>(d.Pool));
+        return false;
+    }
+    if (!RwDxt(d.Format) && d.Format != D3DFMT_A8R8G8B8 && d.Format != D3DFMT_A4R4G4B4) {
+        Out(why, n, "texture 11 format 0x%08lx is not handled (A8R8G8B8, A4R4G4B4, DXT1 / 3 / 5)",
+            static_cast<DWORD>(d.Format));
+        return false;
+    }
+    const UINT levels = src->GetLevelCount();
+    IDirect3DTexture9 *white = nullptr;
+    const HRESULT hr = dev->CreateTexture(d.Width, d.Height, levels, 0, d.Format, D3DPOOL_MANAGED, &white, nullptr);
+    if (FAILED(hr) || !white) {
+        Out(why, n, "CreateTexture %lux%lu failed (0x%08lx)", static_cast<DWORD>(d.Width), static_cast<DWORD>(d.Height),
+            static_cast<DWORD>(hr));
+        return false;
+    }
+    for (UINT l = 0; l < levels; ++l) {
+        if (RwCopyLevel(src, white, l, d.Format)) continue;
+        white->Release();
+        Out(why, n, "level %u of texture 11 could not be copied", l);
+        return false;
+    }
+    g_rwWhite = white;
+    g_rwSrc = src;
+    g_rwDev = dev;
+    Log(1, "[Ring] gold glow: white copy of texture 11 made - %lu x %lu, format 0x%08lx, %u levels (RNG3)",
+        static_cast<DWORD>(d.Width), static_cast<DWORD>(d.Height), static_cast<DWORD>(d.Format), levels);
+    return true;
+}
+// the slot by compare-exchange: true = it held `expect` and holds `value` now
+bool RwWriteSlot(DWORD inner, DWORD expect, DWORD value) {
+    __try {
+        volatile LONG *slot = reinterpret_cast<volatile LONG *>(inner + 0x3c);
+        return InterlockedCompareExchange(slot, static_cast<LONG>(value), static_cast<LONG>(expect)) ==
+               static_cast<LONG>(expect);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+}
+void RwRefuse(const char *why) {
+    Out(g_rwWhy, sizeof(g_rwWhy), "%s", why);
+    InterlockedExchange(&g_rwRefused, 1);
+    Log(0, "[Ring] gold glow: %s - the glow keeps the game's texture (RNG3)", why);
+}
+// the copy is kept for the next pick; a new source texture (bank loaded again) = a new copy, another device = forgotten
+void RwDropStaleCopy(IDirect3DDevice9 *dev, IDirect3DTexture9 *src) {
+    if (!g_rwWhite) return;
+    if (g_rwDev != dev) {
+        Log(1, "[Ring] gold glow: the device changed - the old copy is forgotten without a call");
+        g_rwWhite = nullptr;
+        return;
+    }
+    if (g_rwSrc == src) return;
+    g_rwWhite->Release();                        // our own reference; it is in no slot now (g_rwActive 0)
+    g_rwWhite = nullptr;
+}
+void RwSwapIn(IDirect3DDevice9 *dev) {
+    char why[128];
+    DWORD inner = 0, d3d = 0;
+    if (!RwSlot(&inner, &d3d, why, sizeof(why))) {
+        RwRefuse(why);
+        return;
+    }
+    IDirect3DTexture9 *src = reinterpret_cast<IDirect3DTexture9 *>(d3d);
+    RwDropStaleCopy(dev, src);
+    if (!g_rwWhite && !RwMakeWhite(dev, src, why, sizeof(why))) {
+        RwRefuse(why);
+        return;
+    }
+    g_rwWhite->AddRef();                         // the slot's reference
+    if (!RwWriteSlot(inner, d3d, reinterpret_cast<DWORD>(g_rwWhite))) {
+        g_rwWhite->Release();
+        RwRefuse("texture 11 slot (inner +0x3c) changed or not writable");
+        return;
+    }
+    g_rwInner = inner;
+    g_rwOrig = d3d;
+    InterlockedExchange(&g_rwActive, 1);
+    Log(2, "[Ring] gold glow: slot 0x%08lx -> white copy 0x%08lx (game texture 0x%08lx)", inner + 0x3c,
+        reinterpret_cast<DWORD>(g_rwWhite), d3d);
+}
+void RwSwapOut(const char *why) {
+    const bool back = g_rwInner && g_rwWhite && RgIs(g_rwInner, kRwInnerVt) &&
+                      RwWriteSlot(g_rwInner, reinterpret_cast<DWORD>(g_rwWhite), g_rwOrig);
+    if (back) g_rwWhite->Release();              // the slot's reference; ours stays
+    Log(back ? 2 : 1, "[Ring] gold glow: %s - %s", why, back ? "texture 11 back in its slot" :
+        "the slot no longer holds our copy, left as it is");
+    g_rwInner = 0;
+    g_rwOrig = 0;
+    InterlockedExchange(&g_rwActive, 0);
+}
+// every Present (Render): follow g_rwWant - cheap while nothing changes
+void RwFrame(IDirect3DDevice9 *dev) {
+    const bool want = g_rwWant != 0;
+    if (!dev || want == (g_rwActive != 0)) return;
+    if (!want) {
+        RwSwapOut("target main / switch off / menu left");
+        return;
+    }
+    if (!g_rwRefused) RwSwapIn(dev);
+}
+// DLL_PROCESS_DETACH: only the game's pointer back into the slot (still ours); no D3D call
+void RwShutdown() {
+    if (!g_rwActive || !g_rwInner || !g_rwWhite) return;
+    RwWriteSlot(g_rwInner, reinterpret_cast<DWORD>(g_rwWhite), g_rwOrig);
+}
+
+// ---- game thread: the two glows' colours ----
+bool RwSetNormal(int k, DWORD bmp, const float *rgba) {
+    float c[4];
+    for (int j = 0; j < 4; ++j) {                // the packer 0x474c40 does not clamp (RING-A)
+        c[j] = rgba[j] < 0.0f ? 0.0f : rgba[j] > 1.0f ? 1.0f : rgba[j];
+    }
+    bool fault = false;
+    __try {
+        reinterpret_cast<RgSetColourFn>(kRgSetColour)(reinterpret_cast<void *>(bmp), nullptr, c[0], c[1], c[2], c[3]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fault = true;
+        InterlockedIncrement(&g_ownExceptions);
+    }
+    if (fault) return false;
+    memcpy(g_rwMine[k], c, sizeof(c));
+    g_rwMineOk[k] = true;
+    return true;
+}
+void RwForgetColours() {                         // no call (the ring may be freed)
+    for (int k = 0; k < kRwMembers; ++k) {
+        g_rwBmp[k] = 0;
+        g_rwSavedOk[k] = false;
+        g_rwMineOk[k] = false;
+    }
+    g_rwShown = 0;
+    g_rwShownRgb = 0;
+    g_rwShownInst = 0;
+}
+// 0x324 = the label colour; 0x8e8 = its own colour times texture 11's mean (its look on the white copy = as before)
+void RwColourFor(int k, int part, float *rgba) {
+    if (k == 0) {
+        RgArgbToFloats(0xff000000 | g_clRgb[part], rgba);
+        rgba[3] = g_rwSaved[k][3];               // the game's alpha stays
+        return;
+    }
+    for (int j = 0; j < 3; ++j) rgba[j] = g_rwSaved[k][j] * kRwMean[j];
+    rgba[3] = g_rwSaved[k][3];
+}
+// the game's floats are read once per bitmap before the first write; returns how many members were set
+int RwTint(DWORD inst, int part) {
+    int set = 0;
+    for (int k = 0; k < kRwMembers; ++k) {
+        const DWORD bmp = RgBitmap(inst, kRwMember[k]);
+        if (!bmp) continue;
+        if (bmp != g_rwBmp[k]) {
+            g_rwBmp[k] = bmp;
+            g_rwSavedOk[k] = false;
+            g_rwMineOk[k] = false;
+        }
+        if (!g_rwSavedOk[k]) g_rwSavedOk[k] = RgReadColour(bmp, g_rwSaved[k]);
+        if (!g_rwSavedOk[k]) continue;
+        float rgba[4];
+        RwColourFor(k, part, rgba);
+        if (RwSetNormal(k, bmp, rgba)) ++set;
+    }
+    return set;
+}
+// back to the game's floats: only where the member still holds exactly what we wrote
+int RwRestore(DWORD inst, int *foreign) {
+    int back = 0;
+    *foreign = 0;
+    for (int k = 0; k < kRwMembers; ++k) {
+        if (!g_rwMineOk[k] || !g_rwSavedOk[k]) continue;
+        g_rwMineOk[k] = false;
+        float now[4];
+        const DWORD bmp = RgBitmap(inst, kRwMember[k]);
+        if (bmp != g_rwBmp[k] || !RgReadColour(bmp, now) || memcmp(now, g_rwMine[k], sizeof(now)) != 0) {
+            ++*foreign;                          // the game, ring.tint or another owner changed it: leave it
+            continue;
+        }
+        if (RwSetNormal(k, bmp, g_rwSaved[k])) ++back;
+        g_rwMineOk[k] = false;
+    }
+    return back;
+}
+// every poll in the top main menu (As3Tick, game thread). The texture follows g_rwWant on the Present thread; the
+// colours follow g_rwActive (tinted only once the copy is in, back only once it is out - no green / grey frame)
+void RwFollowTarget(int part) {
+    const bool use = g_rwOn && !g_rwRefused && RwChecksOk();
+    InterlockedExchange(&g_rwWant, use && part ? 1 : 0);
+    const DWORD inst = RgChainInst();
+    if (!inst) return;
+    if (g_rwShownInst && inst != g_rwShownInst) RwForgetColours();   // the game rebuilt the ring: nothing of ours on it
+    const int show = g_rwActive ? (use && part ? part : g_rwShown) : 0;
+    const DWORD rgb = show ? g_clRgb[show] : 0;
+    if (show == g_rwShown && rgb == g_rwShownRgb && inst == g_rwShownInst) return;
+    g_rwShown = show;                            // also after a failure: not again every poll
+    g_rwShownRgb = rgb;
+    g_rwShownInst = inst;
+    if (!show) {
+        int foreign = 0;
+        const int back = RwRestore(inst, &foreign);
+        if (back || foreign) Log(1, "[Ring] gold glow follows main: %d of 2 colours back%s", back,
+                                 foreign ? " (changed by someone else, left)" : "");
+        return;
+    }
+    const int set = RwTint(inst, show);
+    Log(1, "[Ring] gold glow follows %s: texture 11 white, 0x324 = %06lx, 0x8e8 x texture mean (%d of 2 set)",
+        kAsPartTag[show], rgb, set);
+}
+// the edge "top main menu left": the texture goes back at the next Present; colours back while the chain still names
+// the same ring, else forgotten without a call
+void RwMenuLeft() {
+    InterlockedExchange(&g_rwWant, 0);
+    if (g_rwShown) {
+        const DWORD inst = RgChainInst();
+        int foreign = 0;
+        const int back = inst && inst == g_rwShownInst ? RwRestore(inst, &foreign) : 0;
+        Log(1, "[Ring] gold glow: the top main menu was left - %s", inst != g_rwShownInst ?
+            "the ring is gone, colours forgotten without a call" : back ? "colours back" : "nothing back");
+    }
+    RwForgetColours();
+}
+void ValRwOn(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_rwOn)); }
+bool RunRwOn(const char *arg, char *o, size_t n) {   // game thread
+    const bool on = BoolArg(arg, g_rwOn != 0);
+    if (on && !g_rwOn && g_rgShown > 0 && g_rgInst) {   // the CL2 tint off the glow first: we read the game's floats
+        char res[96];
+        RunRingReset("", res, sizeof(res));
+    }
+    InterlockedExchange(&g_rwOn, on ? 1 : 0);
+    IniKeepInt("Saves", "ContinueRingGold", on ? 1 : 0);
+    InterlockedExchange(&g_rwRefused, 0);        // one more try; a reason is logged again if it fails
+    if (!on) InterlockedExchange(&g_rwWant, 0);  // texture back at the next Present, the colours at the poll after
+    g_rgShown = -1;                              // CL2's ContinueRingTint looks again at the next poll
+    Log(1, "[Saves] ContinueRingGold %d (src=%s)", on ? 1 : 0, ShotSource("save.contringgold"));
+    Out(o, n, "ContinueRingGold %d%s", on ? 1 : 0, on ? " - the ring glow takes the picked DLC's label colour" : "");
+    return true;
+}
+// ---- end of (RNG3) gold ring glow ----
 // ---- end of 0.23.25 ring glow tint ----
 // ---- end of 0.22.90 continue choice ----
 // ======================================================================================================================
@@ -51394,6 +51839,11 @@ const Item kItems[] = {
     {"save.conticon", "bool", "(RNG2) [0|1]: the Continue symbol in the ring centre takes the picked DLC's label colour "
                               "(save.contcol1 / 2), normal and picked; 0 = the game's colour ([Saves] ContinueIconColour, "
                               "default 1)", true, ValRiOn, RunRiOn},
+    // (RNG3): the ring glow 0x324 in the picked DLC's label colour through a white copy of texture 11
+    {"save.contringgold", "bool", "(RNG3) [0|1]: the Continue ring glow takes the picked DLC's label colour (save.contcol1 "
+                                  "/ 2) through a white copy of its texture 11, the second glow keeps its look; 0 = the "
+                                  "game's glow ([Saves] ContinueRingGold, default 1; replaces the save.contring tint)",
+     true, ValRwOn, RunRwOn},
     {"ring.find", "action", "0.23.25: find the ring script instance (worker thread, top main menu)", false, ValRingInfo,
      RunRingFind},
     {"ring.info", "info", "0.23.25: ring instance, bitmaps and colour floats of 0x324 / 0x6d8 / 0x6c0 / 0x8e8", false,
@@ -54190,6 +54640,7 @@ const char *RadialWhy(const RadItem &e) {
     if (!_stricmp(id, "lamp.preset")) return LmpPresetWhy();   // 0.23.18 (LMP1): the lamp's byte checks failed
     if (!_stricmp(id, "lara.flashlight")) return LmpPresetWhy();   // 0.23.19 (TRB1 M30 d): the same byte checks
     if (!_stricmp(id, "save.conticon")) return RiWhy();   // (RNG2): the two colour setters' byte checks failed
+    if (!_stricmp(id, "save.contringgold")) return RwWhy();   // (RNG3): byte checks failed or no white copy
     if (!_stricmp(id, "pda.basepda")) return S5PdaWhy();   // 0.22.51: greyed while no DLC g_pda is loaded
     if (!_stricmp(id, "menu.noattract")) return NaWhy();   // 0.22.20: checks passed, patch not refused
     if (!_stricmp(id, "menu.attracttimer")) return NaWhy();   // 0.22.21: reads through the same update slot
@@ -57953,6 +58404,7 @@ const QbRow kQbTm[] = {
      kQbWhite, 0},
     {"Ring-T\303\266nung", "Ring tint", "save.contring", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Symbol in DLC-Farbe", "Symbol in DLC colour", "save.conticon", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // (RNG2)
+    {"Ring in DLC-Farbe", "Ring in DLC colour", "save.contringgold", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // (RNG3)
 };
 #define QB_PAGE(de, en, rows, special) {de, en, rows, static_cast<int>(sizeof(rows) / sizeof(rows[0])), special}
 const QbPage kQbPages[] = {
@@ -58043,6 +58495,8 @@ const QbHelp kQbHelp[] = {
     {"save.contringcol2", "*", "Farbe des Ring-Scheins f\303\274r DLC 2|Ring glow colour for DLC 2"},
     {"save.contringcentre", "*", "Aus = auch zweiter Schein 0x8e8|Off = also the second glow 0x8e8"},
     {"save.conticon", "*", "Fortsetzen-Symbol in der Farbe des DLC-Texts|Continue symbol in the DLC text colour"},   // (RNG2)
+    {"save.contringgold", "*", "Ring-Schein in der Farbe des DLC-Texts (wei\303\237e Textur-Kopie)|Ring glow in the DLC text "
+                               "colour (white texture copy)"},   // (RNG3)
     {"save.continue", "*", "Letzte Fortsetzen-Entscheidung|Last Continue decision"},
     {"save.dlcmark", "*", "DLC-Marke live / Speicher-Stand (0.22.84)|DLC marker live / save state (0.22.84)"},
     {"save.stage", "*", "Exe-Stufe tucf a / b / c, padshadow, Z\303\244hler Autosave_Other|Exe stage tucf a / b / c, padshadow, Autosave_Other count"},   // 0.22.91
@@ -84004,6 +84458,7 @@ void FtReadOptions(const char *ini) {
 
 void Render(IDirect3DDevice9 *device) {
     FtFrame();                                   // 0.22.96: frame time (one log line a minute, frame.now)
+    RwFrame(device);                             // (RNG3): the white copy of texture 11 in / out of its slot
     // front end / loading: if the game has not polled the pad slot for 250 ms, read the pad here (toggle +
     // navigation) and run queued requests from this hook (the game's Present call)
     // (0.8.1: the tick is read first and the difference taken signed - the game thread may store a newer tick between
@@ -84831,6 +85286,7 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_rgAuto, OptInt(ini, "Saves", "ContinueRingTint") != 0 ? 1 : 0);
     InterlockedExchange(&g_rgCentreOnly, OptInt(ini, "Saves", "ContinueRingCentreOnly") != 0 ? 1 : 0);
     InterlockedExchange(&g_riOn, OptInt(ini, "Saves", "ContinueIconColour") != 0 ? 1 : 0);   // (RNG2)
+    InterlockedExchange(&g_rwOn, OptInt(ini, "Saves", "ContinueRingGold") != 0 ? 1 : 0);     // (RNG3)
     AiReadOptions(ini);                                                              // 0.19 [AI]
     SnReadOptions(ini);                                                              // 0.20.1 [Sound]
     ArReadOptions(ini);                                                              // 0.21 [Arachno] / [Camera]
@@ -85369,6 +85825,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     } else if (reason == DLL_PROCESS_DETACH) {
         g_stop = 1;
         RenderModeShutdown();                         // 0.15: patched vtable words back (only those still ours)
+        RwShutdown();                                 // (RNG3): texture 11's slot back (only while it holds our copy)
         AiShutdown();                                 // 0.19: the gate patches back (only those still ours)
         M21Shutdown();                                // 0.21: slot 7, sound gates, shake stub, rumble back
         GsShutdown();                                 // 0.22.16: the subtitle look sites back (only those still ours)
