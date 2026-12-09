@@ -536,6 +536,8 @@ void CmdHelp() {
               "read32 <addr> | readf <addr>  dword (hex + signed) | float\n"
               "write <addr> <hexbytes> [force]      e.g. write cheat 01 (answer names the old bytes)\n"
               "write32 <addr> <value> [force] | writef <addr> <float> [force]\n"
+              "write.journal [clear] | write.undo [n | all | #<row>] [force]   every write with its old bytes; undo\n"
+              "                              only where memory still holds the written bytes (force: anyway)\n"
               "player                        player instance + position (+0x20)\n"
               "camera                        current camera + mode | camera <mode> | camera restore (game thread)\n"
               "post <instance> <msg> <data>  INSTANCE_Post on the game thread (instance may be 'player')\n"
@@ -575,6 +577,9 @@ void CmdHelp() {
               ".\n");
 }
 
+int WjRows();                                  // 0.5.5 (TRB4 1): write journal, below CmdRead32
+int WjOpen();
+
 void CmdStatus() {
     DWORD slot = 0;
     Read32(kPadPointer, &slot);
@@ -595,6 +600,7 @@ void CmdStatus() {
     g_out.Add("0.5 checks (%d rows, %d bad, first bad 0x%08lx):", tlobj::kTlCheckCount, g_grpBad, g_grpFirstBad);
     for (int g = 0; g < tlobj::kGrpCount; ++g) g_out.Add(" %s %d", tlobj::kGrpNames[g], g_grp[g] ? 1 : 0);
     g_out.Add("\njournal %d entries, joint.drive %s\n", g_jCount, g_driveOn ? "running" : "idle");
+    g_out.Add("write.journal %d rows (%d not undone)\n", WjRows(), WjOpen());       // 0.5.5 (TRB4 1)
     g_out.Add(".\n");
 }
 
@@ -634,7 +640,54 @@ void CmdRead32(char **tok, int count, bool force, bool asFloat) {
     }
 }
 
-void DoWrite(DWORD address, const BYTE *data, DWORD length, bool force) {
+// ---- 0.5.5 (TRB4 part 1): journal for write / write32 / writef, write.journal, write.undo ----
+// Every write that went through keeps its address, the bytes before and the bytes it wrote (at most kWjMax rows; full
+// = writes are refused until write.undo all / write.journal clear, as obj.journal). write.undo puts the old bytes back
+// only where memory still holds the written bytes (byte check): anything else - the game wrote there since, the unit
+// changed and the heap was reused - answers "changed since" and writes nothing; a trailing force writes anyway. A row
+// with a newer, not undone row over the same bytes waits for that one (newest first). Memory only, gone with the game.
+const int kWjMax = 128;
+struct WjEntry {
+    DWORD address, length, tick;
+    bool force, undone;
+    char cmd[8];
+    BYTE old[kMaxWrite], now[kMaxWrite];
+};
+WjEntry g_wj[kWjMax];
+int g_wjCount = 0;
+
+void WjAdd(const char *cmd, DWORD address, const BYTE *old, const BYTE *now, DWORD length, bool force) {
+    WjEntry &e = g_wj[g_wjCount++];
+    e.address = address;
+    e.length = length;
+    e.tick = GetTickCount();
+    e.force = force;
+    e.undone = false;
+    strncpy_s(e.cmd, sizeof(e.cmd), cmd, _TRUNCATE);
+    memcpy(e.old, old, length);
+    memcpy(e.now, now, length);
+}
+
+int WjRows() { return g_wjCount; }
+
+int WjOpen() {
+    int open = 0;
+    for (int i = 0; i < g_wjCount; ++i)
+        if (!g_wj[i].undone) ++open;
+    return open;
+}
+
+// hex of at most max bytes, "..." when cut
+void AddHexShort(const BYTE *data, DWORD length, DWORD max) {
+    AddHex(data, length < max ? length : max);
+    if (length > max) g_out.Add("...");
+}
+
+void DoWrite(const char *cmd, DWORD address, const BYTE *data, DWORD length, bool force) {
+    if (g_wjCount >= kWjMax) {
+        g_out.Add("err write journal full (%d rows): write.undo all, or write.journal clear\n", kWjMax);
+        return;
+    }
     const char *why = CheckRange(address, length, true, force);
     if (why) { g_out.Add("err 0x%08lx: %s\n", address, why); return; }
     static BYTE old[kMaxWrite];
@@ -642,11 +695,12 @@ void DoWrite(DWORD address, const BYTE *data, DWORD length, bool force) {
     int protectedRegions = 0;
     why = WriteBytes(address, data, length, &protectedRegions);
     if (why) { g_out.Add("err 0x%08lx: %s\n", address, why); Log(0, "write 0x%08lx (%lu bytes) failed: %s", address, length, why); return; }
+    WjAdd(cmd, address, old, data, length, force);
     g_out.Add("ok wrote %lu at 0x%08lx%s was ", length, address, protectedRegions ? " (VirtualProtect)" : "");
     AddHex(old, length);
-    g_out.Add("\n");
-    Log(1, "write 0x%08lx %lu bytes%s%s", address, length, protectedRegions ? " (code page, VirtualProtect)" : "",
-        force ? " FORCE" : "");
+    g_out.Add(" journal #%d\n", g_wjCount - 1);
+    Log(1, "write 0x%08lx %lu bytes%s%s (write.journal #%d)", address, length,
+        protectedRegions ? " (code page, VirtualProtect)" : "", force ? " FORCE" : "", g_wjCount - 1);
 }
 
 void CmdWrite(char **tok, int count, bool force) {
@@ -673,7 +727,7 @@ void CmdWrite(char **tok, int count, bool force) {
         }
     }
     if (!length) { g_out.Add("err no bytes\n"); return; }
-    DoWrite(address, data, length, force);
+    DoWrite("write", address, data, length, force);
 }
 
 void CmdWrite32(char **tok, int count, bool force, bool asFloat) {
@@ -692,7 +746,108 @@ void CmdWrite32(char **tok, int count, bool force, bool asFloat) {
         g_out.Add("err bad value '%s'\n", tok[2]);
         return;
     }
-    DoWrite(address, reinterpret_cast<const BYTE *>(&value), 4, force);
+    DoWrite(asFloat ? "writef" : "write32", address, reinterpret_cast<const BYTE *>(&value), 4, force);
+}
+
+bool WjOverlap(const WjEntry &a, const WjEntry &b) {
+    return a.address < b.address + b.length && b.address < a.address + a.length;
+}
+
+// the newest row after i that is not undone and covers some of i's bytes, else -1
+int WjBlockedBy(int i) {
+    for (int k = g_wjCount - 1; k > i; --k)
+        if (!g_wj[k].undone && WjOverlap(g_wj[k], g_wj[i])) return k;
+    return -1;
+}
+
+// puts row i back; one answer line; false = skipped (nothing written)
+bool WjUndoOne(int i, bool force) {
+    WjEntry &e = g_wj[i];
+    const int blocker = WjBlockedBy(i);
+    if (blocker >= 0 && !force) {
+        g_out.Add("#%d %s 0x%08lx %lu: newer row #%d over the same bytes is not undone - skipped\n", i, e.cmd, e.address,
+                  e.length, blocker);
+        return false;
+    }
+    const char *why = CheckRange(e.address, e.length, true, e.force || force);
+    if (why) { g_out.Add("#%d %s 0x%08lx: %s - skipped\n", i, e.cmd, e.address, why); return false; }
+    static BYTE cur[kMaxWrite];
+    if (!ReadBytes(e.address, cur, e.length)) { g_out.Add("#%d %s 0x%08lx: access fault (caught) - skipped\n", i, e.cmd, e.address); return false; }
+    if (!memcmp(cur, e.old, e.length)) {
+        e.undone = true;
+        g_out.Add("#%d %s 0x%08lx %lu: already the old bytes - marked undone\n", i, e.cmd, e.address, e.length);
+        return true;
+    }
+    const bool changed = memcmp(cur, e.now, e.length) != 0;
+    if (changed && !force) {
+        g_out.Add("#%d %s 0x%08lx %lu: changed since (now ", i, e.cmd, e.address, e.length);
+        AddHexShort(cur, e.length, 32);
+        g_out.Add(", wrote ");
+        AddHexShort(e.now, e.length, 32);
+        g_out.Add(") - skipped; add force to write the old bytes anyway\n");
+        return false;
+    }
+    int protectedRegions = 0;
+    why = WriteBytes(e.address, e.old, e.length, &protectedRegions);
+    if (why) { g_out.Add("#%d %s 0x%08lx: %s - skipped\n", i, e.cmd, e.address, why); return false; }
+    e.undone = true;
+    g_out.Add("#%d %s 0x%08lx %lu: back to ", i, e.cmd, e.address, e.length);
+    AddHexShort(e.old, e.length, 32);
+    g_out.Add("%s\n", changed ? " (force: memory had changed since the write)" : "");
+    Log(1, "write.undo #%d %s 0x%08lx %lu bytes restored%s%s", i, e.cmd, e.address, e.length,
+        protectedRegions ? " (code page, VirtualProtect)" : "", changed ? " FORCE over changed bytes" : "");
+    return true;
+}
+
+// write.undo [n | all | #<row>] [force]: the last row / the last n rows / every row, newest first / one row
+void CmdWriteUndo(char **tok, int count, bool force) {
+    int want = 1, only = -1;
+    bool all = false;
+    if (count >= 2) {
+        DWORD v = 0;
+        if (!_stricmp(tok[1], "all")) all = true;
+        else if (tok[1][0] == '#' && ParseNumber(tok[1] + 1, &v) && v < static_cast<DWORD>(g_wjCount)) only = static_cast<int>(v);
+        else if (ParseNumber(tok[1], &v) && v >= 1 && v <= static_cast<DWORD>(kWjMax)) want = static_cast<int>(v);
+        else { g_out.Add("err usage: write.undo [n | all | #<row>] [force]   (rows: write.journal)\n"); return; }
+    }
+    if (only >= 0 && g_wj[only].undone) { g_out.Add("ok write.journal #%d is already undone\n", only); return; }
+    if (!WjOpen()) { g_out.Add("ok nothing to undo (write.journal)\n"); return; }
+    g_out.Add("ok+ write.undo %s%s\n", only >= 0 ? tok[1] : all ? "all" : count >= 2 ? tok[1] : "1", force ? " force" : "");
+    if (only >= 0) {
+        WjUndoOne(only, force);
+        g_out.Add(".\n");
+        return;
+    }
+    int tried = 0;
+    for (int i = g_wjCount - 1; i >= 0 && (all || tried < want); --i) {
+        if (g_wj[i].undone) continue;
+        WjUndoOne(i, force);
+        ++tried;
+    }
+    g_out.Add(".\n");
+}
+
+// write.journal [clear]
+void CmdWriteJournal(char **tok, int count) {
+    if (count >= 2 && !_stricmp(tok[1], "clear")) {
+        const int n = g_wjCount, open = WjOpen();
+        g_wjCount = 0;
+        g_out.Add("ok write.journal cleared (%d rows forgotten, %d of them not undone - nothing written back)\n", n, open);
+        Log(1, "write.journal clear: %d rows forgotten (%d not undone)", n, open);
+        return;
+    }
+    g_out.Add("ok+ write.journal %d of %d rows, %d not undone (#n cmd address length old -> new state age)\n", g_wjCount,
+              kWjMax, WjOpen());
+    const DWORD now = GetTickCount();
+    for (int i = 0; i < g_wjCount; ++i) {
+        const WjEntry &e = g_wj[i];
+        g_out.Add("#%d %s 0x%08lx %lu ", i, e.cmd, e.address, e.length);
+        AddHexShort(e.old, e.length, 16);
+        g_out.Add(" -> ");
+        AddHexShort(e.now, e.length, 16);
+        g_out.Add("%s%s (%lu s ago)\n", e.force ? " force" : "", e.undone ? " UNDONE" : "", (now - e.tick) / 1000);
+    }
+    g_out.Add(".\n");
 }
 
 void CmdPlayer() {
@@ -2746,6 +2901,8 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "write")) CmdWrite(tok, count, force);
     else if (!_stricmp(cmd, "write32")) CmdWrite32(tok, count, force, false);
     else if (!_stricmp(cmd, "writef")) CmdWrite32(tok, count, force, true);
+    else if (!_stricmp(cmd, "write.undo")) CmdWriteUndo(tok, count, force);             // 0.5.5 (TRB4 1)
+    else if (!_stricmp(cmd, "write.journal")) CmdWriteJournal(tok, count);
     else if (!_stricmp(cmd, "player")) CmdPlayer();
     else if (!_stricmp(cmd, "camera")) CmdCamera(tok, count);
     else if (!_stricmp(cmd, "post")) CmdPost(tok, count);
