@@ -142,6 +142,7 @@ char g_wnName[] = "wp_dlc_gold_shotgun";
 DWORD g_wnTable[6] = {};
 volatile LONG g_wnWant = 1, g_wnOn = 0;
 volatile LONG g_wnRefused = 0;               // MOD1: 1 = the last WnTick found foreign bytes (sub-module Port greyed)
+volatile LONG g_wnExe = 0;                   // 0.23.26 (GS8): 1 = tru.exe carries kind 5 itself (ours.tu77bd80)
 __declspec(naked) void WnCase5() {
     __asm {
         push offset g_wnName
@@ -172,8 +173,42 @@ bool WnWrite(bool on) {
     if (on) return WriteBytes(kWnTableOp, &op, 4) && WriteBytes(kWnCmp + 2, &kind, 1);
     return WriteBytes(kWnCmp + 2, &kind, 1) && WriteBytes(kWnTableOp, &op, 4);
 }
+// 0.23.26 (GS8, DOC5 O0569): the exe form of catalogue entry ours.tu77bd80 (PR-G, in game 2026-12-07) keeps the table
+// operand 0x77bfa4, sets cmp eax,5 and puts the sixth entry into the int3 filler right after the table (0x77bfb8); that
+// entry points at "push <name>; jmp 0x77bf6a" (in the entry: 0x83dc60 in the .text zero tail). Recognised by shape,
+// not by address: the five original targets, a sixth target whose push names wp_dlc_gold_shotgun and whose jmp joins
+// the other cases at 0x77bf6a. Then golden.hud writes nothing and reports "in the exe" (like ledge.tu with B274).
+bool WnCaseIsGold(DWORD at) {
+    BYTE push = 0, jmp = 0;
+    DWORD name = 0, rel = 0;
+    if (!ReadByte(at, &push) || push != 0x68 || !ReadDword(at + 1, &name)) return false;
+    if (!ReadByte(at + 5, &jmp) || jmp != 0xe9 || !ReadDword(at + 6, &rel)) return false;
+    return at + 10 + rel == 0x0077bf6a && HexBytesAt(name, "77705f646c635f676f6c645f73686f7467756e00");
+}
+bool WnExeHasPort() {
+    DWORD op = 0, t = 0, sixth = 0;
+    BYTE kind = 0;
+    if (!ReadByte(kWnCmp + 2, &kind) || kind != 5 || !ReadDword(kWnTableOp, &op) || op != kWnTable) return false;
+    for (int i = 0; i < 5; ++i) {
+        if (!ReadDword(kWnTable + 4 * i, &t) || t < 0x0077be5a || t > 0x0077bf33) return false;
+    }
+    return ReadDword(kWnTable + 4 * 5, &sixth) && WnCaseIsGold(sixth);
+}
+// once per run (the exe does not change while the game runs); one log line
+void WnExeCheck() {
+    static bool checked = false;
+    if (checked) return;
+    checked = true;
+    if (!WnExeHasPort()) return;
+    InterlockedExchange(&g_wnExe, 1);
+    InterlockedExchange(&g_wnRefused, 0);
+    Log(1, "[Golden] HUD name kind 5 is in tru.exe itself (ours.tu77bd80: 0x77be4c cmp eax,5, sixth table entry 0x77bfb8) "
+           "- golden.hud writes nothing");
+}
 // game thread (GoldenTick): applies golden.hud / [Golden] HudName once per change
 void WnTick() {
+    WnExeCheck();
+    if (g_wnExe) return;
     const bool want = g_wnWant != 0;
     if (want == (g_wnOn != 0)) return;
     const bool orig = HexBytesAt(kWnCmp, "83f8040f87e2000000ff2485a4bf7700"), ours = WnPatchedNow();
@@ -193,6 +228,11 @@ void WnTick() {
 // 0.23.4 (GR2): the value is the switch (g_wnWant), the patch state is the bar note (GoldenHudNote); was g_wnOn
 void ValGoldenHud(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wnWant)); }
 bool RunGoldenHud(const char *arg, char *o, size_t n) {
+    if (g_wnExe) {                           // 0.23.26 (GS8): nothing to switch, nothing written
+        Out(o, n, "golden.hud: the HUD name of kind 5 is in tru.exe itself (ours.tu77bd80: 0x77be4c cmp eax,5, sixth "
+            "table entry 0x77bfb8) - nothing written; A/B only with an exe without the entry");
+        return true;
+    }
     const bool on = BoolArg(arg, g_wnWant != 0);
     InterlockedExchange(&g_wnWant, on ? 1 : 0);
     Out(o, n, "golden.hud %d requested (written on the game thread after the byte check; see TruMenu.log [Golden])",
@@ -1530,6 +1570,7 @@ bool GoldenPdaNote(bool de, char *o, size_t n) {
     return true;
 }
 bool GoldenHudNote(bool de, char *o, size_t n) {
+    if (g_wnExe) { Out(o, n, "%s", de ? "in der exe" : "in exe"); return true; }   // 0.23.26 (GS8)
     if (g_wnRefused) { Out(o, n, "%s", de ? "abgelehnt" : "refused"); return true; }
     if (g_wnWant == g_wnOn) return false;
     Out(o, n, "%s", g_wnWant ? (de ? "wartet" : "waits") : (de ? "noch aktiv" : "still on"));
@@ -1593,7 +1634,7 @@ const char *GoldenUnlockWhy() {
 bool GoldenItemWhy(const char *id, char *why, size_t n) {
     if (UstIsItem(id)) return UstItemWhy(id, why, n);   // 0.23.3 (UX2): sub-module UnlockStyle
     if (GoldenIsPort(id)) {
-        if (!g_wnRefused) return false;
+        if (g_wnExe || !g_wnRefused) return false;   // 0.23.26 (GS8): in the exe = not greyed, the note says so
         Out(why, n, "Port: bytes at 0x%08lx are neither the original nor ours (TruMenu.log [Golden] HUD name)", kWnCmp);
         return true;
     }
@@ -1606,7 +1647,7 @@ void GoldenModuleState(char *o, size_t n) {
     const char *unlock = GoldenUnlockWhy();
     Out(o, n, "Port (HUD name kind 5) %s, patched %ld; Unlock (relic %d) %s, screen 23339 checks %s, PDA entry 6 %ld; "
         "UnlockStyle %ld, hold %ld, popup checks %s",
-        g_wnRefused ? "refused (foreign bytes)" : (g_wnWant ? "wanted" : "off"), static_cast<LONG>(g_wnOn), kGoldenIndex,
+        g_wnExe ? "in exe (ours.tu77bd80)" : (g_wnRefused ? "refused (foreign bytes)" : (g_wnWant ? "wanted" : "off")), static_cast<LONG>(g_wnOn), kGoldenIndex,
         unlock[0] ? unlock : (g_goldenOn ? "on" : "off"),
         g_usChecked > 0 ? "ok" : (g_usChecked < 0 ? "FAILED (toast)" : "not run yet"), static_cast<LONG>(g_wp6On),
         static_cast<LONG>(g_ustStyle), static_cast<LONG>(g_ustHold),
