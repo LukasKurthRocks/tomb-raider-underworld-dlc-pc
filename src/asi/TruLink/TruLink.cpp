@@ -245,6 +245,9 @@ tlact::DriveCtl g_dc = {{}, 0, "joint.drive", DriveEnded};
 tlact::Drive &g_drv = g_dc.d;
 volatile LONG &g_driveOn = g_dc.on;
 bool g_onGameThread = false;                   // 0.4: set while a job runs (the joint getters are game-thread only)
+volatile LONG g_holdCount = 0;                 // 0.5.5 (TRB4 2): holds in use; HoldTick once per pad poll
+bool g_unitIdOk = false;                       // 0.5.5: GameTracker +0xc0 checked (hold ends on a unit change)
+void HoldTick();                               // 0.5.5: section "hold" below the snapshots
 bool g_grp[tlobj::kGrpCount];                  // 0.4: byte check groups (Start)
 int g_grpRows[tlobj::kGrpCount];
 int g_grpBad = -1;
@@ -394,6 +397,7 @@ DWORD WINAPI PadHook(DWORD index, void *state) {
     }
     if (g_job.state == kJobQueued) RunJob();
     if (g_driveOn) RunDriveTick();
+    if (g_holdCount) HoldTick();                                // 0.5.5 (TRB4 2): every read is guarded inside
     TlsSetValue(g_tls, nullptr);
     return result;
 }
@@ -538,6 +542,8 @@ void CmdHelp() {
               "write32 <addr> <value> [force] | writef <addr> <float> [force]\n"
               "write.journal [clear] | write.undo [n | all | #<row>] [force]   every write with its old bytes; undo\n"
               "                              only where memory still holds the written bytes (force: anyway)\n"
+              "hold <addr> <type> <value> [ms] [force] | hold list | hold off <addr|#i|all> [restore]\n"
+              "                              rewrite a data value at every pad poll (16 at most); ends on unit change\n"
               "player                        player instance + position (+0x20)\n"
               "camera                        current camera + mode | camera <mode> | camera restore (game thread)\n"
               "post <instance> <msg> <data>  INSTANCE_Post on the game thread (instance may be 'player')\n"
@@ -601,6 +607,7 @@ void CmdStatus() {
     for (int g = 0; g < tlobj::kGrpCount; ++g) g_out.Add(" %s %d", tlobj::kGrpNames[g], g_grp[g] ? 1 : 0);
     g_out.Add("\njournal %d entries, joint.drive %s\n", g_jCount, g_driveOn ? "running" : "idle");
     g_out.Add("write.journal %d rows (%d not undone)\n", WjRows(), WjOpen());       // 0.5.5 (TRB4 1)
+    g_out.Add("hold %ld in use, unit id check %d\n", g_holdCount, g_unitIdOk ? 1 : 0);  // 0.5.5 (TRB4 2)
     g_out.Add(".\n");
 }
 
@@ -1848,6 +1855,233 @@ void CmdDiff(char **tok, int count, bool force) {
     }
 }
 
+// ---- 0.5.5 (TRB4 part 2): hold <addr> <type> <value> [ms], hold list, hold off <addr|#i|all> [restore] ----
+//
+// A held value is written again at every pad poll on the game thread (TruLink's PadHook, once per frame, after the
+// game's XInputGetState) whenever memory no longer holds it - like a Cheat Engine freeze. Only writable data pages (code
+// or read-only pages: write / patch.on), at most kHoldMax holds, one per address (a new hold on a held address replaces
+// the value). A hold ends by itself on a unit change (GameTracker +0xc0 = Lara's current stream unit id; the address is
+// checked at load against the game's own read at 0x5de379, as TruMenu's kUnitId / kDefaultCostume), after its [ms], when
+// the page is no longer writable or a read / write faults, and with the game. "hold off" leaves the last held value in
+// memory; "hold off ... restore" writes the value from before the hold back where memory still holds the held value.
+// The list is changed by the server thread under g_holdLock; the game thread only tries the lock (never waits).
+const int kHoldMax = 16;
+const DWORD kUnitId = 0x00e7f148;                    // GameTracker +0xc0, current stream unit id
+const DWORD kUnitIdUse = 0x005de379;                 // mov ecx, [0x00e7f148] (unit default costume, TruMenu)
+const BYTE kUnitIdUseBytes[] = {0x8b, 0x0d, 0x48, 0xf1, 0xe7, 0x00};
+CRITICAL_SECTION g_holdLock;
+struct Hold {
+    bool used;
+    int type;
+    DWORD address, raw, before, unit, start, ms;
+    LONG polls, writes;
+};
+Hold g_holds[kHoldMax];
+char g_holdLastEnd[224] = "none";
+
+// committed, writable, no guard page, [address, address + length) inside one region
+bool WritableNow(DWORD address, DWORD length) {
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!VirtualQuery(reinterpret_cast<void *>(address), &mbi, sizeof(mbi))) return false;
+    const DWORD end = reinterpret_cast<DWORD>(mbi.BaseAddress) + static_cast<DWORD>(mbi.RegionSize);
+    if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)) || !(mbi.Protect & kWritable)) return false;
+    return address + length > address && address + length <= end;
+}
+
+// value text of a type -> raw low bytes; integers must fit the type (signed or unsigned)
+bool HoldRaw(int type, const char *s, DWORD *raw) {
+    if (type == kTypeFloat) {
+        char *end = nullptr;
+        const double d = strtod(s, &end);
+        if (end == s || *end) return false;
+        const float f = static_cast<float>(d);
+        memcpy(raw, &f, 4);
+        return true;
+    }
+    DWORD v = 0;
+    if (!ParseNumber(s, &v)) return false;
+    const DWORD size = kTypeSizes[type];
+    if (size < 4) {
+        const LONG sv = static_cast<LONG>(v);
+        const LONG lo = size == 1 ? -128 : -32768, hi = size == 1 ? 255 : 65535;
+        if (sv < lo || sv > hi) return false;
+        v &= size == 1 ? 0xffu : 0xffffu;
+    }
+    *raw = v;
+    return true;
+}
+
+// ends hold i (caller holds g_holdLock); one log line, kept for hold list
+void HoldEndLocked(int i, const char *why) {
+    Hold &h = g_holds[i];
+    char v[40];
+    FormatValue(h.type, h.raw, v, sizeof(v));
+    _snprintf_s(g_holdLastEnd, sizeof(g_holdLastEnd), _TRUNCATE, "#%d 0x%08lx %s = %s ended: %s after %lu ms (%ld polls, %ld writes)",
+                i, h.address, kTypeNames[h.type], v, why, GetTickCount() - h.start, h.polls, h.writes);
+    Log(1, "hold %s", g_holdLastEnd);
+    h.used = false;
+    InterlockedDecrement(&g_holdCount);
+}
+
+// game thread, once per pad poll
+void HoldTick() {
+    if (!TryEnterCriticalSection(&g_holdLock)) return;         // the server thread changes the list: next poll
+    DWORD unit = 0;
+    const bool haveUnit = ReadBytes(kUnitId, reinterpret_cast<BYTE *>(&unit), 4);
+    const DWORD now = GetTickCount();
+    for (int i = 0; i < kHoldMax; ++i) {
+        Hold &h = g_holds[i];
+        if (!h.used) continue;
+        if (!haveUnit || unit != h.unit) {
+            char why[80];
+            _snprintf_s(why, sizeof(why), _TRUNCATE, "unit change (unit id %lu -> %lu)", h.unit, haveUnit ? unit : 0);
+            HoldEndLocked(i, why);
+            continue;
+        }
+        if (h.ms && now - h.start >= h.ms) { HoldEndLocked(i, "time up"); continue; }
+        const DWORD size = kTypeSizes[h.type];
+        if (!WritableNow(h.address, size)) { HoldEndLocked(i, "page no longer writable"); continue; }
+        ++h.polls;
+        DWORD cur = 0;
+        if (!ReadBytes(h.address, reinterpret_cast<BYTE *>(&cur), size)) { HoldEndLocked(i, "access fault (read)"); continue; }
+        if (!memcmp(&cur, &h.raw, size)) continue;
+        if (!CopyGuarded(h.address, reinterpret_cast<const BYTE *>(&h.raw), size)) { HoldEndLocked(i, "access fault (write)"); continue; }
+        ++h.writes;
+    }
+    LeaveCriticalSection(&g_holdLock);
+}
+
+// '#i' or an address (expression) of a hold in use, else -1 (caller holds g_holdLock)
+int HoldFindLocked(const char *key) {
+    DWORD v = 0;
+    if (key[0] == '#') {
+        if (!ParseNumber(key + 1, &v) || v >= static_cast<DWORD>(kHoldMax) || !g_holds[v].used) return -1;
+        return static_cast<int>(v);
+    }
+    char err[128];
+    if (!ParseAddress(key, &v, err, sizeof(err))) return -1;
+    for (int i = 0; i < kHoldMax; ++i)
+        if (g_holds[i].used && g_holds[i].address == v) return i;
+    return -1;
+}
+
+void HoldListLocked() {
+    g_out.Add("ok+ hold %ld of %d (#i address type value before-hold unit polls writes age left)\n", g_holdCount, kHoldMax);
+    const DWORD now = GetTickCount();
+    for (int i = 0; i < kHoldMax; ++i) {
+        const Hold &h = g_holds[i];
+        if (!h.used) continue;
+        char v[40], b[40], left[32];
+        FormatValue(h.type, h.raw, v, sizeof(v));
+        FormatValue(h.type, h.before, b, sizeof(b));
+        if (h.ms) _snprintf_s(left, sizeof(left), _TRUNCATE, "%ld ms", static_cast<long>(h.ms - (now - h.start)));
+        else strncpy_s(left, sizeof(left), "until off", _TRUNCATE);
+        g_out.Add("#%d 0x%08lx %s %s %s unit %lu %ld %ld %lu ms %s\n", i, h.address, kTypeNames[h.type], v, b, h.unit,
+                  h.polls, h.writes, now - h.start, left);
+    }
+    g_out.Add("last end: %s\n.\n", g_holdLastEnd);
+}
+
+// hold off <addr|#i|all> [restore]
+void HoldOffLocked(char **tok, int count) {
+    if (count < 3) { g_out.Add("err usage: hold off <addr|#i|all> [restore]\n"); return; }
+    const bool restore = count > 3 && !_stricmp(tok[3], "restore");
+    if (count > 3 && !restore) { g_out.Add("err unknown option '%s' (restore)\n", tok[3]); return; }
+    const bool all = !_stricmp(tok[2], "all");
+    const int only = all ? -1 : HoldFindLocked(tok[2]);
+    if (!all && only < 0) { g_out.Add("err no hold '%s' (hold list)\n", tok[2]); return; }
+    if (all && !g_holdCount) { g_out.Add("ok hold off all: nothing held\n"); return; }
+    g_out.Add("ok+ hold off %s%s\n", tok[2], restore ? " restore" : "");
+    for (int i = 0; i < kHoldMax; ++i) {
+        Hold &h = g_holds[i];
+        if (!h.used || (!all && i != only)) continue;
+        char v[40], b[40], note[96] = "";
+        FormatValue(h.type, h.raw, v, sizeof(v));
+        FormatValue(h.type, h.before, b, sizeof(b));
+        const DWORD size = kTypeSizes[h.type];
+        DWORD cur = 0;
+        const bool readable = WritableNow(h.address, size) && ReadBytes(h.address, reinterpret_cast<BYTE *>(&cur), size);
+        if (restore && readable && !memcmp(&cur, &h.raw, size)) {
+            const bool written = CopyGuarded(h.address, reinterpret_cast<const BYTE *>(&h.before), size);
+            _snprintf_s(note, sizeof(note), _TRUNCATE, ", %s %s", b, written ? "written back" : "NOT written back (access fault)");
+        } else if (restore)
+            _snprintf_s(note, sizeof(note), _TRUNCATE, ", not restored: memory no longer holds %s", v);
+        g_out.Add("#%d 0x%08lx %s = %s off after %ld polls, %ld writes (before the hold: %s)%s\n", i, h.address,
+                  kTypeNames[h.type], v, h.polls, h.writes, b, note);
+        HoldEndLocked(i, restore ? "hold off restore" : "hold off");
+    }
+    g_out.Add(".\n");
+}
+
+// hold <addr> <type> <value> [ms] [force]
+void HoldStartLocked(DWORD address, int type, DWORD raw, DWORD before, DWORD unit, DWORD ms, const char *text) {
+    int slot = -1;
+    bool replaced = false;
+    for (int i = 0; i < kHoldMax && slot < 0; ++i)
+        if (g_holds[i].used && g_holds[i].address == address) { slot = i; replaced = true; }
+    for (int i = 0; i < kHoldMax && slot < 0; ++i)
+        if (!g_holds[i].used) slot = i;
+    if (slot < 0) { g_out.Add("err all %d holds in use (hold off)\n", kHoldMax); return; }
+    Hold &h = g_holds[slot];
+    if (replaced) before = h.before;                           // keep the value from before the first hold
+    memset(&h, 0, sizeof(h));
+    h.type = type;
+    h.address = address;
+    h.raw = raw;
+    h.before = before;
+    h.unit = unit;
+    h.start = GetTickCount();
+    h.ms = ms;
+    h.used = true;
+    if (!replaced) InterlockedIncrement(&g_holdCount);
+    char v[40], b[40], unitName[64] = "";
+    FormatValue(type, raw, v, sizeof(v));
+    FormatValue(type, before, b, sizeof(b));
+    if (!tlobj::UnitName(unit, unitName, sizeof(unitName))) strncpy_s(unitName, sizeof(unitName), "?", _TRUNCATE);
+    char until[48] = "";
+    if (ms) _snprintf_s(until, sizeof(until), _TRUNCATE, " / %lu ms", ms);
+    g_out.Add("ok hold #%d 0x%08lx %s = %s (was %s)%s: written at every pad poll until hold off / unit change (unit %lu %s)%s\n",
+              slot, address, kTypeNames[type], v, b, replaced ? " replaced" : "", unit, unitName, until);
+    Log(1, "hold #%d 0x%08lx (%s) %s = %s (was %s)%s, unit %lu %s%s", slot, address, text, kTypeNames[type], v, b,
+        replaced ? " replaced" : "", unit, unitName, until);
+}
+
+void CmdHold(char **tok, int count, bool force) {
+    const char kUsage[] = "err usage: hold <addr> <type> <value> [ms] [force] | hold list | hold off <addr|#i|all> [restore]\n";
+    if (count < 2) { g_out.Add("%s", kUsage); return; }
+    if (!_stricmp(tok[1], "list")) {
+        EnterCriticalSection(&g_holdLock);
+        HoldListLocked();
+        LeaveCriticalSection(&g_holdLock);
+        return;
+    }
+    if (!_stricmp(tok[1], "off")) {
+        EnterCriticalSection(&g_holdLock);
+        HoldOffLocked(tok, count);
+        LeaveCriticalSection(&g_holdLock);
+        return;
+    }
+    if (count < 4 || count > 5) { g_out.Add("%s", kUsage); return; }
+    if (!g_hookOk) { g_out.Add("err hold needs the pad poll hook (status)\n"); return; }
+    if (!g_unitIdOk) { g_out.Add("err unit id check at 0x%08lx failed (other exe?) - no hold without the unit-change stop\n", kUnitIdUse); return; }
+    char err[160];
+    DWORD address = 0, raw = 0, ms = 0, unit = 0, before = 0;
+    int type = 0;
+    if (!ParseAddress(tok[1], &address, err, sizeof(err))) { g_out.Add("err %s\n", err); return; }
+    if (!ParseType(tok[2], &type)) { g_out.Add("err unknown type '%s' (u8 s8 u16 s16 u32 s32 float)\n", tok[2]); return; }
+    if (!HoldRaw(type, tok[3], &raw)) { g_out.Add("err bad %s value '%s'\n", kTypeNames[type], tok[3]); return; }
+    if (count == 5 && (!ParseNumber(tok[4], &ms) || !ms || ms > 86400000)) { g_out.Add("err ms 1..86400000\n"); return; }
+    const DWORD size = kTypeSizes[type];
+    const char *why = CheckRange(address, size, true, force);
+    if (why) { g_out.Add("err 0x%08lx: %s\n", address, why); return; }
+    if (!WritableNow(address, size)) { g_out.Add("err 0x%08lx: not a writable data page (code / read-only: write or patch.on)\n", address); return; }
+    if (!Read32(kUnitId, &unit) || !unit) { g_out.Add("err no unit loaded (unit id 0) - a hold needs a level\n"); return; }
+    if (!ReadBytes(address, reinterpret_cast<BYTE *>(&before), size)) { g_out.Add("err 0x%08lx: access fault (caught)\n", address); return; }
+    EnterCriticalSection(&g_holdLock);
+    HoldStartLocked(address, type, raw, before, unit, ms, tok[1]);
+    LeaveCriticalSection(&g_holdLock);
+}
+
 // ---- 0.4: live object inspection and manipulation (README "Objects (0.4)") ----
 //
 // All obj.* / uber.* / sticky.* / joint.* commands run as ONE job on the game thread (kKindObj, ObjRun): the server
@@ -2903,6 +3137,7 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "writef")) CmdWrite32(tok, count, force, true);
     else if (!_stricmp(cmd, "write.undo")) CmdWriteUndo(tok, count, force);             // 0.5.5 (TRB4 1)
     else if (!_stricmp(cmd, "write.journal")) CmdWriteJournal(tok, count);
+    else if (!_stricmp(cmd, "hold")) CmdHold(tok, count, force);                         // 0.5.5 (TRB4 2)
     else if (!_stricmp(cmd, "player")) CmdPlayer();
     else if (!_stricmp(cmd, "camera")) CmdCamera(tok, count);
     else if (!_stricmp(cmd, "post")) CmdPost(tok, count);
@@ -3101,8 +3336,9 @@ void Start(HMODULE self) {
     g_postOk = BytesAt(kInstancePost, kInstancePostBytes, sizeof(kInstancePostBytes));
     g_tableOk = BytesAt(kFindObject, kFindObjectBytes, sizeof(kFindObjectBytes)) &&
                 BytesAt(kFindObjectLoop, kFindObjectLoopBytes, sizeof(kFindObjectLoopBytes));
-    Log(1, "code checks: pad call %d, CAMERA_SetMode %d, camera restore %d, INSTANCE_Post %d, object table %d", callOk,
-        g_cameraOk, g_restoreOk, g_postOk, g_tableOk);
+    g_unitIdOk = BytesAt(kUnitIdUse, kUnitIdUseBytes, sizeof(kUnitIdUseBytes));   // 0.5.5 (TRB4 2): hold's unit stop
+    Log(1, "code checks: pad call %d, CAMERA_SetMode %d, camera restore %d, INSTANCE_Post %d, object table %d, unit id %d",
+        callOk, g_cameraOk, g_restoreOk, g_postOk, g_tableOk, g_unitIdOk);
     g_grpBad = tlobj::RunChecks(g_grp, &g_grpFirstBad, g_grpRows);   // 0.4: object commands (TruLinkObj.h rows)
     char groups[256] = "";
     for (int g = 0; g < tlobj::kGrpCount; ++g) {
@@ -3133,6 +3369,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         DisableThreadLibraryCalls(instance);
         InitializeCriticalSection(&g_logLock);
+        InitializeCriticalSection(&g_holdLock);                // 0.5.5 (TRB4 2)
         Start(instance);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_stop = 1;
