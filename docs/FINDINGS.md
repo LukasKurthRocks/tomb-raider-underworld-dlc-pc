@@ -13,10 +13,4 @@ every new engine fact goes into the matching ENGINE.md section in the same commi
 | Engine functions and crashes (fmod / light / SoundPlex guards, D3D boot crash, uber command list, script VM) | sections 7.1, 9, 16, 18.1, 18.5 |
 | Cutscene command lists, grapple ring records (tag 0x404) | section 2 |
 | Audio history (silence first, then XMA -> IMA ADPCM), u16-swapped SoundPlex type words | sections 18.1, 18.4 |
-
-## Taken from upstream after the move (not yet in ENGINE.md)
-
-Lines upstream added to its own FINDINGS.md later (#50), kept here word for word so both files stay comparable; ENGINE.md
-section 2 still has to take them over.
-
-* DLC-new Symbols (type 100, Xbox id above the base map's largest Xbox Symbol 16348) are written as Xbox id + **480** (PC max 16828 - 16348); the base pair 16348 -> 10718 is fixed too. The numbers are fixed in `docs/data/dlc_symbol_shift.json` and read by `tools/dlc_generic.py`: a learned map rebuilt without its top pair would otherwise give 481 and move every DLC-new Symbol by one. Offline: the B270 kit's DLC scripts use 480 (38 220 script values checked by the community fork, none at 481); with the fixed file `DlcIds.sym` is unchanged on all 65 536 values for our map and equal to it for a map without 16348.
+| DLC-new Symbol rule with fixed numbers 16348 / 16828 / 480 and the pair 16348 -> 10718 (upstream #50, its FINDINGS line word for word) | section 2 |

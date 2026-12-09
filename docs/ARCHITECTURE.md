@@ -91,10 +91,12 @@ sections give id maps and word-conversion rules, which are then applied to the X
 | `dtpid_evidence.pkl` | which DTP words holding DTP ids are remapped (96.86 % rule precision, F32) | `dtpid_evidence` (Prep) | `dtpid_sweep` (extra fixes) |
 
 **Symbols and calibration.** `DlcIds.sym()` maps an Xbox Symbol through the learned map; DLC-new symbols above the
-Xbox maximum are shifted, unmapped base-range symbols are guessed from a neighbour (F27, F33). Two values are
-measured on B138 and are therefore calibration, not base-pair learning: `DLC_SYM_SHIFT = 480` in `dlc_generic.py`
-(the rule gives 481, F29) and the 167 Symbol values in `docs/data/b138_symbol_calibration.json`, used for exact
-lookups only (`TRUDLC_SYM_EXTRA` = another file or `off`, F35). `generic_symbols.py seed` applies its range guard to
+Xbox maximum are shifted, unmapped base-range symbols are guessed from a neighbour (F27, F33). The DLC-new rule uses
+fixed numbers from `docs/data/dlc_symbol_shift.json` (upstream #50): Xbox max 16348, PC max 16828, shift 480 and the
+fixed pair 16348 -> 10718, not values derived from the learned map (a map without its top pair gave 481, F29); a map
+that contradicts the file stops the converter (ENGINE.md section 2). The 167 Symbol values in
+`docs/data/b138_symbol_calibration.json` are measured on B138 and therefore calibration, not base-pair learning; used
+for exact lookups only (`TRUDLC_SYM_EXTRA` = another file or `off`, F35). `generic_symbols.py seed` applies its range guard to
 its own result since F27 (one bogus entry 0xBEEB had set the shift to 0).
 
 **Render tables** (`work/render/`, step Assemble; dependency table in F28):

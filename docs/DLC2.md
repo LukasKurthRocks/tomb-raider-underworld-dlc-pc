@@ -350,9 +350,10 @@ Every step needs another reference - the Xbox source, rules learned from the bas
 - Tools that read overlay folders: `load_overlay` paths are relative to the current folder, `dtp_audit.overlay`
   relative to `work/` - a wrong path silently scans 0 files [25].
 - Symbol ids: check `work/generic/dlc_idmap.json` sym_info before converting - `xbox_max` must be the real
-  Xbox maximum (base 16347, TU 19634), `shift` > 0. A bogus learned symbol (0xBEEB from the effect-DTP marker)
+  Xbox maximum (base 16348, TU 19634), `shift` > 0. A bogus learned symbol (0xBEEB from the effect-DTP marker)
   once set the maximum to 48875 and shifted thousands of script words in DLC 1 [27]; fixed in `generic_symbols.py`.
-  DLC-new symbols are shifted by `DLC_SYM_SHIFT = 480` (measured on B138; the rule gives 481) [29] - with both
+  DLC-new symbols are shifted by 480: since upstream #50 Xbox max 16348, PC max 16828, shift 480 and the pair
+  16348 -> 10718 are fixed in `docs/data/dlc_symbol_shift.json` (a learned map without 16348 gave 481) [29] - with both
   fixes DLC 1 scripts went from 79.5 % to 95.4 % = B138. For DLC 2 the same shift applies (one symbol space); a
   wrong shift shows up as a constant delta in `script_diff.py`'s histogram, but DLC 2 has no B138 to compare - so
   this DLC 1 calibration is what DLC 2 relies on. Since 2026-10-29 also 167 Symbol values missing from the learned
