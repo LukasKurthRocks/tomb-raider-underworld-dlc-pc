@@ -5395,6 +5395,7 @@ KOPTS_CHANGES = (
     ('0.23.17', ('Log:CameraRequests', 'Log:Target', 'Log:MarkupAutoDump', 'Log:CineLara'), ()),
     ('0.23.18', ('Lamp:PresetNearRange', 'Lamp:PresetNearPower', 'Lamp:PresetRoomRange', 'Lamp:PresetRoomPower',
                  'Lamp:PresetHallRange', 'Lamp:PresetHallPower', 'Lamp:PresetWideRange', 'Lamp:PresetWidePower'), ()),
+    ('0.23.22', ('Frame:SlowMs', 'Frame:SpikeLog', 'Frame:SpikeMaxPerSecond'), ()),
 )
 
 

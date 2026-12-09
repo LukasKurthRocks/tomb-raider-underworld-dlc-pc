@@ -568,6 +568,15 @@ const OptDef kOpts[] = {
                          "load): caller, block counts,\nmoved blocks, dead bits, buffered / waiting, the inventory ids "
                          "with their blocks (the two memcpy calls 0x557127 /\n0x5571a3 point at TruMenu while 1). Live "
                          "(read about once a second); 0 = the game's calls untouched"},
+    // 0.23.22 (FRM1): frame time between two Present calls (section "0.22.96 frame time")
+    {"Frame", "SlowMs", "50", "0.23.22: a frame longer than this many ms is slow (20 .. 1000; before: the fixed 33.4 ms = "
+                              "the 30 fps step itself,\nwhich counted 42 - 46 % of a steady 30 fps minute) - the [Frame] "
+                              "minute line, frame.now and the slow-frame lines (item frame.slowms)"},
+    {"Frame", "SpikeLog", "1", "0.23.22: 1 = one [Frame] slow frame line per frame over SlowMs (time, ms, unit, main state, "
+                               "cinematic, the game.status word\nand loading screen of module Pad) and a [Frame] 10 s "
+                               "summary when that window had slow frames; 0 = none (item frame.spikes)"},
+    {"Frame", "SpikeMaxPerSecond", "2", "0.23.22: at most this many slow frame lines per second (1 .. 30); the others are "
+                                        "only counted in the 10 s summary (item frame.spikerate)"},
     {"Favorites", "Ids", "", "item ids on the \"Quick access / Favourites\" page (comma list); empty = default list. Y on an "
                              "item in the menu\npins / unpins it and rewrites this line (TruLink: menu fav.add <id> / "
                              "fav.del <id> / fav.list). 0.21.8: an entry may be\n<id>|<argument> (a bar row with an "
@@ -48760,6 +48769,12 @@ void ValGlyphStatus(char *o, size_t n) {
 // 0.23.1 (MOD1): struct Item is in TruMenu_Module.h; the golden.* items are in TruMenu_Golden.cpp (kGoldenItems, in
 // place of the row TRUMENU_MODULE_ITEMS("Golden") below)
 void ValFrameNow(char *o, size_t n);        // 0.22.96, section "0.22.96 frame time" before Render
+void ValFrameSpikes(char *o, size_t n);     // 0.23.22 (FRM1), same section
+bool RunFrameSpikes(const char *arg, char *o, size_t n);
+void ValFrameSlowMs(char *o, size_t n);
+bool RunFrameSlowMs(const char *arg, char *o, size_t n);
+void ValFrameSpikeRate(char *o, size_t n);
+bool RunFrameSpikeRate(const char *arg, char *o, size_t n);
 // 0.22.97 (GS4), section "0.22.97 reward.goto" after RunCpJump
 bool RunRewardGoto(const char *arg, char *o, size_t n);
 // 0.22.98 (GS6), sections "weapon.take", "reward.reset", "[DLC2] DPad" after the golden shotgun's former place
@@ -49915,8 +49930,19 @@ const Item kItems[] = {
      ValDvLegend, RunDvLegend},
     {"dbg.status", "info", "0.14: debug view checks, layers on, what the last frame drew", false, ValDvStatus, nullptr},
     {"frame.now", "info", "0.22.96: frame time between two Present calls - this minute and the last finished one (mean, "
-                          "longest, frames over 33.4 / 100 ms); TruMenu.log has one [Frame] line a minute", false,
-     ValFrameNow, nullptr},
+                          "longest, frames over [Frame] SlowMs (0.23.22, default 50; was 33.4) / 100 ms); TruMenu.log has "
+                          "one [Frame] line a minute", false, ValFrameNow, nullptr},
+    {"frame.spikes", "bool", "0.23.22 (FRM1) 1|0: one [Frame] slow frame line per frame over [Frame] SlowMs (ms, Present "
+                             "number, unit, main state, cinematic, the game.status word and loading screen of module Pad, "
+                             "TruMenu open) - at most [Frame] SpikeMaxPerSecond a second - and a [Frame] 10 s summary "
+                             "(count, longest, means, the lines' own time) when the window had slow frames; read only "
+                             "([Frame] SpikeLog, default 1)", false, ValFrameSpikes, RunFrameSpikes},
+    {"frame.slowms", "action", "0.23.22 (FRM1) <20 .. 1000>: a frame longer than this many ms is slow - the [Frame] "
+                               "minute line, frame.now and the slow frame lines ([Frame] SlowMs, default 50)", false,
+     ValFrameSlowMs, RunFrameSlowMs},
+    {"frame.spikerate", "action", "0.23.22 (FRM1) <1 .. 30>: at most this many [Frame] slow frame lines a second, the "
+                                  "rest only counted in the 10 s summary ([Frame] SpikeMaxPerSecond, default 2)", false,
+     ValFrameSpikeRate, RunFrameSpikeRate},
     {"dbg.names", "bool", "0.14: object names - the name (live PC object list) and intro id of every instance matching "
                           "[Debug] NameMatch, nearest to the camera first", false, ValDvNames, RunDvNames, kTmSet, nullptr,
      false, "explore"},                      // 0.23.15 (DS1): set Explore
@@ -55385,6 +55411,13 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
     {"Darstellung: Stand", "Display state", "dbg.style", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
     {"Debug: Stand", "Debug state", "dbg.status", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
     {"Bildzeit (letzte Minute)", "Frame time (last minute)", "frame.now", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},   // 0.22.96
+    // 0.23.22 (FRM1): slow frames to the log ([Frame] SpikeLog / SlowMs / SpikeMaxPerSecond)
+    {"Langsame Bilder ins Log ([Frame])", "Slow frames to the log ([Frame])", "frame.spikes", "", kQbBool, -1, kQcNone, 0,
+     kQbGrey, 0},
+    {"Grenze langsames Bild ... (ms)", "Slow frame limit ... (ms)", "frame.slowms", "", kQbAction, -1, kQcNone, 0, kQbGrey,
+     kQfLine},
+    {"Langsame Bilder: Zeilen je Sekunde ...", "Slow frames: lines a second ...", "frame.spikerate", "", kQbAction, -1,
+     kQcNone, 0, kQbGrey, kQfLine},
     // 0.22.62 (S1 c): object data to the log (obj.track) - a diagnosis, not a display
     {"Objekt-Daten (Log)", "Object data (log)", "-", "dbg_track", kQbGroup, -1, kQcNone, 0, kQbGrey, 0},
     {"Objekt verfolgen ... (Id on|off)", "Track an object ... (id on|off)", "obj.track", "", kQbAction, -1, kQcNone, 0,
@@ -56639,6 +56672,10 @@ const QbHelp kQbHelp[] = {
     {"diag.start", "*", "Haken = mit Diagnose beim Start einschalten|Ticked = switched on with Diagnostics at start"},
     {"set.on", "*", "An = Mitglieder an, aus = nur die vom Satz|On = members on; off = only the ones it switched on"},
     {"set.member", "*", "Haken = der Satz schaltet diese Zeile mit|Ticked = the set switches this row too"},
+    // 0.23.22 (FRM1): slow frames ([Frame])
+    {"frame.spikes", "*", "Je langsames Bild eine [Frame]-Zeile, 10 s Summe|A [Frame] line per slow frame, 10 s summary"},
+    {"frame.slowms", "*", "Ab wie vielen ms ein Bild langsam ist (50)|From how many ms a frame is slow (50)"},
+    {"frame.spikerate", "*", "H\303\266chstens so viele Zeilen je Sekunde (2)|At most this many lines a second (2)"},
     // 0.22.94 (LL1b)
     {"lamp.solo", "*", "Alle anderen Lichter dunkel, endet bei Unit-Wechsel|Every other light dark (memory only), ends at "
                        "a unit change"},
@@ -81520,14 +81557,102 @@ void DrawFlightHint() {
 // ---- 0.22.96 frame time (game test 2026-12-05: "ruckelig" in DLC 2 could not be shown, the log had no frame time) ----
 // Wall clock between two Present calls (QueryPerformanceCounter, render thread = the Present hook). A gap of 1 s or
 // more (loading, window in the background) is counted as a pause, not as a frame. One TruMenu.log line per minute that
-// had frames: frames, mean, longest, frames over 33.4 ms (below 30 fps) and over 100 ms, the unit; frame.now shows the
-// running minute and the last finished one. Read only, no game memory, no hook of its own.
-struct FtWin { LONG frames, over33, over100, pauses; double sumMs, maxMs; };
+// had frames: frames, mean, longest, frames over [Frame] SlowMs (0.23.22; was the fixed 33.4 ms) and over 100 ms, the
+// unit; frame.now shows the running minute and the last finished one. Read only, no game memory, no hook of its own.
+// 0.23.22 (FRM1, O0253 / O0259: "ruckelig" in DLC 2 had no frame line to show it): with [Frame] SpikeLog one line per
+// slow frame (over SlowMs, below the 1 s pause) - at most [Frame] SpikeMaxPerSecond a second, the rest counted - and a
+// 10 s summary when that window had slow frames. The lines are written in the render thread; their own time is
+// measured and named in the summary ("these lines took"). Module Pad adds its game.status word through g_frameStatus.
+struct FtWin { LONG frames, overSlow, over100, pauses; double sumMs, maxMs; };
 FtWin g_ftNow = {}, g_ftDone = {};          // the running minute, the last finished one
 LONGLONG g_ftPrev = 0, g_ftFreq = 0;
 DWORD g_ftWinTick = 0;
 char g_ftLastUnit[64] = "", g_ftLastAt[16] = "";
 SRWLOCK g_ftLock = SRWLOCK_INIT;
+volatile LONG g_ftSlowMs = 50;               // [Frame] SlowMs (20 .. 1000)
+volatile LONG g_ftSpikeLog = 1;              // [Frame] SpikeLog
+volatile LONG g_ftSpikeMax = 2;              // [Frame] SpikeMaxPerSecond (1 .. 30)
+volatile LONG g_ftSpikeLines = 0;            // slow frame lines written this session (frame.spikes)
+void (*g_frameStatus)(char *o, size_t n) = nullptr;   // TruMenu_Module.h; set by module Pad (nullptr = no module)
+struct FtSpikeWin { LONG frames, slow, logged, skipped, pauses; double sumMs, slowSumMs, maxMs, ownMs; };
+FtSpikeWin g_ftSp = {};                      // the running 10 s window (render thread only)
+DWORD g_ftSpWinTick = 0, g_ftSpSecTick = 0;
+LONG g_ftSpSecLines = 0;                     // lines in the running second
+bool g_ftSpTold = false;                     // the settings line of this start is written
+char g_ftSpLast[400] = "no 10 s window with slow frames yet";   // guarded by g_ftLock
+double FtMsSince(const LARGE_INTEGER &from) {
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    return static_cast<double>(now.QuadPart - from.QuadPart) * 1000.0 / static_cast<double>(g_ftFreq);
+}
+// render thread: one slow frame line - unit, main state, cinematic (core), the state word of module Pad if built in
+void FtSpikeLine(double ms) {
+    char unit[64], state[24] = "?", status[200] = "";
+    CurrentUnit(unit, sizeof(unit));
+    DWORD mainState = 0;
+    if (ReadDword(kMainState, &mainState)) Out(state, sizeof(state), "%lu", mainState);
+    const char *cine = !g_cineOk ? "?" : CinematicNow() ? "yes" : "no";
+    void (*const statusOf)(char *, size_t) = g_frameStatus;
+    if (statusOf) {
+        char word[180];
+        statusOf(word, sizeof(word));
+        Out(status, sizeof(status), ", status %s", word);
+    }
+    const bool ours = g_menuOpen || g_qbOpen || g_radOpen;
+    Log(1, "[Frame] slow frame %.1f ms (over %ld ms), Present #%ld, unit '%s', main state %s, cinematic %s%s%s", ms,
+        static_cast<LONG>(g_ftSlowMs), static_cast<LONG>(g_dpFrame), unit, state, cine, status,
+        ours ? ", TruMenu menu / bar / ring open" : "");
+}
+// render thread: count a frame of the 10 s window, write its line when it is slow and the second has room
+void FtSpikeNote(double ms, DWORD tick) {
+    if (!g_ftSpikeLog) return;
+    if (ms >= 1000.0) { ++g_ftSp.pauses; return; }
+    ++g_ftSp.frames;
+    g_ftSp.sumMs += ms;
+    if (ms <= static_cast<double>(g_ftSlowMs)) return;
+    ++g_ftSp.slow;
+    g_ftSp.slowSumMs += ms;
+    if (ms > g_ftSp.maxMs) g_ftSp.maxMs = ms;
+    if (tick - g_ftSpSecTick >= 1000) { g_ftSpSecTick = tick; g_ftSpSecLines = 0; }
+    if (g_ftSpSecLines >= g_ftSpikeMax) { ++g_ftSp.skipped; return; }
+    ++g_ftSpSecLines;
+    ++g_ftSp.logged;
+    InterlockedIncrement(&g_ftSpikeLines);
+    LARGE_INTEGER start;
+    QueryPerformanceCounter(&start);
+    FtSpikeLine(ms);
+    g_ftSp.ownMs += FtMsSince(start);
+}
+// render thread, at the end of the first 10 s (the modules have started by then): one line with the settings
+void FtStartLine() {
+    g_ftSpTold = true;
+    Log(1, "[Frame] slow frame lines %s: over %ld ms, at most %ld a second, a 10 s summary; game.status word %s",
+        g_ftSpikeLog ? "on" : "off", static_cast<LONG>(g_ftSlowMs), static_cast<LONG>(g_ftSpikeMax),
+        g_frameStatus ? "from module Pad" : "left out (module Pad off)");
+}
+// render thread: every 10 s the window's summary (only a window with slow frames writes a line)
+void FtSpikeWindow(DWORD tick) {
+    if (!g_ftSpWinTick) g_ftSpWinTick = tick;
+    if (tick - g_ftSpWinTick < 10000) return;
+    if (!g_ftSpTold) FtStartLine();
+    const FtSpikeWin w = g_ftSp;
+    const double secs = (tick - g_ftSpWinTick) / 1000.0;
+    g_ftSp = {};
+    g_ftSpWinTick = tick;
+    if (!w.slow || !g_ftSpikeLog) return;
+    char unit[64], line[400];
+    CurrentUnit(unit, sizeof(unit));
+    const double mean = w.frames ? w.sumMs / w.frames : 0.0;
+    Out(line, sizeof(line), "%.1f s: %ld slow frame(s) over %ld ms of %ld (%ld logged, %ld over SpikeMaxPerSecond %ld), "
+        "longest %.1f ms, mean of the slow %.1f ms, mean of all %.1f ms (%.0f fps), %ld pause(s) of 1 s or more, these "
+        "lines took %.1f ms, unit '%s'", secs, w.slow, static_cast<LONG>(g_ftSlowMs), w.frames, w.logged, w.skipped,
+        static_cast<LONG>(g_ftSpikeMax), w.maxMs, w.slowSumMs / w.slow, mean, mean > 0.0 ? 1000.0 / mean : 0.0, w.pauses,
+        w.ownMs, unit);
+    AcquireSRWLockExclusive(&g_ftLock);
+    strncpy_s(g_ftSpLast, sizeof(g_ftSpLast), line, _TRUNCATE);
+    ReleaseSRWLockExclusive(&g_ftLock);
+    Log(1, "[Frame] %s", line);
+}
 void FtFrame() {
     LARGE_INTEGER c, f;
     if (!g_ftFreq) { QueryPerformanceFrequency(&f); g_ftFreq = f.QuadPart ? f.QuadPart : 1; }
@@ -81538,13 +81663,15 @@ void FtFrame() {
     if (!g_ftWinTick) g_ftWinTick = tick;
     if (!prev) return;
     const double ms = static_cast<double>(c.QuadPart - prev) * 1000.0 / static_cast<double>(g_ftFreq);
+    FtSpikeNote(ms, tick);
+    FtSpikeWindow(tick);
     AcquireSRWLockExclusive(&g_ftLock);
     if (ms >= 1000.0) ++g_ftNow.pauses;
     else {
         ++g_ftNow.frames;
         g_ftNow.sumMs += ms;
         if (ms > g_ftNow.maxMs) g_ftNow.maxMs = ms;
-        if (ms > 33.4) ++g_ftNow.over33;
+        if (ms > static_cast<double>(g_ftSlowMs)) ++g_ftNow.overSlow;
         if (ms > 100.0) ++g_ftNow.over100;
     }
     FtWin done = {};
@@ -81564,9 +81691,10 @@ void FtFrame() {
     ReleaseSRWLockExclusive(&g_ftLock);
     if (roll && done.frames) {
         const double mean = done.sumMs / done.frames;
-        Log(1, "[Frame] 60 s: %ld frame(s), mean %.1f ms (%.0f fps), longest %.1f ms, %ld over 33.4 ms, %ld over 100 ms, "
+        // 0.23.22: the limit's number in the line ("over 50 ms"), so old ("over 33.4 ms") and new logs read side by side
+        Log(1, "[Frame] 60 s: %ld frame(s), mean %.1f ms (%.0f fps), longest %.1f ms, %ld over %ld ms, %ld over 100 ms, "
                "%ld pause(s) of 1 s or more, unit '%s'", done.frames, mean, mean > 0.0 ? 1000.0 / mean : 0.0, done.maxMs,
-            done.over33, done.over100, done.pauses, g_ftLastUnit);
+            done.overSlow, static_cast<LONG>(g_ftSlowMs), done.over100, done.pauses, g_ftLastUnit);
     }
 }
 void ValFrameNow(char *o, size_t n) {
@@ -81576,14 +81704,74 @@ void ValFrameNow(char *o, size_t n) {
     strncpy_s(unit, sizeof(unit), g_ftLastUnit, _TRUNCATE);
     strncpy_s(at, sizeof(at), g_ftLastAt, _TRUNCATE);
     ReleaseSRWLockShared(&g_ftLock);
+    const LONG slowMs = g_ftSlowMs;
     const double meanNow = now.frames ? now.sumMs / now.frames : 0.0, meanLast = last.frames ? last.sumMs / last.frames : 0.0;
     char was[200] = "no finished minute yet";
     if (last.frames)
-        Out(was, sizeof(was), "minute to %s: %ld frames, mean %.1f ms (%.0f fps), longest %.1f ms, %ld over 33.4 ms, %ld "
+        Out(was, sizeof(was), "minute to %s: %ld frames, mean %.1f ms (%.0f fps), longest %.1f ms, %ld over %ld ms, %ld "
             "over 100 ms, unit '%s'", at, last.frames, meanLast, meanLast > 0.0 ? 1000.0 / meanLast : 0.0, last.maxMs,
-            last.over33, last.over100, unit);
-    Out(o, n, "this minute: %ld frames, mean %.1f ms (%.0f fps), longest %.1f ms, %ld over 33.4 ms, %ld over 100 ms; %s",
-        now.frames, meanNow, meanNow > 0.0 ? 1000.0 / meanNow : 0.0, now.maxMs, now.over33, now.over100, was);
+            last.overSlow, slowMs, last.over100, unit);
+    Out(o, n, "this minute: %ld frames, mean %.1f ms (%.0f fps), longest %.1f ms, %ld over %ld ms, %ld over 100 ms; %s",
+        now.frames, meanNow, meanNow > 0.0 ? 1000.0 / meanNow : 0.0, now.maxMs, now.overSlow, slowMs, now.over100, was);
+}
+// 0.23.22 (FRM1): frame.spikes / frame.slowms / frame.spikerate ([Frame] SpikeLog / SlowMs / SpikeMaxPerSecond)
+void ValFrameSpikes(char *o, size_t n) {
+    char last[400];
+    AcquireSRWLockShared(&g_ftLock);
+    strncpy_s(last, sizeof(last), g_ftSpLast, _TRUNCATE);
+    ReleaseSRWLockShared(&g_ftLock);
+    Out(o, n, "%ld (over %ld ms, at most %ld line(s) a second; %ld slow frame line(s) this session; last window: %s)",
+        static_cast<LONG>(g_ftSpikeLog), static_cast<LONG>(g_ftSlowMs), static_cast<LONG>(g_ftSpikeMax),
+        static_cast<LONG>(g_ftSpikeLines), last);
+}
+bool RunFrameSpikes(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_ftSpikeLog != 0);
+    InterlockedExchange(&g_ftSpikeLog, on ? 1 : 0);
+    IniKeepInt("Frame", "SpikeLog", on ? 1 : 0);
+    Log(1, "frame.spikes %d: [Frame] slow frame lines %s (over %ld ms, at most %ld a second, 10 s summary)", on ? 1 : 0,
+        on ? "on" : "off", static_cast<LONG>(g_ftSlowMs), static_cast<LONG>(g_ftSpikeMax));
+    Out(o, n, "frame.spikes %d", on ? 1 : 0);
+    return true;
+}
+void ValFrameSlowMs(char *o, size_t n) { Out(o, n, "%ld ms", static_cast<LONG>(g_ftSlowMs)); }
+// "<n>" in lo .. hi -> *value; false + usage in o
+bool FtIntArg(const char *arg, const char *usage, LONG lo, LONG hi, LONG *value, char *o, size_t n) {
+    const long v = arg && isdigit(static_cast<unsigned char>(arg[0])) ? atol(arg) : -1;
+    if (v < lo || v > hi) {
+        Out(o, n, "usage: %s", usage);
+        return false;
+    }
+    *value = v;
+    return true;
+}
+bool RunFrameSlowMs(const char *arg, char *o, size_t n) {
+    LONG v = 0;
+    if (!FtIntArg(arg, "frame.slowms <20 .. 1000 ms>", 20, 1000, &v, o, n)) return false;
+    InterlockedExchange(&g_ftSlowMs, v);
+    IniKeepInt("Frame", "SlowMs", v);
+    Log(1, "frame.slowms %ld: a frame over %ld ms is slow ([Frame] minute line, frame.now, slow frame lines)", v, v);
+    Out(o, n, "frame.slowms %ld", v);
+    return true;
+}
+void ValFrameSpikeRate(char *o, size_t n) { Out(o, n, "%ld a second", static_cast<LONG>(g_ftSpikeMax)); }
+bool RunFrameSpikeRate(const char *arg, char *o, size_t n) {
+    LONG v = 0;
+    if (!FtIntArg(arg, "frame.spikerate <1 .. 30 lines a second>", 1, 30, &v, o, n)) return false;
+    InterlockedExchange(&g_ftSpikeMax, v);
+    IniKeepInt("Frame", "SpikeMaxPerSecond", v);
+    Log(1, "frame.spikerate %ld: at most %ld slow frame line(s) a second", v, v);
+    Out(o, n, "frame.spikerate %ld", v);
+    return true;
+}
+// ReadOptions: a [Frame] key in lo .. hi, else its default
+LONG FtOpt(const char *ini, const char *key, LONG lo, LONG hi) {
+    const LONG v = OptInt(ini, "Frame", key);
+    return v >= lo && v <= hi ? v : atol(OptDefault("Frame", key));
+}
+void FtReadOptions(const char *ini) {
+    InterlockedExchange(&g_ftSlowMs, FtOpt(ini, "SlowMs", 20, 1000));
+    InterlockedExchange(&g_ftSpikeLog, OptInt(ini, "Frame", "SpikeLog") ? 1 : 0);
+    InterlockedExchange(&g_ftSpikeMax, FtOpt(ini, "SpikeMaxPerSecond", 1, 30));
 }
 // ---- end of 0.22.96 frame time ----
 
@@ -82383,6 +82571,7 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_tgOn, OptInt(ini, "Log", "Target") ? 1 : 0);            // 0.23.17 (TRB2 M33 a)
     InterlockedExchange(&g_mkAuto, OptInt(ini, "Log", "MarkupAutoDump") ? 1 : 0);
     InterlockedExchange(&g_clOn, OptInt(ini, "Log", "CineLara") ? 1 : 0);          // 0.23.17 (TRB2 M18)
+    FtReadOptions(ini);                                                             // 0.23.22 (FRM1): [Frame]
     g_musicInLevels = OptInt(ini, "Media", "MusicInLevels") != 0 ? 1 : 0;           // 0.9
     g_musicFade = OptInt(ini, "Media", "MusicFade");
     if (g_musicFade < 0 || g_musicFade > 300) g_musicFade = atoi(OptDefault("Media", "MusicFade"));

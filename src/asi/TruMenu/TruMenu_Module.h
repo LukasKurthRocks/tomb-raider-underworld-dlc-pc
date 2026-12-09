@@ -235,5 +235,8 @@ extern volatile DWORD g_renderThread;         // 0.23.20 (TL1): thread id of the
 // g_scriptLog = 1), after the core's own readers. Set by module Pad (game.mainmenu's player-status screen).
 extern void (*g_scriptLine)(const char *line);
 extern volatile LONG g_scriptLog;
+// 0.23.22 (FRM1): the game.status word and loading screen for a [Frame] slow frame line - render thread, cheap (no ring
+// walk). Set by module Pad (sub-module Status); nullptr = no module, the line leaves the part out.
+extern void (*g_frameStatus)(char *o, size_t n);
 
 }  // namespace trumenu

@@ -1259,8 +1259,9 @@ void StRing(StNow *s) {
         -2L, s->sub == 1 ? "open" : s->sub == 0 ? "closed" : "?", r.subOk ? static_cast<LONG>(r.sub) : -2L,
         s->locks[0] ? s->locks : "unread");
 }
-// any thread: everything game.status shows
-void StRead(StNow *s) {
+// any thread: everything game.status shows; ring = false leaves out the ring walk (0.23.22: the [Frame] slow frame line
+// in the render thread - "submenu" then reads as "mainmenu")
+void StRead(StNow *s, bool ring = true) {
     memset(s, 0, sizeof(*s));
     const DWORD now = GetTickCount();
     s->stateOk = ReadDword(kMainState, &s->state);
@@ -1282,7 +1283,9 @@ void StRead(StNow *s) {
     const DWORD present = static_cast<DWORD>(g_dpTick);
     s->frameAge = present ? now - present : 0xffffffff;
     s->frame = g_dpFrame;
-    StRing(s);
+    s->sub = -1;
+    if (ring) StRing(s);
+    else Out(s->ring, sizeof(s->ring), "ring not read");
     AcquireSRWLockExclusive(&g_stLock);
     if (s->stateOk) StSampleLocked(s->state, now);
     s->stateMs = g_st.stateAt ? now - g_st.stateAt : 0;
@@ -1330,6 +1333,13 @@ void ValGameStatus(char *o, size_t n) {
     StNow s;
     StRead(&s);
     StLine(s, o, n);
+}
+// 0.23.22 (FRM1): render thread, core g_frameStatus - the state word and the loading screen for a [Frame] slow frame line
+void StFrameStatus(char *o, size_t n) {
+    StNow s;
+    StRead(&s, false);
+    Out(o, n, "%s, loading screen %s, pause %s", s.word, s.load == 1 ? "shown" : s.load == 0 ? "off" : "?",
+        s.pause ? "yes" : "no");
 }
 // game thread (module tick): one [Status] line per change of the state word
 void StTick() {
@@ -1404,6 +1414,7 @@ void PadStart() {
     g_padMix = PadMix;
     g_scriptLine = PadScriptLine;             // 0.23.6: game.mainmenu's player-status screen
     InterlockedExchange(&g_stOn, 1);          // 0.23.20 (TL1): game.status / wait.state / the status exports
+    g_frameStatus = StFrameStatus;            // 0.23.22 (FRM1): the state word in the [Frame] slow frame lines
     const int misses = RingDegMisses();
     Log(misses ? 0 : 1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; "
         "[Pad] LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld); 0.23.20 game.status / "
@@ -1418,6 +1429,7 @@ void PadTick() {
 }
 void PadShutdown() {
     InterlockedExchange(&g_stOn, 0);
+    g_frameStatus = nullptr;
     g_padMix = nullptr;
     g_scriptLine = nullptr;
     InterlockedExchange(&g_runActive, 0);
