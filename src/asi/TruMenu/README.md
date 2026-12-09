@@ -2973,6 +2973,58 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.22 - FRM1: slow frames to the log, `[Frame] SlowMs` (2026-12-09)
+
+Built on 0.23.21 into the workspace folder `local_results/frm1_0912/build` (not installed; md5 of `TruMenu.asi`
+`f83ce5c05b4f74192f1432313a4db70a`, 3 570 176 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this
+build has been played. Why: a game test of 2026-12-05 / 06 felt "ruckelig" in DLC 2, but the log had no line to show
+it, and the 0.22.96 minute line counted every frame over the fixed 33.4 ms - that is the 30 fps step itself, so a
+steady 30 fps minute (1 798 frames, mean 33.4 ms) showed 747 - 830 "slow" frames (42 - 46 %).
+
+Changes (core, section "0.22.96 frame time" before `Render`; render thread = the Present hook, read only):
+
+- **`[Frame] SlowMs`** (default 50, 20 .. 1000; item `frame.slowms <ms>`): the limit of a slow frame. The minute line
+  now names the number: `[Frame] 60 s: 1799 frame(s), mean 33.4 ms (30 fps), longest 81.6 ms, 3 over 50 ms, 0 over
+  100 ms, 0 pause(s) of 1 s or more, unit 'dlc_dungeon'` (old logs: `over 33.4 ms`); `frame.now` likewise.
+- **`[Frame] SpikeLog`** (default 1; item `frame.spikes 1|0`): one line per frame over SlowMs and below 1 s (1 s or
+  more stays a pause, as before):
+  `[Frame] slow frame 87.3 ms (over 50 ms), Present #123456, unit 'dlc_dungeon', main state 1, cinematic no, status
+  level, loading screen off, pause no` - the stamp of the line is the time; `status ...` = module Pad's `game.status`
+  word, its loading screen and the game's pause (no ring walk: in the main menu a sub-ring reads as `mainmenu`);
+  `, TruMenu menu / bar / ring open` when one of ours is open (our own drawing costs time).
+- **`[Frame] SpikeMaxPerSecond`** (default 2, 1 .. 30; item `frame.spikerate <n>`): at most this many slow frame lines
+  per second, the rest only counted.
+- **10 s summary**, only for a window that had slow frames: `[Frame] 10.0 s: 14 slow frame(s) over 50 ms of 291 (9
+  logged, 5 over SpikeMaxPerSecond 2), longest 140.2 ms, mean of the slow 71.0 ms, mean of all 34.4 ms (29 fps), 0
+  pause(s) of 1 s or more, these lines took 3.1 ms, unit 'dlc_dungeon'` (example, not measured). "These lines took" =
+  the time TruMenu spent writing its slow frame lines in that window - the lines are written in the render thread and
+  can make the next frame slower themselves.
+- One settings line per start, after the first 10 s (the modules have started by then): `[Frame] slow frame lines on:
+  over 50 ms, at most 2 a second, a 10 s summary; game.status word from module Pad`.
+- Bar: Debug / display -> Display, under "Frame time (last minute)": "Slow frames to the log ([Frame])" (bool), "Slow
+  frame limit ... (ms)" and "Slow frames: lines a second ..." (right / X puts the item into the command line). Help rows
+  for all three. Each runner writes its key at once (`IniKeepInt`).
+- Checker `check_02322`; `KOPTS_CHANGES` row 0.23.22 (+3 keys).
+
+Module / plugin missing: the frame code stays in the core (render thread; modules have no Present callback - the
+workspace decision E14 is still open, this build follows its recommendation "core change" as a start value with a
+switch). With module Pad off or not built in, `g_frameStatus` stays empty: the lines leave the `status ...` part out,
+the settings line says `game.status word left out (module Pad off)`, no other message. With `SpikeLog=0` nothing is
+written or counted for the slow frame lines (the minute line stays). No game memory is written; reads: unit name, main
+state `[0xe7ed60]`, the cinematic test (only with its byte check, else `?`).
+
+### TO TEST 0.23.22
+
+(Claude alone over TruLink, workspace `docs\Befund-FRM1-0912.md` section "Testanleitung" FRM1 T1 - T8)
+
+- [ ] Start: about 10 s after the first frame TruMenu.log has the settings line `[Frame] slow frame lines on: over 50
+      ms, at most 2 a second, ...; game.status word from module Pad`.
+- [ ] `menu frame.slowms 20` in a level: slow frame lines (at most 2 a second) with unit, main state 1, `status level`;
+      a `[Frame] 10.0 s:` line every 10 s with `over SpikeMaxPerSecond 2`; then `menu frame.slowms 50`.
+- [ ] `menu frame.spikerate 1`: at most one line a second; `menu frame.spikes 0`: no slow frame / 10 s lines any more;
+      back with `frame.spikerate 2`, `frame.spikes 1`.
+- [ ] A level load: lines with main state 2 / `status loading`, the 10 s line counts the pauses of 1 s or more.
+
 ## 0.23.21 - TRB1b: hang levers by their placed id, joint rows not cut by the target rows (2026-12-09)
 
 Built on 0.23.20 into the workspace folder `local_results/trb1b_0912/build` (not installed; md5 of `TruMenu.asi`

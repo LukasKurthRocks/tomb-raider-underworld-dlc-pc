@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.21 (build TRB1b 2026-12-09, M26: joint.set takes the placed id of a multibody "
+const char *const kVersion = "TruMenu 0.23.22 (build FRM1 2026-12-09, frame time: [Frame] SlowMs (default 50, was the "
+    "fixed 33.4 ms) in the minute line and frame.now; frame.spikes ([Frame] SpikeLog 1): one [Frame] slow frame line per "
+    "frame over SlowMs with ms, Present number, unit, main state, cinematic and module Pad's game.status word / loading "
+    "screen, at most [Frame] SpikeMaxPerSecond (2) a second, a 10 s summary when the window had slow frames; "
+    "frame.slowms, frame.spikerate; before: 0.23.21 TRB1b 2026-12-09, M26: joint.set takes the placed id of a multibody "
     "object and drives the part whose graph watches that joint (dlc1_uo_goo_pit_lever 10713; the runtime ids of the parts "
     "change with every load), clear answers for a missing / runtime id; Puzzles nearby -> Targets: 'Pull down (solve)' "
     "under a hang lever with the placed id; the joint rows are no longer cut by the switch / plate / target rows; "

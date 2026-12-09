@@ -11948,6 +11948,97 @@ def check_02321():
                      'runtime-id hint, object named; Targets "Pull down (solve)" with the placed id; joint rows own cap)'
 
 
+def check_02322():
+    """0.23.22 (FRM1, workspace docs/Befund-FRM1-0912.md): kVersion starts with 0.23.22 FRM1 and keeps 0.23.21 TRB1b.
+    [Frame] SlowMs 50 / SpikeLog 1 / SpikeMaxPerSecond 2 in kOpts, read through FtReadOptions (SlowMs 20 .. 1000,
+    SpikeMaxPerSecond 1 .. 30, else the default) from ReadOptions. Frame code (render thread): no fixed 33.4 left in
+    FtFrame / ValFrameNow, the minute counter and line use g_ftSlowMs; FtFrame calls FtSpikeNote and FtSpikeWindow.
+    FtSpikeNote: nothing while SpikeLog is off, a frame of 1 s or more is a pause, the line only below the per-second
+    limit (the rest counted), the line's own time measured. FtSpikeWindow: 10 s, a line only for a window with slow
+    frames and SpikeLog on, the settings line once per start. FtSpikeLine: main state, cinematic behind g_cineOk, module
+    Pad's word through one copy of g_frameStatus. No game writes in the new functions. Items frame.spikes (bool) /
+    frame.slowms / frame.spikerate write their own key; rows on kQbDebug after frame.now, help rows. TruMenu_Module.h
+    declares g_frameStatus; module Pad sets it in PadStart (StFrameStatus = StRead without the ring walk) and clears it
+    in PadShutdown. README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.22 (build FRM1' not in ver or '0.23.21 TRB1b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.22 FRM1 part and keep the 0.23.21 TRB1b part')
+    for need in ('{"Frame", "SlowMs", "50", ', '{"Frame", "SpikeLog", "1", ', '{"Frame", "SpikeMaxPerSecond", "2", '):
+        if need not in src: problems.append('TruMenu.cpp: kOpts must hold %r' % need)
+    rd = fn_body(src, 'void FtReadOptions(')
+    for need in ('FtOpt(ini, "SlowMs", 20, 1000)', 'OptInt(ini, "Frame", "SpikeLog")', 'FtOpt(ini, "SpikeMaxPerSecond", 1, 30)'):
+        if need not in rd: problems.append('TruMenu.cpp: FtReadOptions must hold %r' % need)
+    if 'atol(OptDefault("Frame", key))' not in fn_body(src, 'LONG FtOpt('):
+        problems.append('TruMenu.cpp: FtOpt must fall back to the default')
+    if 'FtReadOptions(ini);' not in fn_body(src, 'void ReadOptions('):
+        problems.append('TruMenu.cpp: ReadOptions must call FtReadOptions')
+    ft = fn_body(src, 'void FtFrame(')
+    now = fn_body(src, 'void ValFrameNow(')
+    if '> 33.4)' in ft or 'over 33.4 ms, %ld' in ft + now or 'over33' in ft + now:
+        problems.append('TruMenu.cpp: FtFrame / ValFrameNow must not hold the fixed 33.4 any more')
+    for need in ('FtSpikeNote(ms, tick);', 'FtSpikeWindow(tick);', 'if (ms > static_cast<double>(g_ftSlowMs)) ++g_ftNow.overSlow;',
+                 'over %ld ms, %ld over 100 ms', 'static_cast<LONG>(g_ftSlowMs)'):
+        if need not in ft: problems.append('TruMenu.cpp: FtFrame must hold %r' % need)
+    note = fn_body(src, 'void FtSpikeNote(')
+    i_off, i_pause, i_limit, i_line = (note.find('if (!g_ftSpikeLog) return;'), note.find('if (ms >= 1000.0)'),
+                                       note.find('if (g_ftSpSecLines >= g_ftSpikeMax) { ++g_ftSp.skipped; return; }'),
+                                       note.find('FtSpikeLine(ms);'))
+    if not (0 <= i_off < i_pause < i_limit < i_line):
+        problems.append('TruMenu.cpp: FtSpikeNote must check SpikeLog, then the pause, then the per-second limit, then write')
+    if 'g_ftSp.ownMs += FtMsSince(start);' not in note:
+        problems.append('TruMenu.cpp: FtSpikeNote must measure the line\'s own time')
+    win = fn_body(src, 'void FtSpikeWindow(')
+    i_ten, i_gate, i_log = (win.find('< 10000) return;'), win.find('if (!w.slow || !g_ftSpikeLog) return;'),
+                            win.find('Log(1, "[Frame] %s", line);'))
+    if not (0 <= i_ten < i_gate < i_log) or 'if (!g_ftSpTold) FtStartLine();' not in win:
+        problems.append('TruMenu.cpp: FtSpikeWindow must write a 10 s line only with slow frames and SpikeLog on, the '
+                        'settings line once')
+    line = fn_body(src, 'void FtSpikeLine(')
+    for need in ('ReadDword(kMainState, &mainState)', '!g_cineOk ? "?" : CinematicNow()', '= g_frameStatus;',
+                 'if (statusOf) {', '[Frame] slow frame %.1f ms (over %ld ms)'):
+        if need not in line: problems.append('TruMenu.cpp: FtSpikeLine must hold %r' % need)
+    if line.count('g_frameStatus') != 1:
+        problems.append('TruMenu.cpp: FtSpikeLine must read g_frameStatus once (one copy)')
+    for name in ('void FtSpikeLine(', 'void FtSpikeNote(', 'void FtSpikeWindow(', 'void FtStartLine(', 'void FtReadOptions(',
+                 'bool RunFrameSpikes(', 'bool RunFrameSlowMs(', 'bool RunFrameSpikeRate('):
+        for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'WritePrivateProfileString'):
+            if bad in fn_body(src, name): problems.append('TruMenu.cpp: %s must not hold %s' % (name.split()[1], bad))
+    for name, key in (('bool RunFrameSpikes(', 'IniKeepInt("Frame", "SpikeLog"'),
+                      ('bool RunFrameSlowMs(', 'IniKeepInt("Frame", "SlowMs", v)'),
+                      ('bool RunFrameSpikeRate(', 'IniKeepInt("Frame", "SpikeMaxPerSecond", v)')):
+        if key not in fn_body(src, name): problems.append('TruMenu.cpp: %s must write %s' % (name.split()[1], key))
+    for need in ('{"frame.spikes", "bool", ', 'false, ValFrameSpikes, RunFrameSpikes}', '{"frame.slowms", "action", ',
+                 'ValFrameSlowMs, RunFrameSlowMs}', '{"frame.spikerate", "action", ', 'ValFrameSpikeRate, RunFrameSpikeRate}',
+                 '{"frame.spikes", "*", ', '{"frame.slowms", "*", ', '{"frame.spikerate", "*", '):
+        if need not in src: problems.append('TruMenu.cpp: %r missing' % need)
+    dbg = src[src.find('const QbRow kQbDebug[] = {'):]
+    dbg = dbg[:dbg.find('\n};')]
+    i_now, i_sp, i_ms, i_rate = (dbg.find('"frame.now", "", kQbInfo'), dbg.find('"frame.spikes", "", kQbBool'),
+                                 dbg.find('"frame.slowms", "", kQbAction'), dbg.find('"frame.spikerate", "", kQbAction'))
+    if not (0 <= i_now < i_sp < i_ms < i_rate):
+        problems.append('TruMenu.cpp: kQbDebug must hold the rows frame.spikes / frame.slowms / frame.spikerate after frame.now')
+    header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'extern void (*g_frameStatus)(char *o, size_t n);' not in header:
+        problems.append('TruMenu_Module.h: g_frameStatus missing')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    if 'g_frameStatus = StFrameStatus;' not in fn_body(pad, 'void PadStart('):
+        problems.append('TruMenu_Pad.cpp: PadStart must set g_frameStatus')
+    if 'g_frameStatus = nullptr;' not in fn_body(pad, 'void PadShutdown('):
+        problems.append('TruMenu_Pad.cpp: PadShutdown must clear g_frameStatus')
+    if 'StRead(&s, false);' not in fn_body(pad, 'void StFrameStatus('):
+        problems.append('TruMenu_Pad.cpp: StFrameStatus must read without the ring walk')
+    if 'if (ring) StRing(s);' not in fn_body(pad, 'void StRead('):
+        problems.append('TruMenu_Pad.cpp: StRead must walk the ring only with ring = true')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.22 - FRM1' not in readme or '\n### TO TEST 0.23.22' not in readme:
+        problems.append('README.md: section "## 0.23.22 - FRM1 ..." with "### TO TEST 0.23.22" missing')
+    return problems, 'FRM1 ([Frame] SlowMs 50 / SpikeLog 1 / SpikeMaxPerSecond 2; slow frame lines with main state, ' \
+                     'cinematic and module Pad\'s word, per-second limit, 10 s summary only with slow frames; 3 items, ' \
+                     '3 rows, 3 help rows; no game writes)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -14015,6 +14106,10 @@ def main(argv):
     for p in cproblems321: print('Q02321 %s' % p)
     if not cproblems321: print('ok: 0.23.21 %s' % csummary321)
     problems += cproblems321
+    cproblems322, csummary322 = check_02322()   # 0.23.22 (FRM1)
+    for p in cproblems322: print('Q02322 %s' % p)
+    if not cproblems322: print('ok: 0.23.22 %s' % csummary322)
+    problems += cproblems322
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
