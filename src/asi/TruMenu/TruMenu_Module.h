@@ -206,6 +206,9 @@ extern volatile LONG g_hnWant;                // [Hints] NoFreeze (the popup cla
 bool HaOk();                                  // [Hints] AutoHideMs byte checks (popup tick 0x4ccf20)
 unsigned __int64 HaNow();                     // the popup manager's clock (0x597f70)
 void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);   // a popup node's time -1 -> shown + ms (the game closes it)
+// 0.23.32 (MRG3 A12): a pausing screen is up that is neither a hint popup nor 23339 (the pause menu, the PDA) - the
+// core's HN5 test for "flag +0x50 1 -> 0 is not an accept"
+bool HaOtherPauses();
 // 0.23.28 (HN5): 1 = the bench hint "trumenu_hint" keeps -1 (no AutoHideMs) and goes on accept (hint.show ... 0)
 extern volatile LONG g_haKeepBench;
 // 0.23.28b (HN5): the ESC colour 0x47760e (text between two ESC) has one owner at a time; rgb 0x00RRGGBB,

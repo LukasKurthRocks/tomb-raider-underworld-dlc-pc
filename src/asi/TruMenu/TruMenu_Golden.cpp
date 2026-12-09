@@ -1766,6 +1766,48 @@ const char kHbName[] = "trumenu_hint";
 const DWORD kHbTextVtAt = 0x116;            // [[0xe7ee50]+0x116]: the function id 0x4ccdb0 calls with the text
 // the game string of hint.text is NOT freed: the add path frees its text after 0x4ccdb0 (0x4cdeff, 0x596b10), so f38
 // should copy it - not proven live; a few bytes per call stay instead of a pointer that might be kept (HB2 F2)
+// ---- 0.23.32 (MRG3 A12; GSU1 F2, GSU1b F4): accept on our box as the core's HN5 sees it, not "off the UI stack" ----
+// The 8:9 flag member (screen object [+0xc] + 0x50): f8 (modal form) sets it to 1 with the prompt line, func 9 (accept,
+// vt 14) clears it. The pause menu clears it too: func 7 'paused' = (8,92) f4, f91 (the screen leaves the UI stack),
+// flag 0, f7 (box hidden); 'unpaused' only shows the box again (f6), no f8 (workspace local_results\gs7_0612\gb_9.txt
+// func 7 / 8 / 9, docs\Befund-HN5-0912.md section 2). "The box screen left the UI stack" therefore took the pause for an
+// accept and closed the box. Now 1 -> 0 counts only while TruMenu looked within 250 ms (as the core's kHaAcceptGapMs)
+// and no other pausing screen is up (core HaOtherPauses); else one log line and the box / picture stay.
+const DWORD kGsAcceptGapMs = 250;
+struct AcceptWatch {
+    bool modal, decided;                    // flag 1 seen / its 1 -> 0 decided
+    DWORD flagAt;                           // GetTickCount of the last look with the flag 1
+};
+// the 8:9 flag of a popup screen object: 1 = the prompt is up, 0 = not, -1 = not readable
+int GsPromptFlag(DWORD screenObj) {
+    DWORD data = 0;
+    BYTE flag = 0;
+    if (!screenObj || !ReadDword(screenObj + 0xc, &data) || !data || !ReadByte(data + 0x50, &flag)) return -1;
+    return flag;
+}
+// one look per frame: 1 = accepted now, -1 = 1 -> 0 by a pause (*why says which), 0 = nothing new; the flag back at 1
+// (f8 again) watches afresh
+int GsAcceptStep(AcceptWatch &w, DWORD screenObj, const char **why) {
+    const int flag = GsPromptFlag(screenObj);
+    const DWORD tick = GetTickCount();
+    if (flag == 1) {
+        w.modal = true;
+        w.decided = false;
+        w.flagAt = tick;
+        return 0;
+    }
+    if (flag != 0 || !w.modal || w.decided) return 0;
+    w.decided = true;
+    if (tick - w.flagAt > kGsAcceptGapMs) {
+        *why = "no look for > 250 ms";
+        return -1;
+    }
+    if (HaOtherPauses()) {
+        *why = "another pausing screen up";
+        return -1;
+    }
+    return 1;
+}
 struct HbState {
     DWORD section9, wroteAt;                // 8:9 bytes whose form word hint.show wrote (0 = none) / tick of the write
     DWORD node, screen, since;              // our node / its screen object / tick of the add
@@ -1774,7 +1816,8 @@ struct HbState {
     bool imagePending;                      // 0.23.28b (HN5): hint.image on - f10 still to call
     DWORD imageId;                          // 0.23.30 (GSU1): the unlock box's own picture (0 = hint.image's)
     // (GSU1b): what the picture fit changed on m9 / m10, to put back while our node still exists
-    bool picChanged, picSeen, scaleSaved, colourSaved;
+    bool picChanged, scaleSaved, colourSaved;
+    AcceptWatch picAccept;                  // 0.23.32 (MRG3 A12): accept puts the fit back, a pause keeps it
     DWORD picBmp, frameBmp, picOldId;
     float scaleOld[3], colourOld[4];
 };
@@ -1805,7 +1848,8 @@ const DWORD kHbImageMember = 0x60;          // m9 uibitmap
 // colour ffffffff, 0.8 x 1.66) behind m9; picture 76 (32 x 128) is opaque black with Lara's outline transparent, so the
 // white shows only as the outline. The HUD picture 7036 (128 x 64, DXT5) is 75 % transparent -> the white ground. m9
 // itself is 0.75 x 2.5 (init +0xf68 / +0xf6c) -> a 2 : 1 picture is squeezed. The fit: m9 to the source's own size,
-// m10 alpha 0; both back (and the texture) once the box screen left the UI stack, on hint.close, never after the node.
+// m10 alpha 0; both back (and the texture) on accept (0.23.32 MRG3 A12: flag +0x50, not a pause; was "the box screen
+// left the UI stack"), on hint.close, never after the node.
 const DWORD kHbFrameMember = 0x6c;          // m10 uibitmap (the white frame)
 const DWORD kHbGamePicture = 76;            // m9's own texture (8:9 init +0xf90)
 const float kHudGoldenInitW = 3.2f, kHudGoldenInitH = 1.5f;   // 8:37 m103 init +0xe9a8 / +0xe9ac (file)
@@ -2127,12 +2171,18 @@ void HbStateText(char *o, size_t n) {
 }
 void ValHintState(char *o, size_t n) { HbStateText(o, n); }
 void HbImagePending(DWORD screen);          // 0.23.28b (HN5), below
-// (GSU1b) the box screen seen on the UI stack and then off it (accept) = put the picture fit back while the node lives
+// (GSU1b) accept on the box = put the picture fit back while the node lives; 0.23.32 (MRG3 A12): accept = the flag
+// +0x50 1 -> 0 that is not a pause (GsAcceptStep) - the pause menu keeps the fit (the box comes back after the pause)
 void HbPictureWatch(DWORD screen) {
-    DWORD ui = 0;
-    if (!screen || !ReadDword(screen + 0x20, &ui) || !ui) return;   // NsUIScreen +0x20
-    if (UiStackHas(ui)) { g_hb.picSeen = true; return; }
-    if (g_hb.picSeen) HbPictureBack("the box screen left the UI stack");
+    const char *why = "";
+    const int step = GsAcceptStep(g_hb.picAccept, screen, &why);
+    if (step > 0) {
+        HbPictureBack("accept: flag +0x50 1 -> 0");
+        return;
+    }
+    if (step < 0)
+        Log(1, "[HintBench] picture fit kept: flag +0x50 1 -> 0 with %s - not an accept (pause menu 'paused', 8:9 "
+               "func 7)", why);
 }
 // game thread, every frame (GoldenTick): put the form word back once our popup took its form; forget it when gone
 void HbTick() {
@@ -2238,7 +2288,8 @@ bool RunHintImage(const char *full, char *o, size_t n) {
 // left (8:9 f10 = vt 35, m9) with the golden shotgun's HUD texture - only a proven id: [Golden] UnlockBoxImageId, else
 // the HUD symbol's own texture while the golden shotgun is in a slot (logged); none = style 4 and one log line.
 // The node belongs to Golden (UstOwner answers for it, so the core's AutoHideMs / AcceptCloses leave it): accept closes
-// it here (its screen seen on the UI stack, then off it -> node time now, as golden.close does).
+// it here (0.23.32 MRG3 A12: the 8:9 flag +0x50 1 -> 0 that is not a pause, GsAcceptStep -> node time now, as
+// golden.close does; until 0.23.31 "its screen seen on the UI stack, then off it", which the pause menu also did).
 // HUD (workspace docs\Befund-GSU1-0912.md): generalbank 8:37 f16 asks the current weapon name (uigamedata native 0x20 =
 // 0x7a0db0 -> 0x77bd80) and shows one uibitmap member per name (f18 + f4 of class (8,89)): wp_handgun +0x37c,
 // wp_thorhammer +0x388, wp_uzi +0x394, wp_shotgun +0x3a0, wp_dlc_gold_shotgun +0x3ac (m103, file init picture 7036),
@@ -2251,7 +2302,8 @@ const HudIcon kHudIcons[] = {
 const DWORD kHudScript = 37, kHudGolden = 0x3ac, kHudGoldenFileId = 7036;
 const DWORD kGsUiStackHead = 0x00cdc9fc, kGsUiVisibleHead = 0x00cdc9e0, kGsUiListEnd = 0x00cdcc3c;
 struct BoxState {
-    bool on, onStack, accepted;
+    bool on, accepted;
+    AcceptWatch accept;                     // 0.23.32 (MRG3 A12): was onStack (the screen seen on the UI stack)
     LONG style;
     DWORD since, imageId;
 };
@@ -2437,10 +2489,18 @@ void UstBoxTick() {
         g_box = BoxState{};
         return;
     }
-    DWORD ui = 0;
-    if (!g_hb.screen || !g_hb.node || !ReadDword(g_hb.screen + 0x20, &ui) || !ui) return;   // NsUIScreen +0x20
-    if (UiStackHas(ui)) { g_box.onStack = true; return; }
-    if (!g_box.onStack || g_box.accepted) return;
+    if (!g_hb.screen || !g_hb.node || g_box.accepted) return;
+    // 0.23.32 (MRG3 A12): accept = the flag +0x50 1 -> 0 (8:9 func 9), not "the screen left the UI stack" - the pause
+    // menu does that too (func 7 'paused') and closed the box
+    const char *why = "";
+    const int step = GsAcceptStep(g_box.accept, g_hb.screen, &why);
+    if (step < 0) {
+        Log(1, "[Golden] unlock style %ld: flag +0x50 1 -> 0 with %s - not an accept (pause menu 'paused', 8:9 func 7); "
+               "the box stays (after the pause without its A line, as the game's own hints: %s)", g_box.style, why,
+            g_boxSec ? "it goes after UnlockBoxSec" : "golden.close / hint.close or a stage change");
+        return;
+    }
+    if (step == 0) return;
     g_box.accepted = true;
     const unsigned __int64 clock = HaOk() ? HaNow() : 0;
     if (!clock) {
@@ -2449,7 +2509,7 @@ void UstBoxTick() {
         return;
     }
     HaNodeSet(g_hb.node, clock, 0);
-    Log(1, "[Golden] unlock style %ld: accepted after %lu ms - the box screen left the UI stack, node 0x%08lx time -> now "
+    Log(1, "[Golden] unlock style %ld: accepted after %lu ms - flag +0x50 1 -> 0 (8:9 func 9), node 0x%08lx time -> now "
            "(closes next frame)", g_box.style, now - g_box.since, g_hb.node);
 }
 // the box settings (sub-module UnlockStyle): bools and the colour / id as text
