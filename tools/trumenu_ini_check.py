@@ -10624,7 +10624,7 @@ def check_02304():
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.4 GR2 part and keep "; 0.23.3 UX2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
     for kind, rows in (('OPTS', 14), ('ITEMS', 19), ('ROWS', 20), ('HELP', 15)):   # 0.23.7 (GR3): + golden.unlocked
-        # 0.23.26 (GS8): GR2's counts as the floor (check_02326 counts GS8's exactly)
+        # 0.23.26 (GS8) / 0.23.27 (HB2): GR2's counts as the floor (check_02327 counts GS8 + HB2 exactly)
         m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
         if not m or int(m.group(1)) < rows:
             problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
@@ -12340,8 +12340,10 @@ def check_02326():
     import trumenu_sources
     report = '\n'.join(trumenu_sources.report(CPP))
     for kind, rows in (('OPTS', 17), ('ITEMS', 23), ('ROWS', 24), ('HELP', 18)):   # GR3 + 3 keys / 4 items / 4 rows / 3
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+        # 0.23.27 (HB2): GS8's counts as the floor (check_02327 counts GS8 + HB2 exactly)
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
     # B4 (E24 start value): PDA ammo of entry 6, words checked, PDA closed
     for need in ('const S5Word kPaContext[] = {{0x1470, 0x09000080}, {0x1478, 0x0900007c}, {0x14c8, 0x09000088}, '
                  '{0x14d0, 0x09000084}};', 'kPaGame = 0x03000005, kPaOurs = 0x03000001;', '{"Golden", "PdaAmmo", "1", ',
@@ -12362,6 +12364,64 @@ def check_02326():
     return problems, 'GS8 (golden.hud: exe form of ours.tu77bd80 recognised by shape, once, read only; "in exe", ' \
                      'nothing written; B6: loading-screen entry 6 once unlocked, rows 6 as the TU, 9 byte checks, ' \
                      'words checked, list before count, instance watch read only)'
+
+
+def check_02327():
+    """0.23.27 (HB2, workspace docs/Befund-HB2-0912.md): kVersion starts with 0.23.27 HB2 and keeps 0.23.25 CL2.
+    Module Golden, sub-module HintBench: hint.show / hint.text / hint.close (game thread) and hint.state (read only);
+    the popup path is shared, not copied (PopupAddNamed / PopupFindNode used by the unlock style and the bench);
+    hint.show refuses while the golden popup is up and writes the form word only after the byte checks and the section
+    test, HbTick puts it back; hint.text finds the text function like 0x4cce96 (byte checks 0x4ccec0 / 0x4cceda) and
+    calls 0x57b380 with one argument under __try; hint.close only through HaNodeSet; hint.state writes nothing;
+    GoldenTick calls HbTick, GoldenShutdown HbModeRestore, GoldenItemWhy asks HbItemWhy; no new INI key. README section
+    with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.27 (build HB2' not in ver and '0.23.27 HB2 ' not in ver or '0.23.25 CL2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.27 HB2 part and keep the 0.23.25 CL2 part')
+    gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    for need in ('const char kHbName[] = "trumenu_hint";', '{"hint.show", "action", ', '{"hint.text", "action", ',
+                 '{"hint.close", "action", ', '{"hint.state", "info", ', '"hint.show", "", kQbAction',
+                 '"hint.text", "", kQbAction', '"hint.close", "", kQbAction', '"hint.state", "", kQbInfo',
+                 '{"hint.show", "", ', '{"hint.text", "", ', '{"hint.close", "", ', '{"hint.state", "", ',
+                 '{"HintBench", ', 'HbTick();', 'HbModeRestore("shutdown");',
+                 'if (HbIsItem(id)) return HbItemWhy(id, why, n);'):
+        if need not in gold: problems.append('TruMenu_Golden.cpp: %r missing (HB2)' % need)
+    if 'return PopupAddNamed(text, kUstPopupName, seconds, err, n);' not in fn_body(gold, 'bool UstPopupAdd(') or \
+            'return PopupFindNode(kUstPopupName, screen);' not in gold:
+        problems.append('TruMenu_Golden.cpp: the unlock style must use the shared PopupAddNamed / PopupFindNode (HB2)')
+    show = fn_body(gold, 'bool RunHintShow(')
+    for need in ('HbRefused(o, n)', 'UstPopupSection(err, sizeof(err))', 'PopupAddNamed(text, kHbName, seconds',
+                 'HbModeRestore("add failed");'):
+        if need not in show: problems.append('TruMenu_Golden.cpp: RunHintShow must hold %r' % need)
+    if 'g_ust.style || g_ust.section9' not in fn_body(gold, 'bool HbRefused('):
+        problems.append('TruMenu_Golden.cpp: HbRefused must refuse while the golden popup is up')
+    call = fn_body(gold, 'bool HbCallText(')
+    for need in ('HexBytesAt(0x004ccec0, ', 'HexBytesAt(0x004cceda, ', 'HbTextEntry(obj, id)', '__try {',
+                 '(reinterpret_cast<void *>(obj), entry, 1, reinterpret_cast<DWORD>(&slot), 0)'):
+        if need not in call: problems.append('TruMenu_Golden.cpp: HbCallText must hold %r' % need)
+    close = fn_body(gold, 'bool RunHintClose(')
+    if 'HaNodeSet(node, now, 0);' not in close or 'HaOk()' not in close:
+        problems.append('TruMenu_Golden.cpp: RunHintClose must close only through HaOk / HaNodeSet')
+    for name in ('void HbStateText(', 'DWORD HbTextEntry(', 'DWORD PopupFindNode('):
+        body = fn_body(gold, name)
+        for bad in ('WriteBytes', 'UstWriteDword', 'HaNodeSet', '0x0057b380'):
+            if bad in body: problems.append('TruMenu_Golden.cpp: %s must not write (%s)' % (name, bad))
+    # GS8 + HB2 in one build: GS8's 17 keys / 23 items / 24 rows / 18 help rows + HB2's 0 keys / 4 / 4 / 4
+    if '0.23.26 GS8 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.26 GS8 part (GS8 + HB2 in one build)')
+    import trumenu_sources
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 17), ('ITEMS', 27), ('ROWS', 28), ('HELP', 22)):
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.27 - HB2' not in readme or '\n### TO TEST 0.23.27' not in readme:
+        problems.append('README.md: section "## 0.23.27 - HB2 ..." with "### TO TEST 0.23.27" missing')
+    return problems, 'HB2 (hint bench in module Golden: hint.show / hint.text / hint.close / hint.state; shared popup ' \
+                     'path; text through the popup\'s own text function under byte checks; close through HaNodeSet; ' \
+                     'no new INI key; with GS8 in one build)'
 
 
 def check_02283():
@@ -14451,6 +14511,10 @@ def main(argv):
     for p in cproblems326: print('Q02326 %s' % p)
     if not cproblems326: print('ok: 0.23.26 %s' % csummary326)
     problems += cproblems326
+    cproblems327, csummary327 = check_02327()   # 0.23.27 (HB2)
+    for p in cproblems327: print('Q02327 %s' % p)
+    if not cproblems327: print('ok: 0.23.27 %s' % csummary327)
+    problems += cproblems327
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

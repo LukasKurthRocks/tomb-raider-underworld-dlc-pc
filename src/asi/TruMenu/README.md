@@ -2973,6 +2973,42 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.27 - HB2: hint bench - show, change and close a real game hint on command (2026-12-09)
+
+Built on 0.23.25 (0.23.26 is a parallel build; the two are merged afterwards) into the workspace folder
+`local_results/hb2_0912/build` (not installed; md5 and size in the workspace `docs\Befund-HB2-0912.md`; 0 warnings in
+the TruMenu sources). Offline work: nothing of this build has been played.
+
+Why: the hint switches of 0.23.24 (`hints.nofreeze`, `hints.autohide`, `hints.countdown`) are tested by walking to a
+hint in DLC 2. The bench puts a real hint on the screen over TruLink (`menu hint.show ...`), so every test runs where
+Lara stands.
+
+Module Golden, new sub-module **HintBench** (it owns the hint popup path of the unlock styles 1 / 2; the shared parts
+`PopupAddNamed` / `PopupFindNode` are used by both, nothing is copied):
+
+| Item | What it does |
+|---|---|
+| `hint.show <text> [1\|2] [seconds]` | adds a real hint popup 8:9 named `trumenu_hint` through the popup manager (0x4cdee0, as `uipopupmgr` f0). Style 1 (default) = modal like DLC 2 (form word 8:9 +0x444 `04000001` until f8 ran), style 2 = top right like the main game (`04000000`, 500 ms). Style 1 without seconds waits for accept (time -1), so `hints.nofreeze` / `hints.autohide` / `hints.countdown` act on it as on any hint; with seconds the game's popup tick closes it. `\n` = new line. Refused without a level, while the golden unlock popup is up, or when the popup byte checks failed |
+| `hint.text <text>` | changes the text of the open hint - ours first, else the game's first node. It calls the popup class's own text function again (the function id `[[0xe7ee50]+0x116]` that 0x4ccdb0 calls with the text at 0x4cceee; 8:9 f4 = m1 uidebugtext f38) on the node's screen object (node +0x18), found as 0x4cce96 finds it, under two byte checks. The game string is not freed (see the workspace finding, HB2 F2) |
+| `hint.close [name]` | closes the open hint (ours first, else the first; a name picks one): node time -> now, the game's popup tick calls vt 3 on the next frame (as `hints.autohide`, `golden.close`) |
+| `hint.state` | read only: name of the open hint, time left (node time minus shown time, as 0x4ccf82), holds yes / no (its screen on the UI stack with +0x234), `hints.nofreeze` |
+
+Bar: four rows at the end of the group Golden shotgun (page Level data). Robustness: module Golden off = the items answer
+"module Golden off"; failed popup byte checks grey the four rows with the reason; no INI key, nothing written to
+TruMenu.ini. Images: the popup has a Lara outline (m9, bitmap 76) and a frame (m10) that only its f10 shows - no
+item for it yet (finding in the workspace).
+
+### TO TEST 0.23.27
+
+- [ ] `menu hint.show Test one` in a level: a modal box like DLC 2 with "Test one"; `TruMenu.log` `[HintBench] hint.show:
+  popup 8:9 'trumenu_hint' added` and `[HintBench] form word 8:9 +0x444 back to op06 1 (f8 ran: modal ...)`
+- [ ] with `hints.nofreeze 1`: Lara keeps moving, the box goes after `hints.autohide`, the countdown shows (0.23.24)
+- [ ] `menu hint.text Second text` while it is up: the text changes in place (photo); `[HintBench] hint.text: ... text ->`
+- [ ] `menu hint.state`: name, time left, holds yes / no
+- [ ] `menu hint.close`: gone on the next frame; `[HintBench] our hint is gone`
+- [ ] `menu hint.show Top right 2 5`: top right, gone after 5 s, never holds
+- [ ] a game hint in DLC 2 (`hint_20`): `hint.text` changes its text, `hint.close` closes it
+
 ## 0.23.26 - GS8: golden.hud recognises the HUD name of kind 5 in the exe (2026-12-09)
 
 Built on 0.23.25 into the workspace folder `local_results/gs8_0912/build_b4` (final state; not installed; md5 and size

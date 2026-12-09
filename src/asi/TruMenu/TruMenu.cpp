@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.26 (build GS8 2026-12-09, golden.hud recognises the HUD name of kind 5 in "
+const char *const kVersion = "TruMenu 0.23.27 (build HB2 2026-12-09, hint bench: hint.show <text> [1|2] [s] adds a real "
+    "hint popup 8:9 'trumenu_hint', hint.text changes the text of the open hint (the popup's own text function), "
+    "hint.close / hint.state (module Golden, sub-module HintBench); before: 0.23.26 GS8 2026-12-09, golden.hud "
+    "recognises the HUD name of kind 5 in "
     "tru.exe itself (catalogue entry ours.tu77bd80: compare 5, sixth table entry in the int3 filler) and reports \"in "
     "exe\" without writing; B6: once unlocked the loading screen's weapon menu (generalbank 8:6) lists the golden "
     "shotgun as entry 6 ([Golden] LoadMenu, E18), rows word 6 as the TU ([Golden] LoadMenuRows6, E23), one line per "
