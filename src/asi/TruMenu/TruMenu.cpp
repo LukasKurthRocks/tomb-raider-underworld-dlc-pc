@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.22 (build FRM1 2026-12-09, frame time: [Frame] SlowMs (default 50, was the "
+const char *const kVersion = "TruMenu 0.23.23 (build TRB5 2026-12-09, M16 custom checkpoints: ccp.save [name] = pos.save "
+    "ccp_<name> + Lara's unit + the active checkpoint into TruMenu.checkpoints.txt, ccp.go <name> [cp] = backup, unit.go / "
+    "wait.unit, pos.go as one shortcut, ccp.list; page Checkpoints group 'Own checkpoints' (Save here, one row per name, "
+    "right twice = go); before: 0.23.22 FRM1 2026-12-09, frame time: [Frame] SlowMs (default 50, was the "
     "fixed 33.4 ms) in the minute line and frame.now; frame.spikes ([Frame] SpikeLog 1): one [Frame] slow frame line per "
     "frame over SlowMs with ms, Present number, unit, main state, cinematic and module Pad's game.status word / loading "
     "screen, at most [Frame] SpikeMaxPerSecond (2) a second, a 10 s summary when the window had slow frames; "
@@ -41298,6 +41301,9 @@ void ValPosList(char *o, size_t n);
 bool RunPosSave(const char *arg, char *o, size_t n);
 bool RunPosGo(const char *arg, char *o, size_t n);
 bool RunPosGoLoad(const char *arg, char *o, size_t n);   // 0.18, defined below
+bool RunCcpSave(const char *arg, char *o, size_t n);   // 0.23.23 (TRB5 M16), section "0.23.23 custom checkpoints"
+bool RunCcpGo(const char *arg, char *o, size_t n);
+void ValCcpList(char *o, size_t n);
 bool RunPosPortal(const char *arg, char *o, size_t n);   // 0.20, defined below
 void ValSaveLoad(char *o, size_t n);
 bool RunSaveLoad(const char *arg, char *o, size_t n);
@@ -50086,6 +50092,14 @@ const Item kItems[] = {
                              "loaded neighbour's stream portal (cheat.flight 1, pos.portal, wait.unit, pos.go), only "
                              "without such a portal (or with 'load') level.load <unit> - explicit only; a level.load may "
                              "change story state", false, ValPos, RunPosGoLoad},
+    // 0.23.23 (TRB5, M16; owner 2026-11-29): custom checkpoints, page Checkpoints group "Own checkpoints"
+    {"ccp.save", "action", "0.23.23 [name]: custom checkpoint - pos.save ccp_<name> plus Lara's unit and the active "
+                           "checkpoint into TruMenu.checkpoints.txt next to tru.exe (no name = cp<hhmmss>)", false,
+     ValCcpList, RunCcpSave},
+    {"ccp.list", "info", "0.23.23: the custom checkpoints (TruMenu.checkpoints.txt)", false, ValCcpList, nullptr},
+    {"ccp.go", "action", "0.23.23 <name> [cp]: save.backup kapitel, unit.go <unit> (main menu: level.start <unit> 0), "
+                         "wait.unit <unit>, [cp: player.goto <checkpoint>], pos.go ccp_<name> as one shortcut; a debug "
+                         "jump - no story value is set", false, ValShortcut, RunCcpGo},
     {"save.load", "action", "0.18 <save>|autosave: load that save the game's own way (load step table 0x789de0, the "
                             "file read + SAVE_RestoreGame + level change of the game) - in a level only, run twice "
                             "within 10 s, never over TruLink ([Saves] DirectLoad)", false, ValSaveLoad, RunSaveLoad},
@@ -51550,6 +51564,7 @@ const CmdDanger kCmdDanger[] = {
     {"chapter.unit", "Sicherung, l\303\244dt einen Abschnitt", "backup, loads a unit"},   // 0.22.58 (S1)
     {"unit.go", "l\303\244dt evtl. einen Abschnitt", "may load a unit"},
     {"cp.jump", "Sicherung, l\303\244dt evtl. einen Abschnitt", "backup, may load a unit"},   // 0.21.9
+    {"ccp.go", "Sicherung, l\303\244dt evtl. einen Abschnitt", "backup, may load a unit"},   // 0.23.23 (TRB5 M16)
     {"reward.goto", "Sicherung, l\303\244dt evtl. einen Abschnitt", "backup, may load a unit"},   // 0.22.97 (GS4)
     {"reward.reset", "l\303\244dt den letzten Checkpoint", "reloads the last checkpoint"},   // 0.22.98 (GS6)
     {"chapter.reload", "Sicherung, l\303\244dt den Kapitel-Anfang", "backup, loads the chapter start"},   // 0.22.55
@@ -61758,6 +61773,178 @@ bool RunPosGoLoad(const char *arg, char *o, size_t n) {
     Log(1, "pos.goload %s: unit %s %s -> %s (src=%s)", r.name, r.unit, how, steps, ShotSource("pos.goload"));
     return ShortcutStart(steps, title, o, n);
 }
+// ---- 0.23.23 (TRB5, M16) custom checkpoints: ccp.save / ccp.list / ccp.go, page Checkpoints "Own checkpoints" ----
+// owner 2026-11-29 (workspace docs\Pakete-2811.md M16): named spots right before test places (prologue / Lv3 hall for the
+// trigger load, dragon puzzle, engine room, the wall / vein in the goo room) as rows of the page Checkpoints. An entry =
+// name, Lara's unit, the active checkpoint (intro id of the loaded units' active checkpoint, the 0.17 CpCollect rule;
+// 0 = none found) and a pos.save position "ccp_<name>" (place, yaw, unit shift, flight) - one line each in
+// TruMenu.checkpoints.txt next to tru.exe ("name|unit|cp|position|saved"); the newest line of a name wins (as pos.go).
+// ccp.go <name> [cp] = one shortcut in the form of cp.jump: save.backup kapitel, unit.go <unit> (main menu: level.start
+// <unit> 0, the cp.jump rule), wait.unit <unit>, with "cp" (or without a position) player.goto <cp>, then pos.go
+// ccp_<name> (the 0.17 shift conversion, the 0.23.19 ground / flight rule); when flight was off before and the position
+// was saved on foot, cheat.flight 0 ifon ends it (as cp.jump). A debug jump: no story value is set (the save-based form
+// of M16 - the game's own save + save.import - is open, TRB5 F1). Writes only the two text files; nothing at the start;
+// one TruMenu.log line per save / go. pos.save off (its byte checks) = the rows grey with that reason.
+struct CcpRow { char name[33], unit[48], pos[40], saved[24]; long cp; };
+const int kCcpMax = 32, kCcpRowsMax = 10;
+void CcpPath(char *o, size_t n) { Out(o, n, "%sTruMenu.checkpoints.txt", g_exeDir); }
+int CcpLoad(CcpRow *rows, int max) {
+    char path[MAX_PATH];
+    CcpPath(path, sizeof(path));
+    FILE *f = nullptr;
+    if (fopen_s(&f, path, "r") || !f) return 0;
+    int n = 0;
+    char line[512];
+    while (n < max && fgets(line, sizeof(line), f)) {
+        if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+        char *context = nullptr, *field[5] = {};
+        int k = 0;
+        for (char *t = strtok_s(line, "|\r\n", &context); t && k < 5; t = strtok_s(nullptr, "|\r\n", &context)) field[k++] = t;
+        if (k < 4) continue;
+        CcpRow r = {};
+        strncpy_s(r.name, sizeof(r.name), field[0], _TRUNCATE);
+        strncpy_s(r.unit, sizeof(r.unit), field[1], _TRUNCATE);
+        r.cp = atol(field[2]);
+        strncpy_s(r.pos, sizeof(r.pos), field[3], _TRUNCATE);
+        if (k >= 5) strncpy_s(r.saved, sizeof(r.saved), field[4], _TRUNCATE);
+        rows[n++] = r;
+    }
+    fclose(f);
+    return n;
+}
+// the newest line of that name; false = none
+bool CcpFind(const char *name, CcpRow *out, int *count) {
+    CcpRow rows[kCcpMax];
+    const int k = CcpLoad(rows, kCcpMax);
+    if (count) *count = k;
+    int hit = -1;
+    for (int i = 0; i < k; ++i)
+        if (!_stricmp(rows[i].name, name)) hit = i;
+    if (hit < 0) return false;
+    *out = rows[hit];
+    return true;
+}
+// the newest position of that name in TruMenu.positions.txt; false = none
+bool CcpPosRow(const char *pos, PosRow *out) {
+    static PosRow rows[kPosMax];             // as RunPosGo: one caller at a time
+    const int k = PosLoad(rows, kPosMax);
+    int hit = -1;
+    for (int i = 0; i < k; ++i)
+        if (!_stricmp(rows[i].name, pos)) hit = i;
+    if (hit < 0) return false;
+    *out = rows[hit];
+    return true;
+}
+long CcpActiveCp() {                         // the active checkpoint among the loaded units' checkpoints, 0 = none
+    CpRow rows[kCpMax];
+    int total = 0;
+    const int k = CpCollect(rows, kCpMax, false, &total);
+    for (int i = 0; i < k; ++i)
+        if (rows[i].active) return rows[i].intro;
+    return 0;
+}
+void CcpCleanName(const char *arg, char *name, size_t n) {
+    strncpy_s(name, n, arg ? arg : "", _TRUNCATE);
+    DvTrim(name);
+    if (!name[0]) {
+        SYSTEMTIME t;
+        GetLocalTime(&t);
+        Out(name, n, "cp%02d%02d%02d", t.wHour, t.wMinute, t.wSecond);
+    }
+    for (char *c = name; *c; ++c)
+        if (!(isalnum(static_cast<unsigned char>(*c)) || *c == '_' || *c == '-')) *c = '_';
+}
+bool CcpAppend(const char *name, const char *unit, long cp, const char *pos, char *o, size_t n) {
+    char path[MAX_PATH];
+    CcpPath(path, sizeof(path));
+    const bool fresh = GetFileAttributesA(path) == INVALID_FILE_ATTRIBUTES;
+    FILE *f = nullptr;
+    if (fopen_s(&f, path, "a") || !f) { Out(o, n, "cannot write %s", path); return false; }
+    if (fresh) fprintf(f, "# TruMenu custom checkpoints (0.23.23 ccp.save): name|unit|active checkpoint intro (0 = none)|"
+                          "position in TruMenu.positions.txt|saved - ccp.go <name> [cp] loads the unit (backup first), "
+                          "then pos.go <position>; the newest line of a name wins\n");
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    fprintf(f, "%s|%s|%ld|%s|%04d-%02d-%02d %02d:%02d:%02d\n", name, unit, cp, pos, t.wYear, t.wMonth, t.wDay, t.wHour,
+            t.wMinute, t.wSecond);
+    fclose(f);
+    return true;
+}
+bool RunCcpSave(const char *arg, char *o, size_t n) {
+    if (!g_posOk) { Out(o, n, "disabled: pre-check failed (%s)", g_posWhy); return false; }
+    char name[33], pos[40], answer[200], unit[48];
+    CcpCleanName(arg, name, sizeof(name));
+    Out(pos, sizeof(pos), "ccp_%s", name);
+    if (!RunPosSave(pos, answer, sizeof(answer))) { Out(o, n, "ccp.save %s: %s", name, answer); return false; }
+    PosLaraUnit(unit, sizeof(unit));
+    const long cp = CcpActiveCp();
+    if (!CcpAppend(name, unit, cp, pos, o, n)) return false;
+    Log(1, "ccp.save %s: unit %s, active checkpoint %ld, position %s (src=%s)", name, unit, cp, pos, ShotSource("ccp.save"));
+    Out(o, n, "ccp.save %s: %s, CP %ld - %s", name, unit, cp, answer);
+    return true;
+}
+void ValCcpList(char *o, size_t n) {
+    CcpRow rows[kCcpMax];
+    const int k = CcpLoad(rows, kCcpMax);
+    size_t used = 0;
+    o[0] = 0;
+    LabelAdd(o, n, &used, "%d custom checkpoint(s)%s", k, k ? ":" : " (ccp.save <name>)");
+    for (int i = 0; i < k; ++i)
+        LabelAdd(o, n, &used, " %s [%s CP %ld, %s];", rows[i].name, rows[i].unit, rows[i].cp, rows[i].pos);
+}
+// the steps of ccp.go: false + reason when the entry cannot be reached
+bool CcpGoSteps(const CcpRow &r, bool viaCp, char *steps, size_t stepsSize, char *o, size_t n) {
+    PosRow p = {};
+    const bool havePos = CcpPosRow(r.pos, &p);
+    if (!havePos && r.cp <= 0) {
+        Out(o, n, "ccp.go %s: position %s is not in TruMenu.positions.txt and no checkpoint was saved", r.name, r.pos);
+        return false;
+    }
+    if (UnitIndexOf(r.unit) < 0) { Out(o, n, "ccp.go %s: %s is not in the level list", r.name, r.unit); return false; }
+    if (UnitNameNoDrm(r.unit)) { Out(o, n, "ccp.go %s: %s has no .drm in mods - not loadable", r.name, r.unit); return false; }
+    DWORD state = 0;                         // the cp.jump rule: from the main menu the game's mission start
+    const bool menu = g_mainStateOk && ReadDword(kMainState, &state) && state == 10;
+    if (menu && (!g_missionOk || !g_experimental || !g_outfitRuleOk)) {
+        Out(o, n, "ccp.go %s: main menu - the mission start (level.start <unit> 0) is not verified / experimental off", r.name);
+        return false;
+    }
+    BYTE cheatMode = 0;
+    const bool flying = g_flight || (ReadByte(kCheatMode, &cheatMode) && cheatMode != 0);
+    Out(steps, stepsSize, "save.backup kapitel;%s %s%s;wait.unit %s", menu ? "level.start" : "unit.go", r.unit,
+        menu ? " 0" : "", r.unit);
+    size_t used = strlen(steps);
+    if ((viaCp || !havePos) && r.cp > 0) {
+        Out(steps + used, stepsSize - used, ";player.goto %ld", r.cp);
+        used = strlen(steps);
+    }
+    if (havePos) {
+        Out(steps + used, stepsSize - used, ";pos.go %s", r.pos);
+        used = strlen(steps);
+    }
+    if (!flying && !(havePos && p.flight == 1)) Out(steps + used, stepsSize - used, ";cheat.flight 0 ifon");
+    return true;
+}
+bool RunCcpGo(const char *arg, char *o, size_t n) {
+    if (!g_posOk) { Out(o, n, "disabled: pre-check failed (%s)", g_posWhy); return false; }
+    char name[40] = "", mode[8] = "";
+    const int words = arg ? sscanf_s(arg, "%39s %7s", name, static_cast<unsigned>(sizeof(name)), mode,
+                                     static_cast<unsigned>(sizeof(mode))) : 0;
+    if (words < 1 || (words == 2 && _stricmp(mode, "cp"))) {
+        Out(o, n, "usage: ccp.go <name> [cp] (ccp.list; cp = to the saved checkpoint first)");
+        return false;
+    }
+    CcpRow r = {};
+    int count = 0;
+    if (!CcpFind(name, &r, &count)) { Out(o, n, "no custom checkpoint '%s' (%d in TruMenu.checkpoints.txt)", name, count); return false; }
+    char why[200];
+    if (LevelChangePending(why, sizeof(why))) { Out(o, n, "refused: level change pending (%s)", why); return false; }
+    char steps[kShortcutLen], title[64];
+    if (!CcpGoSteps(r, words == 2, steps, sizeof(steps), o, n)) return false;
+    Out(title, sizeof(title), "ccp %s (%s)", r.name, r.unit);
+    Log(1, "ccp.go %s: unit %s, CP %ld, position %s -> %s (src=%s)", r.name, r.unit, r.cp, r.pos, steps, ShotSource("ccp.go"));
+    return ShortcutStart(steps, title, o, n);
+}
+// ---- end of 0.23.23 custom checkpoints (the page rows: QbCcpRows below) ----
 // ---- 0.18 quick-toggle pages (render thread): the special rows of the pages Lara (saved positions), Checkpoints and
 // Saves. Each row is a QbView (drawn by DrawQuick) plus a QbDyn (what left / right do). Rows of the last QbBuild.
 enum QbDynKind { kQdNone = 0, kQdPos, kQdCpActive, kQdCpAll, kQdCp, kQdBackupNow, kQdRescan, kQdSave, kQdBackup, kQdLabel,
@@ -61772,7 +61959,8 @@ enum QbDynKind { kQdNone = 0, kQdPos, kQdCpActive, kQdCpAll, kQdCp, kQdBackupNow
                  kQdPzFold,                                 // 0.22.71 (B6 M1): a folded object / object kind of Raetsel
                  kQdExe,                                    // 0.22.74 (M1b M36): page Exe patches, one catalogue entry
                  kQdWvFold, kQdWvRaw,                       // 0.23.0 (GI1): page Figur, Waffenwerte (a weapon, its raw row)
-                 kQdSet };                                  // 0.23.14 (ST2B): page Gesetzt, a key / start check row
+                 kQdSet,                                    // 0.23.14 (ST2B): page Gesetzt, a key / start check row
+                 kQdCcpSave, kQdCcp };                      // 0.23.23 (TRB5 M16): page Checkpoints, own checkpoints
 struct QbDyn { int kind; LONG intro; char arg[64], unit[48]; bool loaded; };
 QbDyn g_qbDyn[kQbViewMax];
 int g_qbDynN = 0;
@@ -61812,6 +62000,59 @@ int QbPosRows(QbView *v, QbDyn *d, int max, bool de) {
     }
     return n;
 }
+// 0.23.23 (TRB5 M16): page Checkpoints, group "Own checkpoints" - a label, "Save here" (ccp.save with a time name) and
+// the custom checkpoints, newest first, one row per name (right twice = ccp.go; the file read at most once a second).
+// pos.save off = the rows grey with its reason, no action.
+int QbCcpRows(QbView *v, QbDyn *d, int max, bool de) {
+    static CcpRow rows[kCcpMax];
+    static int count = 0;
+    static DWORD readAt = 0;
+    if (!readAt || GetTickCount() - readAt > 1000) { count = CcpLoad(rows, kCcpMax); readAt = GetTickCount(); }
+    int n = 0;
+    auto add = [&](int kind, const char *name, const char *state, ImU32 col, ImU32 stateCol, bool skip) -> QbDyn & {
+        QbView &w = v[n];
+        QbDyn &q = d[n];
+        ++n;
+        memset(&w, 0, sizeof(w));
+        memset(&q, 0, sizeof(q));
+        w.src = -1;
+        q.kind = kind;
+        Out(w.name, sizeof(w.name), "%s", name);
+        Out(w.state, sizeof(w.state), "%s", state);
+        w.skip = skip;
+        w.col = col;
+        w.stateCol = stateCol;
+        return q;
+    };
+    if (max < 3) return 0;
+    char label[96];
+    Out(label, sizeof(label), "-- %s (%d)%s", de ? "Eigene Checkpoints" : "Own checkpoints", count,
+        g_posOk ? "" : de ? " - aus: pos.save-Pr\303\274fung" : " - off: pos.save check");
+    add(kQdLabel, label, "", kQbBlue, kQbBlue, true);
+    add(kQdCcpSave, de ? "Hier speichern (ccp.save)" : "Save here (ccp.save)", g_posOk ? (de ? "rechts" : "right") : "-",
+        g_posOk ? kQbPlayer : kQbGrey, IM_COL32(235, 235, 235, 255), false);
+    int shown = 0;
+    for (int i = count - 1; i >= 0 && n < max && shown < kCcpRowsMax; --i) {
+        const CcpRow &r = rows[i];
+        bool newer = false;                  // a newer line of the same name is already a row
+        for (int j = i + 1; j < count && !newer; ++j) newer = !_stricmp(rows[j].name, r.name);
+        if (newer) continue;
+        ++shown;
+        char text[112], key[96];
+        Out(text, sizeof(text), "* %s [%s CP %ld]", r.name, r.unit, r.cp);
+        Out(key, sizeof(key), "ccp.go %s", r.name);
+        const bool armed = QbArmed(key);
+        QbDyn &q = add(kQdCcp, text, !g_posOk ? "-" : armed ? (de ? "nochmal rechts!" : "right again!")
+                                                            : (de ? "rechts 2x = hin" : "right 2x = go"),
+                       g_posOk ? IM_COL32(150, 240, 150, 255) : kQbGrey,
+                       armed ? IM_COL32(255, 110, 90, 255) : IM_COL32(235, 200, 120, 255), false);
+        strncpy_s(q.arg, sizeof(q.arg), r.name, _TRUNCATE);
+        strncpy_s(q.unit, sizeof(q.unit), r.unit, _TRUNCATE);
+        q.intro = r.cp;
+        q.loaded = g_posOk;
+    }
+    return n;
+}
 // Checkpoints page: "to the active one", all markers on / off, the nearest 14 (left = marker on / off, right = go with
 // a confirm - flight on + player.goto, two queued steps)
 int QbCpPageRows(QbView *v, QbDyn *d, int max, bool de) {
@@ -61844,6 +62085,7 @@ int QbCpPageRows(QbView *v, QbDyn *d, int max, bool de) {
     Out(st, sizeof(st), "< %d %s >", CpHiddenCount(), de ? "verborgen" : "hidden");
     add(kQdCpAll, de ? "Alle Marker aus / an" : "All markers off / on", st, kDvLayers[kDvCheckpoints].colour,
         IM_COL32(235, 235, 235, 255), 0);
+    n += QbCcpRows(v + n, d + n, max - n, de);   // 0.23.23 (TRB5 M16): own checkpoints before the nearest ones
     for (int i = 0; i < g_cpRowN && i < 14 && n < max; ++i) {
         const CpRow &r = g_cpRows[i];
         char text[128], key[48];
@@ -78512,6 +78754,11 @@ bool QbHelpLine(int page, int sel, bool de, char *o, size_t n) {
         break;
     case kQdCosRec: t = de ? "Kost\303\274m f\303\274rs n\303\244chste Laden w\303\244hlen; l\303\244dt die Unit neu"
                            : "Choose the costume for the next load; reloads the unit"; break;
+    case kQdCcpSave: t = de ? "Ort, Blick, Unit, CP merken; Name: ccp.save <name>"
+                            : "Place, yaw, unit, CP saved; a name: ccp.save <name>";
+        break;   // 0.23.23 (TRB5 M16)
+    case kQdCcp: t = de ? "Sicherung, Unit laden, dann zum Ort (pos.go)" : "Backup, load the unit, then to the place (pos.go)";
+        break;
     case kQdCos: {
         char block[120];                     // 0.22.55
         if (CosBlocked(static_cast<int>(q.intro), de, block, sizeof(block))) { Out(o, n, "%s", block); return true; }
@@ -79759,6 +80006,18 @@ void QbSpecialAct(int special, int row, int dir) {
         return;
     case kQdCpAll:
         QbRun("Checkpoints", "all", de ? "Alle Marker" : "All markers", "dbg.cpall", dir > 0 ? "1" : "0");
+        return;
+    case kQdCcpSave:                         // 0.23.23 (TRB5 M16): a custom checkpoint with a time name
+        if (dir < 0) { QbResult(false, "%s", de ? "rechts = speichern" : "right = save"); return; }
+        QbRun("Checkpoints", "own save", de ? "Eigener Checkpoint" : "Own checkpoint", "ccp.save", "");
+        return;
+    case kQdCcp:                             // 0.23.23 (TRB5 M16): right twice = ccp.go (backup, may load a unit)
+        if (dir < 0) { QbResult(false, "%s", de ? "rechts 2x = hin" : "right 2x = go"); return; }
+        if (!q.loaded) { QbResult(true, "%s", de ? "aus: pos.save-Pr\303\274fung fehlgeschlagen" : "off: the pos.save check failed"); return; }
+        Out(key, sizeof(key), "ccp.go %s", q.arg);
+        if (!QbConfirm(key, q.arg, de ? "Sicherung, l\303\244dt evtl. die Unit (Story-Werte?)" : "backup, may load the unit "
+                                        "(story values?)")) return;
+        QbRun("Checkpoints", "own go", q.arg, "ccp.go", q.arg);
         return;
     case kQdCp:
         Out(arg, sizeof(arg), "%ld", q.intro);
