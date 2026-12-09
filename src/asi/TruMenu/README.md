@@ -3000,6 +3000,15 @@ never fires for them; `hints.autohide` only changes nodes with time -1. The coun
 node with a time (read only, no write), also for a top-right hint with its own time (open question in the workspace
 finding). Whether A also reaches Lara (a jump) while the modal box is up is not known from the code (TO TEST).
 
+**0.23.28b (same version, second commit):** two bench abilities for the owner's unlock-message variants (A: a hint box
+with only the golden sentence, no heading, no stop, no time; B: the same with a picture left).
+
+| Part | What it does |
+|---|---|
+| `{gold}` / `{rrggbb}` .. `{/}` in `hint.show` / `hint.text` | become ESC; the ESC colour (immediate 0x47760e, the font flush paints every ESC part in it; game value `63d1f7`, live `f7c040` = gold) is set while our hint is up and given back when it is gone or TruMenu unloads. Names: gold, blue, green, red, white, violet, orange. One colour for all ESC parts (the first one asked for); every ESC part on screen takes it meanwhile |
+| one owner of 0x47760e | `EscColourSet` in the core: the continue label colour (0.23.25 CL2, top main menu) and the bench share the same byte checks and foreign-value guard (`ClWrite`); the first that writes owns it, only the owner writes again or gives the game's colour back. The other one gets "held by ..." (bench: in the answer and the log) |
+| `hint.image on \| off \| <id> \| golden` (module Golden, HintBench; bar row "Hint bench: picture left (on)") | `on`: our hint calls the popup's own f10 (= vt 35: prototype +6 = 35, +8 = 18640 in generalbank 9) once its form is set - m9 (uibitmap, picture 76 = Lara's outline) and m10 (frame) shown, the text moves right; on an open hint at once. `<id>`: m9's texture id (bitmap +0x218, drawn by id every frame) - **only** when the id is in the texture hash `[0xc56fdc]`, looked up as 0x550d40 does but with the null test the game lacks (a missing id = an access violation at the next draw); else refused with the reason. `off`: the next hint has none (an open one keeps it: 8:9 hides it only in f0). `golden`: refused with the reason - the texture id of the golden shotgun's HUD symbol is not known yet (nothing guessed) |
+
 ### TO TEST 0.23.28
 
 - [ ] start: `menu hints.acceptcloses` answers `1`; the bar row "Hints: accept closes at once" is on
@@ -3016,6 +3025,12 @@ finding). Whether A also reaches Lara (a jump) while the modal box is up is not 
 - [ ] `menu hint.show Oben rechts 2 5`: top right, no accept line, gone after 5 s
 - [ ] `menu hints.nofreeze 0`: the row is grey with the reason
 - [ ] `menu hint.show Normal\n\eFarbig\e 1 0`: the second line light blue
+- [ ] 0.23.28b `menu hint.show {gold}YOU'VE UNLOCKED THE GOLDEN SHOTGUN!{/} 1 0`: gold sentence, no time; log
+  `[HintBench] ESC colour 0x47760e -> f7c040`; after A / `hint.close`: `ESC colour back to 63d1f7 (our hint is gone)`
+- [ ] 0.23.28b main menu after that: the continue label colours still work (CL2)
+- [ ] 0.23.28b `menu hint.image on`, `menu hint.show Bild 1 0`: Lara's outline left, text moved right; log
+  `[HintBench] picture: 8:9 f10 (vt 35) ran`
+- [ ] 0.23.28b `menu hint.image 99999`: refused "not loaded"; `menu hint.image golden`: refused with the reason
 
 ## 0.23.27 - HB2: hint bench - show, change and close a real game hint on command (2026-12-09)
 

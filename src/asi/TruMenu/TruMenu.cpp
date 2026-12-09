@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.28 (build HN5 2026-12-09, hints: accept on a modal hint whose time TruMenu "
+const char *const kVersion = "TruMenu 0.23.28 (build HN5 2026-12-09, 0.23.28b: hint bench colour {gold} / {rrggbb} .. "
+    "{/} through one owner of the ESC colour 0x47760e (continue label CL2 or the bench), hint.image on | off | <id> "
+    "(8:9 f10 = vt 35 shows the picture left, a texture id only from the hash [0xc56fdc]); hints: accept on a modal "
+    "hint whose time TruMenu "
     "set closes the box at once ([Hints] AcceptCloses, hints.acceptcloses; the 8:9 flag +0x50 1 -> 0 = func 9 ran, the "
     "pause menu excluded), one line for a hint with the game's own time (hint_05), hint.show <text> 1 0 = modal and kept "
     "until accept; before: 0.23.27 HB2 2026-12-09, hint bench: hint.show <text> [1|2] [s] adds a real "
@@ -36248,6 +36251,36 @@ void ClWrite(DWORD want, const char *why) {
     g_clMine = want == kClOrig ? 0 : want;
     Log(want == kClOrig ? 2 : 1, "[Saves] continue colour (%s): ESC colour 0x%06lx -> 0x%06lx", why, cur & 0xffffff, want);
 }
+// 0.23.28b (HN5, owner 2026-12-09 21:05 "statt dem blauen Text"): the ESC colour has ONE owner at a time - the continue
+// label (CL2, top main menu) or the hint bench (module Golden, while its hint is up). The first that writes owns it;
+// only the owner writes again or gives the game's colour back (then nobody owns it). Same byte checks and foreign-value
+// guard as CL2 (ClWrite). Game thread for both.
+volatile LONG g_clOwner = 0;
+const char *EscOwnerName(LONG owner) {
+    return owner == kEscOwnerContinue ? "the continue label (CL2)" : (owner == kEscOwnerBench ? "the hint bench" : "none");
+}
+bool EscColourSet(LONG owner, DWORD rgb, const char *why, char *err, size_t n) {
+    rgb &= 0x00ffffff;
+    const LONG held = g_clOwner;
+    if (held && held != owner) {
+        if (err) Out(err, n, "ESC colour 0x47760e is held by %s", EscOwnerName(held));
+        return false;
+    }
+    ClWrite(rgb, why);
+    DWORD cur = 0;
+    const bool ok = g_clChk > 0 && ReadDword(kClImm, &cur) && cur == rgb;
+    if (!ok) {
+        if (err) Out(err, n, "ESC colour 0x47760e not written: %s", g_clWhy);
+        return false;
+    }
+    InterlockedExchange(&g_clOwner, rgb == kClOrig ? 0 : owner);
+    return true;
+}
+bool ClParseColour(const char *arg, DWORD cur, DWORD def, DWORD *out);   // below (colour arguments)
+bool EscColourParse(const char *arg, DWORD *rgb) {
+    if (!arg || !_stricmp(arg, "next") || !_stricmp(arg, "prev") || !_stricmp(arg, "default")) return false;
+    return ClParseColour(arg, kClOrig, kClOrig, rgb);
+}
 // ---- end of 0.23.25 continue colour ----
 // ======================================================================================================================
 // ---- 0.22.90 (M44e-4 part 2 = M44e step 3): LB / RB pick the autosave "Continue" starts, the centre label follows ----
@@ -36351,11 +36384,11 @@ bool As3LabelOurs() {
 // colour" above this one (the continue choice itself patches no code)
 void ClLabelOn(int part) {
     if (part < 1 || part > 2) return;
-    ClWrite(g_clRgb[part], part == 1 ? "DLC 1" : "DLC 2");
+    EscColourSet(kEscOwnerContinue, g_clRgb[part], part == 1 ? "DLC 1" : "DLC 2", nullptr, 0);   // 0.23.28b (HN5)
 }
 void ClLabelOff(const char *why) {
-    if (!g_clMine) return;
-    ClWrite(kClOrig, why);
+    if (!g_clMine || g_clOwner != kEscOwnerContinue) return;   // 0.23.28b (HN5): only the owner gives it back
+    EscColourSet(kEscOwnerContinue, kClOrig, why, nullptr, 0);
 }
 // colour arguments: rrggbb hex, a name, "default", or next / prev (the bar's step rows)
 struct ClNamed { const char *name; DWORD rgb; };
@@ -36715,6 +36748,56 @@ DWORD RgBitmap(DWORD inst, DWORD member) {
     DWORD bmp = 0;
     if (!RgIs(inst + member, kRgHandleVt) || !ReadDword(inst + member + 4, &bmp) || !bmp) return 0;
     return RgIs(bmp, kRgBitmapVt) ? bmp : 0;
+}
+// 0.23.28b (HN5, hint.image): the texture hash [0xc56fdc] looked up as 0x550d40 does - bucket = id mod [T+4], buckets
+// [T+0xc], chain [e+0], id [e+4], texture [e+8] - but with the null test the game does not make (0x550d61 reads [edx+8]
+// of a missing id = an access violation at the next draw; workspace docs\Befund-RNG1-0912.md 3.1). false = not loaded.
+const DvCheck kTexChecks[] = {
+    {0x00550d40, "56 8b742408 33d2 8bc6 f77104 8b410c 8b1490 85d2 740b 397204 7406 8b12 85d2 75f5 8b4a08"},
+    {0x0084cb84 + 0x30, "400d5500"},               // the hash's vtable slot 12 = 0x550d40
+};
+const DWORD kTexHash = 0x00c56fdc, kTexHashVt = 0x0084cb84, kTexPropVt = 0x00851e84;
+bool TexLoaded(DWORD id, char *why, size_t n) {
+    DWORD at = 0, t = 0, count = 0, buckets = 0, e = 0;
+    if (!DvChecks(kTexChecks, sizeof(kTexChecks) / sizeof(kTexChecks[0]), &at)) {
+        Out(why, n, "texture lookup 0x550d40 differs at 0x%08lx", at);
+        return false;
+    }
+    if (!ReadDword(kTexHash, &t) || !t || !RgIs(t, kTexHashVt) || !ReadDword(t + 4, &count) || !count || count > 0x100000 ||
+        !ReadDword(t + 0xc, &buckets) || !buckets || !ReadDword(buckets + (id % count) * 4, &e)) {
+        Out(why, n, "texture hash [0xc56fdc] not readable");
+        return false;
+    }
+    for (int k = 0; e && k < 4096; ++k) {
+        DWORD key = 0, tex = 0, vt = 0;
+        if (!ReadDword(e + 4, &key)) break;
+        if (key == id) {
+            if (ReadDword(e + 8, &tex) && tex && ReadDword(tex, &vt) && vt) return true;
+            Out(why, n, "texture %lu is in the hash without an object", id);
+            return false;
+        }
+        if (!ReadDword(e, &e)) break;
+    }
+    Out(why, n, "texture %lu is not loaded (not in the hash [0xc56fdc])", id);
+    return false;
+}
+// a UI bitmap's texture id (B+0x214 = the property, vtable 0x851e84, value B+0x218; drawn by id every frame, RNG1 3.1);
+// id 0 = read only; a new id only when TexLoaded
+bool BitmapTexture(DWORD bmp, DWORD id, DWORD *old, char *err, size_t n) {
+    if (!bmp || !RgIs(bmp, kRgBitmapVt) || !RgIs(bmp + 0x214, kTexPropVt) || !ReadDword(bmp + 0x218, old)) {
+        Out(err, n, "bitmap 0x%08lx: no texture property (vtable 0x851e84 at +0x214)", bmp);
+        return false;
+    }
+    if (!id || id == *old) return true;
+    if (!TexLoaded(id, err, n)) return false;
+    __try {
+        *reinterpret_cast<volatile DWORD *>(bmp + 0x218) = id;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        Out(err, n, "bitmap 0x%08lx: +0x218 not writable", bmp);
+        return false;
+    }
+    return true;
 }
 bool RgReadColour(DWORD bmp, float *rgba) {
     DWORD prop = 0;

@@ -206,6 +206,18 @@ unsigned __int64 HaNow();                     // the popup manager's clock (0x59
 void HaNodeSet(DWORD node, unsigned __int64 now, LONG ms);   // a popup node's time -1 -> shown + ms (the game closes it)
 // 0.23.28 (HN5): 1 = the bench hint "trumenu_hint" keeps -1 (no AutoHideMs) and goes on accept (hint.show ... 0)
 extern volatile LONG g_haKeepBench;
+// 0.23.28b (HN5): the ESC colour 0x47760e (text between two ESC) has one owner at a time; rgb 0x00RRGGBB,
+// kEscColourGame gives it back. false = held by the other owner or the byte checks failed (err says which)
+const LONG kEscOwnerContinue = 1, kEscOwnerBench = 2;
+const DWORD kEscColourGame = 0x0063d1f7;
+bool EscColourSet(LONG owner, DWORD rgb, const char *why, char *err, size_t n);
+bool EscColourParse(const char *arg, DWORD *rgb);   // gold, blue, green, red, white, violet, orange or rrggbb
+extern volatile LONG g_clOwner;
+// 0.23.28b (HN5): a script bitmap member (instance data + member = handle, +4 = the UI bitmap), its texture id; a new
+// id only when it is in the texture hash [0xc56fdc] (the game's lookup has no null test)
+DWORD RgBitmap(DWORD inst, DWORD member);
+bool TexLoaded(DWORD id, char *why, size_t n);
+bool BitmapTexture(DWORD bmp, DWORD id, DWORD *old, char *err, size_t n);
 // the unlock message's screens decide themselves whether they stop the game: 1 = ours, runs; 0 = ours, stops (as the
 // original); -1 = not ours (the core's [Hints] rules apply). screen = ScriptUIScreen (0 = unknown), scriptObj = its
 // script object (popup node +0x18 / ScriptUIScreen +0x240), cls = its script id (0 = unknown). Set by module Golden.

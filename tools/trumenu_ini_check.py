@@ -12415,9 +12415,11 @@ def check_02327():
         problems.append('TruMenu.cpp: kVersion must keep the 0.23.26 GS8 part (GS8 + HB2 in one build)')
     import trumenu_sources
     report = '\n'.join(trumenu_sources.report(CPP))
+    # 0.23.28b (HN5): GS8 + HB2's counts as the floor (check_02328 counts HN5's hint.image exactly)
     for kind, rows in (('OPTS', 17), ('ITEMS', 27), ('ROWS', 28), ('HELP', 22)):
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
     if '\n## 0.23.27 - HB2' not in readme or '\n### TO TEST 0.23.27' not in readme:
         problems.append('README.md: section "## 0.23.27 - HB2 ..." with "### TO TEST 0.23.27" missing')
@@ -12475,8 +12477,40 @@ def check_02328():
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
     if '\n## 0.23.28 - HN5' not in readme or '\n### TO TEST 0.23.28' not in readme:
         problems.append('README.md: section "## 0.23.28 - HN5 ..." with "### TO TEST 0.23.28" missing')
+    # 0.23.28b: one owner of the ESC colour (CL2 / bench), hint.image with ids only from the texture hash
+    if '0.23.28b: hint bench colour' not in ver:
+        problems.append('TruMenu.cpp: kVersion must name the 0.23.28b part')
+    esc = fn_body(src, 'bool EscColourSet(')
+    for need in ('held && held != owner', 'ClWrite(rgb, why);', 'rgb == kClOrig ? 0 : owner'):
+        if need not in esc: problems.append('TruMenu.cpp: EscColourSet must hold %r' % need)
+    if 'EscColourSet(kEscOwnerContinue, g_clRgb[part]' not in fn_body(src, 'void ClLabelOn(') or \
+            'g_clOwner != kEscOwnerContinue' not in fn_body(src, 'void ClLabelOff('):
+        problems.append('TruMenu.cpp: ClLabelOn / ClLabelOff must go through the ESC colour owner')
+    tex = fn_body(src, 'bool TexLoaded(')
+    for need in ('DvChecks(kTexChecks', 'RgIs(t, kTexHashVt)', 'ReadDword(e + 8, &tex) && tex'):
+        if need not in tex: problems.append('TruMenu.cpp: TexLoaded must hold %r' % need)
+    if 'if (!TexLoaded(id, err, n)) return false;' not in fn_body(src, 'bool BitmapTexture('):
+        problems.append('TruMenu.cpp: BitmapTexture must ask TexLoaded before it writes')
+    for need in ('bool EscColourSet(LONG owner', 'bool TexLoaded(DWORD id', 'bool BitmapTexture(DWORD bmp'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (HN5 0.23.28b)' % need)
+    for need in ('const WORD kHbVtImage = 35;', 'const DWORD kHbImageMember = 0x60;', 'HbColourBack("our hint is gone");',
+                 'HbColourBack("shutdown");', '{"hint.image", "action", ', '"hint.image", "on", kQbAction',
+                 '{"hint.image", "*", '):
+        if need not in gold: problems.append('TruMenu_Golden.cpp: %r missing (HN5 0.23.28b)' % need)
+    img = fn_body(gold, 'bool RunHintImage(')
+    if 'TexLoaded(id, err, sizeof(err))' not in img or '"golden"' not in img:
+        problems.append('TruMenu_Golden.cpp: RunHintImage must check the id in the hash and answer golden with a reason')
+    if 'UsCallVt(screen, kHbVtImage' not in fn_body(gold, 'bool HbImageShow(') or \
+            'BitmapTexture(bmp, g_hbImageId' not in fn_body(gold, 'bool HbImageShow('):
+        problems.append('TruMenu_Golden.cpp: HbImageShow must call vt 35 through UsCallVt and set the texture checked')
+    import trumenu_sources
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 17), ('ITEMS', 28), ('ROWS', 29), ('HELP', 23)):
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (HN5 hint.image)' % (kind, rows))
     return problems, 'HN5 (accept closes a modal hint TruMenu timed: flag +0x50 1 -> 0, pause excluded, [Hints] ' \
-                     'AcceptCloses; hint_05 own-time line; hint.show ... 1 0 keeps the bench hint until accept)'
+                     'AcceptCloses; hint_05 own-time line; hint.show ... 1 0 keeps the bench hint until accept; ' \
+                     '0.23.28b ESC colour owner CL2 / bench, hint.image vt 35 with hash-checked ids)'
 
 
 def check_02283():

@@ -1751,6 +1751,7 @@ struct HbState {
     DWORD node, screen, since;              // our node / its screen object / tick of the add
     LONG style, ms;                         // 1 modal, 2 top right; the time asked for (-1 = until accept)
     DWORD texts;                            // hint.text calls that went through
+    bool imagePending;                      // 0.23.28b (HN5): hint.image on - f10 still to call
 };
 HbState g_hb = {};
 void HbModeRestore(const char *why) {
@@ -1761,6 +1762,67 @@ void HbModeRestore(const char *why) {
     Log(1, "[HintBench] form word 8:9 +0x444 %s (%s, %lu ms after the add)", ours ? "back to op06 1" : "not ours - left",
         why, GetTickCount() - g_hb.wroteAt);
     g_hb.section9 = 0;
+}
+// ---- 0.23.28b (HN5, owner 2026-12-09 21:05 / 21:12): colour {gold} .. {/} and the picture of the bench hint ----
+// Colour: the font flush paints the part between two ESC in ONE colour, the immediate 0x47760e (light blue 63d1f7; live
+// 21:04: 40c0f700 = gold). {gold} / {rrggbb} / {/} become ESC; the core's EscColourSet writes the colour as owner "hint
+// bench" only while our hint is up (the continue label CL2 owns it in the top main menu - the first owner wins) and
+// gives the game's colour back when the hint is gone. Every ESC part on screen takes that colour meanwhile.
+// Picture: 8:9 f10 = vt 35 (generalbank 9 prototype +0x113c: +6 = 35, +8 = 18640; workspace local_results\gs7_0612\
+// gb_9.txt func 10) shows m9 (uibitmap, instance +0x60, picture 76 = Lara's outline) and m10 (frame, +0x6c) and moves
+// m1 right. hint.image <id> sets m9's texture id (B+0x218) only when the id is in the texture hash (core TexLoaded).
+DWORD g_hbColour = 0;                       // the colour we hold (0 = none)
+LONG g_hbImage = 0;                         // hint.image on: hint.show calls f10 itself
+DWORD g_hbImageId = 0;                      // hint.image <id>: the texture for m9 (0 = the game's picture 76)
+const WORD kHbVtImage = 35;                 // 8:9 func 10
+const DWORD kHbImageMember = 0x60;          // m9 uibitmap
+// "{gold}" / "{rrggbb}" -> ESC (the first colour is kept: one colour for every ESC part), "{/}" -> ESC; else as typed
+void HbBraces(const char *in, char *o, size_t n, DWORD *rgb) {
+    size_t w = 0;
+    for (size_t i = 0; in[i] && w + 1 < n; ++i) {
+        const char *close = in[i] == '{' ? strchr(in + i, '}') : nullptr;
+        char tok[16] = "";
+        const size_t len = close ? static_cast<size_t>(close - in - i - 1) : 0;
+        if (close && len < sizeof(tok)) memcpy(tok, in + i + 1, len);
+        DWORD c = 0;
+        const bool end = close && !strcmp(tok, "/"), colour = close && len && !end && EscColourParse(tok, &c);
+        if (!end && !colour) { o[w++] = in[i]; continue; }
+        if (colour && !*rgb) *rgb = c;
+        o[w++] = '\x1b';
+        i += len + 1;
+    }
+    o[w] = 0;
+}
+// our hint is up and its text asks for a colour: take the ESC colour (the answer names a refusal)
+void HbColourTake(DWORD rgb, char *note, size_t n) {
+    if (!rgb) return;
+    char err[96] = "";
+    if (!EscColourSet(kEscOwnerBench, rgb, "hint bench", err, sizeof(err))) {
+        Out(note, n, "; colour not set: %s", err);
+        Log(0, "[HintBench] colour %06lx not set: %s", rgb, err);
+        return;
+    }
+    g_hbColour = rgb;
+    Out(note, n, "; ESC colour %06lx while our hint is up", rgb);
+    Log(1, "[HintBench] ESC colour 0x47760e -> %06lx while our hint is up (owner: hint bench)", rgb);
+}
+void HbColourBack(const char *why) {
+    if (!g_hbColour) return;
+    char err[96] = "";
+    const bool ok = EscColourSet(kEscOwnerBench, kEscColourGame, why, err, sizeof(err));
+    Log(ok ? 1 : 0, "[HintBench] ESC colour back to 63d1f7 (%s)%s%s", why, ok ? "" : " - not written: ", ok ? "" : err);
+    g_hbColour = 0;
+}
+// f10 on our hint (m9 + m10 shown), then m9's texture when hint.image <id> asked for one
+bool HbImageShow(DWORD screen, char *err, size_t n) {
+    DWORD sid = 0, data = 0, old = 0;
+    if (!PullOk()) { Out(err, n, "script call checks failed (puzzle.pull)"); return false; }
+    if (!UsCallVt(screen, kHbVtImage, &sid, err, n)) return false;
+    if (!g_hbImageId) return true;
+    const DWORD bmp = ReadDword(screen + 0xc, &data) && data ? RgBitmap(data, kHbImageMember) : 0;
+    if (!BitmapTexture(bmp, g_hbImageId, &old, err, n)) return false;
+    Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu", bmp, old, g_hbImageId);
+    return true;
 }
 // "<text> [style 1 | 2] [seconds]": up to two numbers at the end; "\n" in the text = a new line
 bool HbNumber(const char *s, size_t len) {
@@ -1806,11 +1868,13 @@ bool HbRefused(char *o, size_t n) {
 void ValHintShow(char *o, size_t n) { Out(o, n, "%s", g_hb.style ? "our hint up" : "none of ours"); }
 bool RunHintShow(const char *arg, char *o, size_t n) {
     LONG style = 1, sec = -1;
-    char text[256] = "", err[160] = "";
-    HbParse(arg ? arg : "", text, sizeof(text), &style, &sec);
+    char raw[256] = "", text[256] = "", err[160] = "", note[128] = "";
+    DWORD rgb = 0;
+    HbParse(arg ? arg : "", raw, sizeof(raw), &style, &sec);
+    HbBraces(raw, text, sizeof(text), &rgb);     // 0.23.28b (HN5): {gold} .. {/}
     if (!text[0]) {
         Out(o, n, "hint.show <text> [style 1 modal | 2 top right] [seconds 1 .. 60; 1 0 = modal, kept until accept]; "
-            "\\n = new line, \\e = ESC (colour on / off)");
+            "\\n = new line, \\e or {gold} / {rrggbb} .. {/} = coloured part");
         return true;
     }
     if (g_hb.style) { Out(o, n, "hint.show: our hint is still up - hint.text changes it, hint.close closes it"); return true; }
@@ -1841,13 +1905,16 @@ bool RunHintShow(const char *arg, char *o, size_t n) {
         return true;
     }
     g_hb.since = GetTickCount();
+    g_hb.imagePending = g_hbImage != 0;      // 0.23.28b (HN5): f10 once the form is set (HbTick)
+    HbColourTake(rgb, note, sizeof(note));
     Log(1, "[HintBench] hint.show: popup 8:9 '%s' added (0x4cdee0), style %ld (%s), time %s; text '%s'; hints.nofreeze %ld",
         kHbName, style, style == 1 ? "modal, like DLC 2" : "top right, like the main game",
         keep ? "-1 kept until accept (0: no hints.autohide)"
              : (sec < 0 ? "-1 = until accept (hints.autohide with nofreeze)" : "seconds as asked"),
         text, static_cast<LONG>(g_hnWant));
-    Out(o, n, "hint.show: '%s' style %ld, %s (hint.state)", kHbName, style,
-        keep ? "kept until accept (no time)" : (sec < 0 ? "until accept (hints.autohide with nofreeze)" : "timed"));
+    Out(o, n, "hint.show: '%s' style %ld, %s%s%s (hint.state)", kHbName, style,
+        keep ? "kept until accept (no time)" : (sec < 0 ? "until accept (hints.autohide with nofreeze)" : "timed"), note,
+        g_hbImage ? "; picture on" : "");
     return true;
 }
 // the node hint.text / hint.close / hint.state act on: an argument names one, else ours, else the first in the list
@@ -1902,9 +1969,14 @@ bool HbCallText(DWORD obj, const char *text, char *err, size_t n) {
 }
 void ValHintText(char *o, size_t n) { Out(o, n, "%lu text changes", g_hb.texts); }
 bool RunHintText(const char *arg, char *o, size_t n) {
-    char text[256] = "", err[160] = "", name[32] = "";
-    HbCopyText(arg ? arg : "", arg ? strlen(arg) : 0, text, sizeof(text));
-    if (!text[0]) { Out(o, n, "hint.text <text> - the text of the open hint (ours first, else the first); \\n = new line"); return true; }
+    char raw[256] = "", text[256] = "", err[160] = "", name[32] = "", note[128] = "";
+    DWORD rgb = 0;
+    HbCopyText(arg ? arg : "", arg ? strlen(arg) : 0, raw, sizeof(raw));
+    HbBraces(raw, text, sizeof(text), &rgb);     // 0.23.28b (HN5): {gold} .. {/}
+    if (!text[0]) {
+        Out(o, n, "hint.text <text> - the text of the open hint (ours first, else the first); \\n = new line, {gold} .. {/}");
+        return true;
+    }
     if (HbRefused(o, n)) return true;
     DWORD screen = 0;
     const DWORD node = HbTarget(nullptr, &screen);
@@ -1918,7 +1990,10 @@ bool RunHintText(const char *arg, char *o, size_t n) {
     ++g_hb.texts;
     Log(1, "[HintBench] hint.text: '%s' (node 0x%08lx, screen object 0x%08lx) text -> '%s' (script vt [[0xe7ee50]+0x116])",
         name, node, screen, text);
-    Out(o, n, "hint.text: '%s' changed (photo: the box keeps its size)", name);
+    // 0.23.28b (HN5): the colour only for our own hint (it goes back when ours is gone)
+    if (rgb && strcmp(name, kHbName)) Out(note, sizeof(note), "; colour only for our hint (ESC stays 63d1f7)");
+    else if (rgb && rgb != g_hbColour) HbColourTake(rgb, note, sizeof(note));
+    Out(o, n, "hint.text: '%s' changed (photo: the box keeps its size)%s", name, note);
     return true;
 }
 void ValHintClose(char *o, size_t n) { ValHintShow(o, n); }
@@ -1961,6 +2036,7 @@ void HbStateText(char *o, size_t n) {
         static_cast<LONG>(g_hnWant));
 }
 void ValHintState(char *o, size_t n) { HbStateText(o, n); }
+void HbImagePending(DWORD screen);          // 0.23.28b (HN5), below
 // game thread, every frame (GoldenTick): put the form word back once our popup took its form; forget it when gone
 void HbTick() {
     if (!g_hb.style) return;
@@ -1977,11 +2053,62 @@ void HbTick() {
         else if (g_hb.style == 2 && g_hb.node && now - g_hb.wroteAt > 500) HbModeRestore("top right, 500 ms after the add");
         else if (now - g_hb.wroteAt > 1000) HbModeRestore("timeout 1000 ms");
     }
+    if (node && g_hb.imagePending && !g_hb.section9) HbImagePending(screen);   // 0.23.28b: after f8 set the form
     if (node || now - g_hb.since < 2000) return;
     Log(1, "[HintBench] our hint is gone (%lu ms after the add, %lu text changes)", now - g_hb.since, g_hb.texts);
     InterlockedExchange(&g_haKeepBench, 0);  // 0.23.28 (HN5)
+    HbColourBack("our hint is gone");        // 0.23.28b (HN5)
     HbModeRestore("popup gone");
     g_hb = HbState{};
+}
+// 0.23.28b (HN5): f10 once (f8 moves m1 back, so not before the form is set)
+void HbImagePending(DWORD screen) {
+    char err[160] = "";
+    g_hb.imagePending = false;
+    const bool ok = HbImageShow(screen, err, sizeof(err));
+    Log(ok ? 1 : 0, "[HintBench] picture: 8:9 f10 (vt 35) %s%s%s", ok ? "ran - m9 / m10 shown" : "not run: ", ok ? "" : err,
+        g_hbImageId ? " (texture asked for)" : " (picture 76)");
+}
+void ValHintImage(char *o, size_t n) {
+    if (g_hbImageId) Out(o, n, "%s, texture %lu", g_hbImage ? "on" : "off", g_hbImageId);
+    else Out(o, n, "%s (picture 76)", g_hbImage ? "on" : "off");
+}
+// hint.image on | off | <id> | golden: on = our next hint (and the open one) shows m9 / m10 through f10
+bool RunHintImage(const char *arg, char *o, size_t n) {
+    char err[160] = "";
+    if (!arg || !arg[0]) {
+        Out(o, n, "hint.image on | off | <texture id> | golden - the picture left in our hint (8:9 f10, m9)");
+        return true;
+    }
+    if (!_stricmp(arg, "golden")) {
+        Out(o, n, "hint.image golden: the texture id of the golden shotgun's HUD symbol is not known yet (the HUD name of "
+            "kind 5 is a name, not a texture; nothing guessed) - use hint.image <id> with a loaded id");
+        return true;
+    }
+    if (!_stricmp(arg, "off")) {
+        g_hbImage = 0;
+        g_hbImageId = 0;
+        Out(o, n, "hint.image off: the next hint has no picture (an open one keeps it: 8:9 hides it only in f0)");
+        return true;
+    }
+    const bool on = !_stricmp(arg, "on");
+    char *end = nullptr;
+    const unsigned long id = on ? 0 : strtoul(arg, &end, 0);
+    if (!on && (!end || *end || !id)) { Out(o, n, "hint.image: on, off, golden or a texture id"); return true; }
+    if (id && !TexLoaded(id, err, sizeof(err))) { Out(o, n, "hint.image %lu refused: %s", id, err); return true; }
+    g_hbImage = 1;
+    if (id) g_hbImageId = id;
+    DWORD screen = 0;
+    const DWORD node = g_hb.style ? PopupFindNode(kHbName, &screen) : 0;
+    if (!node || !screen || g_hb.section9) {
+        Out(o, n, "hint.image %s: for the next hint.show%s", arg, g_hb.style ? " (ours is not ready yet)" : "");
+        if (g_hb.style) g_hb.imagePending = true;
+        return true;
+    }
+    const bool ok = HbImageShow(screen, err, sizeof(err));
+    Log(ok ? 1 : 0, "[HintBench] hint.image %s on the open hint: %s", arg, ok ? "f10 ran" : err);
+    Out(o, n, "hint.image %s: %s", arg, ok ? "shown on our hint" : err);
+    return true;
 }
 bool HbIsItem(const char *id) { return !_strnicmp(id, "hint.", 5); }
 bool HbItemWhy(const char *, char *why, size_t n) {
@@ -2083,6 +2210,7 @@ bool UstIsItem(const char *id) { return !_strnicmp(id, "golden.style", 12) || !_
 void GoldenShutdown() {
     UstModeRestore("shutdown");
     HbModeRestore("shutdown");               // 0.23.27 (HB2)
+    HbColourBack("shutdown");                // 0.23.28b (HN5)
 }
 
 // ---- 0.23.4 (GR2, owner 2026-12-07 20:53 - 21:00): status row, switch rows with their state ----
@@ -2371,6 +2499,9 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
      ValHintClose, RunHintClose, kTmSession},
     {"hint.state", "info", "0.23.27: the open hint - name, time left, holds (UI stack + 0x234), hints.nofreeze", false,
      ValHintState, nullptr, kTmReading},
+    {"hint.image", "action", "0.23.28b hint.image on | off | <texture id> | golden: the picture left in our hint (8:9 f10 = "
+                             "vt 35 shows m9 / m10, picture 76); an id only when it is in the texture hash [0xc56fdc]; "
+                             "golden answers why not yet", true, ValHintImage, RunHintImage, kTmSession},
 };
 const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     // 0.23.4 (GR2): every golden row in one collapsible group ([Quick] Closed key "golden"), the status row on top; the
@@ -2436,6 +2567,8 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      kQbWhite, kQfLine},
     {"Hinweis-Werkbank: Hinweis schlie\303\237en", "Hint bench: close the hint", "hint.close", "", kQbAction, -1, kQcNone,
      0, kQbWhite, 0},
+    {"Hinweis-Werkbank: Bild links (an)", "Hint bench: picture left (on)", "hint.image", "on", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},                                                // 0.23.28b (HN5)
 };
 const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     // 0.23.0 (GI1)
@@ -2481,6 +2614,8 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     {"hint.text", "", "Neuer Text f\303\274r den offenen Hinweis|New text for the open hint"},
     {"hint.close", "", "Schlie\303\237t den offenen Hinweis (wie Ausblenden)|Closes the open hint (as auto-hide)"},
     {"hint.state", "", "Nur lesen: Name, Restzeit, h\303\244lt an|Read only: name, time left, holds"},
+    {"hint.image", "*", "Bild links im Werkbank-Kasten (Bild 76 oder geladene Id)|Picture left in the bench box (76 or a "
+                       "loaded id)"},
 };
 const TmSub kGoldenSubs[] = {
     {"Port", "Port: HUD-Name Waffenart 5, Ladebildschirm 6 Zeilen", "Port: HUD name weapon kind 5, loading screen 6 rows"},
