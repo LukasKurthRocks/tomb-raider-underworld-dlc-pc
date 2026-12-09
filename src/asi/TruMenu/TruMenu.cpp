@@ -537,6 +537,8 @@ const OptDef kOpts[] = {
                            "log.target)"},
     {"Log", "MarkupAutoDump", "0", "0.23.17 (M33 a): 1 = one markup.dump (15 m) 1.5 s after every unit change of Lara (read "
                                    "only - item markup.auto)"},
+    {"Log", "CineLara", "0", "0.23.17 (M18): 1 = [CineLara] lines while an in-game cinematic plays: Lara's position at the "
+                             "pad poll and at Present,\nher flag words +0x14 / +0x18 (read only - item log.cinelara)"},
     {"Log", "InputTrace", "1", "0.8.1: 1 = with LogLevel 2 one line per pad button edge, mouse click and key while the "
                                "menu is open, with the source\n(XInput hook / Present fallback / window message) and what "
                                "the menu did (focused widget, activated or why not);\n0 = only the summary line at each "
@@ -1956,6 +1958,7 @@ void SaveLoadTick();   // 0.18 save.load: a confirmed request, then its progress
 void AiTick();         // 0.19 dumb AI: purge / gate patches / brain flags (game thread, section "0.19 dumb AI")
 void SndMuteTick();    // 0.20 media.mutemusic / media.muteambient (game thread, section "0.20 collectibles")
 void TrbGameTick();    // 0.23.17 (TRB2): the TRB2 log ticks (game thread, section "0.23.17 TRB2 logs")
+void TrbPresentTick(); // 0.23.17 (TRB2 M18): the [CineLara] Present sample (render thread, same section)
 void SgTick();        // 0.21.8 sound group sliders (game thread, section "0.21.8 sound group sliders")
 void SnTick();         // 0.20.1 snd.list: the voice pool walk every [Sound] RefreshMs (game thread, every poll)
 void W6Tick();         // 0.22.45 W6 sound switches + wave log (game thread, from SnTick; section "0.22.45 W6")
@@ -48591,6 +48594,8 @@ void ValTg(char *o, size_t n);               // 0.23.17 (TRB2 M33 a)
 bool RunTg(const char *arg, char *o, size_t n);
 void ValMkAuto(char *o, size_t n);
 bool RunMkAuto(const char *arg, char *o, size_t n);
+void ValCl(char *o, size_t n);               // 0.23.17 (TRB2 M18)
+bool RunCl(const char *arg, char *o, size_t n);
 void ValLogLight(char *o, size_t n);
 bool RunLogLight(const char *arg, char *o, size_t n);
 void ValLogSoundplex(char *o, size_t n);
@@ -49399,6 +49404,10 @@ const Item kItems[] = {
     {"markup.auto", "bool", "0.23.17 (TRB2 M33 a) 1|0: one markup.dump (15 m) 1.5 s after every unit change of Lara (the "
                             "first one at the switch-on); read only ([Log] MarkupAutoDump, default 0)", false, ValMkAuto,
      RunMkAuto},
+    {"log.cinelara", "bool", "0.23.17 (TRB2 M18) 1|0: [CineLara] lines while an in-game cinematic plays - Lara +0x20 at the "
+                             "pad poll and at Present, her flag words +0x14 (process skip 0x200000) / +0x18, the distances "
+                             "(who moves her before a cine.free switch); read only ([Log] CineLara, default 0)", false, ValCl,
+     RunCl},
     // 0.22.76 (B1, workspace docs/Befund-M37-Nachladen-0212.md): the game's own unit switch 0x5b3a20 after the guards
     {"unit.enter", "action", "0.22.76 (B1 M37) <unit>|<id>: cheat - make a loaded portal neighbour of the main unit Lara's unit "
                              "through the game's own switch INSTANCE_SetCurrentStreamUnitID 0x5b3a20 (as walking through the "
@@ -55064,6 +55073,8 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
      0, kQbWhite, 0},
     {"Markup-Boxen bei Einheitenwechsel", "Markup boxes on a unit change", "markup.auto", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
+    {"Lara in Zwischensequenzen ins Log ([CineLara])", "Lara in cutscenes to log ([CineLara])", "log.cinelara", "", kQbBool,
+     -1, kQcNone, 0, kQbWhite, 0},
 };
 // 0.22.16 page "Gegner (KI) / Enemies (AI)" (plan section 2): the enemy rows of Render / KI and the enemy diagnosis of
 // Tests in one place
@@ -72103,10 +72114,90 @@ bool RunMkAuto(const char *arg, char *o, size_t n) {
     Out(o, n, "markup.auto %d", on ? 1 : 0);
     return true;
 }
+// M18 [CineLara] (workspace docs/Befund-A4-2011.md, "cine.free"): while an in-game cinematic plays, the instance loop
+// skips Lara's own process +0x110 when +0x14 & 0x200000 (0x5b6f2a) or +0x18 & 1 (0x5b6f33). Before any cine.free switch
+// this line shows who moves her: Lara +0x20 at the pad poll (PadHook frame block) and at Present (Render) after it,
+// the two flag words, the distance inside that window and the distance from the last Present to this pad poll. That the
+// instance loop runs between the pad poll and Present is not proven. A line when she moved > 0.5 u or a flag word
+// changed, else one per second; at most 600 lines per cinematic, 6000 per session. Read only.
+volatile LONG g_clOn = 0;                    // [Log] CineLara
+struct ClSample { float pos[3]; DWORD f14, f18; bool ok; };
+ClSample g_clPad = {}, g_clPres = {};
+bool g_clIn = false;
+LONG g_clLines = 0, g_clSession = 0, g_clCines = 0;
+volatile LONG g_clPadFrame = 0;
+LONG g_clPresFrame = 0;
+DWORD g_clLastLine = 0;
+bool ClRead(ClSample *s) {
+    DWORD player = 0;
+    s->ok = g_playerOk && ReadDword(kPlayerPtr, &player) && player && ReadFloats(player + kInstancePosition, s->pos, 3) &&
+            ReadDword(player + 0x14, &s->f14) && ReadDword(player + 0x18, &s->f18);
+    return s->ok;
+}
+void ClPadTick() {                           // game thread, every frame while log.cinelara is on
+    if (!g_clOn) return;
+    if (!InLevel() || !CinematicNow()) {
+        if (g_clIn) Log(1, "[CineLara] cine #%ld end: %ld line(s)", g_clCines, g_clLines);
+        g_clIn = false;
+        return;
+    }
+    ClSample s = {};
+    if (!ClRead(&s)) return;
+    if (!g_clIn) {
+        g_clIn = true;
+        g_clLines = 0;
+        g_clPres.ok = false;
+        ++g_clCines;
+        char rec[96];
+        MdRecText(rec, sizeof(rec));
+        Log(1, "[CineLara] cine #%ld start: Lara %.1f %.1f %.1f in %s, +0x14 0x%08lx (process skip 0x200000 %s), +0x18 0x%08lx "
+            "(bit 1 %s) - samples at the pad poll and at Present follow", g_clCines, static_cast<double>(s.pos[0]),
+            static_cast<double>(s.pos[1]), static_cast<double>(s.pos[2]), rec, s.f14, (s.f14 & 0x200000) ? "set" : "clear",
+            s.f18, (s.f18 & 1) ? "set" : "clear");
+    }
+    g_clPad = s;
+    InterlockedIncrement(&g_clPadFrame);
+}
+void TrbPresentTick() {                      // render thread (Render), one sample per pad sample while a cinematic plays
+    if (!g_clOn || !g_clIn || g_clPadFrame == g_clPresFrame) return;
+    g_clPresFrame = g_clPadFrame;
+    ClSample s = {};
+    if (!ClRead(&s)) return;
+    const ClSample pad = g_clPad;
+    const float inFrame = MkDist(pad.pos, s.pos);
+    const float before = g_clPres.ok ? MkDist(g_clPres.pos, pad.pos) : 0.0f;
+    const bool flags = pad.f14 != s.f14 || pad.f18 != s.f18 || (g_clPres.ok && (g_clPres.f14 != pad.f14 || g_clPres.f18 != pad.f18));
+    const DWORD now = GetTickCount();
+    const bool due = inFrame > 0.5f || before > 0.5f || flags || now - g_clLastLine >= 1000;
+    g_clPres = s;
+    if (!due || g_clLines >= 600 || g_clSession >= 6000) return;
+    ++g_clLines;
+    ++g_clSession;
+    g_clLastLine = now;
+    Log(1, "[CineLara] cine #%ld: pad poll %.1f %.1f %.1f -> Present %.1f %.1f %.1f (%.1f u pad poll -> Present, %.1f u last "
+        "Present -> pad poll), +0x14 0x%08lx (skip 0x200000 %s) +0x18 0x%08lx (bit 1 %s)%s", g_clCines,
+        static_cast<double>(pad.pos[0]), static_cast<double>(pad.pos[1]), static_cast<double>(pad.pos[2]),
+        static_cast<double>(s.pos[0]), static_cast<double>(s.pos[1]), static_cast<double>(s.pos[2]),
+        static_cast<double>(inFrame), static_cast<double>(before), s.f14, (s.f14 & 0x200000) ? "set" : "clear", s.f18,
+        (s.f18 & 1) ? "set" : "clear", g_clLines == 600 ? " - no more lines for this cinematic" : "");
+}
+void ValCl(char *o, size_t n) {
+    Out(o, n, "%ld (%ld cinematic(s), %ld line(s) this session%s)", g_clOn, g_clCines, g_clSession, g_clIn ? "; one plays now" : "");
+}
+bool RunCl(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_clOn != 0);
+    InterlockedExchange(&g_clOn, on ? 1 : 0);
+    IniKeepInt("Log", "CineLara", on ? 1 : 0);
+    Log(1, "log.cinelara %d (src=%s): [CineLara] lines %s (Lara +0x20 at the pad poll and at Present while a cinematic "
+        "plays; read only)", on ? 1 : 0, ShotSource("log.cinelara"), on ? "on" : "off");
+    Out(o, n, "log.cinelara %d", on ? 1 : 0);
+    return true;
+}
 void TrbGameTick() {                         // game thread, once per game frame (PadHook frame block)
     CrqTick();
     TgTick();
     MkAutoTick();
+    ClPadTick();
 }
 // ---- end of 0.23.17 TRB2 logs ----
 float B6Wrap(float deg) {
@@ -80926,6 +81017,7 @@ void Render(IDirect3DDevice9 *device) {
     PauseTick();                                 // 0.7.1 [Menu] PauseGame
     AutoStartTick();                             // 0.7.1 [Test] AutoStart
     CameraTick();                                // 0.8 [Log] CameraChanges (read-only, every 200 ms)
+    TrbPresentTick();                            // 0.23.17 (TRB2 M18): [CineLara] Present sample (cheap while off)
     ShortcutTick();                              // 0.8.1 regression shortcuts (one command per free request slot)
     FlowTick();                                  // 0.11 Ablauf: events, deaths, the step's commands, auto checks
     // 0.8.1: at every open / close ImGui's keys are released (a key that went down in the menu and up after the close
@@ -81680,6 +81772,7 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_crqOn, OptInt(ini, "Log", "CameraRequests") ? 1 : 0);   // 0.23.17 (TRB2 M20)
     InterlockedExchange(&g_tgOn, OptInt(ini, "Log", "Target") ? 1 : 0);            // 0.23.17 (TRB2 M33 a)
     InterlockedExchange(&g_mkAuto, OptInt(ini, "Log", "MarkupAutoDump") ? 1 : 0);
+    InterlockedExchange(&g_clOn, OptInt(ini, "Log", "CineLara") ? 1 : 0);          // 0.23.17 (TRB2 M18)
     g_musicInLevels = OptInt(ini, "Media", "MusicInLevels") != 0 ? 1 : 0;           // 0.9
     g_musicFade = OptInt(ini, "Media", "MusicFade");
     if (g_musicFade < 0 || g_musicFade > 300) g_musicFade = atoi(OptDefault("Media", "MusicFade"));
