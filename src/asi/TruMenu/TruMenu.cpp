@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.31 (build MRG2 2026-12-09, CUR1 merged onto GSU1 / HN5; TexLoaded checks the "
+const char *const kVersion = "TruMenu 0.23.32 (build MRG3 2026-12-09, one build of GSU1b (hint box picture: source size, "
+    "white frame hidden), HN5b (the A that accepts a hint does not make Lara jump, [Hints] AcceptNoJump / "
+    "AcceptClosesTimed), SK2b (panel skip reaches the end value), CUR2 (the blue UI pointer skipped at its draw "
+    "0x4832a0, [Menu] MouseHoverSelects), RNG2 (Continue symbol in the DLC colour, [Saves] ContinueIconColour) and "
+    "MRG3 ([Golden] UnlockBoxImageId default 7036; the unlock box goes by a pad A, never by the pause menu); before: "
+    "0.23.31 MRG2 2026-12-09, CUR1 merged onto GSU1 / HN5; TexLoaded checks the "
     "texture hash vtable slot 13 (0x84cb84 +0x34 = 0x550d40, was +0x30 = slot 12 = 0x551270, so every id was refused); "
     "before: 0.23.30 GSU1 2026-12-09, golden shotgun unlock styles 4 / 5: the bench box "
     "with only the sentence in a colour, kept until accept, style 5 with the HUD picture of the golden shotgun "

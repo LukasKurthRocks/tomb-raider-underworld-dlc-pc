@@ -12776,8 +12776,8 @@ def check_02331():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.31 (build MRG2' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.31 (build MRG2"')
+    if 'TruMenu 0.23.31 (build MRG2' not in ver and '0.23.31 MRG2 ' not in ver:   # 0.23.32: a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.31 (build MRG2" or keep its part')
     for part in ('0.23.30 GSU1 ', '0.23.29 CUR1 ', '0.23.28 HN5 '):
         if part not in ver: problems.append('TruMenu.cpp: kVersion must keep the %r part' % part)
     tex = section(src, 'const DvCheck kTexChecks[] = {', '};')
@@ -12798,6 +12798,71 @@ def check_02331():
     if '\n## 0.23.31 - MRG2' not in readme or '\n### TO TEST 0.23.31' not in readme:
         problems.append('README.md: section "## 0.23.31 - MRG2 ..." with "### TO TEST 0.23.31" missing')
     return problems, 'MRG2 (CUR1 merged onto GSU1 / HN5; kTexChecks +0x34 = vtable slot 13 = 0x550d40)'
+
+
+def check_02332():
+    """0.23.32 (MRG3, workspace docs/Befund-MRG3-0912.md): GSU1b, HN5b, SK2b, RNG2 and CUR2 merged onto 0.23.31.
+    1 kVersion starts with 0.23.32 MRG3 and keeps the 0.23.31 MRG2 part.
+    2 A9: [Golden] UnlockBoxImageId defaults to 7036 (live 2026-12-09 hint.image 7036 = the golden HUD symbol); off writes 0
+      (an empty key would read back as the default).
+    3 A12 (variant C): the core counts pad A rising edges in PadHook (ApPadTick: g_apEdges, or g_apPaused while
+      HaOtherPauses); module Golden's unlock box goes only by a new g_apEdges after the prompt was up - never by the UI
+      stack, never by the flag +0x50 (the pause menu clears both); HN5b's HjPadTick arms for the box through g_apBoxNode;
+      the picture fit of a bench hint goes back by GsAcceptStep (flag 1 -> 0 within 250 ms, no other pausing screen).
+    4 all merged parts are in the source; KOPTS_CHANGES names them 0.23.32.
+    README section with TO TEST and the full golden sentence (A11)."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.32 (build MRG3' not in ver or '0.23.31 MRG2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.32 (build MRG3" and keep the 0.23.31 MRG2 part')
+    gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    if '{"Golden", "UnlockBoxImageId", "7036", ' not in gold:
+        problems.append('TruMenu_Golden.cpp: [Golden] UnlockBoxImageId must default to 7036 (A9)')
+    if 'IniKeepInt("Golden", "UnlockBoxImageId", 0);' not in fn_body(gold, 'bool RunBoxImageId('):
+        problems.append('TruMenu_Golden.cpp: golden.box.imageid off must write 0, not an empty key (A9)')
+    pad = fn_body(src, 'void ApPadTick(')
+    if 'HaOtherPauses() ? &g_apPaused : &g_apEdges' not in pad or '0x1000' not in pad:
+        problems.append('TruMenu.cpp: ApPadTick must count A rising edges into g_apEdges / g_apPaused (A12 C)')
+    for bad in ('WriteBytes', 'HaNodeSet', 'IniKeep'):
+        if bad in pad: problems.append('TruMenu.cpp: ApPadTick must only count (%s)' % bad)
+    if 'ApPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);' not in src:
+        problems.append('TruMenu.cpp: PadHook must call ApPadTick with the game-owns-the-pad test (A12 C)')
+    if 'node = static_cast<DWORD>(g_apBoxNode);' not in fn_body(src, 'void HjPadTick('):
+        problems.append('TruMenu.cpp: HjPadTick must arm for module Golden\'s box (g_apBoxNode)')
+    tick = fn_body(gold, 'void UstBoxTick(')
+    for need in ('const LONG edges = g_apEdges;', 'HaNodeSet(g_hb.node, clock, 0);', 'HbPictureBack("accept: pad A");',
+                 'UstBoxPromptSeen()', 'InterlockedExchange(&g_apBoxNode, 0);'):
+        if need not in tick: problems.append('TruMenu_Golden.cpp: UstBoxTick must hold %r (A12 C)' % need)
+    for bad in ('UiStackHas', 'GsAcceptStep', 'onStack'):
+        if bad in tick: problems.append('TruMenu_Golden.cpp: UstBoxTick must not decide by %s (A12)' % bad)
+    seen = fn_body(gold, 'bool UstBoxPromptSeen(')
+    if 'GsPromptFlag(g_hb.screen)' not in seen or 'InterlockedExchange(&g_apBoxNode, ' not in seen:
+        problems.append('TruMenu_Golden.cpp: UstBoxPromptSeen must wait for the prompt and hand the node to HN5b')
+    watch = fn_body(gold, 'void HbPictureWatch(')
+    if 'GsAcceptStep(g_hb.picAccept, screen, &why)' not in watch or 'UiStackHas' in watch:
+        problems.append('TruMenu_Golden.cpp: HbPictureWatch must use GsAcceptStep, not the UI stack (A12)')
+    step = fn_body(gold, 'int GsAcceptStep(')
+    if 'HaOtherPauses()' not in step or 'kGsAcceptGapMs' not in step:
+        problems.append('TruMenu_Golden.cpp: GsAcceptStep must exclude a pause (250 ms, HaOtherPauses)')
+    for need in ('bool HaOtherPauses();', 'extern volatile LONG g_apEdges, g_apPaused;', 'extern volatile LONG g_apBoxNode;'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (A12)' % need)
+    for need in ('bool BitmapScaleSet(', 'void HjPadTick(', 'float SkEndStart(', 'void GcDrawCheck(', 'void RiFollowTarget(int part) {'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing after the merge' % need)
+    if 'void HbPictureFit(DWORD data, DWORD bmp, DWORD oldId, DWORD id) {' not in gold:
+        problems.append('TruMenu_Golden.cpp: GSU1b HbPictureFit missing after the merge')
+    want = {'Hints:AcceptClosesTimed', 'Hints:AcceptNoJump', 'Saves:ContinueIconColour', 'Menu:MouseHoverSelects'}
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.32' for k in add}
+    if got != want:
+        problems.append('KOPTS_CHANGES: 0.23.32 must add %s (has %s)' % (sorted(want), sorted(got)))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.32 - MRG3' not in readme or '\n### TO TEST 0.23.32' not in readme:
+        problems.append('README.md: section "## 0.23.32 - MRG3 ..." with "### TO TEST 0.23.32" missing')
+    elif "YOU'VE UNLOCKED THE GOLDEN SHOTGUN!  DAMN YOU'RE GOOD!!" not in section(readme, '\n### TO TEST 0.23.32', '\n## '):
+        problems.append('README.md: TO TEST 0.23.32 must name the full golden sentence (A11)')
+    return problems, 'MRG3 (GSU1b, HN5b, SK2b, RNG2, CUR2 merged; UnlockBoxImageId 7036; unlock box by pad A, pause never ' \
+                      'an accept)'
 
 
 def check_02283():
@@ -14911,6 +14976,10 @@ def main(argv):
     for p in cproblemsh5b: print('QHN5b %s' % p)
     if not cproblemsh5b: print('ok: HN5b %s' % csummaryh5b)
     problems += cproblemsh5b
+    cproblems332, csummary332 = check_02332()   # 0.23.32 (MRG3)
+    for p in cproblems332: print('Q02332 %s' % p)
+    if not cproblems332: print('ok: 0.23.32 %s' % csummary332)
+    problems += cproblems332
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

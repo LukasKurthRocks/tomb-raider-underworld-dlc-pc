@@ -2973,6 +2973,87 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.32 - MRG3: GSU1b, HN5b, SK2b, CUR2, RNG2 in one build; golden picture 7036, unlock box by pad A (2026-12-09)
+
+Build folder `local_results/mrg3_0912/build` (not installed; the build was not run by the merging agent - its call
+was refused by the session's permission check; md5 and size go into the workspace `docs\Befund-MRG3-0912.md`). One
+build on 0.23.31 with five branches cherry-picked (conflicts in `t_value`, the
+INI checker's `KOPTS_CHANGES` / main and the sample INI resolved by keeping both sides) and two own parts. Offline
+work: nothing of this build has been played.
+
+| Part | What it does |
+|---|---|
+| GSU1b (hint box picture) | `hint.image <id>` / unlock style 5: m9 takes the source picture's own size (the live HUD symbol 8:37 +0x3ac when it carries that texture, else for 7036 the HUD init 3.2 x 1.5; `hint.image <id> <w> <h>` sets it), m10 (the plain white bitmap behind m9) gets alpha 0 - no white ground, not squeezed. Scale, texture and frame colour go back on accept (below) or `hint.close`, only while our node and the same bitmaps exist. `hint.image pda` answers with the reason (no proven texture id) |
+| HN5b `[Hints] AcceptNoJump` (default 1, `hints.acceptnojump`) | with `hints.nofreeze 1` the pad A that accepts a hint (prompt up) no longer makes Lara jump: an A rising edge in PadHook on a hint prompt arms a swallow until A is released; condition 152 0x760c40 (wrapped once after 2 byte checks) sees action 52 without the pressed bit for that call only. Pad only |
+| HN5b `[Hints] AcceptClosesTimed` (default 0, `hints.acceptclosestimed`) | 1 = A also closes a hint with the game's own time (hint_05, 10 s) at once; 0 = as the original (it stays its time) |
+| SK2b (loading-screen panel skip) | the skip of the outfit panel animation now starts each timeline from its last evaluation minus its duration plus 0.004 s, so the game's done test lets the end branch run once and the panel reaches its end value (it froze at about 26 %); 2 more byte checks; one read-only line per timeline (`reached its end value` / `did NOT reach its end branch`). Title, line and description are these same timelines (SK3: no own fix needed) |
+| CUR2 (blue UI pointer) | `menu.hidegamecursor 1` (and clean shots) now skip the pointer's real draw: tru.exe 0x4832a0, called only from the UI render pass at 0x5a4720 / 0x5a47ef (6 byte checks); the CUR1 script-native answers stay (`HideGameCursorWay`, 0 now allowed = scripts keep the mouse). `[Menu] MouseHoverSelects` (default 1 = as before): 0 = a resting mouse no longer picks a menu entry (only moved within 300 ms or a button) |
+| RNG2 (main menu ring) | `[Saves] ContinueIconColour` (default 1, `save.conticon`, page TruMenu -> Colours -> "Symbol in DLC colour"): the Continue symbol in the ring centre takes the picked DLC's label colour (ContinueColorDlc1 / 2) in both its normal (+0x34) and picked (+0x3c) colour; main = the game's colours back. Byte checks, game values read once, written back only where TruMenu's value still stands. The ring itself keeps its colour |
+| MRG3 A9 `[Golden] UnlockBoxImageId` | default **7036** = the golden HUD symbol's texture (live 2026-12-09: `hint.image 7036` showed it); still taken only while it is in the texture hash. `golden.box.imageid off` writes 0 (= the HUD symbol's own texture while the weapon is in a slot) |
+| MRG3 A12 unlock box accept | styles 4 / 5 no longer take "the box screen left the UI stack" as accept - the pause menu does that too (8:9 func 7 'paused': prompt hidden, off the UI stack, flag +0x50 = 0, box hidden; 'unpaused' only shows the box again, no f8), so pausing closed the box. Now the core counts pad A rising edges in PadHook (`ApPadTick`, only while the pad is the game's): with a pausing screen other than a hint popup up (pause menu, PDA) they never count as accept. The box goes on the first pad A after its prompt was up, also after a pause; the picture goes back first. HN5b's AcceptNoJump arms for the box too. A keyboard accept is not seen (the box stays, one log line) |
+
+### TO TEST 0.23.32
+
+Owner's wish list 2026-12-09, section A (workspace `local_results\mrg3_0912\Wuensche-0912.md`), as test rows:
+
+- [ ] A1 / CUR2 T1 start: `TruMenu.log` one line `menu.hidegamecursor: natives ok ... draw ok (CUR2, 6 checks ...)`
+- [ ] A1 / CUR2 T2 main menu, move the mouse: no blue pointer (area photo); `menu get menu.hidegamecursor` = draws
+      skipped rising
+- [ ] CUR2 T3 `menu menu.hidegamecursor 0`: pointer back after a mouse move; `1`: gone; `shot.save clean t3` with 0:
+      picture without pointer
+- [ ] CUR2 T4 `HideGameCursorWay=3` and `=0` (INI, restart): pick and click entries by mouse in the main menu and Options;
+      note which way the ring reacts to the mouse
+- [ ] A2 / CUR2 T5 `[Menu] MouseHoverSelects=0` (restart): park the mouse over Options, pick another sector by pad, wait
+      2 s: the pad pick stays; moving the mouse picks again; a short click without moving is taken
+- [ ] CUR2 T6 in a level after a mouse move: no pointer; with `menu.hidegamecursor 0` the pointer stands in the level
+- [ ] A3 / A6 bench box: `menu hints.nofreeze 1`, `menu hint.show HN5b T1 1 0` - kept without a timer, A closes it at once
+- [ ] A4 / HN5b T0 start: `[Hints] AcceptNoJump: 2 byte checks ok, condition 152 0x00760c40 wrapped`
+- [ ] A4 / HN5b T1 as above, A: box gone, Lara does **not** jump; line `AcceptNoJump: A on hint 'trumenu_hint' ... kept
+      from Lara`; HN5b T2 with `menu hints.acceptnojump 0`: she jumps as in 0.23.28
+- [ ] HN5b T3 as T1, hold A 1 s, release, then A without a hint: no late jump while held, then a normal jump
+- [ ] HN5b T4 DLC 2 game hint with its A line (e.g. `hint_20`), A: no jump, swallow line with the hint name
+- [ ] A5 / HN5b T5 `dlc_level2_start`, `hint_05` (10 s), `menu hints.acceptclosestimed 1`, A: `accept on a timed hint
+      'hint_05' - closed now`; with 0: `AcceptClosesTimed 0: the box stays until its time`
+- [ ] A7 `menu hint.text ...`, `{gold}` text and `hint.image` left as in 0.23.28b (still working after the merge)
+- [ ] A8 / A9 `menu golden.style 4`, `menu golden.screen`: the box with the sentence in gold; `menu golden.style 5`,
+      `golden.screen`: the same with the golden HUD symbol left - `menu golden.box.imageid` answers 7036 (an old INI
+      with an empty `UnlockBoxImageId=` may read 0: then `menu golden.box.imageid 7036`)
+- [ ] A10 / GSU1b T1 `menu hint.image 7036`, `menu hint.show {gold}YOU'VE UNLOCKED THE GOLDEN SHOTGUN!{/} 1 0`: picture
+      wide (2 : 1), **no white ground**; log `picture fit (GSU1b): texture 7036, m9 size 3.20 x 1.50 ... m10 frame
+      alpha 0`; photo
+- [ ] GSU1b T2 then A: log `picture back (accept: flag +0x50 1 -> 0): m9 0.75 x 2.50 texture 76, m10 colour back`
+- [ ] GSU1b T3 `menu hint.image on`, `hint.show Picture left 1 0`: Lara's outline with the white frame again
+- [ ] GSU1b T4 DLC 1, golden shotgun in a slot: `menu golden.style 5`, `menu golden.screen`: picture in HUD size, log
+      names `HUD symbol 8:37 +0x3ac live`
+- [ ] GSU1b T5 `menu hint.image 7036 2.4 1.2`, `hint.show ... 1 0`: picture 2.4 x 1.2; does the text overlap? photo
+- [ ] GSU1b T6 `menu hint.image pda`: refused with `pda_gold_shotgun`; GSU1b T7 box up, `menu hint.close`:
+      `picture back (hint.close)`, then closed
+- [ ] A11 styles 4 / 5 show the **full** sentence `YOU'VE UNLOCKED THE GOLDEN SHOTGUN!  DAMN YOU'RE GOOD!!` (not only
+      its first half as the hand test of GSU1b T1); photo - does it fit the box?
+- [ ] A12 / MRG3 T1 `menu golden.style 5`, `golden.screen`, open and close the pause menu without A: box and picture
+      stay (log `pad A press in a pausing screen - not an accept` if A was used in the pause menu, `the box's A line
+      went away without a pad A`); after the pause one pad A closes the box (log `accepted after .. ms - pad A`,
+      `picture back (accept: pad A)`), Lara does not jump (`hints.nofreeze 1`)
+- [ ] MRG3 T2 box up, A at once (no pause): closes as before; MRG3 T3 `menu golden.box.sec 5`, pause through the 5 s:
+      the box goes after its time
+- [ ] A13 / SK2b T1 `menu menu.skippanel 1`, `menu menu.panelanimlog 1`, start DLC 1, A about 1 s into the panel
+      opening: `[PanelSkip] pad A ... start X -> Y`, then three times `(SK2b) tl ... reached its end value`; the panel
+      **fully** open (photo)
+- [ ] SK2b T2 A during the closing animation after a pick: panel fully closed, `reached its end value` for m19 / m21 /
+      m14; SK2b T4 if `did NOT reach its end branch` appears: send the line
+- [ ] A14 / SK3 T1 as SK2b T1, photo 1 s after the press and after the wait: title at the top, line at the top (~163 px
+      at 1080p), description at the bottom (middle ~945 px), nothing over the outfit list
+- [ ] A15 / RNG2 T1 start into the main menu: `[Ring] continue symbol: 4 + 5 byte checks ok (RNG2)` once; target "Game":
+      symbol blue as before
+- [ ] RNG2 T2 / T3 RB to DLC 1, centre not picked / picked: symbol light blue `63d1f7` both times; RNG2 T4 DLC 2: gold
+      `f7c040` both times; RNG2 T5 back to "Game": blue / white as the original, log `follows main: 2 of 2 back`
+- [ ] RNG2 T6 DLC 2, `menu save.conticon 0`: original colours at once; `1`: gold again; RNG2 T7 `menu save.contcol2
+      next`: text **and** symbol in the next colour; RNG2 T8 into Options and back: gold again, no crash. The ring
+      itself stays its colour (A15: "the ring ... brown")
+- [ ] A16 `pos.save <name> cam=...`, `pos.go <name>` / `cam.set pos <name>`: position and camera (CUR1, 0.23.29 T)
+- [ ] A17 page TruMenu, group Colours: text / ring colours DLC 1 / 2 and the new "Symbol in DLC colour" row
+- [ ] A18 `menu hint.image 7036` taken, `menu hint.image 99999` refused (MRG2 T1)
+
 ## 0.23.31 - MRG2: CUR1 merged onto GSU1 / HN5, texture check on vtable slot 13 (2026-12-09)
 
 Built into the workspace folder `local_results/mrg2_0912/build` (not installed; md5 and size in the workspace
