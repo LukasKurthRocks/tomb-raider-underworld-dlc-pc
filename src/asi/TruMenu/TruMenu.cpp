@@ -532,6 +532,11 @@ const OptDef kOpts[] = {
     {"Log", "CameraRequests", "0", "0.23.17 (M20): 1 = a line \"[Cam] mode request A -> B by 0x<return address>\" for every "
                                    "camera mode asked of the camera\nmanager (CameraManager::RequestMode 0x5e8210, hooked "
                                    "the first time this is on; read only - item camera.requests)"},
+    {"Log", "Target", "0", "0.23.17 (M33 a): 1 = [Target] lines when the jump target candidate list (0xfae35c) or the "
+                           "result T+0xa64 / attach box T+0xc94\nchanges (once per frame, TruXenia layout; read only - item "
+                           "log.target)"},
+    {"Log", "MarkupAutoDump", "0", "0.23.17 (M33 a): 1 = one markup.dump (15 m) 1.5 s after every unit change of Lara (read "
+                                   "only - item markup.auto)"},
     {"Log", "InputTrace", "1", "0.8.1: 1 = with LogLevel 2 one line per pad button edge, mouse click and key while the "
                                "menu is open, with the source\n(XInput hook / Present fallback / window message) and what "
                                "the menu did (focused widget, activated or why not);\n0 = only the summary line at each "
@@ -48582,6 +48587,10 @@ void ValMarkupDump(char *o, size_t n);
 bool RunMarkupDump(const char *arg, char *o, size_t n);
 void ValCrq(char *o, size_t n);              // 0.23.17 (TRB2 M20), section "0.23.17 TRB2 logs"
 bool RunCrq(const char *arg, char *o, size_t n);
+void ValTg(char *o, size_t n);               // 0.23.17 (TRB2 M33 a)
+bool RunTg(const char *arg, char *o, size_t n);
+void ValMkAuto(char *o, size_t n);
+bool RunMkAuto(const char *arg, char *o, size_t n);
 void ValLogLight(char *o, size_t n);
 bool RunLogLight(const char *arg, char *o, size_t n);
 void ValLogSoundplex(char *o, size_t n);
@@ -49383,6 +49392,13 @@ const Item kItems[] = {
                                 "manager (CameraManager::RequestMode 0x5e8210 - old -> new mode, the return address and "
                                 "its module, Lara's record); read only ([Log] CameraRequests, default 0)", false, ValCrq,
      RunCrq},
+    {"log.target", "bool", "0.23.17 (TRB2 M33 a) 1|0: [Target] lines - the jump target search's candidate list 0xfae35c "
+                           "and the result T+0xa64 / attach box T+0xc94 whenever they change (polled once per frame, the "
+                           "TruXenia [Target] layout for compare_pc_xenia_logs.py); read only ([Log] Target, default 0)",
+     false, ValTg, RunTg},
+    {"markup.auto", "bool", "0.23.17 (TRB2 M33 a) 1|0: one markup.dump (15 m) 1.5 s after every unit change of Lara (the "
+                            "first one at the switch-on); read only ([Log] MarkupAutoDump, default 0)", false, ValMkAuto,
+     RunMkAuto},
     // 0.22.76 (B1, workspace docs/Befund-M37-Nachladen-0212.md): the game's own unit switch 0x5b3a20 after the guards
     {"unit.enter", "action", "0.22.76 (B1 M37) <unit>|<id>: cheat - make a loaded portal neighbour of the main unit Lara's unit "
                              "through the game's own switch INSTANCE_SetCurrentStreamUnitID 0x5b3a20 (as walking through the "
@@ -55044,6 +55060,10 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
     {"Logs (0.23.17)", "Logs (0.23.17)", "-", "dbg_trb2", kQbGroup, -1, kQcNone, 0, kQbWhite, 0},
     {"Kamera-Anforderungen ins Log ([Cam])", "Camera requests to log ([Cam])", "camera.requests", "", kQbBool, -1, kQcNone,
      0, kQbWhite, 0},
+    {"Sprungziel-Suche ins Log ([Target])", "Jump target search to log ([Target])", "log.target", "", kQbBool, -1, kQcNone,
+     0, kQbWhite, 0},
+    {"Markup-Boxen bei Einheitenwechsel", "Markup boxes on a unit change", "markup.auto", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
 };
 // 0.22.16 page "Gegner (KI) / Enemies (AI)" (plan section 2): the enemy rows of Render / KI and the enemy diagnosis of
 // Tests in one place
@@ -71948,8 +71968,145 @@ bool RunCrq(const char *arg, char *o, size_t n) {
     Out(o, n, "camera.requests %d", on ? 1 : 0);
     return true;
 }
+// M33 a [Target]: the candidate list of the jump target search 0x70f300 - the growable array {count 0xfae35c, cap
+// 0xfae360, data 0xfae364} that the box query callback 0x70ea40 fills with {box, segment} (8 B per candidate;
+// docs/data/xenia_tu_combat_addresses.json "move_search") - and the result T+0xa64 / attach box T+0xc94 (T =
+// [0xfadb58]). Polled once per game frame, no hook: a line when the list (count, boxes) or T+0xa64 / T+0xc94 changed, in
+// the layout of TruXenia's [Target] (docs/TRUXENIA.md "Extended move log") so tools/compare_pc_xenia_logs.py reads both
+// sides. Several searches within one frame show as the last one. Not here (needs the hook in 0x70f300): the class filter
+// X+0x94, the exclusion list Q+0x70 and the arc test per candidate. Read only.
+const DWORD kTgList = 0x00fae35c;
+const int kTgMax = 32;                       // candidates written per search (the rest is counted)
+const LONG kTgMaxLines = 3000;               // [Target] searches per session
+volatile LONG g_tgOn = 0, g_mkAuto = 0;      // [Log] Target, [Log] MarkupAutoDump
+LONG g_tgSearches = 0;
+DWORD g_tgSig = 0;                           // the last state written (count, boxes, a64, c94 folded)
+void TgBoxId(DWORD box, int *id, int *rid, int *iid, int *type, DWORD *flags, DWORD *owner) {
+    DWORD rec = 0, item = 0;
+    WORD w = 0;
+    BYTE tb = 0;
+    *id = *rid = *iid = *type = -1;
+    *flags = *owner = 0;
+    if (!box) return;
+    ReadDword(box + 0x20, &rec);
+    ReadDword(box + 0x24, &item);
+    ReadDword(box + 0x28, flags);
+    ReadDword(box + 0xc, owner);
+    if (rec && ReadWord(rec + 0x2e, &w)) *rid = static_cast<short>(w);
+    if (rec && ReadByte(rec + 0x33, &tb)) *type = static_cast<signed char>(tb);
+    if (item && ReadWord(item + 0x48, &w)) *iid = w;
+    *id = *rid >= 0 ? *rid : *iid;
+}
+void TgBoxText(DWORD box, char *o, size_t n) {   // "0x.. #<id> type <t>" or "0" (the compare tool's result pattern)
+    int id, rid, iid, type;
+    DWORD flags, owner;
+    if (!box) { Out(o, n, "0"); return; }
+    TgBoxId(box, &id, &rid, &iid, &type, &flags, &owner);
+    Out(o, n, "0x%08lx #%d type %d", box, id, type);
+}
+void TgTick() {                              // game thread, every frame while log.target is on
+    if (!g_tgOn || !InLevel()) return;
+    DWORD count = 0, cap = 0, data = 0, t = 0, a64 = 0, c94 = 0;
+    if (!ReadDword(kTgList, &count) || !ReadDword(kTgList + 4, &cap) || !ReadDword(kTgList + 8, &data)) return;
+    if (ReadDword(0x00fadb58, &t) && t) { ReadDword(t + 0xa64, &a64); ReadDword(t + 0xc94, &c94); }
+    if (count > cap || count > 4096 || (count && !data)) return;   // a list being grown / not set up
+    const int n = static_cast<int>(count);
+    DWORD box[kTgMax], seg[kTgMax];
+    DWORD sig = count * 0x9e3779b1u ^ a64 * 31u ^ c94 * 17u;
+    for (int k = 0; k < n && k < kTgMax; ++k) {
+        box[k] = seg[k] = 0;
+        ReadDword(data + 8u * static_cast<DWORD>(k), &box[k]);
+        ReadDword(data + 8u * static_cast<DWORD>(k) + 4, &seg[k]);
+        sig = (sig ^ box[k]) * 16777619u;
+    }
+    if (sig == g_tgSig) return;
+    g_tgSig = sig;
+    if (!n && !a64 && !c94) return;          // nothing searched / nothing chosen: no line for the empty state
+    const LONG k = InterlockedIncrement(&g_tgSearches);
+    if (k > kTgMaxLines) return;
+    char rec[96], res[64], att[64], ids[400];
+    MdRecText(rec, sizeof(rec));
+    TgBoxText(a64, res, sizeof(res));
+    TgBoxText(c94, att, sizeof(att));
+    size_t used = 0;
+    ids[0] = 0;
+    for (int i = 0; i < n && i < kTgMax; ++i) {
+        int id, rid, iid, type;
+        DWORD flags, owner;
+        TgBoxId(box[i], &id, &rid, &iid, &type, &flags, &owner);
+        if (id >= 0) LabelAdd(ids, sizeof(ids), &used, "%s%d", used ? " " : "", id);
+        else LabelAdd(ids, sizeof(ids), &used, "%s?", used ? " " : "");
+    }
+    DWORD b00 = 0, c90 = 0;
+    if (t) { ReadDword(t + 0xb00, &b00); ReadDword(t + 0xc90, &c90); }
+    float lara[3] = {0.0f, 0.0f, 0.0f};
+    const bool laraOk = MkLara(lara);
+    Log(1, "[Target] search #%ld in %s: %d candidate(s) (list 0x%08lx cap %lu), ids {%s}, result gt+0xa64 %s, attach gt+0xc94 "
+        "%s, T+0xb00 %lu T+0xc90 %lu, Lara %.0f %.0f %.0f%s (pc: list polled once per frame)", k, rec, n, kTgList, cap, ids,
+        res, att, b00, c90, static_cast<double>(lara[0]), static_cast<double>(lara[1]), static_cast<double>(lara[2]),
+        laraOk ? "" : " (no Lara)");
+    for (int i = 0; i < n && i < kTgMax; ++i) {
+        int id, rid, iid, type;
+        DWORD flags, owner;
+        TgBoxId(box[i], &id, &rid, &iid, &type, &flags, &owner);
+        const char *verdict = box[i] && box[i] == a64 ? "CHOSEN (gt+0xa64)" : box[i] && box[i] == c94 ? "attach (gt+0xc94)"
+                            : "not chosen";
+        Log(1, "[Target]   cand %d/%d: box 0x%08lx #%d (rec #%d item #%d) type %d flags 0x%08lx owner 0x%08lx seg %lu | %s",
+            i + 1, n, box[i], id, rid, iid, type, flags, owner, seg[i], verdict);
+    }
+    if (n > kTgMax) Log(1, "[Target]   ... %d more candidate(s) not written (at most %d)", n - kTgMax, kTgMax);
+    if (k == kTgMaxLines) Log(1, "[Target] %ld searches this session - no more lines (log.target %ld)", k, g_tgOn);
+}
+void ValTg(char *o, size_t n) { Out(o, n, "%ld (%ld search line(s) this session)", g_tgOn, g_tgSearches); }
+bool RunTg(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_tgOn != 0);
+    InterlockedExchange(&g_tgOn, on ? 1 : 0);
+    g_tgSig = 0;                             // the state at the switch-on is written once
+    IniKeepInt("Log", "Target", on ? 1 : 0);
+    Log(1, "log.target %d (src=%s): [Target] lines %s (jump target candidate list 0x%08lx, T+0xa64 / T+0xc94; read only)",
+        on ? 1 : 0, ShotSource("log.target"), on ? "on" : "off", kTgList);
+    Out(o, n, "log.target %d", on ? 1 : 0);
+    return true;
+}
+// M33 a auto dump: one markup.dump (default radius) 1.5 s after Lara's unit changes (also the first unit of a level);
+// game thread, the dump's own runner. Read only.
+char g_mkAutoUnit[64] = "";
+DWORD g_mkAutoDue = 0;
+LONG g_mkAutoDumps = 0;
+void MkAutoTick() {                          // game thread, every frame while markup.auto is on
+    if (!g_mkAuto || !InLevel()) return;
+    char unit[64] = "";
+    CurrentUnit(unit, sizeof(unit));
+    if (unit[0] && _stricmp(unit, g_mkAutoUnit)) {
+        Log(1, "[Markup] auto: unit '%s' -> '%s' - markup.dump in 1.5 s", g_mkAutoUnit[0] ? g_mkAutoUnit : "-", unit);
+        strncpy_s(g_mkAutoUnit, sizeof(g_mkAutoUnit), unit, _TRUNCATE);
+        g_mkAutoDue = GetTickCount() + 1500;
+        if (!g_mkAutoDue) g_mkAutoDue = 1;
+    }
+    if (!g_mkAutoDue || static_cast<LONG>(GetTickCount() - g_mkAutoDue) < 0) return;
+    g_mkAutoDue = 0;
+    char r[200];
+    ++g_mkAutoDumps;
+    if (!RunMarkupDump("", r, sizeof(r))) Log(1, "[Markup] auto: dump refused - %s", r);
+}
+void ValMkAuto(char *o, size_t n) {
+    Out(o, n, "%ld (%ld automatic dump(s) this session; unit '%s')", g_mkAuto, g_mkAutoDumps, g_mkAutoUnit[0] ? g_mkAutoUnit : "-");
+}
+bool RunMkAuto(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_mkAuto != 0);
+    InterlockedExchange(&g_mkAuto, on ? 1 : 0);
+    g_mkAutoUnit[0] = 0;                     // the unit Lara stands in now counts as a change (one dump at the switch-on)
+    g_mkAutoDue = 0;
+    IniKeepInt("Log", "MarkupAutoDump", on ? 1 : 0);
+    Log(1, "markup.auto %d (src=%s): %s", on ? 1 : 0, ShotSource("markup.auto"),
+        on ? "one markup.dump (15 m) 1.5 s after every unit change" : "no automatic markup.dump");
+    Out(o, n, "markup.auto %d", on ? 1 : 0);
+    return true;
+}
 void TrbGameTick() {                         // game thread, once per game frame (PadHook frame block)
     CrqTick();
+    TgTick();
+    MkAutoTick();
 }
 // ---- end of 0.23.17 TRB2 logs ----
 float B6Wrap(float deg) {
@@ -81521,6 +81678,8 @@ void ReadOptions(const char *dir) {
     OptString(ini, "Regress", "List", g_regressStart, sizeof(g_regressStart));
     InterlockedExchange(&g_inputTrace, OptInt(ini, "Log", "InputTrace") ? 1 : 0);   // 0.8.1
     InterlockedExchange(&g_crqOn, OptInt(ini, "Log", "CameraRequests") ? 1 : 0);   // 0.23.17 (TRB2 M20)
+    InterlockedExchange(&g_tgOn, OptInt(ini, "Log", "Target") ? 1 : 0);            // 0.23.17 (TRB2 M33 a)
+    InterlockedExchange(&g_mkAuto, OptInt(ini, "Log", "MarkupAutoDump") ? 1 : 0);
     g_musicInLevels = OptInt(ini, "Media", "MusicInLevels") != 0 ? 1 : 0;           // 0.9
     g_musicFade = OptInt(ini, "Media", "MusicFade");
     if (g_musicFade < 0 || g_musicFade > 300) g_musicFade = atoi(OptDefault("Media", "MusicFade"));

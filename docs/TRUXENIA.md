@@ -333,8 +333,10 @@ Options: `--movelog-port N` (default 47012, 0 = console only), `--movelog-radius
 a full part continues in `moves_<time>_part2.log` ..., never a stop), `--movelog-nostdin`. Commands (console or port):
 `mark <text>`, `markup [radius in m]`, `status`. A progress line every 10 s goes to the console and the run log.
 
-The PC side has no `[Target]` / `[Markup]` / `[Mark]` lines yet (proposal for the next TruMenu build in the workspace
-package list); `[Chart]` is compared with TruRockVein's chart lines:
+The PC side: TruMenu 0.22.75 writes `[Mark]` (`mark <text>`) and `[Markup]` (`markup.dump [m]`), 0.23.17 `[Target]`
+(`log.target`, the list 0xfae35c and T+0xa64 / T+0xc94 polled once per frame - no hook, so the class filter, the exclusion
+list and the arc test per candidate stay out) and the automatic `markup.dump` after a unit change (`markup.auto`);
+`[Chart]` is compared with TruRockVein's chart lines:
 
 ```
 ../bin/pyt -t 300 tools/compare_pc_xenia_logs.py --pc <game>/TruMenu.log --pc-chart <game>/TruRockVein.log
