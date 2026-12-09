@@ -9116,6 +9116,8 @@ SK1_CHECKS = {0x005a85b0: '558bec83e4f083ec2856578bf9837f2800', 0x005a85d7: 'd90
               0x005abeb4: 'a1f0c9cd003b05703fa100bef0c9cd00', 0x005abec6: '8b4804e8e2c6ffff', 0x004cdbbc: '807a1900',
               0x004cdbca: 'd9450cd9420c', 0x004cdbe8: '8b42048b3083c610', 0x004cdc25: 'd9c0d8620cd94208',
               0x004cdc36: '807a1800', 0x004cdc3c: '8b4204ddd88b7004'}
+# 0.23.20 (SK2 B, workspace Befund-SK2-0912): remove 0x5a3c20 stops at next == 0 (cmp dword [esi], 0) - null-terminated
+SK2_CHECKS = {0x005a3c23: '833e00'}
 
 
 def check_02288():
@@ -9135,8 +9137,8 @@ def check_02288():
     block = src[src.find('const ChCheck kSkChecks[] = {'):]
     block = block[:block.find('\n};')]
     rows = {int(a, 16): h for a, h in re.findall(r'\{0x([0-9a-f]{8}), "([0-9a-f]+)"\}', block)}
-    if rows != SK1_CHECKS:
-        problems.append('SK1: kSkChecks must be the 10 rows read in the exe (%d rows found)' % len(rows))
+    if rows != SK1_CHECKS and rows != {**SK1_CHECKS, **SK2_CHECKS}:   # 0.23.20 (SK2 B): + the null-terminated row
+        problems.append('SK1: kSkChecks must be the 10 rows read in the exe (+ the SK2 row; %d rows found)' % len(rows))
     for need in ('const DWORD kSkListHead = 0x00cdc9f0;', 'const DWORD kSkListEnd = 0x00a13f70;',
                  'const DWORD kSkUiClock = 0x00cdca34;', 'const int kSkNodeMax = 512;', 'const float kSkPanelDur = 4.0f;',
                  '{-1.0f, -8.0f, "top open (m18)"}', '{-8.0f, -1.0f, "top close (m19)"}', '{1.4f, 7.5f, "bottom open (m20)"}',
@@ -9146,8 +9148,11 @@ def check_02288():
             problems.append('SK1: missing %r' % need)
     walk = src[src.find('template <typename Fn> int SkWalk('):]
     walk = walk[:walk.find('\n}')]
-    for need in ('ReadDword(kSkListEnd, &end) || LowAddress(end) || !ReadDword(kSkListHead, &n)', 'while (n != end) {',
-                 'if (count >= kSkNodeMax) {', 'SkRaw(n + 4, &tl, 4) || !SkRaw(n, &next, 4)'):
+    sk2 = 'while (n != end && !LowAddress(n)) {' in walk   # 0.23.20 (SK2 A): the end word 0 allowed (check_02320)
+    for need in ((('ReadDword(kSkListEnd, &end)', 'ReadDword(kSkListHead, &n)', 'while (n != end && !LowAddress(n)) {')
+                  if sk2 else
+                  ('ReadDword(kSkListEnd, &end) || LowAddress(end) || !ReadDword(kSkListHead, &n)', 'while (n != end) {'))
+                 + ('if (count >= kSkNodeMax) {', 'SkRaw(n + 4, &tl, 4) || !SkRaw(n, &next, 4)')):
         if need not in walk:
             problems.append('SK1: SkWalk misses %r' % need)
     now = fn_body(src, 'const char *SkPanelNow(')

@@ -42633,6 +42633,7 @@ const ChCheck kSkChecks[] = {
     {0x004cdc25, "d9c0d8620cd94208"},                     // now - start against +0x08 duration
     {0x004cdc36, "807a1800"},                             // +0x18 loop
     {0x004cdc3c, "8b4204ddd88b7004"},                     // last key [h+4]
+    {0x005a3c23, "833e00"},                               // 0.23.20 (SK2 B): remove stops at next == 0 - null-terminated
 };
 struct SkPair { float from, to; const char *name; };
 const SkPair kSkPairs[] = {{-1.0f, -8.0f, "top open (m18)"}, {-8.0f, -1.0f, "top close (m19)"},
@@ -42751,25 +42752,53 @@ const char *SkPanelNow(const SkTl &t, float now) {   // a slide timeline that ma
     if (t.loop || t.paused || !SkRunning(t, now) || !SkNear(t.dur, kSkPanelDur)) return nullptr;
     return SkPanel(t);
 }
-// every timeline of the list (fn(timeline address)); -1 = the list could not be read
+// 0.23.20 (SK2, workspace docs\Befund-SK2-0912.md): the last walk - head, end word, nodes (-1 = list not readable)
+DWORD g_skWalkHead = 0, g_skWalkEnd = 0;
+int g_skWalkN = -2;                              // -2 = no walk yet
+int g_skWalkNoted = -3;                          // the class last logged: -1 / 0 / 1 (= nodes), -3 = none yet
+// every timeline of the list (fn(timeline address)); -1 = the list could not be read. 0.23.20 (SK2 A): the end word
+// [0xa13f70] is 0 at run time - the list is null-terminated (remove 0x5a3c20 stops at next == 0, kSkChecks row 11); up
+// to 0.23.19 LowAddress(end) refused exactly that and every walk returned -1 without a line. A node below 64 KB ends the
+// walk; an end word != 0 (another exe) still works as before.
 template <typename Fn> int SkWalk(Fn fn) {
     DWORD end = 0, n = 0;
-    if (!ReadDword(kSkListEnd, &end) || LowAddress(end) || !ReadDword(kSkListHead, &n)) return -1;
+    const bool endOk = ReadDword(kSkListEnd, &end), headOk = ReadDword(kSkListHead, &n);
+    g_skWalkHead = n;
+    g_skWalkEnd = end;
+    g_skWalkN = -1;
+    if (!endOk || !headOk) return -1;
     int count = 0;
-    while (n != end) {
+    while (n != end && !LowAddress(n)) {
         if (count >= kSkNodeMax) {
             if (!g_skLongLogged) Log(0, "[PanelAnim] the vec3 timeline list is longer than %d nodes - walk stopped there",
                                      kSkNodeMax);
             g_skLongLogged = true;
-            return count;
+            break;
         }
         DWORD tl = 0, next = 0;
-        if (!SkRaw(n + 4, &tl, 4) || !SkRaw(n, &next, 4)) return count ? count : -1;
+        if (!SkRaw(n + 4, &tl, 4) || !SkRaw(n, &next, 4)) {
+            if (!count) return -1;
+            break;
+        }
         ++count;
         if (!LowAddress(tl)) fn(tl);
         n = next;
     }
+    g_skWalkN = count;
     return count;
+}
+// 0.23.20 (SK2): one line at the first walk and whenever the walk changes between -1 / 0 nodes / nodes
+void SkWalkNote(int running) {
+    const int cls = g_skWalkN < 0 ? -1 : g_skWalkN ? 1 : 0;
+    if (g_skWalkN == -2 || cls == g_skWalkNoted) return;
+    g_skWalkNoted = cls;
+    if (cls < 0) {
+        Log(1, "[PanelSkip] vec3 list [0x%08lx]: unreadable (head 0x%08lx, end 0x%08lx) - walk -1, nothing can be found",
+            kSkListHead, g_skWalkHead, g_skWalkEnd);
+        return;
+    }
+    Log(1, "[PanelSkip] vec3 list [0x%08lx]: end [0x%08lx] = 0x%08lx%s - %d node(s), %d running", kSkListHead, kSkListEnd,
+        g_skWalkEnd, g_skWalkEnd ? "" : " (null-terminated)", g_skWalkN, running);
 }
 void SkLine(const char *what, const SkTl &t, float now, const char *panel) {
     Log(1, "[PanelAnim] %s tl 0x%08lx dur %.2f start %.3f now %.3f rest %.3f first (%.3f %.3f %.3f) last (%.3f %.3f %.3f)"
@@ -42811,11 +42840,13 @@ const char *SkEndWhy(const SkTl &t, float now) {
 void SkLogPass(float now) {                      // PanelAnimLog: start / running / end lines
     for (int i = 0; i < g_skTrackN; ++i) g_skTrack[i].seen = false;
     const DWORD tick = GetTickCount();
+    int runningN = 0;
     SkWalk([&](DWORD at) {
         SkTl t;
         if (!SkReadTl(at, &t)) return;
         int i = SkFind(at);
         const bool running = SkRunning(t, now);
+        runningN += running ? 1 : 0;
         if (i >= 0 && (!running || t.start != g_skTrack[i].seenStart)) {
             SkTrackEnd(i, now, running ? "started again" : SkEndWhy(t, now));
             i = -1;
@@ -42828,6 +42859,7 @@ void SkLogPass(float now) {                      // PanelAnimLog: start / runnin
         k.lastLine = tick;
         SkLine("running", t, now, k.panel);
     });
+    SkWalkNote(runningN);                        // 0.23.20 (SK2)
     for (int i = g_skTrackN - 1; i >= 0; --i)
         if (!g_skTrack[i].seen) SkTrackEnd(i, now, "gone from the list");
 }
@@ -42878,13 +42910,14 @@ void SkArmTick(float now) {                      // game thread (SkTick) only
     const DWORD age = GetTickCount() - g_skArmAt;
     int running = 0;
     g_skArmJumps += SkJumpPass(now, g_skArmBy, age, &running);
+    SkWalkNote(running);                         // 0.23.20 (SK2)
     if (running > g_skArmRunning) g_skArmRunning = running;
     if (age <= kSkArmMs) return;
     g_skArmed = false;
     if (g_skArmJumps) return;
     InterlockedIncrement(&g_skNone);
     Log(g_skLog ? 1 : 2, "[PanelSkip] %s at now %.3f: no slide timeline ran within %lu ms (at most %d vec3 timeline(s) "
-        "running) - nothing written", g_skArmBy, SkD(g_skArmNow), kSkArmMs, g_skArmRunning);
+        "running, walk %d node(s)) - nothing written", g_skArmBy, SkD(g_skArmNow), kSkArmMs, g_skArmRunning, g_skWalkN);
 }
 void SkPressNote(const char *by) {
     InterlockedIncrement(&g_skPresses);
