@@ -376,6 +376,19 @@ int RingSlotOfDeg(int deg) {
         if (a < -180.0 + k * s) return k + 7;
     return -1;
 }
+// 0.23.20 (TL1, pad.ring): the stick angle for each position = the middle of the sector func 36 gives it (RingSlotOfDeg).
+// The 14 symbols stand on k x 360 / 14 (live 2026-12-09, references\2026-12-09_Ring), but the sectors of the right half
+// (8 .. 13) and 14 lie half a slot before their symbols: position 7 + k takes (k - 1) x s .. k x s (k = 1: s / 2 .. s),
+// so the symbol angle itself already selects the next position (live 2026-12-09 12:32 - 12:33: 18 deg -> 8, 26 deg -> 9,
+// 51 deg -> 9, 77 deg -> 10, 10 deg -> 1, all as RingSlotOfDeg). Positions 1 .. 6 are centred on their symbols, 7
+// takes 180 .. 218.6 (symbol 205.7). Index = position (0 unused).
+const int kRingDeg[15] = {-1, 0, 334, 309, 283, 257, 231, 206, 19, 39, 64, 90, 116, 141, 167};
+// every pad.ring angle lies in its position's sector (RingSlotOfDeg); the count of misses (0 = ok, start line)
+int RingDegMisses() {
+    int misses = 0;
+    for (int pos = 1; pos <= 14; ++pos) misses += RingSlotOfDeg(kRingDeg[pos]) == pos ? 0 : 1;
+    return misses;
+}
 const char *RingName(int sel) {
     switch (sel) {
     case -2: return "no ring";
@@ -783,8 +796,10 @@ void MbTick() {
         MbEnd(0);
     }
 }
+void StScriptLine(const char *line);         // 0.23.20 (TL1): sub-module Status, below
 // game thread (core g_scriptLine: every script print line while log.script is on)
 void PadScriptLine(const char *line) {
+    StScriptLine(line);                       // 0.23.20 (TL1): the loading screen for game.status
     const LONG phase = g_mb.phase;
     if (phase == kMbWaitOpen && strstr(line, kMbOpenLine)) {
         g_mb.start = GetTickCount();
@@ -957,6 +972,26 @@ bool RunPadStick(const char *arg, char *o, size_t n) {
         r.set.pct, r.ms, r.btnState ? ", + " : "", r.btnState ? r.btn.name : "", guard, index, r.set.x, r.set.y);
     return true;
 }
+// 0.23.20 (TL1): pad.ring <position 1 .. 14> [ms] [+A|+A!] = pad.stick L <the middle of the position's sector> <ms> 100
+bool RunPadRing(const char *arg, char *o, size_t n) {
+    char buf[96] = "", pos[16] = "", a2[16] = "", a3[16] = "";
+    strncpy_s(buf, sizeof(buf), arg ? arg : "", _TRUNCATE);
+    const int got = sscanf_s(buf, "%15s %15s %15s", pos, static_cast<unsigned>(sizeof(pos)), a2,
+                             static_cast<unsigned>(sizeof(a2)), a3, static_cast<unsigned>(sizeof(a3)));
+    const int p = got >= 1 ? atoi(pos) : 0;
+    if (p < 1 || p > 14) {
+        Out(o, n, "usage: pad.ring <position 1 .. 14> [ms, default 800] [+A | +A!]: 1 top, 2 .. 7 left half from the top "
+                  "(7 = DLC), 8 .. 13 right half (sub-rings) from the top, 14 bottom (quit)");
+        return false;
+    }
+    if (RingDegMisses()) { Out(o, n, "refused: a pad.ring angle lies outside its sector (TruMenu.log start line)"); return false; }
+    const char *ms = a2[0] && a2[0] != '+' ? a2 : "800";
+    const char *btn = a2[0] == '+' ? a2 : a3[0] == '+' ? a3 : "";
+    char stick[96];
+    Out(stick, sizeof(stick), "L %d %s 100 %s", kRingDeg[p], ms, btn);
+    Log(1, "[Pad] pad.ring %d -> pad.stick %s (sector middle, %s)", p, stick, RingName(p));
+    return RunPadStick(stick, o, n);
+}
 // "RB:150" -> one step; "gap=300" -> the gap
 bool PadSeqToken(char *tok, PadStep *steps, int *count, DWORD *gap, char *o, size_t n) {
     if (!_strnicmp(tok, "gap=", 4)) {
@@ -1095,6 +1130,269 @@ bool RunMainMenu(const char *, char *o, size_t n) {
     return true;
 }
 
+// ---- sub-module Status (0.23.20, TL1): game.status / wait.state - what the game does now, read only ----
+// Sources (workspace docs\Befund-TL1-0912.md): main state [0xe7ed60] (1 play, 2 level start / loading, 6 / 10 front
+// end, 9 outfit / weapon choice), front-end byte [0xfae8da] (3 ring main menu - also in its sub-menus, 4 Continue
+// pressed, 5 film, 6 transition, 7 teaser; live 2026-12-09 11:09 - 11:26), Bink film handle [0xa039bc], the ring screen
+// of script 7 (RingLookup) with its lock list m0xa90 bool[14] (positions 8 .. 13 all locked = no sub-ring open, any
+// free = a sub-ring is open; static Befund-Ring-8-Plaetze-1011 table rows 19 / 20, live unproven), the loading screen
+// from the script lines (log.script) "Muting audio during the loading screen" / "ABOUT TO FADE OUT LOADING SCREEN"
+// (LT1 P2 2026-12-09 11:40: the fade-out line never came after level.load of the same unit and the loading screen
+// stayed over the running level), unit (CurrentUnit), active checkpoint ([0xc59264] +0x90, +0x114 when word +0x1f4 is
+// set: the core's dbg.checkpoints rule), cinematic (CinematicNow), the game's pause bit [0xe7f0b4] & 0x10000000, player
+// control [0x8ab4e6], the last Present (g_dpTick).
+const DWORD kStBink = 0x00a039bc;                // Bink film handle (0 = none; the main menu runs medsea_loop in it)
+const DWORD kStGameData = 0x00c59264;            // the running game block (active checkpoint +0x90 / +0x114)
+const DWORD kStControl = 0x008ab4e6;             // player control byte, 1 = on (core kPlayerControl)
+const DWORD kStPauseBit = 0x10000000;            // [0xe7f0b4]: the game's own pause (core kPmGamePause)
+const DWORD kStRingLocks = 0xa90;                // m0xa90 bool[14] in the ring's member data: 1 = position locked
+const DWORD kStStuckMs = 10000;                  // loading screen shown while the level runs this long = "stuck"
+const DWORD kStWaitDefault = 30, kStWaitMax = 600;   // wait.state seconds
+const char kStMuteLine[] = "Muting audio during the loading screen";
+const char kStFadeLine[] = "ABOUT TO FADE OUT LOADING SCREEN";
+SRWLOCK g_stLock = SRWLOCK_INIT;
+struct StTrack {                                 // guarded by g_stLock
+    DWORD state, stateAt;                        // the main state seen last and since when (tick)
+    int load;                                    // loading screen: 1 shown, 0 faded out, -1 unknown
+    DWORD loadAt;
+    const char *loadBy;
+    char word[16];                               // the state word of the last [Status] line
+};
+StTrack g_st = {0xffffffff, 0, -1, 0, "nothing seen yet", ""};
+volatile LONG g_stOn = 0;                        // the module started (exports answer only then)
+volatile DWORD g_stGameThread = 0;               // PadHook's thread (wait.state refuses to block it)
+struct StNow {
+    bool stateOk, player, cine, pause, control, controlOk, stuck;
+    DWORD state, bink, cp, stateMs, loadMs, frameAge;
+    BYTE fe;
+    int load, sub;                               // sub: 1 = sub-ring open, 0 = closed, -1 = no ring / unread
+    LONG frame;
+    const char *loadBy, *word;
+    char unit[48], locks[16], ring[120];
+};
+// any thread: the main state's changes and the loading screen as far as the main state tells it
+void StSampleLocked(DWORD state, DWORD now) {
+    if (state == g_st.state) return;
+    const DWORD before = g_st.state;
+    g_st.state = state;
+    g_st.stateAt = now;
+    if (state == 2) { g_st.load = 1; g_st.loadAt = now; g_st.loadBy = "main state 2"; return; }
+    if (state == 6 || state == 10) { g_st.load = 0; g_st.loadAt = now; g_st.loadBy = "front end"; return; }
+    if (state == 1 && before == 2 && g_st.load == 1 && !g_scriptLog) {
+        g_st.load = -1;                          // the fade-out line cannot be seen
+        g_st.loadAt = now;
+        g_st.loadBy = "main state 2 -> 1, log.script off (fade-out line not seen)";
+    }
+}
+// game thread (core g_scriptLine, only while log.script is on)
+void StScriptLine(const char *line) {
+    const bool mute = strstr(line, kStMuteLine) != nullptr, fade = strstr(line, kStFadeLine) != nullptr;
+    if (!mute && !fade) return;
+    AcquireSRWLockExclusive(&g_stLock);
+    g_st.load = mute ? 1 : 0;
+    g_st.loadAt = GetTickCount();
+    g_st.loadBy = mute ? "script line 'Muting audio during the loading screen'" :
+                         "script line 'ABOUT TO FADE OUT LOADING SCREEN'";
+    ReleaseSRWLockExclusive(&g_stLock);
+}
+const char *StMainName(DWORD state) {
+    switch (state) {
+    case 1: return "play";
+    case 2: return "level start / loading";
+    case 6: return "front end";
+    case 9: return "outfit / weapon choice";
+    case 10: return "main menu";
+    default: return "?";
+    }
+}
+const char *StFeName(BYTE fe) {
+    switch (fe) {
+    case 3: return "ring menu";
+    case 4: return "Continue pressed";
+    case 5: return "film";
+    case 6: return "transition";
+    case 7: return "teaser";
+    default: return "?";
+    }
+}
+// the state word wait.state compares (one of: unknown loading outfit film teaser transition mainmenu submenu frontend
+// stuck cine pause level other)
+const char *StWord(const StNow &s) {
+    if (!s.stateOk) return "unknown";
+    if (s.state == 2) return "loading";
+    if (s.state == 9) return "outfit";
+    if (s.state == 6 || s.state == 10) {
+        if (s.fe == 5) return "film";
+        if (s.fe == 7) return "teaser";
+        if (s.fe == 6) return "transition";
+        if (s.fe == 3 && s.state == 10) return s.sub == 1 ? "submenu" : "mainmenu";
+        return "frontend";
+    }
+    if (s.state != 1) return "other";
+    if (!s.player) return "loading";
+    if (s.load == 1) return s.stuck ? "stuck" : "loading";
+    if (s.cine) return "cine";
+    if (s.pause) return "pause";
+    return "level";
+}
+// the ring part: open / selection / sub-ring from the lock list m0xa90 (bytes 7 .. 12 = positions 8 .. 13)
+void StRing(StNow *s) {
+    RingLook r;
+    RingLookup(&r);
+    s->sub = -1;
+    s->locks[0] = 0;
+    if (!r.layout) { Out(s->ring, sizeof(s->ring), "ring - (%s)", r.base ? r.base : "?"); return; }
+    BYTE lock[14] = {};
+    bool read = true, plain = true;
+    for (int i = 0; i < 14 && read; ++i) read = ReadByte(r.data + kStRingLocks + i, &lock[i]);
+    for (int i = 0; i < 14 && read; ++i) {
+        plain = plain && lock[i] <= 1;
+        s->locks[i] = static_cast<char>(lock[i] <= 1 ? '0' + lock[i] : 'x');
+    }
+    s->locks[read ? 14 : 0] = 0;
+    if (read && plain) {
+        s->sub = 0;
+        for (int i = 7; i <= 12; ++i)
+            if (!lock[i]) s->sub = 1;
+    }
+    Out(s->ring, sizeof(s->ring), "ring open: sel %ld, sub-ring %s (m0xa88 %ld, locks 1-14 %s)", r.selOk ? static_cast<LONG>(r.sel) :
+        -2L, s->sub == 1 ? "open" : s->sub == 0 ? "closed" : "?", r.subOk ? static_cast<LONG>(r.sub) : -2L,
+        s->locks[0] ? s->locks : "unread");
+}
+// any thread: everything game.status shows
+void StRead(StNow *s) {
+    memset(s, 0, sizeof(*s));
+    const DWORD now = GetTickCount();
+    s->stateOk = ReadDword(kMainState, &s->state);
+    s->fe = ByteAt(kFeState);
+    ReadDword(kStBink, &s->bink);
+    s->player = InLevel();
+    s->cine = s->stateOk && s->state == 1 && CinematicNow();
+    DWORD pauseBits = 0;
+    s->pause = ReadDword(kPauseBits, &pauseBits) && (pauseBits & kStPauseBit) != 0;
+    BYTE control = 0;
+    s->controlOk = ReadByte(kStControl, &control);
+    s->control = s->controlOk && control != 0;
+    CurrentUnit(s->unit, sizeof(s->unit));
+    DWORD data = 0;
+    WORD mode = 0;
+    s->cp = 0xffffffff;
+    if (s->player && ReadDword(kStGameData, &data) && data && ReadWord(data + 0x1f4, &mode))
+        ReadDword(data + (mode ? 0x114 : 0x90), &s->cp);
+    const DWORD present = static_cast<DWORD>(g_dpTick);
+    s->frameAge = present ? now - present : 0xffffffff;
+    s->frame = g_dpFrame;
+    StRing(s);
+    AcquireSRWLockExclusive(&g_stLock);
+    if (s->stateOk) StSampleLocked(s->state, now);
+    s->stateMs = g_st.stateAt ? now - g_st.stateAt : 0;
+    s->load = g_st.load;
+    s->loadMs = g_st.loadAt ? now - g_st.loadAt : 0;
+    s->loadBy = g_st.loadBy;
+    ReleaseSRWLockExclusive(&g_stLock);
+    s->stuck = s->stateOk && s->state == 1 && s->player && s->load == 1 && s->control && s->stateMs >= kStStuckMs &&
+               s->frameAge < 1000;
+    s->word = StWord(*s);
+}
+void StLine(const StNow &s, char *o, size_t n) {
+    char cp[24] = "-", frames[64] = "no Present seen yet";
+    if (s.cp != 0xffffffff) Out(cp, sizeof(cp), "%lu", s.cp);
+    if (s.frameAge != 0xffffffff) Out(frames, sizeof(frames), "last Present %lu ms ago (#%ld)", s.frameAge, s.frame);
+    Out(o, n, "%s: main state %lu (%s) for %.1f s, front end %u (%s), film handle 0x%08lx, %s, loading screen %s (%s, %.1f s "
+        "ago)%s, unit %s, checkpoint %s, cinematic %s, pause %s%s, Lara control %s, frames: %s", s.word, s.state,
+        StMainName(s.state), s.stateMs / 1000.0, s.fe, StFeName(s.fe), s.bink, s.ring,
+        s.load == 1 ? "shown" : s.load == 0 ? "off" : "?", s.loadBy, s.loadMs / 1000.0,
+        s.stuck ? " - STUCK? the level runs under it (P2 pattern)" : "", s.unit[0] ? s.unit : "-", cp, s.cine ? "yes" : "no",
+        s.pause ? "yes" : "no", g_menuOpen ? " (TruMenu menu open)" : "", !s.controlOk ? "?" : s.control ? "yes" : "no",
+        frames);
+}
+// wait.state's names: 1 = this state now, 0 = not yet, -1 = unknown name
+int StIs(const char *want, const StNow &s) {
+    if (want[0] == '!') {
+        const int r = StIs(want + 1, s);
+        return r < 0 ? r : !r;
+    }
+    const char *w = s.word;
+    if (!_stricmp(want, "mainmenu") || !_stricmp(want, "menu"))
+        return !strcmp(w, "mainmenu") || !strcmp(w, "submenu");
+    if (!_stricmp(want, "frontend")) return s.stateOk && (s.state == 6 || s.state == 10);
+    if (!_stricmp(want, "loading")) return !strcmp(w, "loading") || !strcmp(w, "stuck");
+    if (!_stricmp(want, "play")) return !strcmp(w, "level") && s.control;
+    if (!_stricmp(want, "frames")) return s.frameAge < 500;
+    const char *const exact[] = {"submenu", "film", "teaser", "transition", "outfit", "level", "cine", "pause", "stuck"};
+    for (const char *e : exact)
+        if (!_stricmp(want, e)) return !strcmp(w, e);
+    return -1;
+}
+const char kStNames[] = "mainmenu (menu) submenu frontend film teaser transition outfit loading stuck level play cine pause "
+                        "frames, !<name> = not";
+void ValGameStatus(char *o, size_t n) {
+    StNow s;
+    StRead(&s);
+    StLine(s, o, n);
+}
+// game thread (module tick): one [Status] line per change of the state word
+void StTick() {
+    if (!g_stGameThread) g_stGameThread = GetCurrentThreadId();
+    static DWORD last = 0;
+    const DWORD now = GetTickCount();
+    if (now - last < 100) return;             // at most ten looks a second (the ring walk is a list walk)
+    last = now;
+    StNow s;
+    StRead(&s);
+    AcquireSRWLockExclusive(&g_stLock);
+    const bool changed = strcmp(g_st.word, s.word) != 0;
+    char before[16];
+    strncpy_s(before, sizeof(before), g_st.word, _TRUNCATE);
+    if (changed) strncpy_s(g_st.word, sizeof(g_st.word), s.word, _TRUNCATE);
+    ReleaseSRWLockExclusive(&g_stLock);
+    if (!changed) return;
+    char line[700];
+    StLine(s, line, sizeof(line));
+    Log(1, "[Status] %s -> %s", before[0] ? before : "(start)", line);
+}
+// wait.state <state> [seconds]: blocks the calling thread (TruLink's) - never the game / Present thread
+bool RunWaitState(const char *arg, char *o, size_t n) {
+    const DWORD self = GetCurrentThreadId();
+    if (self == g_stGameThread || self == g_renderThread) {
+        Out(o, n, "wait.state waits - only over TruLink (menu wait.state, or TruLink's own wait.state), never from the menu "
+                  "/ bar / ring");
+        return false;
+    }
+    char want[32] = "", secs[16] = "";
+    if (sscanf_s(arg ? arg : "", "%31s %15s", want, static_cast<unsigned>(sizeof(want)), secs,
+                 static_cast<unsigned>(sizeof(secs))) < 1) {
+        Out(o, n, "usage: wait.state <state> [seconds 1 .. %lu, default %lu]; states: %s", kStWaitMax, kStWaitDefault,
+            kStNames);
+        return false;
+    }
+    long limit = secs[0] ? atol(secs) : static_cast<long>(kStWaitDefault);
+    if (limit < 1 || limit > static_cast<long>(kStWaitMax)) {
+        Out(o, n, "seconds '%s' out of range (1 .. %lu)", secs, kStWaitMax);
+        return false;
+    }
+    const DWORD start = GetTickCount();
+    StNow s;
+    for (;;) {
+        StRead(&s);
+        const int is = StIs(want, s);
+        if (is < 0) { Out(o, n, "unknown state '%s' (%s)", want, kStNames); return false; }
+        const DWORD took = GetTickCount() - start;
+        char line[640];
+        if (is) {
+            StLine(s, line, sizeof(line));
+            Out(o, n, "state %s after %lu ms - %s", want, took, line);
+            return true;
+        }
+        if (took >= static_cast<DWORD>(limit) * 1000) {
+            StLine(s, line, sizeof(line));
+            Out(o, n, "timeout after %ld s waiting for %s - %s", limit, want, line);
+            return false;
+        }
+        Sleep(100);
+    }
+}
+
 // ---- module calls ----
 void PadReadOptions(const char *ini) {
     LONG v = OptInt(ini, "Pad", "LogReal");
@@ -1105,15 +1403,21 @@ void PadStart() {
     MmChecks();
     g_padMix = PadMix;
     g_scriptLine = PadScriptLine;             // 0.23.6: game.mainmenu's player-status screen
-    Log(1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; [Pad] "
-        "LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld)",
-        static_cast<LONG>(g_logReal), g_mmOk ? "ready" : "off (byte checks)", static_cast<LONG>(g_scriptLog));
+    InterlockedExchange(&g_stOn, 1);          // 0.23.20 (TL1): game.status / wait.state / the status exports
+    const int misses = RingDegMisses();
+    Log(misses ? 0 : 1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; "
+        "[Pad] LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld); 0.23.20 game.status / "
+        "wait.state (loading screen from the script lines: log.script), pad.ring angles %s", static_cast<LONG>(g_logReal),
+        g_mmOk ? "ready" : "off (byte checks)", static_cast<LONG>(g_scriptLog),
+        misses ? "NOT all in their sectors (pad.ring refuses)" : "in their sectors (14)");
 }
 void PadTick() {
     MmWatchTick();
     MbTick();
+    StTick();                                 // 0.23.20 (TL1): [Status] line per change of the state word
 }
 void PadShutdown() {
+    InterlockedExchange(&g_stOn, 0);
     g_padMix = nullptr;
     g_scriptLine = nullptr;
     InterlockedExchange(&g_runActive, 0);
@@ -1125,8 +1429,9 @@ bool PadItemWhy(const char *id, char *why, size_t n) {
     return true;
 }
 void PadModuleState(char *o, size_t n) {
-    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s", g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle",
-        static_cast<LONG>(g_logReal), g_mmOk ? "ok" : g_mmWhy);
+    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s, Status %s", g_runActive ? "runs" : "idle",
+        g_stkActive ? "runs" : "idle", static_cast<LONG>(g_logReal), g_mmOk ? "ok" : g_mmWhy,
+        g_stOn ? (g_scriptLog ? "ok" : "ok (loading screen needs log.script)") : "off");
 }
 
 }  // namespace
@@ -1169,11 +1474,25 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
                                 "change is pending; 0.23.6: then B once on the player-status screen (script line "
                                 "'Opening Initial Settings screen...' within 3 s, needs log.script) up to the ring main "
                                 "menu, never A", true, ValMainMenu, RunMainMenu},
+    {"pad.ring", "action", "0.23.20 <position 1 .. 14> [ms, default 800] [+A | +A!]: pad.stick L on the middle of the "
+                           "position's sector as the game's ring computes it (1 top, 2 .. 7 left half, 8 .. 13 right "
+                           "half, 14 bottom; the right half's sectors lie half a slot before their symbols), e.g. pad.ring 7 "
+                           "800 +A! = DLC", false, ValPadLast, RunPadRing},
+    {"game.status", "info", "0.23.20: what the game does now, one line - state word, main state, front end (menu / film / "
+                            "transition / teaser), film handle, ring open + selection + sub-ring, loading screen shown "
+                            "(script lines, log.script) and STUCK? when the level runs under it, unit, checkpoint, "
+                            "cinematic, pause, Lara control, last Present", false, ValGameStatus, nullptr, kTmReading},
+    {"wait.state", "action", "0.23.20 <state> [seconds 1 .. 600, default 30]: answers when game.status reaches the state "
+                             "(mainmenu submenu frontend film teaser transition outfit loading stuck level play cine "
+                             "pause frames, !<state> = not) or err timeout with the status; only over TruLink (blocks "
+                             "the calling thread; TruLink's own wait.state keeps its other clients going)", false,
+     ValGameStatus, RunWaitState, kTmReading},
 };
 const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
     // pad.press / pad.seq have no row: the bar is open while a row runs, and an open bar refuses them (TruLink only)
     {"Pad-Simulation (Claude)", "Pad simulation (Claude)", "-", "pad", kQbGroup, -1, kQcNone, 0, 0, 0},
     {"Stand", "State", "pad.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
+    {"Spielzustand (game.status)", "Game state (game.status)", "game.status", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"Simulation abbrechen", "Stop the simulation", "pad.stop", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Echte Tasten ins Log (0 / 1 A / 2 alle)", "Real buttons to the log (0 / 1 A / 2 all)", "pad.logreal", "", kQbAction,
      -1, kQcNone, 0, kQbWhite, kQfLine},
@@ -1188,12 +1507,17 @@ const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
     {"pad.logreal", "", "0 aus, 1 echtes A, 2 alle Tasten ins Log|0 off, 1 real A, 2 every button to the log"},
     {"game.mainmenu", "", "Wie Pause > Spiel beenden > Ja: ins Hauptmen\303\274|As pause > quit game > yes: to the main "
                           "menu"},
+    {"game.status", "", "Nur lesen: Men\303\274 / Film / Laden / Level, Ladebild, Lara|Read only: menu / film / loading / "
+                        "level, loading screen"},
 };
 const TmSub kPadSubs[] = {
     {"Press", "Tastendruck simulieren (pad.press, pad.seq)", "Simulated press (pad.press, pad.seq)"},
-    {"Stick", "Stick halten (pad.stick, pad.seq LS=), Ring-Auswahl", "Held stick (pad.stick, pad.seq LS=), ring selection"},
+    {"Stick", "Stick halten (pad.stick, pad.seq LS=, pad.ring), Ring-Auswahl", "Held stick (pad.stick, pad.seq LS=, "
+                                                                               "pad.ring), ring selection"},
     {"RealLog", "Echte Tasten ins Log ([Pad] LogReal)", "Real buttons to the log ([Pad] LogReal)"},
     {"MainMenu", "Zur\303\274ck ins Hauptmen\303\274 (game.mainmenu)", "Back to the main menu (game.mainmenu)"},
+    {"Status", "Spielzustand lesen und abwarten (game.status, wait.state)", "Game state, read and waited for (game.status, "
+                                                                           "wait.state)"},
 };
 const TmModule kPadModule = {
     "Pad", "Pad-Simulation", "Pad simulation",
@@ -1207,3 +1531,26 @@ const TmModule kPadModule = {
 TmRegistrar g_padRegistrar(kPadModule);
 
 }  // namespace trumenu
+
+// 0.23.20 (TL1, TruLink 0.5.6): the status for other plugins. Any thread, never blocks (a few guarded reads).
+// TruMenuGameStatus: the game.status line into out; 1 = ok, -2 = module Pad off (out names it), -1 = bad arguments.
+extern "C" __declspec(dllexport) int __cdecl TruMenuGameStatus(char *out, int size) {
+    if (!out || size < 16) return -1;
+    if (!trumenu::g_stOn) { trumenu::Out(out, static_cast<size_t>(size), "module Pad off ([Modules] Pad=0 or not started)"); return -2; }
+    trumenu::StNow s;
+    trumenu::StRead(&s);
+    trumenu::StLine(s, out, static_cast<size_t>(size));
+    return 1;
+}
+// TruMenuStateIs: 1 = the state is reached now, 0 = not yet, -1 = unknown state name (out lists the names), -2 = module
+// Pad off; out = the game.status line (or the reason)
+extern "C" __declspec(dllexport) int __cdecl TruMenuStateIs(const char *state, char *out, int size) {
+    if (!state || !out || size < 16) return -1;
+    if (!trumenu::g_stOn) { trumenu::Out(out, static_cast<size_t>(size), "module Pad off ([Modules] Pad=0 or not started)"); return -2; }
+    trumenu::StNow s;
+    trumenu::StRead(&s);
+    const int is = trumenu::StIs(state, s);
+    if (is < 0) { trumenu::Out(out, static_cast<size_t>(size), "unknown state '%s' (%s)", state, trumenu::kStNames); return -1; }
+    trumenu::StLine(s, out, static_cast<size_t>(size));
+    return is;
+}

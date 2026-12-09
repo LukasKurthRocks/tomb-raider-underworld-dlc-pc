@@ -11607,6 +11607,7 @@ volatile LONG g_dpPub = -1, g_dpRead = -1;   // published buffer / the one the s
 DpBuf *g_dpFill = nullptr;                   // Present: the buffer DrawDebugView fills now (nullptr = ImGui path)
 LONG g_dpFillIndex = -1;
 volatile LONG g_dpFrame = 0;                 // Present counter (RenderModeTick)
+volatile LONG g_dpTick = 0;                  // 0.23.20 (TL1): GetTickCount of the last Present (DpTick; game.status)
 // 0.22.38 (PD) trigger edge keys: DvEdgeBegin(inst, pass) before DvDrawTrig, DvEdgeEnd after; every DvLine call in
 // between takes the next edge number (also one that is behind the camera, so the numbers stay put), g_dvEdgeRun
 // segments share one key (a sphere circle = 24 segments = one "edge")
@@ -14991,6 +14992,8 @@ void DpSceneEnd(void *self) {
 // Present (RenderModeTick): frame counter, last frame's numbers, the state text, the one-shot log line
 void DpTick() {
     InterlockedIncrement(&g_dpFrame);
+    const DWORD presentAt = GetTickCount();
+    InterlockedExchange(&g_dpTick, static_cast<LONG>(presentAt ? presentAt : 1));   // 0.23.20 (TL1): frames come
     g_dpLast = g_dpNow;
     memset(&g_dpNow, 0, sizeof(g_dpNow));
     // 0.17 dbg.depthdump: the dumped frame is over - one summary line (also when no scene call came: hook not patched)
