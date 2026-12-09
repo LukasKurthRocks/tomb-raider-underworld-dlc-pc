@@ -485,14 +485,19 @@ const QbRow kSoundRows[] = {   TRUMENU_MODULE_TABLE(Sound, ROWS)
     {"Effekt Gruppe 78 (Chorus)", "Effect group 78 (chorus)", "snd.dsp.78", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     // 0.23.16 (SND2, workspace docs\Befund-DSP2-0812.md section 3): 22711 is the landing sound since Q28 (its old row
     // name came from a wrong wave list); the bad-water voice left out - no trigger in the game
-    {"A/B: Lande-Laut kleiner Sprung (78)", "A/B: landing, small jump (78)", "snd.ab", "s22711 78", kQbAction, -1,
-     kQcNone, 0, kQbWhite, 0},
-    {"A/B: Lande-Laut mittlerer Sprung (78)", "A/B: landing, medium jump (78)", "snd.ab", "s22713 78", kQbAction, -1,
-     kQcNone, 0, kQbWhite, 0},
-    {"A/B: kurze Stimmlaute (78)", "A/B: short voice sounds (78)", "snd.ab", "s26183 78", kQbAction, -1, kQcNone, 0,
-     kQbWhite, 0},
+    // 0.23.25 (SND3, workspace docs\Befund-CL2-0912.md part SND3): played from the menu, 22711 / 22713 / 26183 / 22714
+    // get a handle and an emitter but no voice ("voice made: no", owner test 2026-12-09 00:09 - 00:10; 22708 "yes (2)").
+    // Those four are heard in the game only (jump / climb / call, then flip the effect switch above) - their rows are
+    // game guides now; snd.ab s<id> stays as a command. 22708 keeps its A/B row.
     {"A/B: \303\204chzen (78)", "A/B: grunt (78)", "snd.ab", "s22708 78", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
-    {"A/B: Rufe (77)", "A/B: calls (77)", "snd.ab", "s22714 77 gap=6000", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Nur im Spiel h\303\266rbar (aus dem Men\303\274 keine Stimme):", "Heard in the game only (no voice from the menu):",
+     "-", "", kQbNote, -1, kQcNone, 0, 0, 0},
+    {"Lande-Laut 22711 / 22713 (78): im Spiel springen, dabei Effekt 78 kippen", "Landing 22711 / 22713 (78): jump in the "
+     "game, flip effect 78 meanwhile", "-", "", kQbNote, -1, kQcNone, 0, 0, 0},
+    {"Stimmlaute 26183 (78): im Spiel klettern / hangeln, Effekt 78 kippen", "Voice sounds 26183 (78): climb / hang in the "
+     "game, flip effect 78", "-", "", kQbNote, -1, kQcNone, 0, 0, 0},
+    {"Rufe 22714 (77): im Spiel rufen lassen, Effekt 77 kippen", "Calls 22714 (77): let Lara call in the game, flip effect "
+     "77", "-", "", kQbNote, -1, kQcNone, 0, 0, 0},
     {"Echo 77 im Spiel: Gruppe 78 aus, dann 77 kippen und springen", "Echo 77 in the game: group 78 off, then flip 77 and "
      "jump", "-", "", kQbNote, -1, kQcNone, 0, 0, 0},
     {"Stand", "State", "snd.dsp.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
