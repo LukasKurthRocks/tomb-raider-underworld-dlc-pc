@@ -2973,6 +2973,65 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.19 - TRB1: pos.go ground check, flight in saved positions, lara.flashlight, hang levers (2026-12-09)
+
+Built on 0.23.18 into the workspace folder `local_results/trb1_0912/build` (not installed; md5 of `TruMenu.asi`
+`c57e798e101db95782f7603b9d01b616`, 3 547 136 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of
+this build has been played. Plan points M30 (b) / (c) / (d) and M26 of the owner's list of 2026-11-29; M30 (a) (a
+log hook for the pull back) is answered by 0.22.93 (FL1: the collision body pulls Lara back). One commit per part:
+
+- **`pos.go` looks for ground** (M30 b): before the position write, the game's segment query 0x493330 (the same one
+  fall.box uses: 50 units above the target to 20000 down, game thread). No hit, or a hit deeper than 2000 units = no
+  ground: the flight is switched on through the `cheat.flight` runner (or kept when it is on). The answer and the
+  `pos.go` log line end with ` - ground 12 below`, ` - no ground below - cheat.flight 1 kept`, ` - no ground below
+  (next hit 5400 down) - no ground: cheat.flight 1 switched on` or ` - ground not checked (0.22.60 query off)` (its
+  byte checks failed: nothing else changes). Case of 2026-11-29: `pos.go` behind the grate of `dlc_dungeon`, then
+  `cheat.flight 0` - Lara fell at once and stood in the unit's end area.
+- **`pos.save` keeps the flight** (M30 c): `TruMenu.positions.txt` gets an 8th field `flight=1` / `flight=0` (the
+  cheatMode byte); `pos.go` switches the flight on for `flight=1` (` - saved in flight: cheat.flight 1 switched on`),
+  never off - a position saved on foot while Lara flies answers `saved on foot, flight stays on (cheat.flight 0 by
+  hand)` (a flight off far from the collision body pulls Lara back, FL1). Lines without the field (older TruMenus)
+  leave the flight as it is; an older TruMenu reads the first 7 fields and ignores the 8th.
+- **`lara.flashlight [0|1]`** (M30 d; row Character -> Movement / display -> **Flashlight**, right after the flight
+  rows, before "Teleport: body follows"): Lara's flashlight on / off, also in flight where the D-pad does not switch it - message 0x19b through
+  INSTANCE_Post as the game's own send (0x6b18b8), behind the lamp's byte checks (0.22.82). Refused while E+0x58 is
+  not 0.0 (the game's handler toggles only then) and `0` refused while `lamp.on` is 1 (the lamp switches it on again).
+  A state of the game (kTmReading): never kept, never restored at a start. Log line `lara.flashlight 1: flashlight
+  0x... off -> message 0x19b -> E+0x54 bit switched`.
+- **Hang levers as a puzzle kind** (M26; Chapters -> Puzzles nearby (Q106)): recognised by the data - an object whose
+  name holds "lever" with an "into range" transition (condition 14) of a rail joint (limit on) whose range reaches past
+  one of its limits and ends inside them (DLC 1 `dlc1_uo_goo_pit_lever`: range [-316.06, -154.87), limits
+  [-158.03, 0] - only Lara's weight pulls it there). The object row's state says `hang lever: <node>`; in the node with
+  that transition its range row says **"Pull down (solve)"** and runs `joint.set <intro> <index> <middle of the range
+  cut to the limits>` (-156.45 for the goo pit levers; live 2026-11-29 `joint.set 1073741937 0 -157` gave `locked`,
+  the gate closed, a bolt of the final gate `solved` after ~6 s), right twice (a cheat), only with "Actions (cheats)"
+  on (else "lever pull (actions off)"). `puzzle.list` (TruLink) shows the action. No group row "pull all" (M19 waits
+  for the owner).
+- Checker `check_02319`; `check_02318` also takes "0.23.18 LMP1 " as a kept part; `check_02252` (0.22.56: no joint
+  "solve" rows in Puzzles nearby) lets exactly the hang lever's pull through.
+
+Module / plugin missing: all four parts are in the core (module plan: "flight & movement" for M30, "puzzles &
+world" for M26, neither built as a module yet); `[Modules] Golden=0` / `Sound=0` / `Pad=0` change nothing. The ground
+check needs the 0.22.60 motion-data checks (else "ground not checked", pos.go as before); `lara.flashlight` needs the
+lamp's checks (else the row is grey with the lamp's reason and the item answers `disabled: <reason>`); the hang lever
+row needs the joint checks of Puzzles nearby (else the group shows `joint checks: <reason>` as before). No new INI key,
+no new file, no new start line. TruLink missing = only the TruLink commands of the test are gone. TruFlashShadow is not
+touched.
+
+### TO TEST 0.23.19
+
+(Claude alone over TruLink, workspace `docs\Befund-TRB1-0912.md` section "Testanleitung")
+
+- [ ] `menu cheat.flight 1`, fly ~10 m above a floor, `menu pos.save t_air`; TruMenu.positions.txt line ends with
+      `|flight=1`; walk on the floor (flight off), `menu pos.save t_floor` -> `|flight=0`.
+- [ ] Flight off: `menu pos.go t_air` -> ` - ... saved in flight: cheat.flight 1 switched on`, Lara hangs in the air.
+- [ ] Flight on: `menu pos.go t_floor` -> ` - ground N below; saved on foot, flight stays on ...`.
+- [ ] A spot without ground (dlc_dungeon behind the grate, or above a deep shaft): ` - no ground below ...`.
+- [ ] In flight: `menu lara.flashlight 1` / `0`, a picture each; `menu lamp.on 1` then `menu lara.flashlight 0` ->
+      refused.
+- [ ] `dlc_dungeon` at a goo pit lever (`menu player.goto 1073741940`): `puzzle.list` shows `hang lever: Initial` and
+      `Pull down (solve)` with `joint.set 1073741940 0 -156.45`; that command -> `uber.dump` `locked`, its gate down.
+
 ## 0.23.18 - LMP1: lamp presets near / room / hall / wide (2026-12-09)
 
 Built on 0.23.17 into the workspace folder `local_results/lmp1_0912/build` (not installed; md5 of `TruMenu.asi`

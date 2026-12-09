@@ -7037,8 +7037,11 @@ def check_02252(switches_path):
     for want in ('const bool motion = type == 1 && limOk && !limOn && (loOpen || hiOpen);', 'if (a < lr0) a = lr0;',
                  'if (z > lr1) z = lr1;'):
         if want not in pz: problems.append('TruMenu.cpp: PzRefresh lacks %s' % want)
-    if 'right 2x = solve' in pz or 'Out(r->arg' in pz:
-        problems.append('TruMenu.cpp: PzRefresh must not offer a joint "solve" row any more (0.22.56)')
+    # 0.23.19 (TRB1 M26): the one exception is the hang lever's pull (PzHangPull, only with Actions on, check_02319)
+    m26 = 'Out(r->arg, sizeof(r->arg), "joint.set %lu %d %.2f", intro, index, static_cast<double>(pull));'
+    if 'right 2x = solve' in pz or pz.replace(m26, '').count('Out(r->arg') or pz.count(m26) > 1:
+        problems.append('TruMenu.cpp: PzRefresh must not offer a joint "solve" row any more (0.22.56; only the 0.23.19 '
+                        'hang lever pull)')
     jt = fn_body(src, 'void JtTick(')
     if 'JtStop(line, ours);' not in jt or 'lim[0] == t && lim[1] == t' not in jt:
         problems.append('TruMenu.cpp: JtTick must take our lock back after a node change when it still stands')
@@ -11672,7 +11675,7 @@ def check_02318():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.18 (build LMP1' not in ver or '0.23.17 TRB2 ' not in ver:
+    if ('TruMenu 0.23.18 (build LMP1' not in ver and '0.23.18 LMP1 ' not in ver) or '0.23.17 TRB2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.18 LMP1 part and keep the 0.23.17 TRB2 part')
     opts, rows = opt_rows(src), item_rows(src)
     ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read().replace('\r\n', '\n')
@@ -11720,6 +11723,78 @@ def check_02318():
     return problems, 'LMP1 (lamp.preset near / room / hall / wide / off: %d keys, 1 item, 4 rows + help, greyed with ' \
                      'the lamp\'s reason, INI only through IniKeep, no game memory; Height help "no effect")' % (
                          2 * len(LMP1_PRESETS))
+
+
+def check_02319():
+    """0.23.19 (TRB1, workspace docs/Befund-TRB1-0912.md): kVersion starts with 0.23.19 TRB1 and keeps 0.23.18 LMP1.
+    M30 b / c: pos.go calls PosGoFlight before SetPlayerPosition; PosGoFlight switches the flight only on (RunCheat("1"),
+    never "0") and takes the ground from PosGroundBelow = MdProbe 50 above / 20000 down with kPosGroundMax 2000 and -1
+    while the query is off; pos.save writes |flight=%d from the cheatMode byte, PosLoad reads 8 fields and "flight=".
+    M30 d: lara.flashlight a game-thread bool item with kTmReading, behind LpCheck, refuses E+0x58 != 0 and 0 while
+    lamp.on, sends only through LpPost; its row right after the flight rows (flight.drawguard) with help, greyed
+    through RadialWhy; check_02252 lets only the hang lever's "Out(r->arg" line into PzRefresh. M26:
+    PzHangPull (condition 14, rail type 3, limit on, the range past one limit) and PzHangLever; PzRefresh puts the
+    joint.set arg on a hang lever row only with g_pzActions, the object row says "hang lever: ", QbPzAct names
+    joint.set; no new INI key; README section with TO TEST"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if ('TruMenu 0.23.19 (build TRB1' not in ver and '0.23.19 TRB1 ' not in ver) or '0.23.18 LMP1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.19 TRB1 part and keep the 0.23.18 LMP1 part')
+    go = fn_body(src, 'bool RunPosGo(')
+    if not (0 <= go.find('PosGoFlight(r, target, flightNote, sizeof(flightNote));') < go.find(
+            'SetPlayerPosition(player, target, "pos.go")')):
+        problems.append('TruMenu.cpp: RunPosGo must call PosGoFlight before SetPlayerPosition')
+    fl = fn_body(src, 'void PosGoFlight(')
+    if 'RunCheat("1", answer, sizeof(answer))' not in fl or 'RunCheat("0"' in fl or 'PosGroundBelow(target, &depth)' not in fl:
+        problems.append('TruMenu.cpp: PosGoFlight must switch the flight only on (RunCheat("1")) from PosGroundBelow')
+    gb = fn_body(src, 'int PosGroundBelow(')
+    for need in ('if (!g_mdProbeOk) return -1;', 'p[2] + 50.0f', 'p[2] - 20000.0f', 'return *depth <= kPosGroundMax ? 1 : 0;'):
+        if need not in gb: problems.append('TruMenu.cpp: PosGroundBelow must hold %r' % need)
+    if 'const float kPosGroundMax = 2000.0f;' not in src:
+        problems.append('TruMenu.cpp: kPosGroundMax must be 2000 units')
+    if '|flight=%d\\n"' not in fn_body(src, 'bool RunPosSave(') or 'ReadDword(kCheatMode, &cheat)' not in fn_body(
+            src, 'bool RunPosSave('):
+        problems.append('TruMenu.cpp: pos.save must write |flight=%d from the cheatMode byte')
+    pl = fn_body(src, 'int PosLoad(')
+    if '*field[8]' not in pl or '"flight=", 7' not in pl or 'r.flight = -1;' not in pl:
+        problems.append('TruMenu.cpp: PosLoad must read 8 fields, "flight=" and -1 for older lines')
+    rows = item_rows(src)
+    if 'lara.flashlight' not in rows or not re.search(
+            r'\{"lara\.flashlight", "bool", [^{}]*?,\s*true,\s*ValLaraFlash,\s*RunLaraFlash,\s*kTmReading\}',
+            rows['lara.flashlight'][1]):
+        problems.append('TruMenu.cpp: item lara.flashlight (bool, game thread, kTmReading) missing')
+    run = fn_body(src, 'bool RunLaraFlash(')
+    i_chk, i_blk, i_lamp, i_post = (run.find('if (!LpCheck())'), run.find('block != 0.0f'), run.find('!want && g_lpOn'),
+                                    run.find('LpPost(fl)'))
+    if not (0 <= i_chk < i_lamp < i_blk < i_post):
+        problems.append('TruMenu.cpp: RunLaraFlash must check LpCheck, lamp.on and E+0x58 before LpPost')
+    for bad in ('LpPutFloat(', 'LpPutByte(', 'WriteBytes(', 'IniKeep'):
+        if bad in run: problems.append('TruMenu.cpp: RunLaraFlash must not call %s' % bad)
+    if 'if (!_stricmp(id, "lara.flashlight")) return LmpPresetWhy();' not in fn_body(src, 'const char *RadialWhy('):
+        problems.append('TruMenu.cpp: RadialWhy must grey lara.flashlight with the lamp\'s reason')
+    lara = [r[2] for r in qb_rows(src) if r[0] == 'kQbLara']
+    k = lara.index('flight.drawguard') if 'flight.drawguard' in lara else -1
+    if k < 0 or lara[k + 1:k + 2] != ['lara.flashlight']:
+        problems.append('TruMenu.cpp: row lara.flashlight must stand right after the flight rows (flight.drawguard)')
+    if '{"lara.flashlight", "*", "' not in src: problems.append('TruMenu.cpp: help row lara.flashlight missing')
+    hp = fn_body(src, 'bool PzHangPull(')
+    for need in ('cond != 14', 'JtType(joint) != 3', '!(flags & 2)', 'lo < lim[0] && hi > lim[0] && hi <= lim[1]'):
+        if need not in hp: problems.append('TruMenu.cpp: PzHangPull must hold %r' % need)
+    if 'PzHangPull(b, t, &index, &target)' not in fn_body(src, 'bool PzHangLever('):
+        problems.append('TruMenu.cpp: PzHangLever must use PzHangPull')
+    pz = fn_body(src, 'void PzRefresh(')
+    i_act, i_arg = pz.find('if (g_pzActions) {'), pz.find('"joint.set %lu %d %.2f"')
+    if not (0 <= i_act < i_arg) or 'PzLeverName(name) && PzHangLever(c[i].b)' not in pz or '"hang lever: "' not in pz:
+        problems.append('TruMenu.cpp: PzRefresh must name hang levers and give the joint.set row only with g_pzActions')
+    if '!strcmp(item, "joint.set") ? (de ? "Hebel herunterziehen" : "Pull the lever down")' not in fn_body(
+            src, 'void QbPzAct('):
+        problems.append('TruMenu.cpp: QbPzAct must name the joint.set row "Pull the lever down"')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.19 - TRB1' not in readme or '\n### TO TEST 0.23.19' not in readme:
+        problems.append('README.md: section "## 0.23.19 - TRB1 ..." with "### TO TEST 0.23.19" missing')
+    return problems, 'TRB1 (M30 b / c: pos.go ground check + flight=1, flight only switched on; M30 d: lara.flashlight ' \
+                     'behind the lamp\'s checks, row + help, greyed; M26: hang lever row only with Actions on)'
 
 
 def check_02283():
@@ -13777,6 +13852,10 @@ def main(argv):
     for p in cproblems318: print('Q02318 %s' % p)
     if not cproblems318: print('ok: 0.23.18 %s' % csummary318)
     problems += cproblems318
+    cproblems319, csummary319 = check_02319()   # 0.23.19 (TRB1)
+    for p in cproblems319: print('Q02319 %s' % p)
+    if not cproblems319: print('ok: 0.23.19 %s' % csummary319)
+    problems += cproblems319
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.18 (build LMP1 2026-12-09, lamp.preset near / room / hall / wide / off: the "
+const char *const kVersion = "TruMenu 0.23.19 (build TRB1 2026-12-09, M30: pos.go looks for ground below the target "
+    "(no ground = cheat.flight 1 on / kept), pos.save writes flight=1 and pos.go switches the flight on for it, "
+    "lara.flashlight 0|1 (message 0x19b, also in flight); M26: hang levers in Puzzles nearby - 'Pull down (solve)' = "
+    "joint.set into the lever's range; before: 0.23.18 LMP1 "
+    "2026-12-09, lamp.preset near / room / hall / wide / off: the "
     "lamp's reach and power at once ([Lamp] Preset<Name>Range / Power: 1500 / 2, 3000 / 3, 10000 / 3, 50000 / 8), the "
     "lamp on, kept in [Lamp] Range / Power / Enabled; the lamp's Height row says it has no effect; before: 0.23.17 TRB2 "
     "2026-12-09, M20: camera.requests - [Cam] mode request lines "
@@ -55041,8 +55045,6 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Bewegung / Anzeige", "Movement / display", "-", "fig_move", kQbGroup, -1, kQcNone, 0, kQbPlayer, 0},
     {"Fliegen", "Flight", "cheat.flight", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     {"Flug-Tempo", "Flight speed", "cheat.speed", "", kQbValue, -1, kQcNone, kQvSpeed, kQbPlayer, 0},
-    // 0.23.19 (TRB1, M30 d): under Fliegen - in flight the D-pad does not switch the flashlight
-    {"Taschenlampe", "Flashlight", "lara.flashlight", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     // 0.22.55 (owner 2026-11-15): under Fliegen, default off ([Cheat] FlightKeepOnLoad)
     {"Fliegen nach Kapitel-Laden beibehalten", "Keep flying after chapter load", "flight.keep", "", kQbBool, -1, kQcNone, 0,
      kQbPlayer, 0},
@@ -55051,6 +55053,8 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
      kQcNone, 0, kQbPlayer, 0},
     {"Fliegen: Zeichen-Schutz 0x71ec18", "Flight: draw guard 0x71ec18", "flight.drawguard", "", kQbBool, -1, kQcNone, 0,
      kQbPlayer, 0},                                               // 0.22.81 (M44e-2 part 4, AB1b)
+    // 0.23.19 (TRB1, M30 d): after the flight rows - in flight the D-pad does not switch the flashlight
+    {"Taschenlampe", "Flashlight", "lara.flashlight", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     // 0.22.98 (GS6, plan 5.1b A5): [Cheat] BodyFollow, default on
     {"Sprung: K\303\266rper mitnehmen", "Teleport: body follows", "body.follow", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     // 0.22.99 (GS7, plan 5.1b A9): [Hints] NoFreeze, repo default off (original), the owner's INI on
@@ -56562,8 +56566,8 @@ const QbHelp kQbHelp[] = {
     {"lamp.preset", "wide", "Reichweite 50000, St\303\244rke 8: dunkler Raum|Range 50000, power 8: a dark room"},
     // 0.22.82 (LL1)
     {"lamp.on", "*", "Taschenlampe an, ihr Punktlicht in Lampenfarbe|Flashlight on, its point light in the lamp colour"},
-    {"lara.flashlight", "*", "Taschenlampe an / aus, auch im Flug (D-Pad geht dort nicht)|Flashlight on / off, also in "
-                             "flight (the D-pad does not work there)"},   // 0.23.19 (TRB1 M30 d)
+    {"lara.flashlight", "*", "Taschenlampe an / aus, auch im Flug (dort kein D-Pad)|Flashlight on / off, also in flight "
+                             "(no D-pad there)"},   // 0.23.19 (TRB1 M30 d)
     {"lamp.spot", "*", "Aus = nur die Lampe, Kegel dunkel|Off = the lamp only, the cone dark"},
     // 0.23.18 (LMP1): live 2026-12-09 the game moved the light back in 119 of 120 frames
     {"lamp.height", "*", "Wirkt nicht: das Spiel setzt die Lage jedes Bild neu|No effect: the game sets the light's place "
