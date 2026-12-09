@@ -5392,6 +5392,7 @@ KOPTS_CHANGES = (
     ('0.23.13', ('Puzzle:ThorAreas', 'Puzzle:ThorMap', 'Puzzle:ThorLoose', 'Debug:Ledges', 'Debug:Plates', 'Debug:FallBox',
                  'Debug:TraceArcs', 'Debug:JumpPreview', 'Debug:JumpCatch', 'Debug:EnemyPanel', 'Light:CutLabels'), ()),
     ('0.23.15', ('Menu:DiagAtStart', 'Menu:DiagAtStartItems', 'Menu:SwitchSetMembers'), ()),
+    ('0.23.17', ('Log:CameraRequests',), ()),
 )
 
 

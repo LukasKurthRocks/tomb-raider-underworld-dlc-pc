@@ -529,6 +529,9 @@ const OptDef kOpts[] = {
     {"Log", "CameraChanges", "1", "0.8: 1 = a line \"camera: mode A -> B\" / \"camera: object ...\" when the camera "
                                   "manager's mode or current camera\nchanges (polled a few times per second, read-only; "
                                   "TruMenu.log, log page and overlay)"},
+    {"Log", "CameraRequests", "0", "0.23.17 (M20): 1 = a line \"[Cam] mode request A -> B by 0x<return address>\" for every "
+                                   "camera mode asked of the camera\nmanager (CameraManager::RequestMode 0x5e8210, hooked "
+                                   "the first time this is on; read only - item camera.requests)"},
     {"Log", "InputTrace", "1", "0.8.1: 1 = with LogLevel 2 one line per pad button edge, mouse click and key while the "
                                "menu is open, with the source\n(XInput hook / Present fallback / window message) and what "
                                "the menu did (focused widget, activated or why not);\n0 = only the summary line at each "
@@ -1947,7 +1950,8 @@ extern bool g_tmLinksRestored;
 void SaveLoadTick();   // 0.18 save.load: a confirmed request, then its progress (game thread)
 void AiTick();         // 0.19 dumb AI: purge / gate patches / brain flags (game thread, section "0.19 dumb AI")
 void SndMuteTick();    // 0.20 media.mutemusic / media.muteambient (game thread, section "0.20 collectibles")
-void SgTick();         // 0.21.8 sound group sliders (game thread, section "0.21.8 sound group sliders")
+void TrbGameTick();    // 0.23.17 (TRB2): the TRB2 log ticks (game thread, section "0.23.17 TRB2 logs")
+void SgTick();        // 0.21.8 sound group sliders (game thread, section "0.21.8 sound group sliders")
 void SnTick();         // 0.20.1 snd.list: the voice pool walk every [Sound] RefreshMs (game thread, every poll)
 void W6Tick();         // 0.22.45 W6 sound switches + wave log (game thread, from SnTick; section "0.22.45 W6")
 void DrawSoundList();  // 0.20.1 snd.list overlay (render thread, section "0.20.1 sound list")
@@ -2442,6 +2446,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         AiTick();                             // 0.19 dumb AI (cheap while everything is off: no walk)
         SndMuteTick();                        // 0.20 music / ambience mutes (cheap while off: one flag each)
         SgTick();                             // 0.21.8 sound group sliders (cheap while all are 100 % and none is ours)
+        TrbGameTick();                        // 0.23.17 (TRB2): the TRB2 logs (cheap while off: one flag each)
         ArTick();                             // 0.21 arachnophobia: slot 7 / sound gates (only while on in a level)
         CsTick();                             // 0.21 camera shake scale / rumble (only below 100 %)
         CnTick();                             // 0.22 cine.pause (cheap while off: one flag)
@@ -48575,6 +48580,8 @@ void ValMkMark(char *o, size_t n);           // 0.22.75 (M33), section "0.22.75 
 bool RunMkMark(const char *arg, char *o, size_t n);
 void ValMarkupDump(char *o, size_t n);
 bool RunMarkupDump(const char *arg, char *o, size_t n);
+void ValCrq(char *o, size_t n);              // 0.23.17 (TRB2 M20), section "0.23.17 TRB2 logs"
+bool RunCrq(const char *arg, char *o, size_t n);
 void ValLogLight(char *o, size_t n);
 bool RunLogLight(const char *arg, char *o, size_t n);
 void ValLogSoundplex(char *o, size_t n);
@@ -49372,6 +49379,10 @@ const Item kItems[] = {
     {"markup.dump", "action", "0.22.75 (M33) [m]: every markup box within the radius (default 15 m) as [Markup] lines - id, "
                               "type, flags, owner, distance, item byte +0x50, points, raw box / record / item; read only",
      true, ValMarkupDump, RunMarkupDump},
+    {"camera.requests", "bool", "0.23.17 (TRB2 M20) 1|0: a [Cam] mode request line per camera mode asked of the camera "
+                                "manager (CameraManager::RequestMode 0x5e8210 - old -> new mode, the return address and "
+                                "its module, Lara's record); read only ([Log] CameraRequests, default 0)", false, ValCrq,
+     RunCrq},
     // 0.22.76 (B1, workspace docs/Befund-M37-Nachladen-0212.md): the game's own unit switch 0x5b3a20 after the guards
     {"unit.enter", "action", "0.22.76 (B1 M37) <unit>|<id>: cheat - make a loaded portal neighbour of the main unit Lara's unit "
                              "through the game's own switch INSTANCE_SetCurrentStreamUnitID 0x5b3a20 (as walking through the "
@@ -55029,6 +55040,10 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
     // 0.22.74 (M1b B): the sticky getter / setter log (section "0.22.74 sticky guard log")
     {"Skript (0.22.74)", "Script (0.22.74)", "-", "dbg_m1b", kQbGroup, -1, kQcNone, 0, kQbWhite, 0},
     {"Sticky-W\303\244chter Log", "Sticky guard log", "sticky.log", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.17 (TRB2): the log lines of package TR-B2 (section "0.23.17 TRB2 logs"), read only, default off
+    {"Logs (0.23.17)", "Logs (0.23.17)", "-", "dbg_trb2", kQbGroup, -1, kQcNone, 0, kQbWhite, 0},
+    {"Kamera-Anforderungen ins Log ([Cam])", "Camera requests to log ([Cam])", "camera.requests", "", kQbBool, -1, kQcNone,
+     0, kQbWhite, 0},
 };
 // 0.22.16 page "Gegner (KI) / Enemies (AI)" (plan section 2): the enemy rows of Render / KI and the enemy diagnosis of
 // Tests in one place
@@ -71839,6 +71854,104 @@ bool RunMarkupDump(const char *arg, char *o, size_t n) {
         static_cast<double>(metres));
     return true;
 }
+
+// ---- 0.23.17 TRB2 logs (workspace docs/Befund-TRB2-0912.md; module to be: Display & debug layers) ----
+// M20 [Cam] mode request: CameraManager::RequestMode 0x5e8210 (thiscall, this = the manager 0xe804f0, one int, ret 4;
+// disassembly 0x5e8210 .. 0x5e82e4): a mode equal to +0x58 does nothing; 0x35 / 0x38 / 0x39 let the chooser 0x5e7db0
+// decide (call 0x5e8295, stored 0x5e829b); 0x37 only sets +0x7e; every other mode is stored at 0x5e825a. The per-frame
+// chooser 0x5e7fe0 writes only 1 / 0x13 / 0x30 / 0x33 / 0x34 / 0x36 (0x5e8079 .. 0x5e80d2) - the grapple's 6 (M20: 1 -> 6
+// at the hook) therefore comes through 0x5e8210, and its return address names the asker. The hook: the 6 entry bytes
+// (push esi; mov esi, [esp+8]; push edi - stack relative, valid in the trampoline because CrqHook jumps there with the
+// caller's stack unchanged) -> jmp CrqHook; put in on the game thread the first time [Log] CameraRequests is on, never
+// taken out (pass-through while off). Read only: the mode goes on unchanged.
+const DWORD kCrqFn = 0x005e8210, kCrqMgr = 0x00e804f0;
+const char *const kCrqHex = "56 8b 74 24 08 57";
+const LONG kCrqMaxLines = 4000;              // [Cam] lines per session (a mode flip every frame would flood the log)
+typedef DWORD(__fastcall *CrqFn)(DWORD self, DWORD edx, int mode);
+CrqFn g_crqTramp = nullptr;
+volatile LONG g_crqOn = 0;                   // [Log] CameraRequests
+bool g_crqTried = false;
+char g_crqWhy[96] = "not put in yet (switch off so far)";
+volatile LONG g_crqCalls = 0, g_crqLines = 0;
+void CrqCaller(DWORD ret, char *o, size_t n) {   // the module of a return address ("tru.exe", "TruShadowPower.asi", ..)
+    Out(o, n, "?");
+    HMODULE mod = nullptr;
+    char path[MAX_PATH] = "";
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(ret), &mod) || !mod || !GetModuleFileNameA(mod, path, sizeof(path)))
+        return;
+    const char *b = strrchr(path, '\\');
+    Out(o, n, "%s", b ? b + 1 : path);
+}
+void CrqNote(DWORD before, int mode, DWORD after, DWORD applied, DWORD ret) {
+    InterlockedIncrement(&g_crqCalls);
+    if (static_cast<DWORD>(mode) == before) return;   // the function returns at once (0x5e821b): nothing requested
+    const LONG k = InterlockedIncrement(&g_crqLines);
+    if (k > kCrqMaxLines) return;
+    char who[64], rec[96];
+    CrqCaller(ret, who, sizeof(who));
+    MdRecText(rec, sizeof(rec));
+    const char *how = after == static_cast<DWORD>(mode) ? "stored" : mode == 0x37 ? "0x37: only +0x7e = 1"
+                    : after != before ? "the chooser 0x5e7db0 picked another" : "kept";
+    Log(1, "[Cam] mode request %lu -> %d by 0x%08lx (%s): +0x58 now %lu (%s), applied +0x54 %lu, Lara in %s", before, mode, ret,
+        who, after, how, applied, rec);
+    if (k == kCrqMaxLines) Log(1, "[Cam] %ld request lines this session - no more (camera.requests %ld)", k, g_crqOn);
+}
+DWORD __fastcall CrqHook(DWORD self, DWORD edx, int mode) {
+    const DWORD ret = reinterpret_cast<DWORD>(_ReturnAddress());
+    if (!g_crqOn || self != kCrqMgr) return g_crqTramp(self, edx, mode);
+    DWORD before = 0, applied = 0, after = 0;
+    ReadDword(self + 0x58, &before);
+    ReadDword(self + 0x54, &applied);
+    const DWORD r = g_crqTramp(self, edx, mode);
+    ReadDword(self + 0x58, &after);
+    CrqNote(before, mode, after, applied, ret);
+    return r;
+}
+void CrqTick() {                             // game thread, every frame: the hook once, when first switched on
+    if (!g_crqOn || g_crqTried) return;
+    g_crqTried = true;
+    if (!g_camLogOk) Out(g_crqWhy, sizeof(g_crqWhy), "camera manager code check failed");
+    else if (!HexBytesAt(kCrqFn, kCrqHex)) Out(g_crqWhy, sizeof(g_crqWhy), "bytes at 0x%08lx differ (another hook?)", kCrqFn);
+    if (g_camLogOk && HexBytesAt(kCrqFn, kCrqHex)) {
+        BYTE *t = static_cast<BYTE *>(VirtualAlloc(nullptr, 16, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+        if (t) {
+            memcpy(t, reinterpret_cast<const void *>(kCrqFn), 6);
+            t[6] = 0xe9;
+            const DWORD back = (kCrqFn + 6) - (reinterpret_cast<DWORD>(t) + 11);
+            memcpy(t + 7, &back, 4);
+            FlushInstructionCache(GetCurrentProcess(), t, 16);
+            g_crqTramp = reinterpret_cast<CrqFn>(t);
+            BYTE jmp[6] = {0xe9, 0, 0, 0, 0, 0x90};
+            const DWORD rel = reinterpret_cast<DWORD>(&CrqHook) - (kCrqFn + 5);
+            memcpy(jmp + 1, &rel, 4);
+            if (WriteBytes(kCrqFn, jmp, 6)) Out(g_crqWhy, sizeof(g_crqWhy), "hook in at 0x%08lx", kCrqFn);
+            else Out(g_crqWhy, sizeof(g_crqWhy), "write at 0x%08lx failed", kCrqFn);
+        } else {
+            Out(g_crqWhy, sizeof(g_crqWhy), "no memory for the trampoline");
+        }
+    }
+    Log(1, "0.23.17 (M20) camera.requests: %s - [Cam] mode request lines %s", g_crqWhy,
+        strncmp(g_crqWhy, "hook in", 7) ? "off for this session" : "on");
+}
+bool CrqIn() { return !strncmp(g_crqWhy, "hook in", 7); }
+void ValCrq(char *o, size_t n) {
+    Out(o, n, "%ld (%s; %ld request call(s), %ld line(s) this session)", g_crqOn, g_crqWhy, g_crqCalls, g_crqLines);
+}
+bool RunCrq(const char *arg, char *o, size_t n) {
+    if (g_crqTried && !CrqIn()) { Out(o, n, "camera.requests: off - %s", g_crqWhy); return false; }
+    const bool on = BoolArg(arg, g_crqOn != 0);
+    InterlockedExchange(&g_crqOn, on ? 1 : 0);
+    IniKeepInt("Log", "CameraRequests", on ? 1 : 0);
+    Log(1, "camera.requests %d (src=%s): [Cam] mode request lines %s (CameraManager::RequestMode 0x%08lx)", on ? 1 : 0,
+        ShotSource("camera.requests"), on ? "on - the hook goes in with the next game frame if not yet" : "off", kCrqFn);
+    Out(o, n, "camera.requests %d", on ? 1 : 0);
+    return true;
+}
+void TrbGameTick() {                         // game thread, once per game frame (PadHook frame block)
+    CrqTick();
+}
+// ---- end of 0.23.17 TRB2 logs ----
 float B6Wrap(float deg) {
     while (deg > 180.0f) deg -= 360.0f;
     while (deg < -180.0f) deg += 360.0f;
@@ -81407,6 +81520,7 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_cameraChanges, OptInt(ini, "Log", "CameraChanges") ? 1 : 0);
     OptString(ini, "Regress", "List", g_regressStart, sizeof(g_regressStart));
     InterlockedExchange(&g_inputTrace, OptInt(ini, "Log", "InputTrace") ? 1 : 0);   // 0.8.1
+    InterlockedExchange(&g_crqOn, OptInt(ini, "Log", "CameraRequests") ? 1 : 0);   // 0.23.17 (TRB2 M20)
     g_musicInLevels = OptInt(ini, "Media", "MusicInLevels") != 0 ? 1 : 0;           // 0.9
     g_musicFade = OptInt(ini, "Media", "MusicFade");
     if (g_musicFade < 0 || g_musicFade > 300) g_musicFade = atoi(OptDefault("Media", "MusicFade"));
