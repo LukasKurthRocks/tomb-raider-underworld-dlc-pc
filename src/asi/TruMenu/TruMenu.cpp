@@ -1414,6 +1414,9 @@ const OptDef kOpts[] = {
                                    "F2 A, open; default 1, was 0): 1 = it follows\nNoFreeze (runs and hides after "
                                    "AutoHideMs when NoFreeze=1, stops when NoFreeze=0); 0 = it always stops until accept.\n"
                                    "With module Golden built in, golden.hold decides for 23339"},
+    {"Hints", "Countdown", "1", "0.23.24 (HN4, hints.countdown): 1 = a hint that hides itself after a time shows the time "
+                                "left (TruMenu overlay, top centre;\nonly with NoFreeze=1 and a time); 0 = off"},
+    {"Hints", "CountdownStyle", "0", "0.23.24 (HN4): 0 = bar and seconds, 1 = seconds only, 2 = bar only"},
     {"Modules", "HideOff", "0", "0.23.1 (MOD1, menu.modules): the quick-bar rows of a module that is off ([Modules] <Name>=0 or "
                                 "not built in): 1 = hidden,\n0 = greyed with the reason; its commands answer \"module <Name> "
                                 "off: <reason>\" either way"},
@@ -48901,6 +48904,8 @@ void ValHintsAutoHide(char *o, size_t n);    // 0.23.0 (GI1), section "[Hints] A
 bool RunHintsAutoHide(const char *arg, char *o, size_t n);
 void ValHintsUnlockScreen(char *o, size_t n);
 bool RunHintsUnlockScreen(const char *arg, char *o, size_t n);
+void ValHintsCountdown(char *o, size_t n);   // 0.23.24 (HN4), section "[Hints] Countdown"
+bool RunHintsCountdown(const char *arg, char *o, size_t n);
 void ValWeaponValues(char *o, size_t n);     // 0.23.0 (GI1), section "weapon values"
 bool RunWeaponValues(const char *arg, char *o, size_t n);
 void ValSndReset(char *o, size_t n);        // 0.22.54, below (next to ReadOptions)
@@ -50055,6 +50060,9 @@ const Item kItems[] = {
                                    "hints.nofreeze (runs and hides after hints.autohide, its vt 3 = what accept calls); "
                                    "0 = it always stops the game until accept", false, ValHintsUnlockScreen,
      RunHintsUnlockScreen},
+    {"hints.countdown", "bool", "0.23.24 (HN4) [Hints] Countdown: 1 = a hint that hides itself after a time shows the time "
+                                "left (TruMenu overlay, top centre; [Hints] CountdownStyle 0 bar + seconds, 1 seconds, 2 "
+                                "bar); only with hints.nofreeze 1; 0 = off", false, ValHintsCountdown, RunHintsCountdown},
     {"weapon.values", "action", "0.23.0 [<name>] [raw]: the values of the loaded weapons (tuning T / T2 of the object data "
                                 "+0xe0 / +0x1bc, projectile P +0x1c / +0x88) - pellets, clip, ammo, fire pause, damage, "
                                 "range, lock-on range, akimbo, noise; raw = the words of T and P into the log (read only)",
@@ -55209,6 +55217,9 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
      kQbPlayer, 0},
     {"Freischalt-Bildschirm: weiterlaufen", "Unlock screen: keep the game running", "hints.unlockscreen", "", kQbBool, -1,
      kQcNone, 0, kQbPlayer, 0},
+    // 0.23.24 (HN4, owner 2026-12-09 14:16): the time left above the hint
+    {"Hinweise: Restzeit anzeigen", "Hints: show the time left", "hints.countdown", "", kQbBool, -1, kQcNone, 0, kQbPlayer,
+     0},
     {"Positions-Anzeige", "Position overlay", "overlay.position", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Lara-drin-Zeile", "Lara-in line", "overlay.larain", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Blickrichtung + Kamera", "Facing + camera", "overlay.facing", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // 0.22.83
@@ -57033,6 +57044,9 @@ const QbHelp kQbHelp[] = {
                            "without stopping)"},
     // 0.23.4 (GR2): with module Golden the unlock message follows golden.hold (this switch only without the module)
     {"hints.unlockscreen", "", "Nur ohne Modul Golden; sonst golden.hold|Only without module Golden; else golden.hold"},
+    // 0.23.24 (HN4)
+    {"hints.countdown", "", "Restzeit oben in der Mitte, solange der Hinweis l\303\244uft|Time left at the top centre while "
+                            "the hint runs"},
     {"weapon.give", "*", "Rechts = geben (wie PDA), links = wegnehmen|Right = give (as the PDA), left = take it"},
     {"gear.give", "*", "Rechts = geben; wegnehmen: kein Spiel-Weg bekannt|Right = give; take: no game path known"},
     TRUMENU_MODULE_HELP("Golden"),           // 0.23.1 (MOD1): golden.* (6 rows) - TruMenu_Golden.cpp kGoldenHelp
@@ -65683,22 +65697,85 @@ bool HaUnlockNode(DWORD node) {
     DWORD obj = 0;
     return g_unlockOwner && ReadDword(node + 0x18, &obj) && obj && g_unlockOwner(0, obj, 0) >= 0;
 }
-// game thread, every frame (HnTick): the nodes of the popup manager that wait for accept
+// ---- 0.23.24 (HN4, owner 2026-12-09 14:16): [Hints] Countdown - the time left of a hint that hides itself ----
+// The game thread (HaPopupTick) notes the first node of the popup manager with a time (not -1): time left = node time -
+// (now - start) x 0.001, the same sum the popup tick 0x4ccf20 makes. The render thread draws it with the TruMenu
+// overlay (DrawHintCountdown, top centre) while the note is fresh (300 ms; no tick = no countdown, e.g. in the pause
+// menu). No game write; the game's popup text is not touched. Only with hints.nofreeze 1 and a time (HaPopupTick).
+volatile LONG g_hcOn = 1, g_hcStyle = 0;       // [Hints] Countdown, CountdownStyle (0 bar + seconds, 1 seconds, 2 bar)
+volatile LONG g_hcLeftMs = 0, g_hcTotalMs = 0, g_hcStamp = 0;   // game thread -> render thread
+bool HcNote(DWORD node, unsigned __int64 now, DWORD timeBits) {
+    DWORD lo = 0, hi = 0;
+    if (!ReadDword(node + 8, &lo) || !ReadDword(node + 0xc, &hi)) return false;
+    float total = 0.0f;
+    memcpy(&total, &timeBits, sizeof(total));
+    const unsigned __int64 start = (static_cast<unsigned __int64>(hi) << 32) | lo;
+    const double shown = now > start ? static_cast<double>(now - start) * 0.001 : 0.0;
+    const double left = static_cast<double>(total) - shown;
+    if (!(total > 0.0f) || total > 3600.0f || left <= 0.0) return false;
+    InterlockedExchange(&g_hcLeftMs, static_cast<LONG>(left * 1000.0));
+    InterlockedExchange(&g_hcTotalMs, static_cast<LONG>(static_cast<double>(total) * 1000.0));
+    InterlockedExchange(&g_hcStamp, static_cast<LONG>(GetTickCount()));
+    return true;
+}
+// game thread, every frame (HnTick): the nodes of the popup manager that wait for accept; 0.23.24 (HN4): the first
+// node with a time feeds the countdown
 void HaPopupTick() {
     const LONG ms = g_haMs;
     if (!g_hnOn || !g_hnWant || ms <= 0 || !HaOk()) return;
     DWORD mgr = 0, head = 0, node = 0;
     if (!ReadDword(kPopupMgr, &mgr) || !mgr || !ReadDword(mgr, &head) || !head || !ReadDword(head, &node)) return;
     unsigned __int64 now = 0;
+    bool counted = false;
     for (int i = 0; node && node != head && i < 32; ++i) {
         DWORD next = 0, time = 0;
         if (!ReadDword(node, &next) || !ReadDword(node + 0x10, &time)) return;
         if (time == kHaUntilClosed && !HaUnlockNode(node)) {
             if (!now) now = HaNow();
             if (now) HaNodeSet(node, now, ms);
+        } else if (g_hcOn && !counted && time != kHaUntilClosed) {
+            if (!now) now = HaNow();
+            counted = now && HcNote(node, now, time);
         }
         node = next;
     }
+}
+bool HcWantsDraw() {                           // render thread
+    return g_hcOn && g_hcLeftMs > 0 && GetTickCount() - static_cast<DWORD>(g_hcStamp) < 300;
+}
+void DrawHintCountdown() {                     // render thread (Present), top centre below the cutscene badge's place
+    const bool de = g_qbLang == 0;
+    const LONG age = static_cast<LONG>(GetTickCount() - static_cast<DWORD>(g_hcStamp));
+    const LONG leftMs = g_hcLeftMs - age > 0 ? g_hcLeftMs - age : 0, totalMs = g_hcTotalMs > 0 ? g_hcTotalMs : 1;
+    const float frac = static_cast<float>(leftMs) / static_cast<float>(totalMs);
+    const LONG style = g_hcStyle;
+    ImGuiViewport *vp = ImGui::GetMainViewport();
+    ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + vp->WorkSize.x * 0.5f, vp->WorkPos.y + 48.0f), ImGuiCond_Always,
+                            ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.45f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##TruHintCountdown", nullptr, flags)) {
+        if (style != 2)
+            ImGui::TextColored(ImVec4(0.95f, 0.95f, 0.85f, 1.0f), de ? "Hinweis: noch %.1f s" : "Hint: %.1f s left",
+                               static_cast<double>(leftMs) / 1000.0);
+        if (style != 1) ImGui::ProgressBar(frac > 1.0f ? 1.0f : frac, ImVec2(160.0f, 6.0f), "");
+    }
+    ImGui::End();
+}
+void ValHintsCountdown(char *o, size_t n) {
+    Out(o, n, "%d%s", g_hcOn ? 1 : 0, g_hcOn && !g_hnWant ? " (waits for hints.nofreeze)" : "");
+}
+bool RunHintsCountdown(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_hcOn != 0);
+    InterlockedExchange(&g_hcOn, on ? 1 : 0);
+    IniKeepInt("Hints", "Countdown", on ? 1 : 0);
+    Log(1, "[Hints] hints.countdown %d: [Hints] Countdown=%d written (style %ld; shown only with hints.nofreeze 1 and a "
+           "time)", on ? 1 : 0, on ? 1 : 0, static_cast<LONG>(g_hcStyle));
+    Out(o, n, "hints.countdown %d (1 = the time left of a hint that hides itself, top centre; [Hints] Countdown=%d "
+        "written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
+    return true;
 }
 // 0.23.1 (MOD1): UsAutoHide (screen 23339 hidden after AutoHideMs with [Hints] UnlockScreen) is in TruMenu_Golden.cpp
 void ValHintsAutoHide(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_haMs)); }
@@ -82177,9 +82254,10 @@ void Render(IDirect3DDevice9 *device) {
     const bool atDraw = AtWantsDraw();           // 0.22.39 attract icon (front end only)
     const bool b7Draw = B7WantsDraw();           // 0.22.72 (B7 M21 / M24): input overlay, red guard notice
     const bool toastDraw = ToastWantsDraw();     // 0.22.80 (ER0): the achievement toast (queue not empty)
+    const bool hintCd = HcWantsDraw();           // 0.23.24 (HN4): the time left of a hint that hides itself
     if (!toastDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
-        !flightHint && !atDraw && !cnBadge && !ntDraw)                                         // shader, navmesh labels
+        !flightHint && !atDraw && !cnBadge && !ntDraw && !hintCd)                              // shader, navmesh labels
         return;
     if (g_imguiFailed) return;
     if (!g_imguiReady) {
@@ -82244,6 +82322,7 @@ void Render(IDirect3DDevice9 *device) {
     if (flowDraw) DrawFlowOverlay();             // 0.11
     if (flightHint) DrawFlightHint();            // 0.21.6: after the sound list / flow line (it keeps above them)
     if (cnBadge) DrawCnBadge();                  // 0.22.1: "|| Szene angehalten" top centre
+    if (hintCd) DrawHintCountdown();             // 0.23.24 (HN4): "Hinweis: noch 4.2 s" + bar, top centre below it
     if (ntDraw) DrawNt();                        // 0.22.21: teaser timer line ([Menu] AttractTimerPosition corner)
     if (atDraw) DrawAt(ntDraw);                  // 0.22.39: attract icon top right (below the timer box when that is tr)
     if (g_menuOpen) DrawMenu();
@@ -82939,6 +83018,9 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_quitTruLink, OptInt(ini, "Quit", "AllowTruLink") != 0 ? 1 : 0);    // 0.23.9 (GQ1)
     {                                                                                          // 0.23.0 (GI1)
         InterlockedExchange(&g_haZeroOk, OptInt(ini, "Hints", "AutoHideZero") != 0 ? 1 : 0);   // 0.23.24 (HN2 F1)
+        InterlockedExchange(&g_hcOn, OptInt(ini, "Hints", "Countdown") != 0 ? 1 : 0);          // 0.23.24 (HN4)
+        const int style = OptInt(ini, "Hints", "CountdownStyle");
+        InterlockedExchange(&g_hcStyle, style < 0 || style > 2 ? 0 : style);
         const int ms = OptInt(ini, "Hints", "AutoHideMs");
         InterlockedExchange(&g_haMs, HaClampMs(ms));
         if (ms <= 0 && !g_haZeroOk)
