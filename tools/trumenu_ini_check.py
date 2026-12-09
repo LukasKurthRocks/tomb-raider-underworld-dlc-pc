@@ -10696,7 +10696,8 @@ def check_02305():
     if ('"TruMenu 0.23.5 (build PAD1' not in ver and '; 0.23.5 PAD1 ' not in ver) or '; 0.23.4 GR2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.5 PAD1 part and keep "; 0.23.4 GR2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
-    for kind, rows in (('OPTS', 1), ('ITEMS', 7), ('ROWS', 5), ('HELP', 4)):   # 0.23.6 (PAD2): + pad.stick
+    # 0.23.6 (PAD2): + pad.stick; 0.23.20 (TL1): + pad.ring, game.status, wait.state, the game.status row and help
+    for kind, rows in (('OPTS', 1), ('ITEMS', 10), ('ROWS', 6), ('HELP', 5)):
         if '  %s Pad: %d rows' % (kind, rows) not in report:
             problems.append('module Pad: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     core = open(CPP, encoding='utf-8').read()
@@ -11800,6 +11801,96 @@ def check_02319():
         problems.append('README.md: section "## 0.23.19 - TRB1 ..." with "### TO TEST 0.23.19" missing')
     return problems, 'TRB1 (M30 b / c: pos.go ground check + flight=1, flight only switched on; M30 d: lara.flashlight ' \
                      'behind the lamp\'s checks, row + help, greyed; M26: hang lever row only with Actions on)'
+
+
+def ring_slot_of_deg(deg):
+    """the slot func 36 of script 7 gives a stick angle (TruMenu_Pad.cpp RingSlotOfDeg, docs Befund-PAD2-0812 2)"""
+    s = 180.0 / 7.0
+    a = (deg % 360 + 360) % 360 - 180.0
+    if a >= 0:
+        if a > 180.0 - s / 2: return 1
+        if a <= s / 2: return 7
+        for k in range(2, 8):
+            if 180.0 - k * s + s / 2 < a <= 180.0 - (k - 1) * s + s / 2: return k
+        return -1
+    if a <= -180.0 + s / 2: return 1
+    for k in range(1, 8):
+        if a < -180.0 + k * s: return k + 7
+    return -1
+
+
+def check_02320():
+    """0.23.20 (TL1, workspace docs/Befund-TL1-0912.md): kVersion starts with 0.23.20 TL1 and keeps 0.23.19 TRB1.
+    SK2: kSkChecks holds {0x005a3c23, "833e00"}; SkWalk allows the end word 0 (while n != end && !LowAddress(n), no
+    LowAddress(end)) and keeps the walk for SkWalkNote ("null-terminated" line); the no-slide line names the walk.
+    Module Pad, sub-module Status: game.status (info, kTmReading, ValGameStatus), wait.state (TruLink thread, refused on
+    the game / Present thread, 1 .. 600 s, 100 ms steps), StRead reads main state / front end / film handle / ring / pause
+    bit / control / checkpoint / g_dpTick, the loading screen from the two script lines, STUCK after kStStuckMs; exports
+    TruMenuGameStatus / TruMenuStateIs. pad.ring: kRingDeg[1..14] each in its own sector (the same formula here), the
+    start line counts misses. Core: DpTick sets g_dpTick; Log passes the line to g_lineSink after the log lock through
+    LineSinkPass (SEH); export TruMenuSetLineSink. README section with TO TEST; no new TruMenu.ini key."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.20 (build TL1' not in ver and '0.23.20 TL1 ' not in ver or '0.23.19 TRB1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.20 TL1 part and keep the 0.23.19 TRB1 part')
+    block = src[src.find('const ChCheck kSkChecks[] = {'):]
+    if '{0x005a3c23, "833e00"}' not in block[:block.find('\n};')]:
+        problems.append('SK2: kSkChecks must hold {0x005a3c23, "833e00"}')
+    walk = src[src.find('template <typename Fn> int SkWalk('):]
+    walk = walk[:walk.find('\n}')]
+    if 'while (n != end && !LowAddress(n)) {' not in walk or 'LowAddress(end)' in walk or 'g_skWalkN = count;' not in walk:
+        problems.append('SK2: SkWalk must allow the end word 0 and keep the walk (g_skWalkN)')
+    note = fn_body(src, 'void SkWalkNote(')
+    if '(null-terminated)' not in note or 'cls == g_skWalkNoted' not in note:
+        problems.append('SK2: SkWalkNote must log once per change with "(null-terminated)"')
+    if 'walk %d node(s)) - nothing written' not in fn_body(src, 'void SkArmTick('):
+        problems.append('SK2: the no-slide line must name the walk')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    for need in ('{"game.status", "info", ', 'false, ValGameStatus, nullptr, kTmReading}', '{"wait.state", "action", ',
+                 'ValGameStatus, RunWaitState, kTmReading}', '{"pad.ring", "action", ', 'false, ValPadLast, RunPadRing}',
+                 'TruMenuGameStatus(char *out, int size)', 'TruMenuStateIs(const char *state, char *out, int size)',
+                 'const char kStMuteLine[] = "Muting audio during the loading screen";',
+                 'const char kStFadeLine[] = "ABOUT TO FADE OUT LOADING SCREEN";', 'StScriptLine(line);',
+                 'StTick();', 'InterlockedExchange(&g_stOn, 1);', 'InterlockedExchange(&g_stOn, 0);'):
+        if need not in pad:
+            problems.append('TruMenu_Pad.cpp: %r missing' % need)
+    wait = fn_body(pad, 'bool RunWaitState(')
+    for need in ('self == g_stGameThread || self == g_renderThread', 'kStWaitMax', 'Sleep(100);', 'timeout after %ld s'):
+        if need not in wait:
+            problems.append('TruMenu_Pad.cpp: RunWaitState must hold %r' % need)
+    rd = fn_body(pad, 'void StRead(')
+    for need in ('kMainState', 'kFeState', 'kStBink', 'RingLookup', 'kStPauseBit', 'kStControl', 'kStGameData',
+                 'g_dpTick', 'kStStuckMs'):
+        if need not in rd and not (need == 'RingLookup' and 'StRing(s);' in rd):
+            problems.append('TruMenu_Pad.cpp: StRead must read %r' % need)
+    m = re.search(r'const int kRingDeg\[15\] = \{([^}]*)\};', pad)
+    degs = [int(x) for x in m.group(1).split(',')] if m else []
+    if len(degs) != 15 or any(ring_slot_of_deg(degs[p]) != p for p in range(1, 15)):
+        problems.append('TruMenu_Pad.cpp: kRingDeg[1..14] must each lie in its own sector (%s)' % degs)
+    if 'RingDegMisses()' not in fn_body(pad, 'void PadStart(') or 'RingDegMisses()' not in fn_body(pad, 'bool RunPadRing('):
+        problems.append('TruMenu_Pad.cpp: PadStart and RunPadRing must test RingDegMisses()')
+    core = open(CPP, encoding='utf-8').read()
+    if 'InterlockedExchange(&g_dpTick, ' not in fn_body(core, 'void DpTick('):
+        problems.append('TruMenu.cpp: DpTick must set g_dpTick')
+    log = fn_body(core, 'void Log(int level,')
+    i_leave, i_sink = log.find('LeaveCriticalSection(&g_logLock);'), log.find('LineSinkPass(sink, line);')
+    if not 0 <= i_leave < i_sink:
+        problems.append('TruMenu.cpp: Log must pass the line to the sink after the log lock')
+    if '__except (EXCEPTION_EXECUTE_HANDLER)' not in fn_body(core, 'void LineSinkPass('):
+        problems.append('TruMenu.cpp: LineSinkPass must catch a faulting receiver')
+    if 'TruMenuSetLineSink(void(__cdecl *sink)(const char *line))' not in core:
+        problems.append('TruMenu.cpp: export TruMenuSetLineSink missing')
+    header = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('extern volatile LONG g_dpTick;', 'extern volatile DWORD g_renderThread;'):
+        if need not in header:
+            problems.append('TruMenu_Module.h: %r missing' % need)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.20 - TL1' not in readme or '\n### TO TEST 0.23.20' not in readme:
+        problems.append('README.md: section "## 0.23.20 - TL1 ..." with "### TO TEST 0.23.20" missing')
+    return problems, 'TL1 (SK2 walk to 0 + 11th byte check + list line; game.status / wait.state / pad.ring in module ' \
+                     'Pad, %d ring angles in their sectors; g_dpTick; broadcast sink after the log lock + export)' % (
+                         len(degs) - 1)
 
 
 def check_02283():
@@ -13861,6 +13952,10 @@ def main(argv):
     for p in cproblems319: print('Q02319 %s' % p)
     if not cproblems319: print('ok: 0.23.19 %s' % csummary319)
     problems += cproblems319
+    cproblems320, csummary320 = check_02320()   # 0.23.20 (TL1)
+    for p in cproblems320: print('Q02320 %s' % p)
+    if not cproblems320: print('ok: 0.23.20 %s' % csummary320)
+    problems += cproblems320
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

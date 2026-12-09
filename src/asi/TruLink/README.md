@@ -10,6 +10,50 @@ Version 0.3 - built and checked with `dumpbin` only, not yet tried in the game (
 `diff`) to find unknown values (health, ammo, walking speed) live without a debugger - see
 [Memory search](#memory-search-03).
 
+## 0.5.6: game.status, wait.state, broadcast + wait.event, several clients (2026-12-09)
+
+Built 2026-12-09 into the workspace (`/W4`, 0 warnings; MD5 `56cfa1daf066ffc6f1cd007549bc804b`, 308 224 bytes),
+**not installed, not tried in the game**. A caller (the owner's scripts, Claude) waits for the game instead of sleeping a fixed time. Needs TruMenu
+0.23.20 (module Pad) for the status parts; without it they answer `err TruMenu not loaded` and TruLink runs on.
+
+| Command | Answer | Thread |
+|---|---|---|
+| `game.status` | `ok <word>: main state .., front end .., film handle .., ring .., loading screen .., unit .., checkpoint .., cinematic .., pause .., Lara control .., frames: last Present .. ms ago` (TruMenu's export `TruMenuGameStatus`, the same line as `menu game.status`) | server |
+| `wait.state <state> <seconds 1 .. 3600>` | at once `ok state <state> after 0 ms: <status>` when it holds now; else the connection waits: `ok state <state> after <ms> ms: <status>` / `err timeout after <s> s waiting for <state>: <status>`; unknown name: `err wait.state: unknown state ...` (TruMenu's export `TruMenuStateIs`, polled every 100 ms) | server |
+| `wait.event <pattern> <seconds 1 .. 3600>` | `ok event after <ms> ms: <TruMenu.log line>` for the first line written **after** the command that contains `<pattern>` (case ignored, blanks allowed) / `err timeout after <s> s: no TruMenu.log line with '<pattern>' (<n> new line(s) seen)`; refused with `err wait.event: broadcast off ...` while `[TruLink] Broadcast=0` | server |
+
+- **States** (TruMenu `wait.state` names): `mainmenu` (= `menu`, also with a sub-ring open), `submenu`, `frontend`
+  (main state 6 / 10), `film`, `teaser`, `transition`, `outfit`, `loading` (main state 2, no player, or the loading
+  screen still shown), `stuck` (the loading screen stayed while the level runs, LT1 P2), `level`, `play` (level + Lara
+  control), `cine`, `pause`, `frames` (a Present within 500 ms); `!<state>` = not that state.
+- **Broadcast** (`[TruLink] Broadcast=1`, default 0, read at the start): the server thread hands its receiver to
+  TruMenu's export `TruMenuSetLineSink` (tried once a second until TruMenu.asi is loaded; a TruMenu without the export
+  = one log line, `wait.event` refused). TruMenu then passes every line it writes to `TruMenu.log` once; TruLink keeps
+  the last 512 (512 characters each) in a ring. With 0 nothing is passed on and TruMenu's log path is unchanged.
+- **Several clients**: the server takes `1 + [TruLink] MaxWaiters` connections at a time (default 4 + 1; `MaxWaiters=0`
+  = one client as before, waits refused). A waiting connection gets its one answer later and keeps its further lines
+  until then; every other connection goes on normally (commands run one after the other on the server thread). A
+  dropped connection ends its wait (log line). More connections = `err busy: ...` as before.
+- `status` adds `broadcast <0|1> (<state>), <n> line(s) received; clients a of b, waiting c of d`.
+- Prepared, not built: a lasting stream (`events follow`) for the live page / AgentWatch - the ring and the receiver are
+  the same; only the answer would stay open (workspace finding TL1).
+
+### TO TEST 0.5.6
+
+TruMenu 0.23.20 and TruLink 0.5.6 installed, `[TruLink] Broadcast=1` in `TruLink.ini` (tests 1 - 7) and once `0` (test
+8); commands through `Invoke-TruLink.ps1` (a wait as a background command in a second call).
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | main menu: `ping`, `status` | `pong TruLink 0.5.6`; `broadcast 1 (receiving TruMenu.log lines), n line(s) received; clients 1 of 5, waiting 0 of 4`; TruLink.log `broadcast: TruMenu passes every TruMenu.log line ...` |
+| 2 | `game.status` | `ok mainmenu: main state 10 (main menu) ..., front end 3 (ring menu), ... ring open: sel -1, sub-ring closed ...` |
+| 3 | `wait.state mainmenu 5` | `ok state mainmenu after 0 ms: ...` |
+| 4 | connection A: `wait.state level 120`; connection B: start a level (`pad.ring 7 800 +A!` ...) | A answers `ok state level after <ms> ms` once the loading screen faded (script line, `log.script 1`); B worked meanwhile |
+| 5 | connection A: `wait.event [Pad] simulated 30`; B: `menu pad.press B 100` | A: `ok event after <ms> ms: <stamp> [Pad] simulated B: ...` |
+| 6 | `wait.event nothing-like-this 3` | after 3 s `err timeout after 3 s: no TruMenu.log line with 'nothing-like-this' (<n> new line(s) seen)` |
+| 7 | six connections at once, five of them in `wait.event x 30` | the fifth wait: `err wait.event: 4 connection(s) wait already ...`; a seventh connection: `err busy: ...` |
+| 8 | `Broadcast=0`: `wait.event x 5`; without TruMenu.asi: `game.status`, `wait.state level 5` | `err wait.event: broadcast off ...`; `err game.status: TruMenu not loaded`, `err wait.state: TruMenu not loaded`; every other command as before |
+
 ## 0.5.5: write journal, hold, pointer chains, named patches (2026-12-09)
 
 Built 2026-12-09 into the workspace (`/W4`, 0 warnings; MD5 `a8d677e174247be665b43ce29d7ac558`, 302 080 bytes;

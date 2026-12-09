@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.19 (build TRB1 2026-12-09, M30: pos.go looks for ground below the target "
+const char *const kVersion = "TruMenu 0.23.20 (build TL1 2026-12-09, SK2: the panel skip walks the null-terminated vec3 "
+    "list ([0xa13f70] = 0, 11th byte check 0x5a3c23, [PanelSkip] vec3 list line); module Pad: game.status (state word, "
+    "main state, front end, film, ring + sub-ring, loading screen / STUCK?, unit, checkpoint, cinematic, pause, control, "
+    "frames), wait.state <state> [s], pad.ring <1 .. 14> on the game's sector middles; exports TruMenuGameStatus / "
+    "TruMenuStateIs / TruMenuSetLineSink (TruLink 0.5.6 broadcast, wait.event); before: 0.23.19 TRB1 "
+    "2026-12-09, M30: pos.go looks for ground below the target "
     "(no ground = cheat.flight 1 on / kept), pos.save writes flight=1 and pos.go switches the flight on for it, "
     "lara.flashlight 0|1 (message 0x19b, also in flight); M26: hang levers in Puzzles nearby - 'Pull down (solve)' = "
     "joint.set into the lever's range; before: 0.23.18 LMP1 "

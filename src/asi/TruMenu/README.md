@@ -2973,6 +2973,68 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.20 - TL1: panel skip list fix, game.status, wait.state, broadcast to TruLink, pad.ring (2026-12-09)
+
+Built on 0.23.19 into the workspace folder `local_results/tl1_0912/build` (not installed; md5 of `TruMenu.asi`
+`b968d4056fa13cae1b37e9c8636b2489`, 3 557 888 bytes; 0 warnings in the TruMenu sources).
+Offline work: nothing of this build has been played. Goes with TruLink 0.5.6 (same folder). One commit per part:
+
+- **Panel skip finds the slides again** (workspace SK2): the vec3 timeline list `[0xcdc9f0]` is null-terminated - its
+  end word `[0xa13f70]` is 0 at run time - and `SkWalk` refused exactly that (`LowAddress(end)`), so every walk
+  returned -1 without a line and 0.22.88's skip / `PanelAnimLog` never saw a timeline (live 2026-12-09 12:34 / 12:41:
+  "at most 0 vec3 timeline(s) running"). Now an end word 0 is allowed and a node below 64 KB ends the walk; an 11th byte
+  check `{0x005a3c23, "833e00"}` (the list's remove stops at next == 0) keeps it off on another exe. New line once and
+  at each change between unreadable / 0 nodes / nodes: `[PanelSkip] vec3 list [0x00cdc9f0]: end [0x00a13f70] =
+  0x00000000 (null-terminated) - 23 node(s), 2 running`; the "no slide" line adds `walk <n> node(s)`.
+- **`game.status`** (module Pad, sub-module Status; bar Pad simulation -> **Game state (game.status)**; TruLink
+  `menu game.status` / `game.status`): one line - a state word (`mainmenu submenu frontend film teaser transition
+  outfit loading stuck level cine pause other unknown`), main state `[0xe7ed60]` with its name and how long, front end
+  `[0xfae8da]` (3 ring menu, 4 Continue pressed, 5 film, 6 transition, 7 teaser), the Bink film handle `[0xa039bc]`, the
+  ring (open, `sel`, sub-ring open / closed from the lock list m0xa90 - positions 8 .. 13 all locked = closed; the raw
+  14 locks are shown), the loading screen (shown / off / ? and what said so: main state 2, the script lines "Muting
+  audio during the loading screen" / "ABOUT TO FADE OUT LOADING SCREEN" - needs `log.script 1`), **STUCK?** when the
+  loading screen is still shown 10 s after main state 1 with Lara controllable and frames coming (the LT1 P2 case:
+  `level.load` of the same unit, the fade-out line never came), unit, active checkpoint, cinematic, the game's pause
+  bit, Lara control, the last Present (`last Present 16 ms ago (#1234)`). A `[Status] <before> -> <line>` log line
+  at every change of the word (module tick, at most ten looks a second).
+- **`wait.state <state> [seconds]`** (TruLink only; default 30, at most 600): answers `ok state <state> after <ms> ms -
+  <status>` when `game.status` reaches it or `err timeout after <s> s waiting for <state> - <status>`. Names: the words
+  above plus `menu` (= `mainmenu`, sub-ring included), `frontend` (main state 6 / 10), `play` (level + Lara control),
+  `frames` (a Present within 500 ms), `!<state>` = not. It blocks the calling thread, so it refuses on the game /
+  Present thread (menu, bar, ring); TruLink 0.5.6's own `wait.state` polls the export `TruMenuStateIs` without blocking
+  its other clients.
+- **Broadcast to TruLink**: export `TruMenuSetLineSink(receiver)` - with TruLink's `[TruLink] Broadcast=1` every line
+  written to TruMenu.log is passed to TruLink once (stamp included, after the file write, outside the log lock; a
+  receiver that faults is dropped). Nobody registered = nothing changes. One line `[Broadcast] 0.23.20: ...` per change.
+  Exports for other plugins: `TruMenuGameStatus(out, size)`, `TruMenuStateIs(state, out, size)` (any thread, never
+  block; -2 = module Pad off).
+- **`pad.ring <position 1 .. 14> [ms] [+A | +A!]`** (module Pad, sub-module Stick): `pad.stick L` on the middle of the
+  position's sector as the game computes it (func 36 = `RingSlotOfDeg`, checked against five live angles of
+  2026-12-09: 10 -> 1, 18 -> 8, 26 -> 9, 51 -> 9, 77 -> 10). The right half's sectors lie half a slot before their
+  symbols (position 7 + k takes (k - 1) .. k x 25.7 deg), so the symbol angle already selects the next position (26 deg
+  = Community Info at 51 deg). Angles: 1 = 0, 2 = 334, 3 = 309, 4 = 283, 5 = 257, 6 = 231, 7 = 206, 8 = 19, 9 = 39, 10 =
+  64, 11 = 90, 12 = 116, 13 = 141, 14 = 167; the start line says whether all 14 lie in their sectors (else refused).
+- Checker `check_02320`; `check_02288` (SK1) takes the SK2 walk and the 11th byte check.
+
+Module / plugin missing: game.status / wait.state / pad.ring are module Pad - `[Modules] Pad=0` greys their rows and
+the items answer `module Pad off ...`, the exports answer -2 (TruLink: `err ... module Pad off`). The panel skip fix and
+the broadcast export are in the core. TruLink missing or `Broadcast=0` = no receiver, the log path is as before. No
+new INI key in TruMenu.ini (TruLink.ini has `Broadcast` / `MaxWaiters`); the Pad start line names the new parts (no new
+start line).
+
+### TO TEST 0.23.20
+
+(Claude alone over TruLink, workspace `docs\Befund-TL1-0912.md` section "Testanleitung")
+
+- [ ] `menu log.script 1`, `menu menu.panelanimlog 1`; DLC 1 start up to the outfit panel: `[PanelSkip] vec3 list
+      [0x00cdc9f0]: end [0x00a13f70] = 0x00000000 (null-terminated) - n node(s), m running` and `[PanelAnim] start`
+      lines; with `menu.skippanel 1` and A in the first 4 s `[PanelSkip] pad A ... start ... -> ...`.
+- [ ] Main menu: `game.status` = `mainmenu`; open Extras (`pad.ring 6 800 +A!`): `submenu`, `sub-ring open`, locks;
+      `pad.press B 200`: back to `mainmenu`, `sub-ring closed`.
+- [ ] `wait.state level 120` as a background command, start a level: `ok state level after ...`; `[Status]` lines.
+- [ ] `level.load` of the same unit (LT1 P2 case, only with the owner's OK): after ~10 s `stuck` / `STUCK?`.
+- [ ] `pad.ring 8` / `9` / `14` without A: `pad.state` ring sel 8 / 9 / 14.
+
 ## 0.23.19 - TRB1: pos.go ground check, flight in saved positions, lara.flashlight, hang levers (2026-12-09)
 
 Built on 0.23.18 into the workspace folder `local_results/trb1_0912/build` (not installed; md5 of `TruMenu.asi`
