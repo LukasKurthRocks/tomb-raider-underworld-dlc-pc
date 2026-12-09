@@ -33,6 +33,7 @@
 #include <tlhelp32.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <ctype.h>
 #include <stdarg.h>
 #include <string.h>
 #include <math.h>
@@ -104,6 +105,7 @@ int g_allowForce = 1;                   // 0 = the "force" flag is refused
 int g_timeoutMs = 5000;                 // wait for the game thread (camera / post)
 
 char g_logPath[MAX_PATH];
+char g_dir[MAX_PATH];                   // 0.5.5 (TRB4 4): folder of TruLink.asi (relative patch.load paths)
 CRITICAL_SECTION g_logLock;
 volatile LONG g_stop = 0;
 DWORD g_imageStart = 0, g_imageEnd = 0;
@@ -235,8 +237,9 @@ bool Read32(DWORD address, DWORD *value) {
 // ---- game-thread job (one slot; the server handles one command at a time) ----
 
 enum { kJobIdle = 0, kJobQueued = 1, kJobRunning = 2, kJobDone = 3 };
-enum { kKindCamera = 1, kKindCameraRestore = 2, kKindPost = 3, kKindObj = 4 };
+enum { kKindCamera = 1, kKindCameraRestore = 2, kKindPost = 3, kKindObj = 4, kKindPatch = 5 };
 void ObjRun();                                 // 0.4: the obj / uber / sticky / joint job (section 0.4 below)
+void PatchRun();                               // 0.5.5 (TRB4 4): patch.on / patch.off job (section "patches" below)
 void DriveTick();                              // 0.4: joint.drive, once per pad poll on the game thread
 // 0.5.1: the drive itself lives in TruLinkAct.h (shared with TruMenu 0.22.56 puzzle.hold); these names stay for the
 // TruLink code (tag / end callback set in Start)
@@ -277,6 +280,9 @@ void RunJobBody() {
         break;
     case kKindObj:
         ObjRun();
+        break;
+    case kKindPatch:
+        PatchRun();
         break;
     }
 }
@@ -617,6 +623,9 @@ void CmdHelp() {
               "                              only where memory still holds the written bytes (force: anyway)\n"
               "hold <addr> <type> <value> [ms] [force] | hold list | hold off <addr|#i|all> [restore]\n"
               "                              rewrite a data value at every pad poll (16 at most); ends on unit change\n"
+              "patch.load <file> | patch.list | patch.on <name> [server] [force] | patch.off <name> [server] [force] |\n"
+              "patch.drop <name|all> [force]  named patches from a text file '<name> <addr> <old hex> <new hex> [force]';\n"
+              "                              on / off only when every part holds the expected bytes (all or nothing)\n"
               "player                        player instance + position (+0x20)\n"
               "camera                        current camera + mode | camera <mode> | camera restore (game thread)\n"
               "post <instance> <msg> <data>  INSTANCE_Post on the game thread (instance may be 'player')\n"
@@ -660,6 +669,7 @@ void CmdHelp() {
 
 int WjRows();                                  // 0.5.5 (TRB4 1): write journal, below CmdRead32
 int WjOpen();
+int PatchCounts(int *on);                      // 0.5.5 (TRB4 4): section "named patches"
 
 void CmdStatus() {
     DWORD slot = 0;
@@ -683,6 +693,9 @@ void CmdStatus() {
     g_out.Add("\njournal %d entries, joint.drive %s\n", g_jCount, g_driveOn ? "running" : "idle");
     g_out.Add("write.journal %d rows (%d not undone)\n", WjRows(), WjOpen());       // 0.5.5 (TRB4 1)
     g_out.Add("hold %ld in use, unit id check %d\n", g_holdCount, g_unitIdOk ? 1 : 0);  // 0.5.5 (TRB4 2)
+    int patchesOn = 0;
+    const int patches = PatchCounts(&patchesOn);                                     // 0.5.5 (TRB4 4)
+    g_out.Add("patches %d loaded, %d set on\n", patches, patchesOn);
     g_out.Add(".\n");
 }
 
@@ -2157,6 +2170,336 @@ void CmdHold(char **tok, int count, bool force) {
     LeaveCriticalSection(&g_holdLock);
 }
 
+// ---- 0.5.5 (TRB4 part 4): named patches - patch.load <file>, patch.on|off <name>, patch.list, patch.drop ----
+//
+// Patch file (text; one part per line; '#' starts a comment; blank lines are skipped):
+//   <name> <address> <old bytes> <new bytes> [force]
+// e.g. "ret0 0x5d5930 8b442404 33c0c390 force". Lines with the same name are the parts of one patch. Bytes: hex
+// without blanks (0x allowed), old and new of the same length, 1..256 bytes a part; at most 8 parts and 32 patches. The
+// address may be a pointer chain (resolved at patch.on; patch.off writes back where patch.on wrote). A file with one bad
+// line loads nothing. patch.on checks EVERY part before it writes any: memory must hold the old bytes (or already the
+// new ones); one part with other bytes refuses the whole patch and names it (the live-patch rule of the cheat sheet:
+// compare the old bytes, only then write). patch.off is the same the other way round. The writes run as a job on the
+// game thread inside the pad poll (between two frames' game logic, like obj.*); "server" writes from the server thread
+// instead (front end / loading screen, where the game polls no pad). force (in the file or on the line) as for write.
+// Memory only; nothing is written into a file, everything is gone with the game.
+const int kPatchMax = 32, kPartMax = 8;
+const DWORD kPartBytes = 256;
+struct PatchPart {
+    char expr[64];
+    DWORD length, at;                               // at: where the last patch.on wrote (0 = not yet)
+    bool force;
+    BYTE old[kPartBytes], now[kPartBytes];
+};
+struct Patch {
+    bool used, on;
+    char name[32], file[64];
+    int line, parts;
+    DWORD tick;
+    PatchPart part[kPartMax];
+};
+Patch g_patches[kPatchMax];
+Patch g_patchStage[kPatchMax];                      // patch.load parses into this first
+
+int PatchCounts(int *on) {
+    int loaded = 0;
+    *on = 0;
+    for (int i = 0; i < kPatchMax; ++i) {
+        if (!g_patches[i].used) continue;
+        ++loaded;
+        if (g_patches[i].on) ++*on;
+    }
+    return loaded;
+}
+
+int PatchFind(const Patch *list, const char *name) {
+    for (int i = 0; i < kPatchMax; ++i)
+        if (list[i].used && !_stricmp(list[i].name, name)) return i;
+    return -1;
+}
+
+bool HexBytes(const char *s, BYTE *out, DWORD max, DWORD *length) {
+    if (s[0] == '0' && (s[1] == 'x' || s[1] == 'X')) s += 2;
+    const size_t n = strlen(s);
+    if (!n || n % 2 || n / 2 > max) return false;
+    for (size_t k = 0; k < n; k += 2) {
+        if (!isxdigit(static_cast<unsigned char>(s[k])) || !isxdigit(static_cast<unsigned char>(s[k + 1]))) return false;
+        const char two[3] = {s[k], s[k + 1], 0};
+        out[k / 2] = static_cast<BYTE>(strtoul(two, nullptr, 16));
+    }
+    *length = static_cast<DWORD>(n / 2);
+    return true;
+}
+
+bool PatchNameOk(const char *s) {
+    const size_t n = strlen(s);
+    if (!n || n >= 32) return false;
+    for (size_t k = 0; k < n; ++k)
+        if (!isalnum(static_cast<unsigned char>(s[k])) && !strchr("_.-", s[k])) return false;
+    return true;
+}
+
+// one file line into g_patchStage; nullptr = ok (or nothing on the line), else the reason
+const char *PatchParseLine(char *line, int lineNo, const char *fileName, int *staged) {
+    char *hash = strchr(line, '#');
+    if (hash) *hash = 0;
+    char *t[6];
+    int n = 0;
+    char *context = nullptr;
+    for (char *w = strtok_s(line, " \t\r\n", &context); w && n < 6; w = strtok_s(nullptr, " \t\r\n", &context)) t[n++] = w;
+    if (!n) return nullptr;
+    if (n < 4 || n > 5 || (n == 5 && _stricmp(t[4], "force"))) return "expected: <name> <address> <old bytes> <new bytes> [force]";
+    if (!PatchNameOk(t[0])) return "name: 1..31 characters, letters / digits / _ . -";
+    if (strlen(t[1]) >= sizeof(g_patchStage[0].part[0].expr)) return "address longer than 63 characters";
+    static BYTE oldBytes[kPartBytes], newBytes[kPartBytes];
+    DWORD oldLength = 0, newLength = 0;
+    if (!HexBytes(t[2], oldBytes, kPartBytes, &oldLength)) return "old bytes: even number of hex digits, 1..256 bytes";
+    if (!HexBytes(t[3], newBytes, kPartBytes, &newLength)) return "new bytes: even number of hex digits, 1..256 bytes";
+    if (oldLength != newLength) return "old and new bytes differ in length";
+    if (!memcmp(oldBytes, newBytes, oldLength)) return "old and new bytes are the same";
+    int p = PatchFind(g_patchStage, t[0]);
+    if (p < 0) {
+        if (*staged >= kPatchMax) return "more than 32 patches in the file";
+        p = (*staged)++;
+        Patch &np = g_patchStage[p];
+        memset(&np, 0, sizeof(np));
+        np.used = true;
+        strncpy_s(np.name, sizeof(np.name), t[0], _TRUNCATE);
+        strncpy_s(np.file, sizeof(np.file), fileName, _TRUNCATE);
+        np.line = lineNo;
+    }
+    Patch &pa = g_patchStage[p];
+    if (pa.parts >= kPartMax) return "more than 8 parts in one patch";
+    PatchPart &pt = pa.part[pa.parts++];
+    strncpy_s(pt.expr, sizeof(pt.expr), t[1], _TRUNCATE);
+    pt.length = oldLength;
+    pt.force = n == 5;
+    memcpy(pt.old, oldBytes, oldLength);
+    memcpy(pt.now, newBytes, oldLength);
+    return nullptr;
+}
+
+// patch.load <file>: absolute, or relative to the folder of TruLink.asi (the game folder)
+void CmdPatchLoad(char **tok, int count) {
+    if (count < 2) { g_out.Add("err usage: patch.load <file>   (absolute or relative to the game folder)\n"); return; }
+    char path[MAX_PATH] = "", full[MAX_PATH];
+    for (int i = 1; i < count; ++i) {                      // a path with blanks: the rest of the line
+        if (i > 1) strncat_s(path, sizeof(path), " ", _TRUNCATE);
+        strncat_s(path, sizeof(path), tok[i], _TRUNCATE);
+    }
+    const bool absolute = path[0] == '\\' || path[0] == '/' || (path[0] && path[1] == ':');
+    _snprintf_s(full, sizeof(full), _TRUNCATE, "%s%s", absolute ? "" : g_dir, path);
+    const char *fileName = path;
+    for (const char *c = path; *c; ++c)
+        if (*c == '\\' || *c == '/') fileName = c + 1;
+    FILE *f = nullptr;
+    if (fopen_s(&f, full, "r") || !f) { g_out.Add("err cannot open '%s'\n", full); return; }
+    memset(g_patchStage, 0, sizeof(g_patchStage));
+    int staged = 0, lineNo = 0;
+    static char line[2048];
+    const char *why = nullptr;
+    while (!why && fgets(line, sizeof(line), f)) {
+        ++lineNo;
+        if (!strchr(line, '\n') && !feof(f)) { why = "line longer than 2047 characters"; break; }
+        why = PatchParseLine(line, lineNo, fileName, &staged);
+    }
+    fclose(f);
+    if (why) { g_out.Add("err %s:%d: %s - nothing loaded\n", fileName, lineNo, why); return; }
+    if (!staged) { g_out.Add("err %s: no patch lines - nothing loaded\n", fileName); return; }
+    int needed = 0;
+    for (int s = 0; s < staged; ++s) {
+        const int k = PatchFind(g_patches, g_patchStage[s].name);
+        if (k >= 0 && g_patches[k].on) {
+            g_out.Add("err patch '%s' is on - patch.off it first; nothing loaded\n", g_patchStage[s].name);
+            return;
+        }
+        if (k < 0) ++needed;
+    }
+    int freeSlots = 0;
+    for (int i = 0; i < kPatchMax; ++i)
+        if (!g_patches[i].used) ++freeSlots;
+    if (needed > freeSlots) {
+        g_out.Add("err %d new patches, %d free of %d (patch.drop) - nothing loaded\n", needed, freeSlots, kPatchMax);
+        return;
+    }
+    g_out.Add("ok+ patch.load %s: %d patch(es) (name parts bytes first-line; replaced = same name, was off)\n", fileName, staged);
+    for (int s = 0; s < staged; ++s) {
+        int k = PatchFind(g_patches, g_patchStage[s].name);
+        const bool replaced = k >= 0;
+        for (int i = 0; i < kPatchMax && k < 0; ++i)
+            if (!g_patches[i].used) k = i;
+        g_patches[k] = g_patchStage[s];
+        DWORD bytes = 0;
+        for (int p = 0; p < g_patches[k].parts; ++p) bytes += g_patches[k].part[p].length;
+        g_out.Add("%s %d %lu %s:%d%s\n", g_patches[k].name, g_patches[k].parts, bytes, fileName, g_patches[k].line,
+                  replaced ? " replaced" : "");
+    }
+    g_out.Add(".\n");
+    Log(1, "patch.load %s: %d patch(es) from %d line(s)", full, staged, lineNo);
+}
+
+// state of a part at address at: 0 = old bytes, 1 = new bytes, 2 = other bytes, -1 = not usable (*why)
+int PartState(const PatchPart &pt, DWORD at, bool write, bool force, BYTE *cur, const char **why) {
+    *why = CheckRange(at, pt.length, write, pt.force || force);
+    if (*why) return -1;
+    if (!ReadBytes(at, cur, pt.length)) { *why = "access fault (caught)"; return -1; }
+    if (!memcmp(cur, pt.now, pt.length)) return 1;
+    if (!memcmp(cur, pt.old, pt.length)) return 0;
+    return 2;
+}
+
+// where part k is (patch.off of a patch that is on: where patch.on wrote; else the expression now)
+bool PartAddress(const Patch &p, int k, bool on, DWORD *at, char *err, size_t errSize) {
+    const PatchPart &pt = p.part[k];
+    if (!on && p.on && pt.at) { *at = pt.at; return true; }
+    return ParseAddress(pt.expr, at, err, errSize);
+}
+
+// checks every part, then writes; the answer goes to g_out (game thread job or server thread)
+void PatchSwitch(int index, bool on, bool force, const char *where) {
+    Patch &p = g_patches[index];
+    const char *verb = on ? "on" : "off";
+    static BYTE cur[kPartBytes];
+    DWORD at[kPartMax];
+    int state[kPartMax], todo = 0, bad = 0;
+    char badText[640] = "";
+    for (int k = 0; k < p.parts; ++k) {
+        char err[160];
+        if (!PartAddress(p, k, on, &at[k], err, sizeof(err))) {
+            g_out.Add("err patch.%s %s part %d (%s): %s - nothing written\n", verb, p.name, k, p.part[k].expr, err);
+            return;
+        }
+        const char *why = nullptr;
+        state[k] = PartState(p.part[k], at[k], true, force, cur, &why);
+        if (state[k] < 0) { g_out.Add("err patch.%s %s part %d 0x%08lx: %s - nothing written\n", verb, p.name, k, at[k], why); return; }
+        if (state[k] == (on ? 1 : 0)) continue;
+        if (state[k] == 0 || state[k] == 1) { ++todo; continue; }
+        ++bad;
+        char one[160];
+        _snprintf_s(one, sizeof(one), _TRUNCATE, " part %d 0x%08lx has %02x%02x%02x%02x..", k, at[k], cur[0],
+                    p.part[k].length > 1 ? cur[1] : 0, p.part[k].length > 2 ? cur[2] : 0, p.part[k].length > 3 ? cur[3] : 0);
+        strncat_s(badText, sizeof(badText), one, _TRUNCATE);
+    }
+    if (bad) {
+        g_out.Add("err patch.%s %s refused: %d part(s) hold neither the old nor the new bytes - nothing written;%s "
+                  "(patch.list shows the expected bytes)\n", verb, p.name, bad, badText);
+        Log(1, "patch.%s %s refused: %d part(s) with other bytes:%s", verb, p.name, bad, badText);
+        return;
+    }
+    if (on)
+        for (int k = 0; k < p.parts; ++k) p.part[k].at = at[k];
+    if (!todo) {
+        p.on = on;
+        g_out.Add("ok patch.%s %s: already %s (%d part(s), nothing written)\n", verb, p.name, verb, p.parts);
+        return;
+    }
+    int written = 0, protectedRegions = 0;
+    for (int k = 0; k < p.parts; ++k) {
+        if (state[k] == (on ? 1 : 0)) continue;
+        int pr = 0;
+        const char *why = WriteBytes(at[k], on ? p.part[k].now : p.part[k].old, p.part[k].length, &pr);
+        if (why) {
+            g_out.Add("err patch.%s %s part %d 0x%08lx: %s - %d part(s) written before it, the patch is MIXED (patch.list)\n",
+                      verb, p.name, k, at[k], why, written);
+            Log(0, "patch.%s %s part %d 0x%08lx write failed: %s (%d written before) - mixed", verb, p.name, k, at[k], why, written);
+            return;
+        }
+        ++written;
+        protectedRegions += pr;
+    }
+    p.on = on;
+    p.tick = GetTickCount();
+    g_out.Add("ok patch.%s %s: %d of %d part(s) written (%s%s)\n", verb, p.name, written, p.parts, where,
+              protectedRegions ? ", code pages through VirtualProtect" : "");
+    Log(1, "patch.%s %s: %d of %d part(s) written (%s%s)%s", verb, p.name, written, p.parts, where,
+        protectedRegions ? ", VirtualProtect" : "", force ? " FORCE" : "");
+}
+
+void PatchRun() { PatchSwitch(static_cast<int>(g_job.a), g_job.b != 0, g_job.c != 0, "game thread, pad poll"); }
+
+// patch.on|off <name> [server] [force]
+void CmdPatchSwitch(char **tok, int count, bool force, bool on) {
+    const char *verb = on ? "on" : "off";
+    if (count < 2 || count > 3 || (count == 3 && _stricmp(tok[2], "server"))) {
+        g_out.Add("err usage: patch.%s <name> [server] [force]   (patch.list)\n", verb);
+        return;
+    }
+    const int k = PatchFind(g_patches, tok[1]);
+    if (k < 0) { g_out.Add("err no patch '%s' (patch.load <file>, patch.list)\n", tok[1]); return; }
+    if (count == 3) {
+        PatchSwitch(k, on, force, "server thread");
+        return;
+    }
+    if (!g_hookOk) { g_out.Add("err pad poll hook not installed - add 'server' to write from the server thread\n"); return; }
+    const char *why = CallOnGameThread(kKindPatch, static_cast<DWORD>(k), on ? 1 : 0, force ? 1 : 0);
+    if (!why) {
+        if (!g_out.n) g_out.Add("err no answer\n");
+        return;
+    }
+    const bool timeout = !strncmp(why, "timeout", 7);
+    g_out.Reset();
+    g_out.Add("err patch.%s %s: %s%s\n", verb, tok[1], why,
+              timeout ? " - nothing written; front end / loading screen: add 'server'" : " - check patch.list");
+    Log(0, "patch.%s %s: %s", verb, tok[1], why);
+}
+
+// patch.list: every loaded patch with the state memory shows now
+void CmdPatchList() {
+    int loaded = 0;
+    for (int i = 0; i < kPatchMax; ++i)
+        if (g_patches[i].used) ++loaded;
+    g_out.Add("ok+ patch.list %d of %d (name memory-state set parts file:line; then each part: address length state expr)\n",
+              loaded, kPatchMax);
+    static BYTE cur[kPartBytes];
+    const DWORD now = GetTickCount();
+    for (int i = 0; i < kPatchMax; ++i) {
+        Patch &p = g_patches[i];
+        if (!p.used) continue;
+        int counts[4] = {0, 0, 0, 0};                      // old, new, other, not readable
+        char lines[kPartMax][200];
+        for (int k = 0; k < p.parts; ++k) {
+            const PatchPart &pt = p.part[k];
+            char err[160];
+            DWORD at = 0;
+            if (!PartAddress(p, k, false, &at, err, sizeof(err))) {
+                ++counts[3];
+                _snprintf_s(lines[k], sizeof(lines[k]), _TRUNCATE, "  part %d ? %lu unresolved (%s) %s\n", k, pt.length, err, pt.expr);
+                continue;
+            }
+            const char *why = nullptr;
+            const int s = PartState(pt, at, false, false, cur, &why);
+            ++counts[s < 0 ? 3 : s];
+            _snprintf_s(lines[k], sizeof(lines[k]), _TRUNCATE, "  part %d 0x%08lx %lu %s %s\n", k, at, pt.length,
+                        s < 0 ? why : s == 0 ? "old" : s == 1 ? "new" : "OTHER bytes", pt.expr);
+        }
+        const char *state = counts[1] == p.parts ? "on" : counts[0] == p.parts ? "off" : counts[2] || counts[3] ? "other" : "mixed";
+        char since[48] = "";
+        if (p.tick) _snprintf_s(since, sizeof(since), _TRUNCATE, " (switched %lu s ago)", (now - p.tick) / 1000);
+        g_out.Add("%s %s set-%s %d %s:%d%s\n", p.name, state, p.on ? "on" : "off", p.parts, p.file, p.line, since);
+        for (int k = 0; k < p.parts; ++k) g_out.Add("%s", lines[k]);
+    }
+    g_out.Add(".\n");
+}
+
+// patch.drop <name|all> [force]: forget patches (only those set off, force: any - nothing is written)
+void CmdPatchDrop(char **tok, int count, bool force) {
+    if (count < 2) { g_out.Add("err usage: patch.drop <name|all> [force]\n"); return; }
+    const bool all = !_stricmp(tok[1], "all");
+    const int only = all ? -1 : PatchFind(g_patches, tok[1]);
+    if (!all && only < 0) { g_out.Add("err no patch '%s'\n", tok[1]); return; }
+    int dropped = 0, kept = 0;
+    for (int i = 0; i < kPatchMax; ++i) {
+        Patch &p = g_patches[i];
+        if (!p.used || (!all && i != only)) continue;
+        if (p.on && !force) { ++kept; continue; }
+        p.used = false;
+        ++dropped;
+    }
+    g_out.Add("ok patch.drop %s: %d forgotten (nothing written back)%s\n", tok[1], dropped,
+              kept ? ", patches set on kept (patch.off first, or force)" : "");
+    Log(1, "patch.drop %s: %d forgotten, %d kept (on)%s", tok[1], dropped, kept, force ? " FORCE" : "");
+}
+
 // ---- 0.4: live object inspection and manipulation (README "Objects (0.4)") ----
 //
 // All obj.* / uber.* / sticky.* / joint.* commands run as ONE job on the game thread (kKindObj, ObjRun): the server
@@ -3214,6 +3557,11 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "write.journal")) CmdWriteJournal(tok, count);
     else if (!_stricmp(cmd, "hold")) CmdHold(tok, count, force);                         // 0.5.5 (TRB4 2)
     else if (!_stricmp(cmd, "addr")) CmdAddr(tok, count);                                // 0.5.5 (TRB4 3)
+    else if (!_stricmp(cmd, "patch.load")) CmdPatchLoad(tok, count);                     // 0.5.5 (TRB4 4)
+    else if (!_stricmp(cmd, "patch.on")) CmdPatchSwitch(tok, count, force, true);
+    else if (!_stricmp(cmd, "patch.off")) CmdPatchSwitch(tok, count, force, false);
+    else if (!_stricmp(cmd, "patch.list")) CmdPatchList();
+    else if (!_stricmp(cmd, "patch.drop")) CmdPatchDrop(tok, count, force);
     else if (!_stricmp(cmd, "player")) CmdPlayer();
     else if (!_stricmp(cmd, "camera")) CmdCamera(tok, count);
     else if (!_stricmp(cmd, "post")) CmdPost(tok, count);
@@ -3390,6 +3738,7 @@ void Start(HMODULE self) {
     DWORD len = GetModuleFileNameA(self, dir, MAX_PATH);
     while (len > 0 && dir[len - 1] != '\\' && dir[len - 1] != '/') --len;
     dir[len] = 0;
+    strncpy_s(g_dir, sizeof(g_dir), dir, _TRUNCATE);
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruLink.log", dir);
     ReadOptions(dir);
     Log(1, "TruLink %s loaded (enabled %d, port %d, log level %d, force %d)", kVersion, g_enabled, g_port, g_logLevel,
