@@ -5393,6 +5393,8 @@ KOPTS_CHANGES = (
                  'Debug:TraceArcs', 'Debug:JumpPreview', 'Debug:JumpCatch', 'Debug:EnemyPanel', 'Light:CutLabels'), ()),
     ('0.23.15', ('Menu:DiagAtStart', 'Menu:DiagAtStartItems', 'Menu:SwitchSetMembers'), ()),
     ('0.23.17', ('Log:CameraRequests', 'Log:Target', 'Log:MarkupAutoDump', 'Log:CineLara'), ()),
+    ('0.23.18', ('Lamp:PresetNearRange', 'Lamp:PresetNearPower', 'Lamp:PresetRoomRange', 'Lamp:PresetRoomPower',
+                 'Lamp:PresetHallRange', 'Lamp:PresetHallPower', 'Lamp:PresetWideRange', 'Lamp:PresetWidePower'), ()),
 )
 
 

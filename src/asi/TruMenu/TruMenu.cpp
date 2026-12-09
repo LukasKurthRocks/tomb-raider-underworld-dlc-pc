@@ -1208,6 +1208,20 @@ const OptDef kOpts[] = {
                             "(0 = the game's place)"},
     {"Lamp", "Spot", "1", "0.22.82 (lamp.spot): 1 = the flashlight cone stays on with the lamp; 0 = cone power 0 while the "
                           "lamp is on"},
+    // 0.23.18 (LMP1): the four lamp presets (lamp.preset near | room | hall | wide): reach and power at once
+    {"Lamp", "PresetNearRange", "1500", "0.23.18 (lamp.preset near): reach of the preset near, 50 .. 50000 (live 2026-12-09: "
+                                        "1500 lights only the wall in front, 2 cells)"},
+    {"Lamp", "PresetNearPower", "2", "0.23.18 (lamp.preset near): power of the preset near, 0 .. 50"},
+    {"Lamp", "PresetRoomRange", "3000", "0.23.18 (lamp.preset room): reach of the preset room (3000: a small room, 2 cells)"},
+    {"Lamp", "PresetRoomPower", "3", "0.23.18 (lamp.preset room): power of the preset room"},
+    {"Lamp", "PresetHallRange", "10000", "0.23.18 (lamp.preset hall): reach of the preset hall (10000: the whole high wall, "
+                                         "no hard edge, 3 cells)"},
+    {"Lamp", "PresetHallPower", "3", "0.23.18 (lamp.preset hall): power of the preset hall"},
+    {"Lamp", "PresetWideRange", "50000", "0.23.18 (lamp.preset wide): reach of the preset wide (50000: hardly more than "
+                                         "10000, 4 cells)"},
+    {"Lamp", "PresetWidePower", "8", "0.23.18 (lamp.preset wide): power of the preset wide (8 = very bright; for dark rooms)\n"
+                                     "A preset switches the lamp on and writes Range / Power / Enabled above (Keep settings "
+                                     "on close); the colour stays"},
     {"Cine", "PauseKey", "0", "0.22.7: keyboard key (virtual key code, hex or decimal; 0x78 = F9) = cine.pause on / off;\n"
                               "0 = off"},
     {"Cine", "StepKey", "0", "0.22.7: keyboard key = cine.step (one frame of the held cutscene); 0x79 = F10; 0 = off"},
@@ -42432,6 +42446,101 @@ void ValLbProbe(char *o, size_t n) {
 }
 // ---- end of 0.22.94 LL1b ----
 
+// ---- 0.23.18 (LMP1): lamp presets near / room / hall / wide ----
+// The owner 2026-12-09 in the live test LT1 P3: presets, "damit man nicht raten muss". A preset = the lamp's reach
+// (lamp.range) and power (lamp.power) at once; the colour stays; the height is no part of it (live 2026-12-09 12:20:52:
+// "[Lamp] height: in 119 of the first 120 frames the game had moved the light away ..." - the game sets the light's
+// place again every frame). Values: [Lamp] Preset<Name>Range / Preset<Name>Power; the defaults come from the pictures of
+// 2026-12-09 at l1_kraken_entrance (workspace docs\Befund-LMP1-0912.md): reach 1500 lit only the wall in front (2 cells),
+// 3000 a small room (2 cells), 10000 the whole high wall without the hard edge (3 cells), 50000 hardly more than 10000
+// (4 cells); power 1 weak, 8 very bright. A preset switches the lamp on, "off" = lamp.on 0. The runner writes [Lamp]
+// Range / Power / Enabled itself (IniKeep -> TmIniWrite: at once with [Menu] KeepSettingsOnClose=1, for the session only
+// with 0 - a setting, kTmSet), so the next start brings the same lamp back. No game memory here: LpTick applies the
+// values in the next game frame; the rows grey with the lamp's reason when its byte checks failed (RadialWhy).
+struct LmpPreset { const char *name, *key; float range, power; };
+LmpPreset g_lmpPresets[] = {{"near", "Near", 1500.0f, 2.0f}, {"room", "Room", 3000.0f, 3.0f},
+                            {"hall", "Hall", 10000.0f, 3.0f}, {"wide", "Wide", 50000.0f, 8.0f}};
+void LmpReadIni(const char *ini) {           // ReadOptions, after LpReadIni
+    for (LmpPreset &p : g_lmpPresets) {
+        char key[32];
+        Out(key, sizeof(key), "Preset%sRange", p.key);
+        p.range = LpIniFloat(ini, key, 50.0f, 50000.0f);
+        Out(key, sizeof(key), "Preset%sPower", p.key);
+        p.power = LpIniFloat(ini, key, 0.0f, 50.0f);
+    }
+}
+const LmpPreset *LmpFind(const char *name) {
+    for (const LmpPreset &p : g_lmpPresets)
+        if (!_stricmp(name, p.name)) return &p;
+    return nullptr;
+}
+const LmpPreset *LmpNow() {                  // the preset the lamp has now (reach and power equal); nullptr = own values
+    for (const LmpPreset &p : g_lmpPresets)
+        if (p.range == g_lpRange && p.power == g_lpPower) return &p;
+    return nullptr;
+}
+// the point light's cells now (the scene light's own count, as in lamp.probe); -1 = not bound (lamp off, no LL1b entry)
+long LmpCells() {
+    const LbHold *h = &g_lbHold[0];
+    DWORD cells = 0;
+    if (!h->entry || h->light != g_lpPoint.light || !ReadDword(h->iface - 0x140 + 0x168, &cells)) return -1;
+    return static_cast<long>(cells);
+}
+const char *LmpPresetWhy() { return g_lpChecked < 0 ? g_lpWhy : ""; }   // RadialWhy: the preset rows grey with the reason
+void LmpCellsText(char *o, size_t n) {
+    const long cells = LmpCells();
+    if (cells < 0) Out(o, n, "cells: - (the point light is not bound yet)");
+    else Out(o, n, "cells now %ld", cells);
+}
+void LmpKeep(bool on) {                      // [Lamp] Range / Power / Enabled through TmIniWrite (Keep settings on close)
+    char v[24];
+    if (on) {
+        Out(v, sizeof(v), "%g", static_cast<double>(g_lpRange));
+        IniKeep("Lamp", "Range", v);
+        Out(v, sizeof(v), "%g", static_cast<double>(g_lpPower));
+        IniKeep("Lamp", "Power", v);
+    }
+    IniKeepInt("Lamp", "Enabled", on ? 1 : 0);
+}
+void ValLpPreset(char *o, size_t n) {
+    const LmpPreset *p = LmpNow();
+    char cells[64];
+    LmpCellsText(cells, sizeof(cells));
+    Out(o, n, "%s%s: range %.0f, power %.2f, %s", g_lpOn ? "" : "lamp off; ", p ? p->name : "own values",
+        static_cast<double>(g_lpRange), static_cast<double>(g_lpPower), cells);
+}
+bool RunLpPreset(const char *arg, char *o, size_t n) {
+    char name[16] = "";
+    if (arg) sscanf_s(arg, "%15s", name, static_cast<unsigned>(sizeof(name)));
+    if (!name[0]) { Out(o, n, "usage: lamp.preset near | room | hall | wide | off"); return false; }
+    if (g_lpChecked < 0) { Out(o, n, "lamp disabled: %s - nothing changed", g_lpWhy); return false; }
+    char cells[64];
+    LmpCellsText(cells, sizeof(cells));
+    if (!_stricmp(name, "off")) {
+        InterlockedExchange(&g_lpOn, 0);
+        LmpKeep(false);
+        LpSet("lamp.preset off");
+        Out(o, n, "lamp off (lamp.preset off); range %.0f / power %.2f stay for lamp.on 1", static_cast<double>(g_lpRange),
+            static_cast<double>(g_lpPower));
+        return true;
+    }
+    const LmpPreset *p = LmpFind(name);
+    if (!p) { Out(o, n, "unknown preset '%s' - near | room | hall | wide | off", name); return false; }
+    g_lpRange = p->range;
+    g_lpPower = p->power;
+    InterlockedExchange(&g_lpOn, 1);
+    LmpKeep(true);
+    char what[80];
+    Out(what, sizeof(what), "lamp.preset %s (range %.0f, power %.2f)", p->name, static_cast<double>(p->range),
+        static_cast<double>(p->power));
+    LpSet(what);
+    Out(o, n, "lamp preset %s: range %.0f, power %.2f, colour kept, lamp on; %s - the game's sphere follows in about 1 "
+        "frame, the [Lamp] reach line / lamp.probe name the new count (2026-12-09: 1500 / 3000 -> 2, 10000 -> 3, 50000 -> "
+        "4 cells)", p->name, static_cast<double>(p->range), static_cast<double>(p->power), cells);
+    return true;
+}
+// ---- end of 0.23.18 LMP1 lamp presets ----
+
 // ---- 0.22.88 (SK1): the loading screen's outfit / weapon panel slide ----
 // The outfit / weapon choice of the loading screen (generalbank script 8:6 uiloading) opens and closes its panel with
 // uivec3timeline members (ENGINE section 23 "UI vec3 timelines": m18 / m19 top half y -1 <-> -8, m20 / m21 bottom half
@@ -49001,6 +49110,12 @@ const Item kItems[] = {
     {"lamp.on", "bool", "0.22.82 [0|1]: Lara as a lamp - her flashlight on (message 0x19b), its point light (DTP 3408) with "
                         "lamp.color / power / range / height every frame; 0 = the game's values back ([Lamp] Enabled)",
      false, ValLpOn, RunLpOn, kTmSet, "Lamp:Enabled"},
+    // 0.23.18 (LMP1): presets - reach and power at once; a setting (kTmSet): the runner writes [Lamp] Range / Power /
+    // Enabled itself
+    {"lamp.preset", "action", "0.23.18 <near|room|hall|wide|off>: lamp preset - reach and power at once ([Lamp] "
+                              "Preset<Name>Range / Preset<Name>Power; defaults near 1500 / 2, room 3000 / 3, hall 10000 / "
+                              "3, wide 50000 / 8), the colour stays, the lamp on; off = lamp.on 0; kept in [Lamp] Range / "
+                              "Power / Enabled", false, ValLpPreset, RunLpPreset, kTmSet},
     {"lamp.color", "action", "0.22.82 <r g b | RRGGBB>: lamp colour, 0 .. 255 each ([Lamp] Color)", false, ValLpColor,
      RunLpColor},
     {"lamp.power", "action", "0.22.82 <0 .. 50>: lamp brightness (the game's point light 0.6; [Lamp] Power)", false,
@@ -52609,6 +52724,7 @@ const char *RadialWhy(const RadItem &e) {
     }
     if (!_stricmp(id, "power.infinite")) return PiWhy();   // 0.22.19: TruShadowPower 0.23+ loaded, its INI there
     if (!_stricmp(id, "save.autopart")) return AsPerPartRowWhy();   // 0.22.90: fixed by the exe (stage tucf.c)
+    if (!_stricmp(id, "lamp.preset")) return LmpPresetWhy();   // 0.23.18 (LMP1): the lamp's byte checks failed
     if (!_stricmp(id, "pda.basepda")) return S5PdaWhy();   // 0.22.51: greyed while no DLC g_pda is loaded
     if (!_stricmp(id, "menu.noattract")) return NaWhy();   // 0.22.20: checks passed, patch not refused
     if (!_stricmp(id, "menu.attracttimer")) return NaWhy();   // 0.22.21: reads through the same update slot
@@ -54896,6 +55012,11 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.22.82 (LL1): Lara as a lamp (her flashlight on, its point light recoloured)
     {"Lampe (Lara)", "Lamp (Lara)", "-", "fig_lamp", kQbGroup, -1, kQcNone, 0, kQbPlayer, 0},
     {"Lampe an", "Lamp on", "lamp.on", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
+    // 0.23.18 (LMP1): presets - reach + power at once (owner 2026-12-09: "damit man nicht raten muss")
+    {"Stufe: Nah", "Preset: near", "lamp.preset", "near", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
+    {"Stufe: Raum", "Preset: room", "lamp.preset", "room", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
+    {"Stufe: Halle", "Preset: hall", "lamp.preset", "hall", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
+    {"Stufe: Weit", "Preset: wide", "lamp.preset", "wide", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
     {"Farbe: warmwei\303\237", "Colour: warm white", "lamp.color", "255 230 200", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
     {"Farbe: wei\303\237", "Colour: white", "lamp.color", "255 255 255", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
     {"Farbe: rot", "Colour: red", "lamp.color", "255 60 40", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
@@ -56372,6 +56493,11 @@ const QbHelp kQbHelp[] = {
                        "a unit change"},
     {"lamp.probe", "*", "St\303\244rke, Faktor, Reichweite, Kugel, Zellen der Lampe|Power, factor, range, sphere, cells of "
                         "the lamp"},
+    // 0.23.18 (LMP1): the presets (defaults; [Lamp] Preset<Name>Range / Power)
+    {"lamp.preset", "near", "Reichweite 1500, St\303\244rke 2: nur die nahe Wand|Range 1500, power 2: only the near wall"},
+    {"lamp.preset", "room", "Reichweite 3000, St\303\244rke 3: kleiner Raum|Range 3000, power 3: a small room"},
+    {"lamp.preset", "hall", "Reichweite 10000, St\303\244rke 3: ganze hohe Wand|Range 10000, power 3: the whole high wall"},
+    {"lamp.preset", "wide", "Reichweite 50000, St\303\244rke 8: dunkler Raum|Range 50000, power 8: a dark room"},
     // 0.22.82 (LL1)
     {"lamp.on", "*", "Taschenlampe an, ihr Punktlicht in Lampenfarbe|Flashlight on, its point light in the lamp colour"},
     {"lamp.spot", "*", "Aus = nur die Lampe, Kegel dunkel|Off = the lamp only, the cone dark"},
@@ -81714,6 +81840,7 @@ void ReadOptions(const char *dir) {
     g_sapWatch = OptInt(ini, "Debug", "SapWatch") != 0 ? 1 : 0;   // 0.21.7 SweepAndPrune read-out
     InterlockedExchange(&g_igWatch, OptInt(ini, "Debug", "IdGuardWatch") != 0 ? 1 : 0);   // 0.22.81 (DG1b)
     LpReadIni(ini);                                                                         // 0.22.82 (LL1) [Lamp]
+    LmpReadIni(ini);                                                                        // 0.23.18 (LMP1) presets
     InterlockedExchange(&tlobj::SlotUGuard(), OptInt(ini, "Debug", "SlotUNullGuard") != 0 ? 1 : 0);   // 0.22.81 (AB2)
     {                                        // 0.21.7 navmesh labels
         g_nlOn = OptInt(ini, "Debug", "NavLabels") != 0 ? 1 : 0;
