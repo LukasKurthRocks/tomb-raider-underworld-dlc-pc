@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.30 (build GSU1 2026-12-09, golden shotgun unlock styles 4 / 5: the bench box "
+const char *const kVersion = "TruMenu 0.23.31 (build MRG2 2026-12-09, CUR1 merged onto GSU1 / HN5; TexLoaded checks the "
+    "texture hash vtable slot 13 (0x84cb84 +0x34 = 0x550d40, was +0x30 = slot 12 = 0x551270, so every id was refused); "
+    "before: 0.23.30 GSU1 2026-12-09, golden shotgun unlock styles 4 / 5: the bench box "
     "with only the sentence in a colour, kept until accept, style 5 with the HUD picture of the golden shotgun "
     "([Golden] UnlockBox*), hud.weaponicon reads the HUD weapon symbols (generalbank 8:37 +0x37c .. +0x3d0); before: "
     "0.23.29 CUR1 2026-12-09, menu.hidegamecursor: the game's own blue UI "
@@ -51772,7 +51774,8 @@ void QueueItem(const char *id, const char *arg) {
 }
 
 __declspec(thread) char t_answer[49152];
-__declspec(thread) char t_value[16384];
+// 0.23.31 (MRG2): 16384 -> 20480 - settings.show at the defaults needs 16276 + 120 with the 492 keys of CUR1 + GSU1 (Q02225)
+__declspec(thread) char t_value[20480];
 
 const char *CmdRunLine(const char *line, bool wait, const char *source);   // 0.6 command bar, below
 

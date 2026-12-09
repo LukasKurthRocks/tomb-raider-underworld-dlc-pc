@@ -2973,6 +2973,24 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.31 - MRG2: CUR1 merged onto GSU1 / HN5, texture check on vtable slot 13 (2026-12-09)
+
+Built into the workspace folder `local_results/mrg2_0912/build` (not installed; md5 and size in the workspace
+`docs\Befund-MRG2-0912.md`). One build with all parts of 0.23.28 / 0.23.28b (HN5), 0.23.29 (CUR1, both commits) and
+0.23.30 (GSU1); the sections below describe them.
+
+| Part | What it does |
+|---|---|
+| merge | the two CUR1 commits cherry-picked onto 0.23.30: kVersion names all three, this README keeps every section (0.23.30, 0.23.29, 0.23.28 in order), the INI checker runs `check_02328` / `check_02329` / `check_02330` / `check_02331`, the sample INI holds HN5's, CUR1's and GSU1's keys |
+| `TexLoaded` (core, used by `hint.image <id>`, `golden.box.imageid`, the style 5 picture) | the byte check of the texture hash vtable 0x84cb84 now looks at **+0x34 = slot 13** for 0x550d40 (the id lookup). It looked at +0x30 (slot 12 = 0x551270) and so refused every id with `texture lookup 0x550d40 differs at 0x0084cbb4`. Live read in 0.23.28b (2026-12-09): +0x30 = 0x00551270, +0x34 = 0x00550d40; with that memory fix `hint.image 7036` was taken and showed the golden HUD symbol |
+
+### TO TEST 0.23.31
+
+- [ ] the TO TEST lists of 0.23.29 (CUR1 T1 - T10, `cam.set` included) and 0.23.30 (GSU1 T1 - T10) below, in this build
+- [ ] MRG2 T1 `menu hint.image 7036`: taken (no "differs at" answer); `menu hint.image on`, `menu hint.show Bild 1 0`:
+  the golden HUD symbol left; `menu hint.image 99999`: refused "texture 99999 is not loaded (not in the hash
+  [0xc56fdc])"
+
 ## 0.23.30 - GSU1: unlock message styles 4 / 5 - the bench box with the golden sentence, the HUD picture (2026-12-09)
 
 Built on 0.23.28b (HN5) into the workspace folder `local_results/gsu1_0912/build` (not installed; md5 and size in the

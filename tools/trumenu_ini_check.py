@@ -12533,7 +12533,7 @@ def check_02330():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.30 (build GSU1' not in ver or '0.23.28 HN5 ' not in ver:
+    if ('TruMenu 0.23.30 (build GSU1' not in ver and '0.23.30 GSU1 ' not in ver) or '0.23.28 HN5 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.30 GSU1 part and keep the 0.23.28 HN5 part')
     if 'val == kQvUnlockStyle ? 6' not in src:
         problems.append('TruMenu.cpp: golden.style has 6 values in the bar (0 .. 5)')
@@ -12683,6 +12683,41 @@ def check_02329():
                      'pos.save cam= / pos.go names it; cam.set through photo mode; player.face; page TruMenu group ' \
                      'Colours with ring colour items; ' \
                      'wait.state unit=)'
+
+
+def check_02331():
+    """0.23.31 (MRG2, workspace docs/Befund-MRG2-0912.md): CUR1 (0.23.29) merged onto GSU1 (0.23.30) / HN5 (0.23.28b).
+    1 kVersion starts with 0.23.31 MRG2 and keeps the 0.23.30 GSU1, 0.23.29 CUR1 and 0.23.28 HN5 parts.
+    2 TexLoaded: kTexChecks checks the texture hash vtable 0x84cb84 at +0x34 (slot 13 = 0x550d40, live read 2026-12-09),
+      never at +0x30 (slot 12 = 0x551270, refused every id).
+    3 all three builds' parts are in the merged source (HN5 accept closes / hint.image, GSU1 styles 4 / 5 /
+      hud.weaponicon, CUR1 game pointer / cam.set / player.face / pos.save cam=).
+    README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.31 (build MRG2' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.31 (build MRG2"')
+    for part in ('0.23.30 GSU1 ', '0.23.29 CUR1 ', '0.23.28 HN5 '):
+        if part not in ver: problems.append('TruMenu.cpp: kVersion must keep the %r part' % part)
+    tex = section(src, 'const DvCheck kTexChecks[] = {', '};')
+    if '{0x0084cb84 + 0x34, "400d5500"}' not in tex:
+        problems.append('TruMenu.cpp: kTexChecks must check 0x0084cb84 + 0x34 (vtable slot 13 = 0x550d40)')
+    if '0x0084cb84 + 0x30' in tex.replace('(+0x30 = 0x551270)', ''):
+        problems.append('TruMenu.cpp: kTexChecks must not check 0x0084cb84 + 0x30 (slot 12 = 0x551270)')
+    if '0x0084cbb4' in src.replace('"differs at 0x0084cbb4"', ''):
+        problems.append('TruMenu.cpp: 0x0084cbb4 (slot 12) must not be used')
+    if 'DvChecks(kTexChecks' not in fn_body(src, 'bool TexLoaded('):
+        problems.append('TruMenu.cpp: TexLoaded must run DvChecks(kTexChecks')
+    gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    for need in ('void HaAcceptCheck(', 'void GcCheck(', 'bool RunPlayerFace(', 'PosCamField(cam, sizeof(cam));', '{"cam.set", '):
+        if need not in src: problems.append('TruMenu.cpp: %r missing after the merge' % need)
+    for need in ('bool RunHintImage(', 'bool UstBoxOpen(', 'bool RunHudWeaponIcon('):
+        if need not in gold: problems.append('TruMenu_Golden.cpp: %r missing after the merge' % need)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.31 - MRG2' not in readme or '\n### TO TEST 0.23.31' not in readme:
+        problems.append('README.md: section "## 0.23.31 - MRG2 ..." with "### TO TEST 0.23.31" missing')
+    return problems, 'MRG2 (CUR1 merged onto GSU1 / HN5; kTexChecks +0x34 = vtable slot 13 = 0x550d40)'
 
 
 def check_02283():
@@ -14788,6 +14823,10 @@ def main(argv):
     for p in cproblems330: print('Q02330 %s' % p)
     if not cproblems330: print('ok: 0.23.30 %s' % csummary330)
     problems += cproblems330
+    cproblems331, csummary331 = check_02331()   # 0.23.31 (MRG2)
+    for p in cproblems331: print('Q02331 %s' % p)
+    if not cproblems331: print('ok: 0.23.31 %s' % csummary331)
+    problems += cproblems331
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
