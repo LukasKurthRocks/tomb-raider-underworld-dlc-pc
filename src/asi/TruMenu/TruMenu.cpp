@@ -1205,7 +1205,8 @@ const OptDef kOpts[] = {
     {"Lamp", "Range", "3000", "0.22.82 (lamp.range): lamp reach in game units, 50 .. 50000 (the game's point light: 1800; "
                               "about 290 units = 1 m)"},
     {"Lamp", "Height", "0", "0.22.82 (lamp.height): the lamp this many game units above its place at Lara, -1000 .. 3000 "
-                            "(0 = the game's place)"},
+                            "(0 = the game's place)\n0.23.18: no effect - the game sets the light's place again every "
+                            "frame (live 2026-12-09)"},
     {"Lamp", "Spot", "1", "0.22.82 (lamp.spot): 1 = the flashlight cone stays on with the lamp; 0 = cone power 0 while the "
                           "lamp is on"},
     // 0.23.18 (LMP1): the four lamp presets (lamp.preset near | room | hall | wide): reach and power at once
@@ -49122,8 +49123,9 @@ const Item kItems[] = {
      ValLpPower, RunLpPower},
     {"lamp.range", "action", "0.22.82 <50 .. 50000>: lamp reach in game units (the game's 1800; [Lamp] Range)", false,
      ValLpRange, RunLpRange},
-    {"lamp.height", "action", "0.22.82 <-1000 .. 3000>: lamp this many units above its place ([Lamp] Height)", false,
-     ValLpHeight, RunLpHeight},
+    {"lamp.height", "action", "0.22.82 <-1000 .. 3000>: lamp this many units above its place ([Lamp] Height); 0.23.18: no "
+                              "effect - the game sets the light's place again every frame (live 2026-12-09, [Lamp] "
+                              "height line)", false, ValLpHeight, RunLpHeight},
     {"lamp.spot", "bool", "0.22.82 [0|1]: the flashlight cone stays on with the lamp; 0 = cone power 0 ([Lamp] Spot)", false,
      ValLpSpot, RunLpSpot, kTmSet, "Lamp:Spot"},
     {"lamp.info", "info", "0.22.82: lamp state - checks, flashlight, its two lights, the game's values, game rewrites", false,
@@ -56501,7 +56503,9 @@ const QbHelp kQbHelp[] = {
     // 0.22.82 (LL1)
     {"lamp.on", "*", "Taschenlampe an, ihr Punktlicht in Lampenfarbe|Flashlight on, its point light in the lamp colour"},
     {"lamp.spot", "*", "Aus = nur die Lampe, Kegel dunkel|Off = the lamp only, the cone dark"},
-    {"lamp.height", "*", "Einheiten \303\274ber Lara (290 = 1 m)|Units above Lara (290 = 1 m)"},
+    // 0.23.18 (LMP1): live 2026-12-09 the game moved the light back in 119 of 120 frames
+    {"lamp.height", "*", "Wirkt nicht: das Spiel setzt die Lage jedes Bild neu|No effect: the game sets the light's place "
+                         "each frame"},
     // 0.22.79 (M44e step 1)
     {"save.autopart", "*", "Autosave, Autosave_DLC1, Autosave_DLC2 getrennt|Separate Autosave, Autosave_DLC1, Autosave_DLC2"},
     {"save.autoskipend", "*", "Endszene DLC 2: Autosave bleibt davor|DLC 2 end scene: the autosave stays before it"},
