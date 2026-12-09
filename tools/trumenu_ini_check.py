@@ -5402,6 +5402,7 @@ KOPTS_CHANGES = (
                  'Saves:ContinueRingCentreOnly', 'Saves:ContinueRingDlc1', 'Saves:ContinueRingDlc2'), ()),
     ('0.23.26', ('Golden:LoadMenu', 'Golden:LoadMenuRows6', 'Golden:PdaAmmo'), ()),
     ('0.23.28', ('Hints:AcceptCloses',), ()),
+    ('0.23.29', ('Menu:HideGameCursor', 'Menu:HideGameCursorWay'), ()),
     ('0.23.30', ('Golden:UnlockBoxText', 'Golden:UnlockBoxColour', 'Golden:UnlockBoxImage', 'Golden:UnlockBoxSec',
                  'Golden:UnlockBoxHold', 'Golden:UnlockBoxImageId'), ()),
 )
@@ -11785,11 +11786,12 @@ def check_02319():
         if need not in gb: problems.append('TruMenu.cpp: PosGroundBelow must hold %r' % need)
     if 'const float kPosGroundMax = 2000.0f;' not in src:
         problems.append('TruMenu.cpp: kPosGroundMax must be 2000 units')
-    if '|flight=%d\\n"' not in fn_body(src, 'bool RunPosSave(') or 'ReadDword(kCheatMode, &cheat)' not in fn_body(
-            src, 'bool RunPosSave('):
+    # 0.23.29 (CUR1): the camera field cam= follows flight= (%s), PosLoad reads up to 9 fields
+    save = fn_body(src, 'bool RunPosSave(')
+    if ('|flight=%d\\n"' not in save and '|flight=%d%s\\n"' not in save) or 'ReadDword(kCheatMode, &cheat)' not in save:
         problems.append('TruMenu.cpp: pos.save must write |flight=%d from the cheatMode byte')
     pl = fn_body(src, 'int PosLoad(')
-    if '*field[8]' not in pl or '"flight=", 7' not in pl or 'r.flight = -1;' not in pl:
+    if ('*field[8]' not in pl and '*field[9]' not in pl) or '"flight=", 7' not in pl or 'r.flight = -1;' not in pl:
         problems.append('TruMenu.cpp: PosLoad must read 8 fields, "flight=" and -1 for older lines')
     rows = item_rows(src)
     if 'lara.flashlight' not in rows or not re.search(
@@ -12585,6 +12587,89 @@ def check_02330():
     return problems, 'GSU1 (unlock styles 4 / 5 = the bench box through RunHintShow, six [Golden] UnlockBox* keys, ' \
                      'own hold through UstOwner, picture id only from the INI or the HUD symbol 8:37 +0x3ac, ' \
                      'hud.weaponicon read only, accept closes the box)'
+
+
+def check_02329():
+    """0.23.29 (CUR1, workspace docs/Befund-CUR1-0912.md): kVersion starts with 0.23.29 CUR1 and keeps 0.23.27 HB2.
+    1 menu.hidegamecursor: section with 7 byte checks (kGcChecks), the three rel32 sites 0x4b2360 (jmp) / 0x4b1fa3
+      (call) / 0x4b1fc0 (jmp) written only by GcCheck after DvChecks; GcIsActive / GcMouseX / GcMouseY fall back to
+      the game's functions 0x482740 / 0x59a860 / 0x59a870; ShotFrame waits through GcShotHold for clean shots; INI keys
+      [Menu] HideGameCursor (1) / HideGameCursorWay (3) with reads; item, bar row on page TruMenu, help row, grey reason.
+    2 pos.save writes the 9th field cam= (PosCamField), PosLoad reads up to 9 fields, pos.go names it (PosGoCam).
+    3 player.face: item (game thread), rot z = pi - degrees in 0 .. 2 pi through SetYaw.
+    4 page TruMenu group Colours (text / ring colour DLC 1 / 2 next / back, ring tint), save.contringcol1 / 2.
+    5 module Pad: wait.state unit=<unit>.
+    README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if ('TruMenu 0.23.29 (build CUR1' not in ver and '0.23.29 CUR1 ' not in ver) or '0.23.27 HB2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must name the 0.23.29 CUR1 part and keep the 0.23.27 HB2 part')
+    sec = section(src, '// ---- 0.23.29 (CUR1) menu.hidegamecursor:', '// ---- end of 0.23.29 menu.hidegamecursor ----')
+    if not sec:
+        return problems + ['TruMenu.cpp: section "0.23.29 (CUR1) menu.hidegamecursor" missing'], ''
+    for need in ('{0x004b2360, "e9db03fdff"}', '{0x004b1fc0, "e9ab880e00"}', '{0x007a4c30, ',
+                 'kGcActiveSite = 0x004b2360, kGcXSite = 0x004b1fa3, kGcYSite = 0x004b1fc0',
+                 'kGcActiveFn = 0x00482740, kGcXFn = 0x0059a860, kGcYFn = 0x0059a870'):
+        if need not in sec: problems.append('TruMenu.cpp: menu.hidegamecursor section must hold %r' % need)
+    if sec.count('    {0x00') != 7:
+        problems.append('TruMenu.cpp: kGcChecks must have 7 byte checks (%d)' % sec.count('    {0x00'))
+    chk = fn_body(src, 'void GcCheck(')
+    if 'DvChecks(kGcChecks' not in chk or chk.find('DvChecks(kGcChecks') > chk.find('GcRel32(kGcActiveSite, 0xe9'):
+        problems.append('TruMenu.cpp: GcCheck must write the sites only after DvChecks(kGcChecks')
+    for need in ('GcRel32(kGcActiveSite, 0xe9, &GcIsActive)', 'GcRel32(kGcXSite, 0xe8, &GcMouseX)',
+                 'GcRel32(kGcYSite, 0xe9, &GcMouseY)'):
+        if need not in chk: problems.append('TruMenu.cpp: GcCheck must hold %r' % need)
+    if src.count('GcRel32(') != 4:
+        problems.append('TruMenu.cpp: GcRel32 only in GcCheck (3 calls + definition)')
+    for fn, back in (('int __cdecl GcIsActive(', 'reinterpret_cast<GcIntFn>(kGcActiveFn)()'),
+                     ('float __cdecl GcMouseX(', 'reinterpret_cast<GcFloatFn>(kGcXFn)()'),
+                     ('float __cdecl GcMouseY(', 'reinterpret_cast<GcFloatFn>(kGcYFn)()')):
+        if back not in fn_body(src, fn): problems.append('TruMenu.cpp: %s must fall back to %s' % (fn, back))
+    if 'if (before && GcShotHold()) return;' not in fn_body(src, 'void ShotFrame('):
+        problems.append('TruMenu.cpp: ShotFrame must wait through GcShotHold for clean shots')
+    if 'GcCheck();' not in src:
+        problems.append('TruMenu.cpp: GcCheck() must run at the start')
+    for need in ('{"Menu", "HideGameCursor", "1", ', '{"Menu", "HideGameCursorWay", "3", ',
+                 'g_gcHide = OptInt(ini, "Menu", "HideGameCursor")', 'g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay")',
+                 '{"menu.hidegamecursor", "bool", ', '"menu.hidegamecursor", "", kQbBool',
+                 '{"menu.hidegamecursor", "", "', 'if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced) return GcRowWhy();',
+                 'TmIniWrite("Menu", "HideGameCursor"'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (menu.hidegamecursor)' % need)
+    # 2 camera in pos.save / pos.go
+    if 'PosCamField(cam, sizeof(cam));' not in fn_body(src, 'bool RunPosSave(') or \
+            'PosGoCam(r, shift, camNote, sizeof(camNote));' not in fn_body(src, 'bool RunPosGo('):
+        problems.append('TruMenu.cpp: pos.save must write cam= (PosCamField), pos.go must name it (PosGoCam)')
+    if 'field[9]' not in fn_body(src, 'int PosLoad(') or '"cam=", 4' not in fn_body(src, 'int PosLoad('):
+        problems.append('TruMenu.cpp: PosLoad must read up to 9 fields and the cam= field')
+    # 3 player.face
+    face = fn_body(src, 'bool RunPlayerFace(')
+    for need in ('NeedPlayer(&player, o, n)', 'fmodf(3.14159265f - deg / kFcRad, 6.28318531f)', 'SetYaw(player, yaw)'):
+        if need not in face: problems.append('TruMenu.cpp: RunPlayerFace must hold %r' % need)
+    if '{"player.face", "action", ' not in src or 'ValPlayerFace, RunPlayerFace}' not in src:
+        problems.append('TruMenu.cpp: item player.face missing')
+    # 4 page TruMenu group Colours: text / ring colour DLC 1 / 2 next / back + ring tint; ring colour items
+    tm = section(src, 'const QbRow kQbTm[] = {', '};')
+    for need in ('"tm_colours", kQbGroup', '"save.contcol1", "next"', '"save.contcol1", "prev"', '"save.contcol2", "next"',
+                 '"save.contcol2", "prev"', '"save.contringcol1", "next"', '"save.contringcol1", "prev"',
+                 '"save.contringcol2", "next"', '"save.contringcol2", "prev"', '"save.contring", "", kQbBool'):
+        if need not in tm: problems.append('TruMenu.cpp: page TruMenu group Colours must hold %r' % need)
+    rg = fn_body(src, 'bool RgRunColour(')
+    for need in ('ClParseColour(arg, g_rgRgb[part], def, &v)', 'IniKeep("Saves", key, hex);', 'g_rgShown = -1;'):
+        if need not in rg: problems.append('TruMenu.cpp: RgRunColour must hold %r' % need)
+    for need in ('{"save.contringcol1", "action", ', '{"save.contringcol2", "action", ', '{"save.contringcol1", "*", ',
+                 '{"save.contringcol2", "*", '):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (ring colour items / help rows)' % need)
+    # 5 wait.state unit=<unit> (module Pad)
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    if 'if (!_strnicmp(want, "unit=", 5))' not in fn_body(pad, 'int StIs(') or 'char want[72]' not in pad:
+        problems.append('TruMenu_Pad.cpp: wait.state must take unit=<unit> (StIs) with room for the name')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.29 - CUR1' not in readme or '\n### TO TEST 0.23.29' not in readme:
+        problems.append('README.md: section "## 0.23.29 - CUR1 ..." with "### TO TEST 0.23.29" missing')
+    return problems, 'CUR1 (menu.hidegamecursor: 7 byte checks, 3 script-native sites, clean shots wait for it; ' \
+                     'pos.save cam= / pos.go names it; player.face; page TruMenu group Colours with ring colour items; ' \
+                     'wait.state unit=)'
 
 
 def check_02283():
@@ -14682,6 +14767,10 @@ def main(argv):
     for p in cproblems328: print('Q02328 %s' % p)
     if not cproblems328: print('ok: 0.23.28 %s' % csummary328)
     problems += cproblems328
+    cproblems329, csummary329 = check_02329()   # 0.23.29 (CUR1)
+    for p in cproblems329: print('Q02329 %s' % p)
+    if not cproblems329: print('ok: 0.23.29 %s' % csummary329)
+    problems += cproblems329
     cproblems330, csummary330 = check_02330()   # 0.23.30 (GSU1)
     for p in cproblems330: print('Q02330 %s' % p)
     if not cproblems330: print('ok: 0.23.30 %s' % csummary330)

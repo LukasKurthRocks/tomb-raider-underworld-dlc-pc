@@ -77,6 +77,11 @@ namespace trumenu {
 const char *const kVersion = "TruMenu 0.23.30 (build GSU1 2026-12-09, golden shotgun unlock styles 4 / 5: the bench box "
     "with only the sentence in a colour, kept until accept, style 5 with the HUD picture of the golden shotgun "
     "([Golden] UnlockBox*), hud.weaponicon reads the HUD weapon symbols (generalbank 8:37 +0x37c .. +0x3d0); before: "
+    "0.23.29 CUR1 2026-12-09, menu.hidegamecursor: the game's own blue UI "
+    "pointer is not placed - its menu scripts see no mouse (natives 0x4b2360 / 0x4b1fa3 / 0x4b1fc0, [Menu] "
+    "HideGameCursor 1, HideGameCursorWay 3), shot.save clean hides it either way; pos.save keeps the camera (cam=), "
+    "pos.go names it; player.face <degrees>; page TruMenu group Colours (text / ring colour DLC 1 / 2 next / back, "
+    "save.contringcol1 / 2, ring tint); wait.state unit=<unit>; before: "
     "0.23.28 HN5 2026-12-09, 0.23.28b: hint bench colour {gold} / {rrggbb} .. "
     "{/} through one owner of the ESC colour 0x47760e (continue label CL2 or the bench), hint.image on | off | <id> "
     "(8:9 f10 = vt 35 shows the picture left, a texture id only from the hash [0xc56fdc]); hints: accept on a modal "
@@ -431,6 +436,13 @@ const OptDef kOpts[] = {
     {"Menu", "HideCursor", "0", "0.21.1 (menu.hidecursor): 1 = no mouse cursor over the game picture while the menu is "
                                 "closed (WM_SETCURSOR in the\nclient area answered with none - for pad play; the game "
                                 "memory is not touched); 0 = the game's cursor as before"},
+    {"Menu", "HideGameCursor", "1", "0.23.29 (menu.hidegamecursor): 1 = the game's own UI mouse pointer (the blue arrow "
+                                    "its menu scripts place) is not drawn:\nthe scripts are told there is no mouse; the "
+                                    "menus' hover / click code keeps the real mouse; 0 = as the game does (shot.save\n"
+                                    "clean hides it for the picture either way)"},
+    {"Menu", "HideGameCursorWay", "3", "0.23.29: how menu.hidegamecursor hides it - bit 1 = the scripts' 'mouse active' "
+                                       "answers no, bit 2 = the scripts'\nmouse position lies outside the picture; 3 = "
+                                       "both (for a live A/B test: 1 or 2 alone)"},
     {"Menu", "BlockGameInput", "1", "1 = while the menu is open the game gets no keyboard: its DirectInput keyboard reads "
                                     "no key events (a key the game\nsaw going down is released once, a key still held "
                                     "at the close stays away until released) and key messages go to\nthe menu only; 0 = "
@@ -2125,7 +2137,7 @@ void ArOnReset();      // 0.21: the picture's D3DPOOL_DEFAULT texture before a R
 void M21Shutdown();    // 0.21: every patch back at unload
 volatile LONG g_hpBar = 1;             // 0.21.1 [Debug] EnemyHpBar: a health bar on the dbg.enemies labels
 extern int g_qbRecentMax;              // 0.21.1 bar state (section "0.17 quick toggles"), for the load line
-extern char g_qbClosed[1024];
+extern char g_qbClosed[1536];
 float HpMax(DWORD brain);              // 0.21.1: max LP the game's way (section "0.21.1 ai.kill"), <= 0 = unknown
 extern LONG g_phUsed, g_phCap;         // 0.21.1 physics bodies (bar count)
 extern bool g_akOk, g_stOk, g_rkOk, g_phOk;   // 0.21.1 checks (section "0.21.1 ai.kill")
@@ -37065,6 +37077,32 @@ bool RunRgCentre(const char *arg, char *o, size_t n) {
     Out(o, n, "ContinueRingCentreOnly %d", on ? 1 : 0);
     return true;
 }
+// 0.23.29 (CUR1; owner 2026-12-09 after CL2 T6: "Das muss in den TruMenu Reiter dann mit den Farben."):
+// save.contringcol1 / save.contringcol2 - [Saves] ContinueRingDlc1 / 2 from the bar (before: INI or ring.tint only);
+// the same colour words as save.contcol1 (ClParseColour: rrggbb, name, default, next, prev). Game thread: with
+// ContinueRingTint on, the glow is tinted again at the next poll (g_rgShown = -1); nothing else is written.
+bool RgRunColour(int part, const char *arg, char *o, size_t n) {
+    DWORD v = 0;
+    const char *key = part == 1 ? "ContinueRingDlc1" : "ContinueRingDlc2";
+    const DWORD def = strtoul(OptDefault("Saves", key), nullptr, 16);   // the kOpts default
+    if (!ClParseColour(arg, g_rgRgb[part], def, &v)) {
+        Out(o, n, "colour: rrggbb (hex), blue / gold / green / red / white / violet / orange, default, next, prev");
+        return false;
+    }
+    char hex[8];
+    g_rgRgb[part] = v;
+    Out(hex, sizeof(hex), "%06lx", v);
+    IniKeep("Saves", key, hex);
+    g_rgShown = -1;
+    Log(1, "[Saves] ring glow colour DLC %d = %06lx (src=%s, ContinueRingTint %ld)", part, v,
+        ShotSource(part == 1 ? "save.contringcol1" : "save.contringcol2"), static_cast<LONG>(g_rgAuto));
+    ClValRgb(v, o, n);
+    return true;
+}
+void ValRgDlc1(char *o, size_t n) { ClValRgb(g_rgRgb[1], o, n); }
+void ValRgDlc2(char *o, size_t n) { ClValRgb(g_rgRgb[2], o, n); }
+bool RunRgDlc1(const char *arg, char *o, size_t n) { return RgRunColour(1, arg, o, n); }
+bool RunRgDlc2(const char *arg, char *o, size_t n) { return RgRunColour(2, arg, o, n); }
 DWORD RgIniColour(const char *ini, const char *key) { return ClIniColour(ini, key); }
 // ---- end of 0.23.25 ring glow tint ----
 // ---- end of 0.22.90 continue choice ----
@@ -39616,6 +39654,106 @@ bool RunHideCursor(const char *arg, char *o, size_t n) {
 }
 // ---- end of 0.21.1 ai.kill ----
 
+// ---- 0.23.29 (CUR1) menu.hidegamecursor: the game's own UI mouse pointer (the blue arrow) is not drawn ----
+// The owner 2026-12-09: "Ich sehe den blauen Zeiger und der sollte mal weg." It stays where the mouse was last (main
+// menu, next to hint boxes, on Lara's shoulder) and is in shot.save clean pictures; menu.hidecursor (Windows cursor)
+// and pad input do not hide it. Read in tru.exe (tools/pe_dis.py, pe_abs_uses.py, pe_callers.py):
+//   * the game keeps a UI mouse of its own: x / y floats 0x8904cc / 0x8904d0 (clamped), moved by 0x4827d0 from the
+//     window procedure 0x478bc0 (0x478ef5), set by 0x482670 (0x478fbf); "mouse on" byte 0xa02b7b (0x482780 on,
+//     0x482760 off), "moved since the last key / pad step" byte 0xa02bbc (0x482660 clears it from the UI key path
+//     0x5a99bf / 0x5a99ce); 0x482740 = on && moved, 0x4827a0 = read x / y + the "moved" word 0x9ef350.
+//   * engine readers: only the UI input update 0x5ab9e0 (0x5aba0c visible test, 0x59a890 -> 0xcdca00 / 0xcdca04 for
+//     hover and clicks of the UI widgets, 0x59ddae / 0x5a2ef8 / 0x5a6ccf). No draw code of tru.exe reads the position.
+//   * script natives: 0x7a4c30 (native 0x3b of its class, 0x7b6f68) -> thunk 0x4b2360 -> 0x482740 (mouse active);
+//     0x7a4a80 -> 0x4b1fa0 (calls 0x59a860, x times 0x59a7e0) and 0x7a4a90 -> thunk 0x4b1fc0 -> 0x59a870 (y) - the
+//     only callers of those three. So the pointer is placed by the game's UI scripts (not read: which script, which
+//     picture) - not verified live, test CUR1 T1 - T3.
+// While on (and for a clean shot, GcShotHold), TruMenu answers those script natives only: way bit 1 = "mouse not
+// active" (0x4b2360 -> GcIsActive), way bit 2 = a position far outside the picture (0x4b1fa3 / 0x4b1fc0 -> GcMouseX /
+// GcMouseY). The engine's hover / click path (0x5ab9e0) keeps the real values; a menu whose script tests the mouse
+// itself may lose its mouse use while the switch is on ([Menu] HideGameCursorWay picks the bits, default 3).
+// Three rel32 sites, written once at the start after 7 byte checks; any check off = the row grey with the reason, one
+// log line, nothing written.
+const DvCheck kGcChecks[] = {
+    {0x004b2360, "e9db03fdff"},                                                  // thunk: jmp 0x482740
+    {0x004b1fa0, "83ec08 e8b8880e00 dd1c24 e830880e00"},                          // x: call 0x59a860, call 0x59a7e0
+    {0x004b1fc0, "e9ab880e00"},                                                  // thunk: jmp 0x59a870
+    {0x00482740, "803d7b2ba00000 740f 803dbc2ba00000 7406 b801000000 c3"},        // mouse on && moved
+    {0x0059a860, "d90500cacd00 c3 cc"},                                          // fld [0xcdca00]
+    {0x0059a870, "d90504cacd00 c3 cc"},                                          // fld [0xcdca04]
+    {0x007a4c30, "8b4c2404 e827d7d0ff 8b4c2410 8801 c3"},                        // native: call 0x4b2360, store al
+};
+const DWORD kGcActiveSite = 0x004b2360, kGcXSite = 0x004b1fa3, kGcYSite = 0x004b1fc0;
+const DWORD kGcActiveFn = 0x00482740, kGcXFn = 0x0059a860, kGcYFn = 0x0059a870;
+const float kGcOff = -4096.0f;               // script position while hidden: far left / above the picture
+const int kGcShotFrames = 3;                 // Presents a clean shot waits while the hiding is forced
+volatile LONG g_gcHide = 1, g_gcWay = 3;     // [Menu] HideGameCursor (default 1), [Menu] HideGameCursorWay (bits 1 | 2)
+volatile LONG g_gcForceUntil = 0;            // GetTickCount() until which a clean shot forces the hiding
+volatile LONG g_gcActiveCalls = 0, g_gcPosCalls = 0, g_gcHidden = 0, g_gcShotHolds = 0;
+int g_gcHoldFrames = 0;                      // render thread (GcShotHold)
+bool g_gcPlaced = false;
+char g_gcWhy[96] = "not checked yet";
+typedef int(__cdecl *GcIntFn)();
+typedef float(__cdecl *GcFloatFn)();
+bool GcHideNow() {
+    return g_gcHide || static_cast<LONG>(g_gcForceUntil - static_cast<LONG>(GetTickCount())) > 0;
+}
+int __cdecl GcIsActive() {                   // game thread (script native 0x3b): mouse on && moved
+    InterlockedIncrement(&g_gcActiveCalls);
+    if ((g_gcWay & 1) && GcHideNow()) { InterlockedIncrement(&g_gcHidden); return 0; }
+    return reinterpret_cast<GcIntFn>(kGcActiveFn)();
+}
+float __cdecl GcMouseX() {
+    InterlockedIncrement(&g_gcPosCalls);
+    if ((g_gcWay & 2) && GcHideNow()) return kGcOff;
+    return reinterpret_cast<GcFloatFn>(kGcXFn)();
+}
+float __cdecl GcMouseY() {
+    if ((g_gcWay & 2) && GcHideNow()) return kGcOff;
+    return reinterpret_cast<GcFloatFn>(kGcYFn)();
+}
+bool GcRel32(DWORD site, BYTE op, const void *to) {
+    BYTE now = 0, b[5] = {op, 0, 0, 0, 0};
+    const DWORD rel = reinterpret_cast<DWORD>(to) - (site + 5);
+    memcpy(b + 1, &rel, 4);
+    return ReadByte(site, &now) && now == op && WriteBytes(site, b, 5);
+}
+void GcCheck() {                             // start (after M211Check): checks, then the three sites
+    DWORD at = 0;
+    if (!DvChecks(kGcChecks, sizeof(kGcChecks) / sizeof(kGcChecks[0]), &at)) {
+        Out(g_gcWhy, sizeof(g_gcWhy), "UI mouse code differs at 0x%08lx", at);
+    } else if (!GcRel32(kGcActiveSite, 0xe9, &GcIsActive) || !GcRel32(kGcXSite, 0xe8, &GcMouseX) ||
+               !GcRel32(kGcYSite, 0xe9, &GcMouseY)) {
+        Out(g_gcWhy, sizeof(g_gcWhy), "write of a native site failed");
+    } else {
+        g_gcPlaced = true;
+        Out(g_gcWhy, sizeof(g_gcWhy), "ok");
+    }
+    Log(g_gcPlaced ? 1 : 0, "0.23.29 menu.hidegamecursor: %s (%d checks; sites 0x4b2360 / 0x4b1fa3 / 0x4b1fc0), [Menu] "
+        "HideGameCursor %ld, HideGameCursorWay %ld", g_gcWhy, static_cast<int>(sizeof(kGcChecks) / sizeof(kGcChecks[0])),
+        static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay));
+}
+void ValHideGameCursor(char *o, size_t n) {
+    if (!g_gcPlaced) { Out(o, n, "off - %s", g_gcWhy); return; }
+    Out(o, n, "%ld (way %ld; script asks: active %ld, hidden %ld, position %ld; clean shots held %ld)",
+        static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay), static_cast<LONG>(g_gcActiveCalls),
+        static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls), static_cast<LONG>(g_gcShotHolds));
+}
+bool RunHideGameCursor(const char *arg, char *o, size_t n) {
+    if (!g_gcPlaced) { Out(o, n, "disabled: %s", g_gcWhy); return false; }
+    const bool on = BoolArg(arg, g_gcHide != 0);
+    InterlockedExchange(&g_gcHide, on ? 1 : 0);
+    if (g_iniPath[0]) TmIniWrite("Menu", "HideGameCursor", on ? "1" : "0", g_iniPath);
+    Log(1, "menu.hidegamecursor %d (src=%s): %s; script asks so far: active %ld (hidden %ld), position %ld", on ? 1 : 0,
+        ShotSource("menu.hidegamecursor"), on ? "the game's UI pointer is not placed (scripts see no mouse)" :
+        "the game's UI pointer as before (clean shots still hide it)", static_cast<LONG>(g_gcActiveCalls),
+        static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls));
+    Out(o, n, "menu.hidegamecursor %d", on ? 1 : 0);
+    return true;
+}
+const char *GcRowWhy() { return g_gcPlaced ? "" : g_gcWhy; }
+// ---- end of 0.23.29 menu.hidegamecursor ----
+
 // ---- 0.21.4 hall02 counter (Lukas live 2026-11-07, docs\Befund-Hall02-Zaehler-Drift-0711.md E2 / E5) ----
 // Report docs\Befund-TruMenu-0214-0711.md; every byte check of this section is pinned in work\asi\menu0214\
 // precheck_0214.txt (tools/pe_bytes_check.py on the Steam exe); research dumps work\m0214_0711\dis_*.txt.
@@ -40869,9 +41007,27 @@ void ShotCapture(IDirect3DDevice9 *device, const ShotReq &r) {
     CloseHandle(thread);
 }
 
+// 0.23.29 (CUR1, section "0.23.29 menu.hidegamecursor"): render thread (ShotFrame, before TruMenu draws): true = the
+// clean shot waits this Present. With the switch off and the sites placed, a clean request forces the hiding (600 ms,
+// renewed while it waits) for kGcShotFrames Presents, so the scripts have run with it before the capture.
+bool GcShotHold() {
+    if (!g_gcPlaced || g_gcHide) return false;
+    bool clean = false;
+    EnterCriticalSection(&g_shotLock);
+    for (int i = 0; i < g_shotQueueCount && !clean; ++i) clean = !g_shotQueue[i].ui;
+    LeaveCriticalSection(&g_shotLock);
+    if (!clean) return false;
+    InterlockedExchange(&g_gcForceUntil, static_cast<LONG>(GetTickCount() + 600));
+    if (++g_gcHoldFrames <= kGcShotFrames) return true;
+    g_gcHoldFrames = 0;
+    InterlockedIncrement(&g_gcShotHolds);
+    return false;
+}
+
 // render thread, the game's Present call: before = true before Render() (clean requests), false after it (ui ones)
 void ShotFrame(IDirect3DDevice9 *device, bool before) {
     if (!g_shotQueued || !device || g_shotInFlight >= kShotMaxInFlight) return;   // busy workers: the request waits
+    if (before && GcShotHold()) return;      // 0.23.29 (CUR1): the game's UI pointer away first
     ShotReq r = {};
     bool have = false;
     EnterCriticalSection(&g_shotLock);
@@ -41920,6 +42076,8 @@ void ValPosList(char *o, size_t n);
 bool RunPosSave(const char *arg, char *o, size_t n);
 bool RunPosGo(const char *arg, char *o, size_t n);
 bool RunPosGoLoad(const char *arg, char *o, size_t n);   // 0.18, defined below
+bool RunPlayerFace(const char *arg, char *o, size_t n);  // 0.23.29 (CUR1), after RunPosSave
+void ValPlayerFace(char *o, size_t n);
 bool RunCcpSave(const char *arg, char *o, size_t n);   // 0.23.23 (TRB5 M16), section "0.23.23 custom checkpoints"
 bool RunCcpGo(const char *arg, char *o, size_t n);
 void ValCcpList(char *o, size_t n);
@@ -50713,12 +50871,17 @@ const Item kItems[] = {
     {"arena.enemies", "info", "0.22.33: the 26 enemy kinds - resident / ready / loading a/b / loadable / refused with the "
                               "reason (Q83)", false, ValArenaEnemies, nullptr},
     {"pos.save", "action", "0.17 [name]: Lara's unit, live position, yaw, the unit's shift and origin into "
-                           "TruMenu.positions.txt next to tru.exe; 0.23.19: and whether she flies (flight=1)", false, ValPos,
+                           "TruMenu.positions.txt next to tru.exe; 0.23.19: and whether she flies (flight=1); 0.23.29: "
+                           "and the camera (cam=x y z facing pitch, the overlay's camera line)", false, ValPos,
      RunPosSave},
     {"pos.list", "info", "0.17: the saved positions (TruMenu.positions.txt)", false, ValPosList, nullptr},
     {"pos.go", "action", "0.17 <name>|last: Lara to a saved position - only when its unit is loaded, converted with the "
                          "unit's shift then and now; otherwise refused with the reason; 0.23.19: no ground below the "
-                         "target or saved in flight = cheat.flight 1", true, ValPos, RunPosGo},
+                         "target or saved in flight = cheat.flight 1; 0.23.29: names the saved camera and how far the "
+                         "camera is from it (setting it needs cam.set, not built)", true, ValPos, RunPosGo},
+    {"player.face", "action", "0.23.29 (CUR1) <degrees>: Lara's facing as the overlay's 'facing' (compass: 0 N = +y, 90 E "
+                              "= +x, 180 S, 270 W); writes rot z = pi - degrees (0 .. 2 pi), as pos.go does", true,
+     ValPlayerFace, RunPlayerFace},
     // 0.18 (coordinator / Lukas, live 2026-11-06)
     {"pos.goload", "action", "0.18 <name>|last [load]: as pos.go, but when the unit is not loaded - 0.20: first over a "
                              "loaded neighbour's stream portal (cheat.flight 1, pos.portal, wait.unit, pos.go), only "
@@ -50784,6 +50947,12 @@ const Item kItems[] = {
                               "ContinueRingTint, default 0)", true, ValRgAuto, RunRgAuto},
     {"save.contringcentre", "bool", "0.23.25 [0|1]: 1 = only the centre glow 0x324, 0 = also the second glow 0x8e8 ([Saves] "
                                     "ContinueRingCentreOnly)", true, ValRgCentre, RunRgCentre},
+    {"save.contringcol1", "action", "0.23.29 (CUR1) <rrggbb|name|default|next|prev>: ring glow colour for DLC 1 ([Saves] "
+                                    "ContinueRingDlc1); with save.contring on tinted again at the next poll", true,
+     ValRgDlc1, RunRgDlc1},
+    {"save.contringcol2", "action", "0.23.29 (CUR1) <rrggbb|name|default|next|prev>: ring glow colour for DLC 2 ([Saves] "
+                                    "ContinueRingDlc2); with save.contring on tinted again at the next poll", true,
+     ValRgDlc2, RunRgDlc2},
     {"ring.find", "action", "0.23.25: find the ring script instance (worker thread, top main menu)", false, ValRingInfo,
      RunRingFind},
     {"ring.info", "info", "0.23.25: ring instance, bitmaps and colour floats of 0x324 / 0x6d8 / 0x6c0 / 0x8e8", false,
@@ -51241,6 +51410,11 @@ const Item kItems[] = {
     {"menu.hidecursor", "bool", "0.21.1: no mouse cursor over the game picture while the menu is closed ([Menu] HideCursor, "
                                 "kept in TruMenu.ini); 0.22.70 (B5 P2): only in play - not in the game's menus, pause, "
                                 "loading ([Cursor] line on each change)", false, ValHideCursor, RunHideCursor},
+    {"menu.hidegamecursor", "bool", "0.23.29 (CUR1) 1|0: the game's own UI mouse pointer (the blue arrow of its menu "
+                                    "scripts) not drawn - the scripts see no mouse, the menus' hover / click code keeps "
+                                    "it ([Menu] HideGameCursor, default 1, kept in TruMenu.ini; HideGameCursorWay bits); "
+                                    "shot.save clean hides it for the picture either way", false, ValHideGameCursor,
+     RunHideGameCursor},
     {"menu.noattract", "bool", "0.22.20 1|0 ([Menu] NoAttract, kept in TruMenu.ini): no teaser video (attract mode) after "
                                "the idle time in the main menu - the AttractTimer clock (generalbank script 60) is held "
                                "at 0 through the clock update slot 0x84584c, the background stays; no argument = report",
@@ -53622,6 +53796,7 @@ const char *RadialWhy(const RadItem &e) {
     }
     if ((!_stricmp(id, "arena.load") || !_stricmp(id, "arena.unload")) && !QlCheck()) return g_qlWhy;   // 0.22.33
     if ((!_stricmp(id, "fix.hall02") || !_stricmp(id, "thrall.scriptval")) && !g_h2Ok) return g_h2Why;   // 0.21.4
+    if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced) return GcRowWhy();   // 0.23.29 (CUR1)
     if (!_strnicmp(id, "arachno.", 8) || !_strnicmp(id, "cam.", 4)) {   // 0.21: byte checks of the part
         const char *m21Why = M21RadWhy(id);
         if (m21Why[0]) return m21Why;
@@ -57302,6 +57477,8 @@ const QbRow kQbTm[] = {
     {"Men\303\274", "Menu", "-", "set_tm", kQbGroup, -1, kQcNone, 0, kQbBlue, 0},
     {"Men\303\274sprache", "Menu language", "quick.lang", "", kQbValue, -1, kQcNone, kQvLang, kQbGrey, 0},
     {"Mauszeiger aus", "Mouse cursor off", "menu.hidecursor", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},   // 0.21.1
+    {"Spiel-Mauszeiger aus (blauer Pfeil)", "Game pointer off (blue arrow)", "menu.hidegamecursor", "", kQbBool, -1,
+     kQcNone, 0, kQbGrey, 0},                // 0.23.29 (CUR1)
     {"Schnellschalter (offen)", "Quick bar (open)", "quick.open", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
     {"Spiel anhalten, solange das Men\303\274 offen ist", "Pause the game while the menu is open", "menu.pausegame", "",
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},
@@ -57310,6 +57487,23 @@ const QbRow kQbTm[] = {
     {"Module", "Modules", "menu.modules", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
     {"Nur beim Start (wirkt nach Neustart)", "Start only (after a restart)", "menu.restartkeys", "", kQbInfo, -1, kQcNone, 0,
      kQbGrey, 0},
+    // 0.23.29 (CUR1; owner 2026-12-09: "Das muss in den TruMenu Reiter dann mit den Farben."): the Continue colours
+    {"Farben", "Colours", "-", "tm_colours", kQbGroup, -1, kQcNone, 0, kQbBlue, 0},
+    {"Textfarbe DLC 1 weiter", "Text colour DLC 1 next", "save.contcol1", "next", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Textfarbe DLC 1 zur\303\274ck", "Text colour DLC 1 back", "save.contcol1", "prev", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Textfarbe DLC 2 weiter", "Text colour DLC 2 next", "save.contcol2", "next", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Textfarbe DLC 2 zur\303\274ck", "Text colour DLC 2 back", "save.contcol2", "prev", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Ring-Farbe DLC 1 weiter", "Ring colour DLC 1 next", "save.contringcol1", "next", kQbAction, -1, kQcNone, 0, kQbWhite,
+     0},
+    {"Ring-Farbe DLC 1 zur\303\274ck", "Ring colour DLC 1 back", "save.contringcol1", "prev", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Ring-Farbe DLC 2 weiter", "Ring colour DLC 2 next", "save.contringcol2", "next", kQbAction, -1, kQcNone, 0, kQbWhite,
+     0},
+    {"Ring-Farbe DLC 2 zur\303\274ck", "Ring colour DLC 2 back", "save.contringcol2", "prev", kQbAction, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Ring-T\303\266nung", "Ring tint", "save.contring", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
 };
 #define QB_PAGE(de, en, rows, special) {de, en, rows, static_cast<int>(sizeof(rows) / sizeof(rows[0])), special}
 const QbPage kQbPages[] = {
@@ -57396,6 +57590,8 @@ const QbHelp kQbHelp[] = {
     {"save.contcol1", "*", "N\303\244chste Farbe f\303\274r DLC 1|Next colour for DLC 1"},
     {"save.contcol2", "*", "N\303\244chste Farbe f\303\274r DLC 2|Next colour for DLC 2"},
     {"save.contring", "*", "Schein der Ring-Mitte je Ziel get\303\266nt|Ring centre glow tinted per target"},
+    {"save.contringcol1", "*", "Farbe des Ring-Scheins f\303\274r DLC 1|Ring glow colour for DLC 1"},   // 0.23.29 (CUR1)
+    {"save.contringcol2", "*", "Farbe des Ring-Scheins f\303\274r DLC 2|Ring glow colour for DLC 2"},
     {"save.contringcentre", "*", "Aus = auch zweiter Schein 0x8e8|Off = also the second glow 0x8e8"},
     {"save.continue", "*", "Letzte Fortsetzen-Entscheidung|Last Continue decision"},
     {"save.dlcmark", "*", "DLC-Marke live / Speicher-Stand (0.22.84)|DLC marker live / save state (0.22.84)"},
@@ -57526,6 +57722,8 @@ const QbHelp kQbHelp[] = {
     {"cine.pauseat", "", "N\303\244chste Szene h\303\244lt an der Marke - Checkpoint neu laden|Next cutscene stops at the mark - "
                          "reload the checkpoint"},
     {"menu.hidecursor", "", "Kein Mauszeiger \303\274ber dem Spielbild|No mouse cursor over the game picture"},
+    {"menu.hidegamecursor", "", "Kein blauer Zeiger des Spiels (Bilder, Pad-Spiel)|No blue game pointer (pictures, pad "
+                                "play)"},   // 0.23.29 (CUR1)
     {"menu.noattract", "", "Kein Teaser-Video nach Leerlauf im Hauptmen\303\274|No teaser video after idle in the main "
                            "menu"},   // 0.22.20
     {"menu.attracttimer", "", "Zeit bis zum Teaser im Hauptmen\303\274 - blinkt beim Alarm|Time to the teaser in the main "
@@ -58810,8 +59008,9 @@ const char *QbPageName(int page, bool de);  // below
 // 0.21.1 collapsible groups (TODO 0.21.1 item 7): a kQbGroup row ("[-] name" open, "[+] name" closed; right = open, left
 // = close) hides the rows after it up to the next heading or group; the closed groups are [Quick] Closed in TruMenu.ini
 // (comma list of the rows' keys = their arg), rewritten at each change
-char g_qbClosed[1024] = "";                  // render thread (and the INI read at start); 0.22.16: 384 (was 256);
-                                             // 0.22.25 (Q45): 1024 - every group key toggled needs 470 (50 keys)
+char g_qbClosed[1536] = "";                  // render thread (and the INI read at start); 0.22.16: 384 (was 256);
+                                             // 0.22.25 (Q45): 1024 - every group key toggled needs 470 (50 keys);
+                                             // 0.23.29 (CUR1): 1536 - 115 groups with tm_colours need 1035
 // 0.22.16 (plan: groups "(zu)"): groups that start closed - closed unless [Quick] Closed holds "+<key>" (opened once)
 const char *const kQbStartClosed[] = {"set_gfxn", "set_gfxdev", "set_tm", "ton_gruppen", "set_reset", "fig_combat",
                                       "rc_cheats", "ki_spawn", "ki_weg", "en_diag", "dbg_snd", "light_diag", "obj_spawn",
@@ -62153,7 +62352,12 @@ bool g_posOk = false;
 const char *g_posWhy = "not checked";
 // 0.23.19 (TRB1, M30 c): flight = the 8th field "flight=1|0" (pos.save writes it; 1 = Lara flew, cheatMode byte), -1 =
 // a line of an older TruMenu without it (pos.go then leaves the flight as it is); older TruMenus read 7 fields only
-struct PosRow { char name[40], unit[48], saved[24]; float p[3], yaw, shift[3], origin[3]; int flight; };
+// 0.23.29 (CUR1): the 9th field "cam=x y z facing pitch" = the camera at pos.save (FcCamera, the overlay's camera line;
+// facing / pitch in degrees); camOk false = an older line without it (still valid). pos.go names it in its answer; it
+// cannot set it yet (cam.set is not built - docs Befund-CUR1-0912 part 2)
+struct PosRow { char name[40], unit[48], saved[24]; float p[3], yaw, shift[3], origin[3], cam[5]; int flight; bool camOk; };
+void PosCamField(char *o, size_t n);         // 0.23.29 (CUR1), after RunPosSave
+void PosGoCam(const PosRow &r, const float *shiftNow, char *o, size_t n);
 const int kPosMax = 64;
 const float kPosGroundMax = 2000.0f;         // 0.23.19 (M30 b): ground deeper than this below a pos.go target = no ground
 int PosGroundBelow(const float *p, float *depth);   // 0.23.19 (M30 b), after MdProbe (section "0.22.60 motion data")
@@ -62169,9 +62373,9 @@ int PosLoad(PosRow *rows, int max) {
         if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
         PosRow r = {};
         r.flight = -1;
-        char *context = nullptr, *field[8] = {};
+        char *context = nullptr, *field[9] = {};
         int k = 0;
-        for (char *t = strtok_s(line, "|\r\n", &context); t && k < 8; t = strtok_s(nullptr, "|\r\n", &context)) field[k++] = t;
+        for (char *t = strtok_s(line, "|\r\n", &context); t && k < 9; t = strtok_s(nullptr, "|\r\n", &context)) field[k++] = t;
         if (k < 6) continue;
         strncpy_s(r.name, sizeof(r.name), field[0], _TRUNCATE);
         strncpy_s(r.unit, sizeof(r.unit), field[1], _TRUNCATE);
@@ -62179,6 +62383,7 @@ int PosLoad(PosRow *rows, int max) {
         r.yaw = static_cast<float>(atof(field[3]));
         if (k >= 7) strncpy_s(r.saved, sizeof(r.saved), field[6], _TRUNCATE);
         if (k >= 8 && !strncmp(field[7], "flight=", 7)) r.flight = atoi(field[7] + 7) ? 1 : 0;   // 0.23.19 (M30 c)
+        if (k >= 9 && !strncmp(field[8], "cam=", 4)) r.camOk = ParseFloats(field[8] + 4, r.cam, 5);   // 0.23.29 (CUR1)
         rows[n++] = r;
     }
     fclose(f);
@@ -62238,15 +62443,76 @@ bool RunPosSave(const char *arg, char *o, size_t n) {
                           "loaded) and switches the flight on for flight=1\n");
     DWORD cheat = 0;                         // 0.23.19 (TRB1, M30 c): Lara flies = the cheatMode byte (cheat.flight)
     const int flight = ReadDword(kCheatMode, &cheat) && (cheat & 0xff) ? 1 : 0;
-    fprintf(f, "%s|%s|%.2f %.2f %.2f|%.5f|%.3f %.3f %.3f|%.3f %.3f %.3f|%04d-%02d-%02d %02d:%02d:%02d|flight=%d\n", name, unit,
-            p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2], t.wYear, t.wMonth, t.wDay,
-            t.wHour, t.wMinute, t.wSecond, flight);
+    char cam[96];                            // 0.23.29 (CUR1): the camera as the overlay's camera line, "" = not read
+    PosCamField(cam, sizeof(cam));
+    fprintf(f, "%s|%s|%.2f %.2f %.2f|%.5f|%.3f %.3f %.3f|%.3f %.3f %.3f|%04d-%02d-%02d %02d:%02d:%02d|flight=%d%s\n", name,
+            unit, p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2], t.wYear, t.wMonth,
+            t.wDay, t.wHour, t.wMinute, t.wSecond, flight, cam);
     fclose(f);
-    Log(1, "pos.save %s: unit %s, live %.1f %.1f %.1f, yaw %.3f, shift P %.1f %.1f %.1f, origin V %.1f %.1f %.1f, flight %d "
-           "(src=%s)", name, unit, p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1], origin[2], flight,
-        ShotSource("pos.save"));
-    Out(o, n, "pos.save %s (%s %.0f %.0f %.0f%s)", name, unit, p[0], p[1], p[2], flight ? ", in flight" : "");
+    Log(1, "pos.save %s: unit %s, live %.1f %.1f %.1f, yaw %.3f, shift P %.1f %.1f %.1f, origin V %.1f %.1f %.1f, flight %d, "
+           "camera %s (src=%s)", name, unit, p[0], p[1], p[2], r[2], shift[0], shift[1], shift[2], origin[0], origin[1],
+        origin[2], flight, cam[0] ? cam + 5 : "not read", ShotSource("pos.save"));
+    Out(o, n, "pos.save %s (%s %.0f %.0f %.0f%s%s)", name, unit, p[0], p[1], p[2], flight ? ", in flight" : "",
+        cam[0] ? ", camera too" : ", camera not read");
     return true;
+}
+// 0.23.29 (CUR1): "|cam=x y z facing pitch" of the current camera (FcCamera: position, facing degrees clockwise from
+// N = +y, pitch degrees), "" when its position or direction is not readable
+void PosCamField(char *o, size_t n) {
+    o[0] = 0;
+    const FcCam c = FcCamera();
+    if (!c.posOk || !c.dirOk) return;
+    Out(o, n, "|cam=%.1f %.1f %.1f %.1f %.1f", c.p[0], c.p[1], c.p[2], FcBearing(c.f[0], c.f[1]),
+        asinf(c.f[2]) * kFcRad);
+}
+// 0.23.29 (CUR1): the pos.go answer part for the saved camera: where it was, how far the camera is now from it
+void PosGoCam(const PosRow &r, const float *shiftNow, char *o, size_t n) {
+    o[0] = 0;
+    if (!r.camOk) return;
+    float want[3];
+    for (int i = 0; i < 3; ++i) want[i] = r.cam[i] - r.shift[i] + shiftNow[i];
+    const FcCam c = FcCamera();
+    if (!c.posOk || !c.dirOk) {
+        Out(o, n, " - saved camera %.0f %.0f %.0f %.0f deg %+.0f deg (camera now not read; cam.set not built)", want[0],
+            want[1], want[2], r.cam[3], r.cam[4]);
+        return;
+    }
+    const float dx = c.p[0] - want[0], dy = c.p[1] - want[1], dz = c.p[2] - want[2];
+    Out(o, n, " - saved camera %.0f %.0f %.0f %.0f deg %+.0f deg, now %.0f away, facing %.0f deg %+.0f deg (cam.set not "
+        "built)", want[0], want[1], want[2], r.cam[3], r.cam[4], sqrtf(dx * dx + dy * dy + dz * dz),
+        FcBearing(c.f[0], c.f[1]), asinf(c.f[2]) * kFcRad);
+}
+// 0.23.29 (CUR1, coordinator: AUD1 gap 2): player.face <deg> - Lara's facing in the overlay's degrees (compass, N = +y,
+// clockwise; "facing" of the Lara line). The overlay's bearing is atan2(sin z, -cos z) of rot z (FcLaraBearing), so
+// z = pi - deg, kept in 0 .. 2 pi like the game's values (lampe_rot_nw: rot 3.540 = facing 337 deg). Writes rot z only
+// (SetYaw, as pos.go); game thread.
+bool RunPlayerFace(const char *arg, char *o, size_t n) {
+    DWORD player = 0;
+    if (!NeedPlayer(&player, o, n)) return false;
+    char *end = nullptr;
+    const double d = strtod(arg ? arg : "", &end);
+    if (!arg || end == arg || !_finite(d)) {
+        Out(o, n, "usage: player.face <degrees> (as the overlay's facing: 0 N = +y, 90 E = +x, 180 S, 270 W)");
+        return false;
+    }
+    const float deg = FcWrap360(static_cast<float>(d));
+    float yaw = fmodf(3.14159265f - deg / kFcRad, 6.28318531f);
+    if (yaw < 0.0f) yaw += 6.28318531f;
+    float p[3], before[3] = {};
+    DWORD inst = 0;
+    ReadLara(p, before, &inst);
+    if (!SetYaw(player, yaw)) { Out(o, n, "write failed"); return false; }
+    Log(1, "player.face %.1f (src=%s): rot z %.3f -> %.3f", static_cast<double>(deg), ShotSource("player.face"),
+        static_cast<double>(before[2]), static_cast<double>(yaw));
+    Out(o, n, "player.face %.0f deg %s (rot %.3f)", static_cast<double>(deg), FcCompass(deg), static_cast<double>(yaw));
+    return true;
+}
+void ValPlayerFace(char *o, size_t n) {
+    float p[3], r[3];
+    DWORD inst = 0;
+    if (!ReadLara(p, r, &inst)) { Out(o, n, "-"); return; }
+    const float b = FcLaraBearing(r[2]);
+    Out(o, n, "%.0f deg %s (rot %.3f)", static_cast<double>(b), FcCompass(b), static_cast<double>(r[2]));
 }
 void ValPosList(char *o, size_t n) {
     static PosRow rows[kPosMax];             // the list is read on the caller's thread; one caller at a time is enough
@@ -62331,11 +62597,13 @@ bool RunPosGo(const char *arg, char *o, size_t n) {
     PosGoFlight(r, target, flightNote, sizeof(flightNote));   // 0.23.19 (TRB1, M30 b / c): before the write, as pos.portal
     if (!SetPlayerPosition(player, target, "pos.go")) { Out(o, n, "write failed%s", flightNote); return false; }
     SetYaw(player, r.yaw);
+    char camNote[200];
+    PosGoCam(r, shift, camNote, sizeof(camNote));   // 0.23.29 (CUR1): the saved camera (set: not built yet)
     Log(1, "pos.go %s: unit %s (Lara was in %s), saved %.1f %.1f %.1f with shift %.1f %.1f %.1f, shift now %.1f %.1f %.1f "
-           "-> %.1f %.1f %.1f, yaw %.3f%s", r.name, r.unit, lara[0] ? lara : "-", r.p[0], r.p[1], r.p[2], r.shift[0], r.shift[1],
-        r.shift[2], shift[0], shift[1], shift[2], target[0], target[1], target[2], r.yaw, flightNote);
-    Out(o, n, "pos.go %s: Lara at %.0f %.0f %.0f (%s)%s%s", r.name, target[0], target[1], target[2], r.unit, flightNote,
-        g_unAfterPosGo ? " - unit.posgo: unit.here follows" : "");
+           "-> %.1f %.1f %.1f, yaw %.3f%s%s", r.name, r.unit, lara[0] ? lara : "-", r.p[0], r.p[1], r.p[2], r.shift[0],
+        r.shift[1], r.shift[2], shift[0], shift[1], shift[2], target[0], target[1], target[2], r.yaw, flightNote, camNote);
+    Out(o, n, "pos.go %s: Lara at %.0f %.0f %.0f (%s)%s%s%s", r.name, target[0], target[1], target[2], r.unit, flightNote,
+        camNote, g_unAfterPosGo ? " - unit.posgo: unit.here follows" : "");
     UnAfterPosGo(r.name);                    // 0.22.76 (B1): unit.posgo - unit.here once she has settled
     return true;
 }
@@ -83604,6 +83872,9 @@ void ReadOptions(const char *dir) {
     // 0.7
     g_freeMouse = OptInt(ini, "Menu", "FreeMouse");
     g_hideCursor = OptInt(ini, "Menu", "HideCursor") ? 1 : 0;   // 0.21.1
+    g_gcHide = OptInt(ini, "Menu", "HideGameCursor") ? 1 : 0;   // 0.23.29 (CUR1), default 1
+    g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay") & 3;     // 0.23.29: bits 1 | 2, default 3
+    if (!g_gcWay) g_gcWay = 3;
     g_cmdFocusButton = static_cast<WORD>(OptInt(ini, "Cmd", "FocusButton"));
     g_cmdKeyboard = OptInt(ini, "Cmd", "Keyboard");
     g_cmdUpHistory = OptInt(ini, "Cmd", "UpOpensHistory");
@@ -84255,6 +84526,7 @@ void Start(HMODULE self) {
                                               // after SpawnCheck: the enemy spawn takes its path)
     M214Check();                              // 0.21.4 hall02 counter (precheck_0214.txt; after M211Check: needs
                                               // the ai.kill death states and the sticky store)
+    GcCheck();                                // 0.23.29 (CUR1) menu.hidegamecursor: 7 byte checks, 3 native sites
     _snprintf_s(g_radFilePath, sizeof(g_radFilePath), _TRUNCATE, "%sTruMenu.radial.txt", g_exeDir);
     _snprintf_s(g_radTourPath, sizeof(g_radTourPath), _TRUNCATE, "%sTruMenu.tour.txt", g_exeDir);   // 0.10.1
     if (g_radEnabled) {

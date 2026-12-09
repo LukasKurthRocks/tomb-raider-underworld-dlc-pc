@@ -3017,6 +3017,60 @@ screen off the UI stack (8:9 func 7 'paused') - that would count as accept here.
       `menu golden.box.imageid off` back; `menu hint.image golden` takes the same id
 - [ ] GSU1 T10 box up, pause menu open / close without A: note whether the box goes (open question)
 
+## 0.23.29 - CUR1: the game's blue UI pointer off, camera in pos.save, player.face (2026-12-09)
+
+Built on 0.23.27 (0.23.28 is a parallel build; the two are merged afterwards) into the workspace folder
+`local_results/cur1_0912/build` (not installed; md5 and size in the workspace `docs\Befund-CUR1-0912.md`). Offline
+work: nothing of this build has been played. Merged on top of 0.23.30 in 0.23.31 (MRG2).
+
+Why: the owner sees a blue arrow that stays where the mouse was last - in the main menu on the ring, next to hint boxes,
+on Lara's shoulder - and it is in `shot.save clean` pictures. `menu.hidecursor` (the Windows cursor) and pad input do
+not remove it. It is the game's own UI mouse pointer.
+
+What the exe shows (static, `tools/pe_dis.py`, `pe_abs_uses.py`, `pe_callers.py`): the game keeps a UI mouse of its own
+(x / y floats 0x8904cc / 0x8904d0, "mouse on" 0xa02b7b, "moved since the last key step" 0xa02bbc). Engine code reads it
+only in the UI input update 0x5ab9e0 (hover and clicks of the menu widgets through 0xcdca00 / 0xcdca04). No draw code
+of the exe reads the position; the only other readers are three script natives - "mouse active" (0x7a4c30 -> 0x4b2360
+-> 0x482740) and the mouse x / y (0x7a4a80 -> 0x4b1fa0, 0x7a4a90 -> 0x4b1fc0). So the menu scripts place the pointer
+(which script and picture: not read).
+
+| Item | What it does |
+|---|---|
+| `menu.hidegamecursor 1\|0` | `[Menu] HideGameCursor` (default **1**, kept in TruMenu.ini). On: the three script natives answer "mouse not active" and a position far outside the picture; the engine's hover / click path keeps the real mouse. `[Menu] HideGameCursorWay` = bit 1 (active) / bit 2 (position), default 3 - for an A/B test of which one the scripts use. The value shows how often the scripts asked (active, hidden, position) and how many clean shots waited. Seven byte checks at the start; one failed = the row grey with the reason, nothing written, one log line |
+| `shot.save clean` | with the switch off, a clean shot forces the hiding for 3 Presents first (600 ms), then captures |
+| `pos.save [name]` | also writes the camera as a 9th field `cam=x y z facing pitch` (the overlay's camera line; lines without it stay valid) |
+| `pos.go <name>` | names the saved camera and how far the camera is from it now; setting the camera needs `cam.set` (not built, see the workspace finding) |
+| `player.face <degrees>` | Lara's facing in the overlay's degrees (0 N = +y, 90 E, 180 S, 270 W): rot z = pi - degrees in 0 .. 2 pi (lampe_rot_nw: rot 3.540 = 337 deg) |
+| `save.contringcol1 / 2 <rrggbb\|name\|default\|next\|prev>` | the ring glow colour per DLC (`[Saves] ContinueRingDlc1 / 2`, before only in the INI or by `ring.tint`); with `save.contring` on the glow is tinted again at the next poll of the top main menu |
+| `wait.state unit=<unit> [s]` | module Pad: answers when Lara is in that unit and the level runs (not loading); `wait.state level` alone answers at once when the game is in any level |
+
+Bar: page TruMenu, group Menu - row "Game pointer off (blue arrow)" after "Mouse cursor off"; new group **Colours**
+(last on page TruMenu): text colour DLC 1 / DLC 2 next / back (`save.contcol1 / 2`), ring colour DLC 1 / DLC 2 next /
+back (`save.contringcol1 / 2`), ring tint on / off (`save.contring`). The ring tint multiplies the blue texture: only
+blue / green / brown tones show (CL2 T6), real gold / red needs a white texture (not built). Risk: a menu whose
+script handles the mouse itself (not the engine widgets) may not react to the mouse while the switch is on - then try
+`HideGameCursorWay=2` or `1`, or switch it off for mouse play.
+
+### TO TEST 0.23.29
+
+- [ ] CUR1 T1: start, main menu - the blue arrow on the ring is gone; `menu menu.hidegamecursor` shows script asks
+  (active / position counting up); `TruMenu.log` `0.23.29 menu.hidegamecursor: ok (7 checks ...)`
+- [ ] CUR1 T2: the mouse in the main menu and the options still picks rows (hover / click); if not: note which menu
+- [ ] CUR1 T3: `menu menu.hidegamecursor 0` - the arrow comes back where the mouse is; `menu shot.save clean t3` - no
+  arrow in the picture; value "clean shots held" + 1. Then `HideGameCursorWay=1` and `=2` (INI, restart) once each:
+  which one alone hides it
+- [ ] CUR1 T4: in a level after mouse use: no arrow on Lara / next to hint boxes
+- [ ] CUR1 T5: `menu pos.save cur1_t5` - the line in TruMenu.positions.txt ends `|cam=...`; turn the camera, `menu pos.go
+  cur1_t5` - the answer names the saved camera and the distance; an old line (lampe_rot_nw) still works
+- [ ] CUR1 T6: `menu player.face 337` - Lara faces NW, the overlay shows facing 337 deg; `player.face 90` - E
+- [ ] CUR1 T8: page TruMenu, group Colours: text colour DLC 1 next - the Continue label of DLC 1 changes colour (main
+  menu, LB / RB choice); ring colour DLC 2 next with ring tint on - the centre glow changes when DLC 2 is the target;
+  `TruMenu.ini` `[Saves] ContinueRingDlc2` holds the new hex
+- [ ] CUR1 T9: in a level `menu wait.state unit=<another unit> 60` while `cp.jump` runs to it: answers after the change,
+  not at once; `menu wait.state unit=<the unit Lara is in>` answers at once
+- [ ] CUR1 T7: the lamp pictures without the pointer at `lampe_rot_nw` (`cp.jump l1_kraken_entrance 672`, `pos.go
+  lampe_rot_nw`, `lamp.color 255 0 0`, `lamp.preset near|room|hall|wide`, 2 s, `shot.save clean <name>`)
+
 ## 0.23.28 - HN5: accept closes a running DLC 2 hint at once (2026-12-09)
 
 Built on 0.23.27 (MRG1) into the workspace folder `local_results/hn5_0912/build` (not installed; md5 and size in the

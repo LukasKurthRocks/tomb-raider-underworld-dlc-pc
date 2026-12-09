@@ -1316,6 +1316,10 @@ int StIs(const char *want, const StNow &s) {
         return r < 0 ? r : !r;
     }
     const char *w = s.word;
+    // 0.23.29 (CUR1, from TL1 T-tests: "wait.state level" answers at once when the game is in a level already - a unit
+    // change needs the target): unit=<name> = Lara's unit is <name> and the level runs (not loading / stuck)
+    if (!_strnicmp(want, "unit=", 5))
+        return want[5] && s.player && !_stricmp(s.unit, want + 5) && strcmp(w, "loading") && strcmp(w, "stuck") ? 1 : 0;
     if (!_stricmp(want, "mainmenu") || !_stricmp(want, "menu"))
         return !strcmp(w, "mainmenu") || !strcmp(w, "submenu");
     if (!_stricmp(want, "frontend")) return s.stateOk && (s.state == 6 || s.state == 10);
@@ -1328,7 +1332,7 @@ int StIs(const char *want, const StNow &s) {
     return -1;
 }
 const char kStNames[] = "mainmenu (menu) submenu frontend film teaser transition outfit loading stuck level play cine pause "
-                        "frames, !<name> = not";
+                        "frames, unit=<unit> (0.23.29: Lara in that unit, level running), !<name> = not";
 void ValGameStatus(char *o, size_t n) {
     StNow s;
     StRead(&s);
@@ -1369,8 +1373,8 @@ bool RunWaitState(const char *arg, char *o, size_t n) {
                   "/ bar / ring");
         return false;
     }
-    char want[32] = "", secs[16] = "";
-    if (sscanf_s(arg ? arg : "", "%31s %15s", want, static_cast<unsigned>(sizeof(want)), secs,
+    char want[72] = "", secs[16] = "";       // 0.23.29: room for unit=<unit name>
+    if (sscanf_s(arg ? arg : "", "%71s %15s", want, static_cast<unsigned>(sizeof(want)), secs,
                  static_cast<unsigned>(sizeof(secs))) < 1) {
         Out(o, n, "usage: wait.state <state> [seconds 1 .. %lu, default %lu]; states: %s", kStWaitMax, kStWaitDefault,
             kStNames);
@@ -1496,7 +1500,8 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
                             "cinematic, pause, Lara control, last Present", false, ValGameStatus, nullptr, kTmReading},
     {"wait.state", "action", "0.23.20 <state> [seconds 1 .. 600, default 30]: answers when game.status reaches the state "
                              "(mainmenu submenu frontend film teaser transition outfit loading stuck level play cine "
-                             "pause frames, !<state> = not) or err timeout with the status; only over TruLink (blocks "
+                             "pause frames, 0.23.29: unit=<unit> = Lara in that unit with the level running, "
+                             "!<state> = not) or err timeout with the status; only over TruLink (blocks "
                              "the calling thread; TruLink's own wait.state keeps its other clients going)", false,
      ValGameStatus, RunWaitState, kTmReading},
 };
