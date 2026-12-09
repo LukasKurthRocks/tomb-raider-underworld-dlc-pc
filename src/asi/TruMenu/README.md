@@ -2973,6 +2973,38 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.33 - RNG3: the Continue ring glow in the DLC label colour (white copy of texture 11) (2026-12-09)
+
+Built into the workspace folder `local_results/rng3_0912/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-RNG3-0912.md`). One part on 0.23.32.
+
+| Part | What it does |
+|---|---|
+| RNG3 `[Saves] ContinueRingGold` (default 1, `save.contringgold`, page TruMenu -> Colours -> "Ring in DLC colour") | The pulsing glow 0x324 in the ring centre draws texture 11 (flat blue) times its colour, so a tint could only give green or brown. Now, while DLC 1 / DLC 2 is the Continue target in the top main menu, a **white copy** of texture 11 (same size, format, mip levels and alpha; made once on the Present thread) sits in the texture's slot, and 0x324 takes the label colour `ContinueColorDlc1` / `ContinueColorDlc2` - the same colour as the text and the symbol. The second glow 0x8e8 (the only other user of texture 11) keeps its look: its colour times the texture's mean blue. Target "Game", switch off or the menu left: the game's texture and colours back (only where TruMenu's values still stand). Replaces the `save.contring` tint of the glow while on |
+
+How it is found (static, tru.exe): texture hash `[0xc56fdc]` id 11 -> PCTexture (vtable 0x849b20) -> `+0x20` inner
+texture (vtable 0x84b67c, `+0x30` kind 0 = managed) -> `+0x3c` the IDirect3DTexture9 the UI draw binds
+(`SetTexture(stage, inner vf+0x18())`, vf+0x18 = 0x51c660 = `mov eax, [ecx+0x3c]`). Six byte checks plus the hash and
+colour-setter checks; failed = one log line, nothing written, the row greyed with the reason. The slot is written only by
+compare-exchange (in: only over the game texture read just before; out: only while it still holds the copy). Formats
+handled: A8R8G8B8, A4R4G4B4, DXT1 / DXT3 / DXT5 (others: one line, row greyed). At unload only the pointer goes back.
+
+### TO TEST 0.23.33
+
+- [ ] RNG3 T1 start into the main menu: `TruMenu.log` once `[Ring] gold glow: 6 + 2 + 4 byte checks ok (RNG3)`;
+      target "Game": ring blue as before (photo)
+- [ ] RNG3 T2 RB to DLC 2: line `white copy of texture 11 made - 128 x 128, format ..., n levels` (once per start),
+      `gold glow follows DLC 2: texture 11 white, 0x324 = f7c040`; ring **gold** like text and symbol, soft edge as the
+      original (photo, centre not picked)
+- [ ] RNG3 T3 the same with the centre picked (photo): ring gold, symbol gold
+- [ ] RNG3 T4 RB to DLC 1: ring light blue `63d1f7` (photo, not picked / picked)
+- [ ] RNG3 T5 back to "Game": ring as the original (photo next to T1), log `follows main: 2 of 2 colours back`
+- [ ] RNG3 T6 DLC 2, `menu save.contringgold 0`: original ring at once; `1`: gold again; `menu save.contcol2 next`:
+      text, symbol **and** ring in the next colour
+- [ ] RNG3 T7 DLC 2, into Options and back, then start a level from DLC 2 and back to the main menu: no crash, gold again;
+      log `the top main menu was left`
+- [ ] RNG3 T8 the outer glow 0x8e8 (if visible): same look in all targets (photos T1 / T2 side by side)
+
 ## 0.23.32 - MRG3: GSU1b, HN5b, SK2b, CUR2, RNG2 in one build; golden picture 7036, unlock box by pad A (2026-12-09)
 
 Build folder `local_results/mrg3_0912/build` (not installed; the build was not run by the merging agent - its call

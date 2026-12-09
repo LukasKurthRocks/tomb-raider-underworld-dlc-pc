@@ -5407,6 +5407,7 @@ KOPTS_CHANGES = (
                  'Golden:UnlockBoxHold', 'Golden:UnlockBoxImageId'), ()),
     ('0.23.32', ('Hints:AcceptClosesTimed', 'Hints:AcceptNoJump'), ()),   # (HN5b), version set by MRG3
     ('0.23.32', ('Saves:ContinueIconColour',), ()),   # (RNG2) the Continue symbol colour, version set by MRG3
+    ('0.23.33', ('Saves:ContinueRingGold',), ()),     # (RNG3) the ring glow in the label colour (white texture copy)
     ('0.23.32', ('Menu:MouseHoverSelects',), ()),   # (CUR2), version set by MRG3
 )
 
@@ -12814,8 +12815,10 @@ def check_02332():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.32 (build MRG3' not in ver or '0.23.31 MRG2 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.32 (build MRG3" and keep the 0.23.31 MRG2 part')
+    if ('TruMenu 0.23.32 (build MRG3' not in ver and '0.23.32 MRG3 ' not in ver) or '0.23.31 MRG2 ' not in ver:
+        # 0.23.33 (RNG3): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.32 (build MRG3" or keep its part, and keep '
+                        'the 0.23.31 MRG2 part')
     gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
     hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
     if '{"Golden", "UnlockBoxImageId", "7036", ' not in gold:
@@ -12863,6 +12866,75 @@ def check_02332():
         problems.append('README.md: TO TEST 0.23.32 must name the full golden sentence (A11)')
     return problems, 'MRG3 (GSU1b, HN5b, SK2b, RNG2, CUR2 merged; UnlockBoxImageId 7036; unlock box by pad A, pause never ' \
                       'an accept)'
+
+
+def check_02333():
+    """0.23.33 (RNG3, workspace docs/Befund-RNG3-0912.md): the Continue ring glow 0x324 in the picked DLC's label colour
+    through a white copy of texture 11.
+    1 kVersion starts with 0.23.33 RNG3 and keeps the 0.23.32 MRG3 part.
+    2 kRwChecks pin the chain: inner vtable slot 6 = 0x51c660 = mov eax, [ecx+0x3c]; SetTexture(stage, vf+0x18());
+      CreateTexture into &[inner+0x3c]; PCTexture +0x20 / vtable 0x849b20. RwChecksOk also runs kTexChecks and
+      kRgColChecks.
+    3 the slot is written only by compare-exchange (RwWriteSlot); the copy goes in over the texture read just before,
+      the game's goes back only over our copy; AddRef at the swap, Release when taken out; RwShutdown writes only the
+      pointer (no D3D call).
+    4 the D3D work runs on the Present thread (Render -> RwFrame); the colours on the game thread (As3Tick ->
+      RwFollowTarget) only while g_rwActive; menu left -> RwMenuLeft; RgFollowTarget leaves the glow while RwOwnsGlow.
+    5 [Saves] ContinueRingGold default 1, item save.contringgold (bool), bar row + help row, radial why RwWhy, INI read,
+      KOPTS_CHANGES 0.23.33.
+    README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.33 (build RNG3' not in ver or '0.23.32 MRG3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.33 (build RNG3" and keep the 0.23.32 MRG3 part')
+    chk = section(src, 'const DvCheck kRwChecks[] = {', '};')
+    for need in ('{0x0084b67c + 0x18, "60c65100"}', '{0x0051c660, "8b413c c3"}',
+                 '{0x00527893, "8b4e0c 8b17 8b4218 55 8b29 8bcf ffd0 8b4e0c 8b9504010000"}',
+                 '{0x00524089, "8b525c 894c241c 8b09 8d7e3c 57"}', '{0x005159e0, "83792000 740a 8b4920"}',
+                 '{0x00515d8e, "c706209b8400"}'):
+        if need not in chk: problems.append('TruMenu.cpp: kRwChecks must hold %s' % need)
+    ok = fn_body(src, 'bool RwChecksOk(')
+    for need in ('DvChecks(kRwChecks', 'DvChecks(kTexChecks', 'DvChecks(kRgColChecks'):
+        if need not in ok: problems.append('TruMenu.cpp: RwChecksOk must run %s' % need)
+    if 'InterlockedCompareExchange(slot, ' not in fn_body(src, 'bool RwWriteSlot('):
+        problems.append('TruMenu.cpp: RwWriteSlot must write the slot by compare-exchange')
+    swin = fn_body(src, 'void RwSwapIn(')
+    for need in ('RwSlot(&inner, &d3d, why, sizeof(why))', 'g_rwWhite->AddRef();',
+                 'RwWriteSlot(inner, d3d, reinterpret_cast<DWORD>(g_rwWhite))'):
+        if need not in swin: problems.append('TruMenu.cpp: RwSwapIn must hold %r' % need)
+    swout = fn_body(src, 'void RwSwapOut(')
+    if 'RwWriteSlot(g_rwInner, reinterpret_cast<DWORD>(g_rwWhite), g_rwOrig)' not in swout or \
+            'if (back) g_rwWhite->Release();' not in swout:
+        problems.append('TruMenu.cpp: RwSwapOut must give the game texture back only over our copy, then Release')
+    shut = fn_body(src, 'void RwShutdown(')
+    if 'RwWriteSlot(' not in shut or 'Release' in shut or 'Log(' in shut:
+        problems.append('TruMenu.cpp: RwShutdown must only write the pointer back (no D3D call, no log)')
+    slot = fn_body(src, 'bool RwSlot(')
+    for need in ('vt != kRwPcTexVt', 'RgIs(*inner, kRwInnerVt)', 'kind != 0', '*inner + 0x3c'):
+        if need not in slot: problems.append('TruMenu.cpp: RwSlot must check %r' % need)
+    if 'RwFrame(device);' not in fn_body(src, 'void Render('):
+        problems.append('TruMenu.cpp: Render must call RwFrame(device) (D3D work on the Present thread)')
+    tick = fn_body(src, 'void As3Tick(')
+    if 'RwFollowTarget(' not in tick or 'RwMenuLeft();' not in tick:
+        problems.append('TruMenu.cpp: As3Tick must call RwFollowTarget and RwMenuLeft')
+    if 'const int show = g_rwActive ? ' not in fn_body(src, 'void RwFollowTarget('):
+        problems.append('TruMenu.cpp: RwFollowTarget must tint only while the copy is in (g_rwActive)')
+    if 'if (RwOwnsGlow()) return;' not in fn_body(src, 'void RgFollowTarget('):
+        problems.append('TruMenu.cpp: RgFollowTarget must leave the glow to RNG3 while RwOwnsGlow')
+    if 'RwShutdown();' not in src:
+        problems.append('TruMenu.cpp: DLL_PROCESS_DETACH must call RwShutdown')
+    for need in ('{"Saves", "ContinueRingGold", "1", ', '{"save.contringgold", "bool", ', '"save.contringgold", "", kQbBool',
+                 '{"save.contringgold", "*", ', 'if (!_stricmp(id, "save.contringgold")) return RwWhy();',
+                 'OptInt(ini, "Saves", "ContinueRingGold")'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (RNG3)' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.33' for k in add}
+    if got != {'Saves:ContinueRingGold'}:
+        problems.append('KOPTS_CHANGES: 0.23.33 must add Saves:ContinueRingGold (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.33 - RNG3' not in readme or '\n### TO TEST 0.23.33' not in readme:
+        problems.append('README.md: section "## 0.23.33 - RNG3 ..." with "### TO TEST 0.23.33" missing')
+    return problems, 'RNG3 (ring glow in the DLC label colour through a white copy of texture 11, ContinueRingGold)'
 
 
 def check_02283():
@@ -14980,6 +15052,10 @@ def main(argv):
     for p in cproblems332: print('Q02332 %s' % p)
     if not cproblems332: print('ok: 0.23.32 %s' % csummary332)
     problems += cproblems332
+    cproblems333, csummary333 = check_02333()   # 0.23.33 (RNG3)
+    for p in cproblems333: print('Q02333 %s' % p)
+    if not cproblems333: print('ok: 0.23.33 %s' % csummary333)
+    problems += cproblems333
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
