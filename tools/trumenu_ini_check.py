@@ -5397,6 +5397,8 @@ KOPTS_CHANGES = (
                  'Lamp:PresetHallRange', 'Lamp:PresetHallPower', 'Lamp:PresetWideRange', 'Lamp:PresetWidePower'), ()),
     ('0.23.22', ('Frame:SlowMs', 'Frame:SpikeLog', 'Frame:SpikeMaxPerSecond'), ()),
     ('0.23.24', ('Hints:AutoHideZero', 'Hints:Countdown', 'Hints:CountdownStyle'), ()),
+    ('0.23.25', ('Saves:ContinueColorDlc1', 'Saves:ContinueColorDlc2', 'Saves:ContinueRingTint',
+                 'Saves:ContinueRingCentreOnly', 'Saves:ContinueRingDlc1', 'Saves:ContinueRingDlc2'), ()),
 )
 
 
@@ -9386,7 +9388,8 @@ M44E4_END_ROWS = (0x005d4905, 0x00788b3e, 0x00789e40, 0x006a1e10, 0x006a1da0, 0x
 M44E4_TEXT_ROWS = ((0x0049a7a0, '8b155838a00085d2741b8b0d5438a00085c974118b44240485c07c093b41047d048b0482c3'),
                    (0x005a7ee4, '8b86100200008b400450e8ad28efff'), (0x007804c0, '51a16492c50083c010'))
 M44E4_KEYS = ('Saves:ContinueChoose', 'Saves:ContinueLabel', 'Saves:ContinueLabelEsc')
-M44E4_DEFAULTS = {'Saves:ContinueChoose': '1', 'Saves:ContinueLabel': '3', 'Saves:ContinueLabelEsc': '0'}
+# 0.23.25 (CL2): ContinueLabelEsc is the normal "DLC target coloured" switch now, default 1 (was the probe L5, 0)
+M44E4_DEFAULTS = {'Saves:ContinueChoose': '1', 'Saves:ContinueLabel': '3', 'Saves:ContinueLabelEsc': '1'}
 
 
 def check_02290():
@@ -11458,6 +11461,10 @@ SND2_ROWS = (('"A/B: Lande-Laut kleiner Sprung (78)", "A/B: landing, small jump 
              ('"A/B: Lande-Laut mittlerer Sprung (78)", "A/B: landing, medium jump (78)", "snd.ab", "s22713 78"'),
              ('"A/B: kurze Stimmlaute (78)", "A/B: short voice sounds (78)", "snd.ab", "s26183 78"'),
              ('"A/B: Rufe (77)", "A/B: calls (77)", "snd.ab", "s22714 77 gap=6000"'))
+# 0.23.25 (SND3, workspace docs/Befund-CL2-0912.md part SND3): the game guides that replace the four rows above
+SND3_NOTES = ('"Lande-Laut 22711 / 22713 (78): im Spiel springen, dabei Effekt 78 kippen"',
+              '"Stimmlaute 26183 (78): im Spiel klettern / hangeln, Effekt 78 kippen"',
+              '"Rufe 22714 (77): im Spiel rufen lassen, Effekt 77 kippen"')
 
 
 def snd2_problems(src):
@@ -11471,7 +11478,9 @@ def snd2_problems(src):
     rows = rows[:rows.find('\n};')]
     if not rows:
         return ['TruMenu_Sound.cpp: kSoundRows missing']
-    for need in SND2_ROWS:
+    # 0.23.25 (SND3): the four rows whose menu play makes no voice became game guides (note rows) - then not wanted
+    snd3 = all(need in rows for need in SND3_NOTES)
+    for need in SND2_ROWS if not snd3 else ():
         if need not in rows: problems.append('TruMenu_Sound.cpp: kSoundRows lacks %s' % need)
     for bad in ('s22709', 'Stiefel', 'boot on stone', 'bad water'):
         if bad in rows: problems.append('TruMenu_Sound.cpp: kSoundRows still holds %r' % bad)
@@ -12191,6 +12200,68 @@ def check_02324():
     return problems, 'HN2 + HN4 (hint popups / 23339 by their ScriptType, one line per stopping screen; time bound to ' \
                      'hints.nofreeze, AutoHideZero, 23339 follows it; grey rows; hints.countdown overlay; no new game ' \
                      'writes)'
+
+
+def check_02325():
+    """0.23.25 (CL2 + SND3, workspace docs/Befund-CL2-0912.md): kVersion starts with 0.23.25 CL2 and keeps 0.23.24 HN2.
+    A7 label colour: kClChecks (3 rows), kClImm 0x47760e / kClOrig 0x63d1f7; ClWrite writes only when the immediate holds
+    the original or TruMenu's value; As3LabelOff calls ClLabelOff before its swap test, As3LabelOn calls ClLabelOn only
+    with the ESC pair; INI ContinueLabelEsc 1, ContinueColorDlc1 63d1f7, ContinueColorDlc2 f7c040, read in ReadOptions.
+    A8 ring: RgChainInst through [[[0xa13f58]+4]+0xc], worker scan as the fallback, RgSetColour only in the top main menu
+    with RgCheckInst, clamped 0 .. 1 and guarded; RgForget without any call at the menu edge; INI ContinueRingTint 0,
+    ContinueRingCentreOnly 1, ContinueRingDlc1 / 2; items save.contcol1 / save.contcol2 / save.contring /
+    save.contringcentre / ring.find / ring.info / ring.tint / ring.reset; bar rows + help rows. SND3: the game-guide
+    notes in kSoundRows, 22708 keeps its A/B row. README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.25 (build CL2' not in ver or '0.23.24 HN2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.25 CL2 part and keep the 0.23.24 HN2 part')
+    for need in ('const DWORD kClImm = 0x0047760e, kClOrig = 0x0063d1f7;', '{0x0047760a, "c1e018 0d"},',
+                 '{0x00477612, "d96c2418 03f9 89442454"},', '{0x004775b3, "83fb1b 0f8582000000 8074241b01"},',
+                 '{"Saves", "ContinueLabelEsc", "1", ', '{"Saves", "ContinueColorDlc1", "63d1f7", ',
+                 '{"Saves", "ContinueColorDlc2", "f7c040", ', '{"Saves", "ContinueRingTint", "0", ',
+                 '{"Saves", "ContinueRingCentreOnly", "1", ', '{"Saves", "ContinueRingDlc1", "c0c0c0", ',
+                 '{"Saves", "ContinueRingDlc2", "40ff40", ', 'g_clRgb[1] = ClIniColour(ini, "ContinueColorDlc1");',
+                 'g_rgRgb[2] = RgIniColour(ini, "ContinueRingDlc2");',
+                 'InterlockedExchange(&g_rgAuto, OptInt(ini, "Saves", "ContinueRingTint") != 0 ? 1 : 0);',
+                 '{"save.contcol1", "action", ', '{"save.contcol2", "action", ', '{"save.contring", "bool", ',
+                 '{"save.contringcentre", "bool", ', '{"ring.find", "action", ', '{"ring.info", "info", ',
+                 '{"ring.tint", "action", ', '{"ring.reset", "action", ', '"save.contesc", "", kQbBool',
+                 '"save.contcol1", "next", kQbAction', '"save.contcol2", "next", kQbAction', '"save.contring", "", kQbBool',
+                 '"save.contringcentre", "", kQbBool', '{"save.contring", "*", ', '{"save.contcol1", "*", '):
+        if need not in src: problems.append('TruMenu.cpp: %r missing' % need)
+    wr = fn_body(src, 'void ClWrite(')
+    if 'if (!ClImmOurs(&cur)) {' not in wr or 'FlushInstructionCache(' not in wr:
+        problems.append('TruMenu.cpp: ClWrite must leave a foreign immediate alone and flush the instruction cache')
+    off = fn_body(src, 'void As3LabelOff(')
+    if not (0 <= off.find('ClLabelOff(why);') < off.find('if (!g_as3Swapped) return;')):
+        problems.append('TruMenu.cpp: As3LabelOff must call ClLabelOff before its swap test')
+    if 'ClLabelOn(part);' not in fn_body(src, 'void As3LabelOn(').split('if (g_as3Esc && g_as3Swapped)')[-1]:
+        problems.append('TruMenu.cpp: As3LabelOn must call ClLabelOn only with the ESC pair')
+    if 'ReadDword(0x00a13f58, &m)' not in fn_body(src, 'DWORD RgChainInst(') or \
+            'return RgCheckInst(d) ? d : 0;' not in fn_body(src, 'DWORD RgChainInst('):
+        problems.append('TruMenu.cpp: RgChainInst must read [[[0xa13f58]+4]+0xc] and check the instance')
+    sc = fn_body(src, 'bool RgSetColour(')
+    for need in ('if (!As3MenuNow())', '!RgCheckInst(inst)', '__try {', 'rgba[k] > 1.0f ? 1.0f'):
+        if need not in sc: problems.append('TruMenu.cpp: RgSetColour must hold %r' % need)
+    fg = fn_body(src, 'void RgForget(')
+    if 'kRgSetColour' in fg or 'RgSetColour(' in fg:
+        problems.append('TruMenu.cpp: RgForget must not call into the game (the ring may be freed)')
+    tick = fn_body(src, 'void As3Tick(')
+    for need in ('RgMenuEntered();', 'RgForget();', 'RgFollowTarget('):
+        if need not in tick: problems.append('TruMenu.cpp: As3Tick must call %s' % need)
+    snd = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Sound.cpp'), encoding='utf-8').read()
+    for need in SND3_NOTES + ('"snd.ab", "s22708 78", kQbAction',):
+        if need not in snd: problems.append('TruMenu_Sound.cpp: %s missing (SND3)' % need)
+    for bad in ('"s22711 78", kQbAction', '"s22713 78", kQbAction', '"s26183 78", kQbAction', '"s22714 77 gap=6000"'):
+        if bad in snd: problems.append('TruMenu_Sound.cpp: %s still an A/B row (SND3: game guide)' % bad)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.25 - CL2' not in readme or '\n### TO TEST 0.23.25' not in readme:
+        problems.append('README.md: section "## 0.23.25 - CL2 ..." with "### TO TEST 0.23.25" missing')
+    return problems, 'CL2 + SND3 (label colour per DLC through 0x47760e only while TruMenu\'s; ring glow tint off by ' \
+                     'default, chain [[[0xa13f58]+4]+0xc] + scan, clamped, menu only; A/B rows 22711 / 22713 / 26183 / ' \
+                     '22714 are game guides)'
 
 
 def check_02283():
@@ -14272,6 +14343,10 @@ def main(argv):
     for p in cproblems324: print('Q02324 %s' % p)
     if not cproblems324: print('ok: 0.23.24 %s' % csummary324)
     problems += cproblems324
+    cproblems325, csummary325 = check_02325()   # 0.23.25 (CL2 + SND3)
+    for p in cproblems325: print('Q02325 %s' % p)
+    if not cproblems325: print('ok: 0.23.25 %s' % csummary325)
+    problems += cproblems325
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

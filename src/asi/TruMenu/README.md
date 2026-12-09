@@ -2973,6 +2973,81 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.25 - CL2: Continue colours per DLC, ring glow tint; SND3 A/B rows as game guides (2026-12-09)
+
+Built on 0.23.24 into the workspace folder `local_results/cl2_0912/build` (not installed; md5 and size in the workspace
+`docs\Befund-CL2-0912.md`; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played.
+Why: the owner asked for the Continue colours (2026-12-08 "the colours for text and ring are not built yet, right?",
+2026-12-09 "the colours for continuing DLC and such") - build step 8 of the module plan, part A7 (label) and A8 (ring).
+The decisions E12, E39 - E43 are open; this build uses the recommended start values, each with a switch, none decided.
+Drafts used: `work/cl1_0612/TruMenu_Continue_Colors.cpp` (CL1, label + scan) and `work/ringa_0612/...` (RING-A, the
+chain `[[[0xa13f58]+4]+0xc]` and the clamp).
+
+Changes (core: the ESC colour write in its own section "0.23.25 continue colour", the rest in "0.22.90 continue
+choice", which itself still patches no code; the cut into `TruMenu_Continue.cpp` (E12 A) is not done here - see the
+workspace finding):
+
+- **A7 label colour**: `[Saves] ContinueLabelEsc` (`save.contesc`) is the normal switch "Continue: DLC target coloured",
+  default **1** (was the probe L5, 0). While the centre names "DLC n" (a DLC target picked in the top main menu) the ESC
+  colour immediate 0x47760e (`or eax, 0x63d1f7` in the font flush 0x477360, the only 0x63d1f7 in the exe) holds `[Saves]
+  ContinueColorDlc1` (default `63d1f7`, the game's light blue) or `ContinueColorDlc2` (default `f7c040`, gold); it goes
+  back to 0x63d1f7 when the label goes back, the menu is left, the switch goes off or TruMenu unloads - and only while
+  the immediate still holds TruMenu's value (a foreign value: left alone, one line, colours off). Three byte checks
+  (0x47760a, 0x477612, 0x4775b3) plus the immediate. Side effect by design: every ESC part drawn meanwhile (button
+  names in the prompt line) takes the colour - only in the top main menu with a DLC target. `save.contcol1` /
+  `save.contcol2 <rrggbb|blue|gold|green|red|white|violet|orange|default|next|prev>`; bar rows "Continue: colour DLC 1
+  next" / "... DLC 2 next" step the named colours.
+- **A8 ring glow tint**: `[Saves] ContinueRingTint` (`save.contring`, default **0** = E43: nothing changes until the
+  owner has seen the picture). With 1 the pulsing centre glow (script 7 member 0x324, texture 11 flat blue) gets
+  `ContinueRingDlc1` (`c0c0c0`) / `ContinueRingDlc2` (`40ff40`) while that DLC is the target and its own floats back
+  for the main game. The game's setter 0x5a1180 (UIBitmap slot 14) is called on the game thread, only in the top main
+  menu, after the instance check (9 handles, texts 122 / 123), clamped to 0 .. 1 (the packer 0x474c40 does not clamp)
+  and guarded. The instance comes from `[[[0xa13f58]+4]+0xc]`; when that gives nothing checkable a worker thread scans
+  private RW memory (CL1). Leaving the menu forgets the instance without any call. `[Saves] ContinueRingCentreOnly`
+  (`save.contringcentre`, default 1 = E42 "centre"): 1 = only 0x324, 0 = also the second glow 0x8e8. Note: RING-A found
+  that 0x324 is the focus glow that moves with the focus; "only while it stands in the centre" needs a position
+  property that is not proven - not built (question CL2 F2). A multiplying tint gives only darker / blue-green tones
+  (E41 A); real gold needs a white texture 11 (E41 B, a data step, not built). Commands `ring.find`, `ring.info`,
+  `ring.tint <member> <rrggbb> [alpha] | <member> f <r> <g> <b> [a]`, `ring.reset`.
+- **SND3**: in module Sound the A/B rows 22711 / 22713 / 26183 / 22714 are game guides now (note rows: jump / climb /
+  call in the game and flip the effect switch). Played from the menu they got a handle and an emitter but no voice
+  (`voice made: no`, owner test 2026-12-09 00:09 - 00:10; 22708 `yes (2)`); `snd.ab s<id>` stays as a command,
+  "A/B: grunt (78)" stays a row.
+- Checker `check_02325`; `check_02290` takes ContinueLabelEsc default 1, the SND2 row check takes the SND3 notes.
+
+Module / plugin missing: no other plugin is needed. Byte checks failed = the label keeps the game's colour (one line),
+the ring commands answer "colour setter code differs". No ring instance = nothing tinted (a log line at level 2 only).
+Module Sound off = the SND3 rows are not shown (as every Sound row).
+
+Not built (plan / question): E12 A (the As2 / As3 cut into `TruMenu_Continue.cpp`), E40 P2-a (`ContinueLastPlayedRam`),
+E41 B (white texture), the position check for E42.
+
+### TO TEST 0.23.25
+
+(Claude over TruLink and the log, workspace `docs\Befund-CL2-0912.md` section "Testanleitung"; picture for the owner:
+E43)
+
+- [ ] CL2 T1 start: `TruMenu.log` holds nothing new until the main menu; in the top main menu with a DLC 1 autosave
+      picked (RB): `[Saves] continue colours (CL2): 4 byte checks ok ...` and `[Saves] continue colour (DLC 1): ESC
+      colour 0x63d1f7 -> 0x63d1f7` is not written (same value); RB to DLC 2: `... -> 0xf7c040`; screenshot (region) of
+      the centre: "DLC 2" gold, the rest white.
+- [ ] CL2 T2 RB back to the main game: the label is the game's, `0x47760e` holds `0x63d1f7` again (`menu mem.read
+      0x47760e 4` or the colour line at level 2).
+- [ ] CL2 T3 `menu save.contcol2 red`, `menu save.contcol2 next`, `menu save.contcol2 default`: the picked DLC 2 label
+      follows at once; `[Saves] ContinueColorDlc2` in TruMenu.ini.
+- [ ] CL2 T4 `menu save.contesc 0`: no ESC, game colour; `menu save.contesc 1` again.
+- [ ] CL2 T5 `menu ring.find`, then `menu ring.info`: `inst 0x........ ok`, 4 members with floats (0x324 near 0.75
+      0.75 0.75 1); log `[Ring] find: ... through [[[0xa13f58]+4]+0xc]` (or the scan line).
+- [ ] CL2 T6 "picture for the owner" (E43): `menu ring.tint 324 f7c040`, screenshot (region) of the ring centre,
+      `menu ring.tint 324 40ff40`, screenshot, `menu ring.reset`, screenshot; the three pictures go to the owner.
+- [ ] CL2 T7 `menu save.contring 1`, RB between the targets: `[Ring] glow follows dlc2: 0x324 tinted`; back to main:
+      the game's floats; leave the menu (start a level) and come back: a new find, no crash.
+- [ ] CL2 T8 unload / quit in the main menu with DLC 2 picked: `0x47760e` back to `0x63d1f7` (log `continue label back
+      (unload)` and the colour line).
+- [ ] SND3 T1 page Settings -> Sound -> Compare: rows "Landing 22711 / 22713 (78): jump in the game ...", "Voice sounds
+      26183 ...", "Calls 22714 ..." are notes (no action), "A/B: grunt (78)" plays twice (`[SndAb] A` / `B`).
+- [ ] SND3 T2 in DLC 2: jump with `menu snd.dsp 78 off`, then `on` - the landing sound with / without chorus.
+
 ## 0.23.24 - HN2: hints without stopping really work, time bound to the switch, HN4 countdown (2026-12-09)
 
 Built on 0.23.23 into the workspace folder `local_results/hn2_0912/build` (not installed; md5 and size in the workspace
