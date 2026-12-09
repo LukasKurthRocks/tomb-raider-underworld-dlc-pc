@@ -5399,6 +5399,7 @@ KOPTS_CHANGES = (
     ('0.23.24', ('Hints:AutoHideZero', 'Hints:Countdown', 'Hints:CountdownStyle'), ()),
     ('0.23.25', ('Saves:ContinueColorDlc1', 'Saves:ContinueColorDlc2', 'Saves:ContinueRingTint',
                  'Saves:ContinueRingCentreOnly', 'Saves:ContinueRingDlc1', 'Saves:ContinueRingDlc2'), ()),
+    ('0.23.26', ('Golden:LoadMenu', 'Golden:LoadMenuRows6'), ()),
 )
 
 
@@ -10623,8 +10624,10 @@ def check_02304():
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.4 GR2 part and keep "; 0.23.3 UX2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
     for kind, rows in (('OPTS', 14), ('ITEMS', 19), ('ROWS', 20), ('HELP', 15)):   # 0.23.7 (GR3): + golden.unlocked
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+        # 0.23.26 (GS8): GR2's counts as the floor (check_02326 counts GS8's exactly)
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
     for gone in ('UnlockPauseBy", "0"', '{"golden.style.pause"', 'kQvUnlockPause', 'g_ustPauseBy', '{"DLC2", "DPad", "1"'):
         if gone in src:
             problems.append('TruMenu: %r must be gone (GR2)' % gone)
@@ -12269,7 +12272,10 @@ def check_02326():
     0.23.25 CL2 part. golden.hud recognises the exe form of catalogue entry ours.tu77bd80 by shape (compare 5, table
     operand 0x77bfa4 unchanged, five original targets, sixth entry = push "wp_dlc_gold_shotgun"; jmp 0x77bf6a), once per
     run, one log line; then WnTick writes nothing, RunGoldenHud writes nothing, the row note says "in exe", the row is
-    not greyed, the module state names it. ValGoldenHud still shows the switch (GR2). README section with TO TEST."""
+    not greyed, the module state names it. ValGoldenHud still shows the switch (GR2). B6 (owner E18 / E23): kLmChecks
+    (9 rows), names 353 .. 357 + 16896, INI LoadMenu / LoadMenuRows6 (default 1) read in GoldenReadOptions, items /
+    rows / help rows, LmTick checks first and writes only from a known state (list before count), LsWatchTick read only.
+    README section with TO TEST."""
     problems = []
     src = read_cpp()
     ver = version_text(src)
@@ -12302,11 +12308,49 @@ def check_02326():
         problems.append('TruMenu_Golden.cpp: GoldenModuleState must name the exe form')
     if 'g_wnWant' not in fn_body(golden, 'void ValGoldenHud('):
         problems.append('TruMenu_Golden.cpp: ValGoldenHud must still show the switch (GR2)')
+    # B6 (E18 / E23): the loading screen's weapon menu 8:6
+    for need in ('{0x004ccd03, "c706e87c8400 8b0d50eee700 8b91dc000000 895608 89354c3fa100"},',
+                 '{0x004ca240, "85ff 8b8068020000 7e16 8bcf 8d642400 8b10 8d54120b 83e2fc 03c2 83e901 75f0 8b08 8b5004"},',
+                 'const WORD kLmNames[6] = {353, 354, 355, 356, 357, 16896};',
+                 'kLmPathTu = 0x016b4021, kLmPathPc = 0x016b4201, kLmRowsTu = 6, kGoldenObjectId = 884;',
+                 '{"Golden", "LoadMenu", "1", ', '{"Golden", "LoadMenuRows6", "1", ',
+                 'InterlockedExchange(&g_lmWant, OptInt(ini, "Golden", "LoadMenu") != 0 ? 1 : 0);',
+                 'InterlockedExchange(&g_lrWant, OptInt(ini, "Golden", "LoadMenuRows6") != 0 ? 1 : 0);',
+                 '{"golden.loadmenu", "bool", ', '{"golden.loadrows", "bool", ', '{"golden.loadstate", "info", ',
+                 '"golden.loadmenu", "", kQbBool', '"golden.loadrows", "", kQbBool', '"golden.loadstate", "", kQbInfo',
+                 '{"golden.loadmenu", "", ', '{"golden.loadrows", "", '):
+        if need not in golden: problems.append('TruMenu_Golden.cpp: %r missing (B6)' % need)
+    lm = fn_body(golden, 'void LmTick(')
+    for need in ('if (!LmCheck()) return;', 'if (st < 0) {', 'LmRowsApply(data, w);',
+                 'g_lmWant && (RewardBit(kGoldenIndex) == 1 || g_goldenUnlocked)'):
+        if need not in lm: problems.append('TruMenu_Golden.cpp: LmTick must hold %r' % need)
+    wl = fn_body(golden, 'bool LmWriteList(')
+    if not 0 <= wl.find('data + kLmList, &list') < wl.find('data + kLmCount, &count'):
+        problems.append('TruMenu_Golden.cpp: LmWriteList must write the list before the count when switching on')
+    if 'if (!g_lmFallback) return true;' not in wl:
+        problems.append('TruMenu_Golden.cpp: LmWriteList must never write 16417 back unless it wrote the fallback')
+    st = fn_body(golden, 'int LmState(')
+    if '!LmContextOk(data)' not in st or 'w->rows != 5 && w->rows != kLmRowsTu' not in st:
+        problems.append('TruMenu_Golden.cpp: LmState must check the context words and accept rows 5 or 6 only')
+    if 'Write' in fn_body(golden, 'void LsWatchTick('):
+        problems.append('TruMenu_Golden.cpp: LsWatchTick must only read')
+    tick = fn_body(golden, 'void GoldenTick(')
+    if not 0 <= tick.find('LmTick();') < tick.find('if (!g_goldenOn'):
+        problems.append('TruMenu_Golden.cpp: GoldenTick must run LmTick before the relic part returns')
+    import trumenu_sources
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 16), ('ITEMS', 22), ('ROWS', 23), ('HELP', 17)):   # GR3 + 2 keys / 3 items / 3 rows / 2
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    why = fn_body(golden, 'bool GoldenItemWhy(')
+    if 'GoldenIsLoadMenu(id) && g_lmOk == 0' not in why:
+        problems.append('TruMenu_Golden.cpp: GoldenItemWhy must grey the loading-screen rows when the checks failed')
     readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
     if '\n## 0.23.26 - GS8' not in readme or '\n### TO TEST 0.23.26' not in readme:
         problems.append('README.md: section "## 0.23.26 - GS8 ..." with "### TO TEST 0.23.26" missing')
     return problems, 'GS8 (golden.hud: exe form of ours.tu77bd80 recognised by shape, once, read only; "in exe", ' \
-                     'nothing written)'
+                     'nothing written; B6: loading-screen entry 6 once unlocked, rows 6 as the TU, 9 byte checks, ' \
+                     'words checked, list before count, instance watch read only)'
 
 
 def check_02283():

@@ -2989,14 +2989,27 @@ ours") and greyed the row - true, but misleading (MENU_TO_EXE "Open").
 - Then `WnTick` writes nothing, `menu golden.hud 0|1` answers "in the exe, nothing written" and leaves the switch, the
   row note says `in exe` / `in der exe` (not greyed), the module line (`modules`) names it. The value still shows the switch (GR2).
   With an exe without the entry nothing changes (the memory patch as before).
-- Checker `check_02326`; `check_02325` takes the 0.23.25 part as "before".
+- **B6 loading-screen weapon menu** (generalbank 8:6; owner decisions E18 / E23): every loading screen after a closed
+  one is a new instance whose menu list is built from the init words of the resident section (count +0xed2c, packed
+  list +0xed30, names 353 .. 357). `golden.loadmenu` / `[Golden] LoadMenu` (default 1, sub-module Unlock): **once
+  unlocked** (reward bit 219 or `[Golden] Unlocked`) +0xed30 points to TruMenu's list 353 .. 357, **16896** (the golden
+  item m55 +504) and the count is 6; choosing it makes 8:6 f5 write object id 884 to `[0xe7f204]` (the level start
+  gives it). `golden.loadrows` / `[Golden] LoadMenuRows6` (default 1, sub-module Port): rows word +0xed20 = 6 as in the
+  title update (PC file 5; port fix, the data step follows separately; a file with 6 is taken as it is). The label
+  binding of the golden item (path +0x10cfc [16897, 363], count +0xeda4 = 1) is in the installed data; an old
+  generalbank with the TU name 16417 / 0 gets both as the port fallback and back when switched off. Nine byte checks
+  (manager 0x4ccce0, open 0x4c52c0, close 0x4bdd20, destroy 0x4c7c40, create 0x4c7c06, stdscreenmgr f1 0x79e9a0, list
+  walk 0x4ca22c / 0x4ca240), the context words of the section and the original list are checked before any write; a
+  foreign state = one line, nothing written. `golden.loadstate` (info) and one `[Golden] loading screen 8:6: instance
+  handle ...` line per instance (read only) with `[0xe7f204]`. A loading screen that is open keeps its list.
+- Checker `check_02326`; `check_02325` takes the 0.23.25 part as "before"; `KOPTS_CHANGES` row 0.23.26 (+2 keys).
 
-Module / plugin missing: no other plugin is needed. Module Golden off = no row, no check. A half-patched exe (compare 5
-without the sixth case, or the reverse) stays "refused" as before.
+Module / plugin missing: no other plugin is needed. Module Golden off = no row, no check, no write. A half-patched exe
+(compare 5 without the sixth case, or the reverse) stays "refused" as before. Loading-screen byte checks failed = one
+line, both loading-screen rows grey with the reason.
 
-Not built (plan in the workspace finding, decisions open): B6 sixth entry of the loading-screen weapon choice (E18 /
-E23 decided, the draft `work/gs8a_0612/TruMenu_Golden.cpp` predates MOD1 / GR2 / UX2 and must be merged), RegiveMode
-(E19), SaveAfterUnlock (E20), PDA page 2 / ammo (E24 / E25), SnapId (E26).
+Not built (plan in the workspace finding, decisions open): RegiveMode (E19), SaveAfterUnlock (E20), PDA page 2 / ammo
+(E24 / E25), SnapId (E26); the description of the golden entry in the loading screen (f13 / f14 have no golden case).
 
 ### TO TEST 0.23.26
 
@@ -3009,6 +3022,17 @@ E23 decided, the draft `work/gs8a_0612/TruMenu_Golden.cpp` predates MOD1 / GR2 /
 - [ ] GS8 T3 in DLC 1 with the golden shotgun drawn: its own HUD icon (screenshot, region).
 - [ ] GS8 T4 with an exe without the entry: no "in tru.exe itself" line; `golden.hud 1` patches as before (`HUD name
       kind 5 on`), the icon as in T3.
+- [ ] GS8 T5 start: `[Golden] loading screen: 9 byte checks ok` and `[Golden] loading-screen watch: manager 0x...`;
+      `menu golden.loadstate`: section, `rows 6 (file 5)`, menu `ours (6)` when unlocked, else `original (5)`.
+- [ ] GS8 T6 unlocked (`menu golden.unlocked 1` if needed), start a level from the main menu or change level: the
+      loading screen lists six weapons, the sixth labelled as the golden shotgun (screenshot, region); log `instance
+      handle 0 -> 0x... (NEW instance ...) menu words ours (6), rows 6`.
+- [ ] GS8 T7 choose the golden shotgun there: log `loading screen ended, [0xe7f204] ... -> 884 = the golden shotgun
+      chosen`; in the level it is in slot 1 (`menu weapon.list` or the HUD icon).
+- [ ] GS8 T8 not unlocked (`menu golden.unlocked 0`, a save without bit 219): five entries; `menu golden.loadmenu 0`
+      with unlock: back to five at the next new loading screen (`back to 5 entries`).
+- [ ] GS8 T9 `menu golden.loadrows 0`: `rows 6 -> 5 (the file's value)`; scroll / layout of the menu with 5 and with 6
+      rows compared (screenshots) - open point from Phase 1 (whether 5 rows scroll with 6 entries).
 
 ## 0.23.25 - CL2: Continue colours per DLC, ring glow tint; SND3 A/B rows as game guides (2026-12-09)
 

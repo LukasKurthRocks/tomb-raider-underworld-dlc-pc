@@ -307,6 +307,8 @@ void GoldenNoteTaken(const char *name) {     // weapon.take (game thread)
 void UsAnnounce(const char *why, bool force);
 void UsTick();
 void Wp6Tick();
+void LmTick();                               // 0.23.26 (GS8 B6): loading-screen weapon menu 8:6
+void LsWatchTick();                          // 0.23.26 (GS8 B6): loading-screen instance watch (read only)
 void GrNotePause();                          // 0.23.2 (GR1), section "golden.reset" below
 void GrAfterReload(DWORD now);
 bool UstOpen(const char *why);               // 0.23.3 (UX2), section "sub-module UnlockStyle" below
@@ -357,6 +359,8 @@ void GoldenTick() {
     UsTick();                                // 0.22.99 (GS7): unlock screen 23339 (request, open, release)
     UstTick();                               // 0.23.3 (UX2): styles 1 / 2 - our hint popup (form word, auto-hide)
     Wp6Tick();                               // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
+    LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
+    LsWatchTick();                           // 0.23.26 (GS8 B6): one line per loading-screen instance
     if (!g_goldenOn || !g_weaponOk || !g_slotsOk || !g_p5Ok) return;
     const DWORD now = GetTickCount();
     DWORD player = 0;
@@ -870,6 +874,224 @@ bool RunGoldenPda(const char *arg, char *o, size_t n) {
     Out(o, n, "golden.pda %d (1 = the PDA weapon page lists the golden shotgun as entry 6 once it is unlocked; written "
         "while the PDA is closed; [Golden] PdaEntry keeps it)", on ? 1 : 0);
     return true;
+}
+
+// ---- 0.23.26 (GS8 B6; workspace docs\Befund-GS8-0612.md, docs\Befund-GS8A-0612.md, docs\Befund-GS8-0912.md) ----
+// The loading screen's weapon menu (generalbank 8:6). The loading-screen manager [0xa13f4c] (made once by 0x4ccce0:
+// vtable 0x847ce8, +8 = class id GlobalInfo+0xdc = 6) creates an instance only while its handle +4 is 0 (open 0x4c52c0);
+// 8:6 f4 calls stdscreenmgr f1 = close 0x4bdd20 = destroy 0x4c7c40 at the end of its fade-out, so every loading screen
+// after a closed one is a new instance whose member construction builds the uimenu +476 list (0x4ca180) from the init
+// words of the resident section 8:6: count +0xed2c, packed list +0xed30 ({u32 n, u32 ptr, u16 name}, 12 bytes; names
+// 353 .. 357). Sub-module Unlock, golden.loadmenu / [Golden] LoadMenu (owner 2026-12-09, E18 "yes, once unlocked"):
+// once unlocked (bit 219 or [Golden] Unlocked) +0xed30 points to TruMenu's list 353 .. 357, 16896 (16896 = the golden
+// item m55 +504) and the count is 6; 8:6 f5 then writes object id 884 to [0xe7f204] when it is chosen. Sub-module Port,
+// golden.loadrows / [Golden] LoadMenuRows6 (owner 2026-12-09, E23 "the TU counts here for the port, so 6; a fix"): the
+// rows word +0xed20 = 6 as in the TU (PC 5); the data step comes later, an exe / generalbank that has 6 already is taken
+// as it is. The label binding of the golden item: path +0x10cfc [16897, 363] and count +0xeda4 = 1 (PFX data); an old
+// generalbank with the TU name 16417 and 0 gets both as the port fallback, put back when switched off (never back to
+// 16417 when the file has 16897). Memory only, every word checked; a loading screen that stays open keeps its list.
+const ChCheck kLmChecks[] = {
+    {0x004ccd03, "c706e87c8400 8b0d50eee700 8b91dc000000 895608 89354c3fa100"},   // manager: vtable, +8 = GI+0xdc
+    {0x004c52c0, "a17c40a100 c6800c16010001 8b0d4c3fa100 83790400 7507 8b11 8b4204 ffe0"},   // open: create if +4 == 0
+    {0x004bdd20, "8b0d4c3fa100 8b01 8b5008 ffd2"},                                   // close: vf+8
+    {0x004c7c40, "56 8bf1 8b4e04 85c9 7458 8b01 8b5014 ffd2"},                       // destroy: stop
+    {0x004c7c94, "c7460400000000"},                                                  // ... handle +4 = 0
+    {0x004c7c06, "e835220b00 83c604 50 8bce e8cab3fdff"},                            // create: 0x579e40, handle
+    {0x0079e9a0, "8b4c2404 e977f3d1ff"},                                             // stdscreenmgr f1 = close
+    {0x004ca22c, "8b06 33ff 39b864020000 765c"},                                     // menu list: count impl+0x264
+    {0x004ca240, "85ff 8b8068020000 7e16 8bcf 8d642400 8b10 8d54120b 83e2fc 03c2 83e901 75f0 8b08 8b5004"},   // stride
+};
+const DWORD kLsManager = 0x00a13f4c, kLsManagerVt = 0x00847ce8, kLsChoice = 0x00e7f204, kLmScript = 6;
+const DWORD kLmRows = 0xed20, kLmCount = 0xed2c, kLmList = 0xed30, kLmOrigList = 0x10c90, kLmBind = 0xeda4,
+            kLmPath = 0x10cfc;
+const DWORD kLmPathTu = 0x016b4021, kLmPathPc = 0x016b4201, kLmRowsTu = 6, kGoldenObjectId = 884;
+const WORD kLmNames[6] = {353, 354, 355, 356, 357, 16896};
+DWORD g_lmList[18] = {};                     // 6 x {n = 1, ptr -> name, name}; built once
+volatile LONG g_lmWant = 1, g_lrWant = 1, g_lmOn = 0, g_lrOn = 0;
+int g_lmOk = -1, g_lmRefused = 0;
+DWORD g_lmTick = 0, g_lmData = 0, g_lmRowsOrig = 5;
+bool g_lmFallback = false;                   // the path / binding were written by us (old generalbank)
+DWORD g_lsHandle = 0, g_lsBuilds = 0, g_lsChoiceAtNew = 0;
+int g_lsState = -1;                          // -1 not checked, 0 manager not as expected, 1 watching
+bool LmWordIs(DWORD at, DWORD value) {
+    DWORD v = 0;
+    return ReadDword(at, &v) && v == value;
+}
+bool LmCheck() {
+    if (g_lmOk >= 0) return g_lmOk == 1;
+    for (const ChCheck &k : kLmChecks) {
+        if (HexBytesAt(k.at, k.hex)) continue;
+        g_lmOk = 0;
+        Log(0, "[Golden] loading screen: code differs at 0x%08lx - golden.loadmenu / golden.loadrows off", k.at);
+        return false;
+    }
+    g_lmOk = 1;
+    Log(1, "[Golden] loading screen: %d byte checks ok (manager 0x%08lx, menu list 0x4ca180)",
+        static_cast<int>(_countof(kLmChecks)), kLsManager);
+    return true;
+}
+void LmBuildList() {
+    if (g_lmList[0]) return;
+    for (int i = 0; i < 6; ++i) {
+        g_lmList[3 * i] = 1;
+        g_lmList[3 * i + 1] = reinterpret_cast<DWORD>(&g_lmList[3 * i + 2]);
+        g_lmList[3 * i + 2] = kLmNames[i];
+    }
+}
+// the original 5-entry list of the section (names 353 .. 357, each pointer resolved to its own name word)
+bool LmOrigListOk(DWORD data) {
+    const DWORD list = data + kLmOrigList;
+    for (DWORD i = 0; i < 5; ++i) {
+        const DWORD e = list + 12 * i;
+        if (!LmWordIs(e, 1) || !LmWordIs(e + 4, e + 8) || !LmWordIs(e + 8, 353 + i)) return false;
+    }
+    return LmWordIs(list + 60, 0);
+}
+// fixed context words of the menu init and the golden item's binding (pointers resolved in memory)
+bool LmContextOk(DWORD data) {
+    return LmWordIs(data + 0xed1c, 1) && LmWordIs(data + 0xed24, 1) && LmWordIs(data + 0xed28, 0) &&
+           LmWordIs(data + 0xeda0, data + kLmBind) && LmWordIs(data + 0xeda8, data + 0x10cf0) &&
+           LmWordIs(data + 0x10cf0, 0xffffffff) && LmWordIs(data + 0x10cf4, 2) &&
+           LmWordIs(data + 0x10cf8, data + kLmPath) && LmOrigListOk(data);
+}
+struct LmWords { DWORD rows, count, list, bind, path; };
+bool LmRead(DWORD data, LmWords *w) {
+    return ReadDword(data + kLmRows, &w->rows) && ReadDword(data + kLmCount, &w->count) &&
+           ReadDword(data + kLmList, &w->list) && ReadDword(data + kLmBind, &w->bind) && ReadDword(data + kLmPath, &w->path);
+}
+bool LmBindPc(const LmWords &w) { return w.path == kLmPathPc && w.bind == 1; }
+bool LmBindOld(const LmWords &w) { return w.path == kLmPathTu && w.bind == 0; }
+// list state: 0 = the original 5 entries, 1 = ours, -1 = other words (refused); rows 5 or 6 either way
+int LmState(DWORD data, LmWords *w) {
+    if (!LmContextOk(data) || !LmRead(data, w)) return -1;
+    if (w->rows != 5 && w->rows != kLmRowsTu) return -1;
+    const bool orig = w->count == 5 && w->list == data + kLmOrigList && (LmBindPc(*w) || LmBindOld(*w));
+    const bool ours = w->count == 6 && w->list == reinterpret_cast<DWORD>(&g_lmList[0]) && LmBindPc(*w);
+    return ours ? 1 : (orig ? 0 : -1);
+}
+void LmRefuse(const char *why) {
+    if (g_lmRefused++) return;
+    Log(0, "[Golden] loading-screen menu (generalbank 8:6): %s - nothing written", why);
+}
+// order: on = list first, then the count (a count of 6 never meets the 5-entry list); off = count first
+bool LmWriteList(DWORD data, bool on, const LmWords &w) {
+    const DWORD count = on ? 6 : 5, list = on ? reinterpret_cast<DWORD>(&g_lmList[0]) : data + kLmOrigList;
+    if (on) {
+        if (LmBindOld(w)) {                  // port fallback: an old generalbank without the PFX words
+            const DWORD path = kLmPathPc, bind = 1;
+            if (!WriteBytes(data + kLmPath, &path, 4) || !WriteBytes(data + kLmBind, &bind, 4)) return false;
+            g_lmFallback = true;
+        }
+        return WriteBytes(data + kLmList, &list, 4) && WriteBytes(data + kLmCount, &count, 4);
+    }
+    if (!WriteBytes(data + kLmCount, &count, 4) || !WriteBytes(data + kLmList, &list, 4)) return false;
+    if (!g_lmFallback) return true;          // never back to 16417 when the file has 16897
+    const DWORD path = kLmPathTu, bind = 0;
+    g_lmFallback = false;
+    return WriteBytes(data + kLmBind, &bind, 4) && WriteBytes(data + kLmPath, &path, 4);
+}
+// a new section copy (first sight, or the generalbank was loaded again): its rows word is the file's value
+void LmNewSection(DWORD data, int st, const LmWords &w) {
+    if (data == g_lmData) return;
+    g_lmData = data;
+    g_lmFallback = false;
+    g_lmRowsOrig = w.rows;
+    Log(1, "[Golden] loading-screen menu: script 8:%lu section 0x%08lx, %s, rows %lu; golden label binding %s", kLmScript,
+        data, st ? "6 entries (ours)" : "5 entries (original)", w.rows,
+        LmBindPc(w) ? "[16897, 363] / 1 (PFX data)" : "[16417, 363] / 0 (old generalbank: port fallback when on)");
+}
+void LmRowsApply(DWORD data, const LmWords &w) {
+    const DWORD rows = g_lrWant ? kLmRowsTu : g_lmRowsOrig;
+    InterlockedExchange(&g_lrOn, w.rows == kLmRowsTu ? 1 : 0);
+    if (w.rows == rows) return;
+    if (!WriteBytes(data + kLmRows, &rows, 4)) { LmRefuse("rows write failed"); return; }
+    InterlockedExchange(&g_lrOn, rows == kLmRowsTu ? 1 : 0);
+    Log(1, "[Golden] loading-screen menu (8:6 +0xed20): rows %lu -> %lu (%s)", w.rows, rows,
+        rows == kLmRowsTu ? "TU value, port fix E23" : "the file's value");
+}
+// game thread (GoldenTick), once a second; also outside a level (a loading screen from the main menu)
+void LmTick() {
+    const DWORD now = GetTickCount();
+    if (g_lmTick && now - g_lmTick < 1000) return;
+    g_lmTick = now ? now : 1;
+    if (!LmCheck()) return;
+    const DWORD obj = S5ScriptObject(kLmScript);
+    DWORD data = 0;
+    if (!obj || !ReadDword(obj + 8, &data) || !data) { g_lmData = 0; return; }
+    if (data != g_lmData) g_lmRefused = 0;
+    LmWords w = {};
+    const int st = LmState(data, &w);
+    if (st < 0) { LmRefuse("the menu init words are neither the original nor ours"); return; }
+    LmNewSection(data, st, w);
+    LmRowsApply(data, w);
+    InterlockedExchange(&g_lmOn, st);
+    const bool want = g_lmWant && (RewardBit(kGoldenIndex) == 1 || g_goldenUnlocked);
+    if ((st == 1) == want) return;
+    LmBuildList();
+    if (!LmWriteList(data, want, w)) { LmRefuse("write failed"); return; }
+    InterlockedExchange(&g_lmOn, want ? 1 : 0);
+    Log(1, "[Golden] loading-screen menu (8:6 +0xed2c / +0xed30%s): %s - %s", g_lmFallback ? " / +0xeda4 / +0x10cfc port "
+        "fallback" : "", want ? "6 entries, golden shotgun 6th (item 16896)" : "back to 5 entries",
+        g_lsHandle ? "a loading screen is open now and keeps its list; the next new one shows it" :
+                     "the next loading screen shows it");
+}
+// the loading-screen instance (read only, every frame): every change of [[0xa13f4c]+4] with the build count and
+// [0xe7f204] (the chosen start weapon, 884 = wp_dlc_gold_shotgun) - the live evidence of "new instance per screen"
+bool LsManager(DWORD *manager) {
+    DWORD vt = 0, cls = 0;
+    return ReadDword(kLsManager, manager) && *manager && ReadDword(*manager, &vt) && vt == kLsManagerVt &&
+           ReadDword(*manager + 8, &cls) && cls == kLmScript;
+}
+void LsNoteEnd(DWORD choice) {
+    Log(1, "[Golden] loading screen ended, [0xe7f204] %lu -> %lu%s", g_lsChoiceAtNew, choice,
+        choice == g_lsChoiceAtNew ? " (unchanged)" : (choice == kGoldenObjectId ? " = the golden shotgun chosen" :
+                                                                                  " (another weapon chosen)"));
+}
+void LsWatchTick() {
+    DWORD manager = 0, handle = 0, choice = 0;
+    if (g_lmOk != 1) return;
+    if (!LsManager(&manager)) {
+        if (g_lsState == 1) Log(1, "[Golden] loading-screen watch: manager [0x%08lx] gone / not the 8:6 manager", kLsManager);
+        g_lsState = 0;
+        return;
+    }
+    if (g_lsState != 1) Log(1, "[Golden] loading-screen watch: manager 0x%08lx (vtable 0x%08lx, class 8:%lu)", manager,
+                            kLsManagerVt, kLmScript);
+    g_lsState = 1;
+    if (!ReadDword(manager + 4, &handle) || handle == g_lsHandle) return;
+    ReadDword(kLsChoice, &choice);
+    if (handle) ++g_lsBuilds;
+    Log(1, "[Golden] loading screen 8:6: instance handle 0x%08lx -> 0x%08lx (%s, build #%lu of this run); menu words %s, "
+           "rows %s; [0xe7f204] = %lu%s", g_lsHandle, handle, handle ? (g_lsHandle ? "replaced" : "NEW instance - its "
+           "menu list is built now") : "destroyed", g_lsBuilds, g_lmOn == 1 ? "ours (6)" : "original (5)",
+        g_lrOn == 1 ? "6" : "5", choice, choice == kGoldenObjectId ? " (wp_dlc_gold_shotgun)" : "");
+    if (handle && !g_lsHandle) g_lsChoiceAtNew = choice;
+    if (!handle && g_lsHandle) LsNoteEnd(choice);
+    g_lsHandle = handle;
+}
+void ValGoldenLoadMenu(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_lmWant)); }
+bool RunGoldenLoadMenu(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_lmWant != 0);
+    InterlockedExchange(&g_lmWant, on ? 1 : 0);
+    Out(o, n, "golden.loadmenu %d (1 = once unlocked the loading screen's weapon menu lists the golden shotgun as entry 6; "
+        "written within a second, used by the next loading screen; [Golden] LoadMenu keeps it)", on ? 1 : 0);
+    return true;
+}
+void ValGoldenLoadRows(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_lrWant)); }
+bool RunGoldenLoadRows(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_lrWant != 0);
+    InterlockedExchange(&g_lrWant, on ? 1 : 0);
+    Out(o, n, "golden.loadrows %d (1 = rows word 8:6 +0xed20 = 6 as in the TU, port fix; 0 = the file's value; written "
+        "within a second; [Golden] LoadMenuRows6 keeps it)", on ? 1 : 0);
+    return true;
+}
+void ValGoldenLoadState(char *o, size_t n) {
+    DWORD manager = 0, choice = 0;
+    ReadDword(kLsChoice, &choice);
+    Out(o, n, "checks %s, section 0x%08lx, menu %s, rows %s (file %lu)%s, manager %s, handle 0x%08lx, builds %lu, "
+        "[0xe7f204] = %lu", g_lmOk > 0 ? "ok" : (g_lmOk < 0 ? "not run yet" : "FAILED"), g_lmData,
+        g_lmOn == 1 ? "ours (6)" : "original (5)", g_lrOn == 1 ? "6" : "5", g_lmRowsOrig,
+        g_lmFallback ? ", label binding port fallback" : "", LsManager(&manager) ? "ok" : "-", g_lsHandle, g_lsBuilds, choice);
 }
 
 // ---- 0.23.2 (GR1, owner 2026-12-07 19:47): golden.reset - the reset in one button ----
@@ -1576,6 +1798,21 @@ bool GoldenHudNote(bool de, char *o, size_t n) {
     Out(o, n, "%s", g_wnWant ? (de ? "wartet" : "waits") : (de ? "noch aktiv" : "still on"));
     return true;
 }
+// 0.23.26 (GS8 B6)
+bool GoldenLoadMenuNote(bool de, char *o, size_t n) {
+    if (!g_lmWant) return false;
+    if (g_lmRefused) Out(o, n, "%s", de ? "abgelehnt" : "refused");
+    else if (g_lmOn == 1) Out(o, n, "%s", de ? "6 Eintr\303\244ge" : "6 entries");
+    else if (!GoldenUnlockedNow()) Out(o, n, "%s", de ? "wartet auf Freischaltung" : "waits for unlock");
+    else Out(o, n, "%s", de ? "wartet auf Ladebildschirm-Daten" : "waits for the loading-screen data");
+    return true;
+}
+bool GoldenLoadRowsNote(bool de, char *o, size_t n) {
+    if (g_lmRefused) { Out(o, n, "%s", de ? "abgelehnt" : "refused"); return true; }
+    if (!g_lmData) return false;
+    Out(o, n, de ? "Zeilen %s (Datei %lu)" : "rows %s (file %lu)", g_lrOn == 1 ? "6" : "5", g_lmRowsOrig);
+    return true;
+}
 bool GoldenEnabledNote(bool de, char *o, size_t n) {
     if (!g_goldenOn) return false;
     if (GoldenHas()) Out(o, n, "%s", de ? "im Platz" : "in slot");
@@ -1596,6 +1833,8 @@ bool GoldenRowNote(const char *id, bool de, char *o, size_t n) {
     if (!_stricmp(id, "golden.hud")) return GoldenHudNote(de, o, n);
     if (!_stricmp(id, "golden.enabled")) return GoldenEnabledNote(de, o, n);
     if (!_stricmp(id, "golden.hold")) return GoldenHoldNote(de, o, n);
+    if (!_stricmp(id, "golden.loadmenu")) return GoldenLoadMenuNote(de, o, n);   // 0.23.26 (GS8 B6)
+    if (!_stricmp(id, "golden.loadrows")) return GoldenLoadRowsNote(de, o, n);
     return false;
 }
 
@@ -1613,6 +1852,8 @@ void GoldenReadOptions(const char *ini) {
     InterlockedExchange(&g_usTitle, OptInt(ini, "Golden", "ScreenTitle") != 0 ? 1 : 0);       // 0.22.99 (GS7, A14)
     InterlockedExchange(&g_usSentence, OptInt(ini, "Golden", "ScreenSentence") != 0 ? 1 : 0); // 0.23.0 (GI1)
     InterlockedExchange(&g_wp6Want, OptInt(ini, "Golden", "PdaEntry") != 0 ? 1 : 0);          // 0.22.99 (GS7, B3)
+    InterlockedExchange(&g_lmWant, OptInt(ini, "Golden", "LoadMenu") != 0 ? 1 : 0);           // 0.23.26 (GS8 B6, E18)
+    InterlockedExchange(&g_lrWant, OptInt(ini, "Golden", "LoadMenuRows6") != 0 ? 1 : 0);      // 0.23.26 (GS8 B6, E23)
     UstReadOptions(ini);                                                                       // 0.23.3 (UX2)
     g_unlockOwner = UstOwner;                // the core's [Hints] pause / auto-hide walk asks the sub-module
     g_qbRowNote = GoldenRowNote;             // 0.23.4 (GR2): the state beside the switch rows, the status row
@@ -1624,6 +1865,8 @@ void GoldenWeaponNote(const char *name, bool given) {
 }
 // the sub-module of an item: Port = golden.hud, Unlock = every other golden.* item
 bool GoldenIsPort(const char *id) { return !_stricmp(id, "golden.hud"); }
+// 0.23.26 (GS8 B6): both loading-screen items (Unlock golden.loadmenu, Port golden.loadrows) need the 9 byte checks
+bool GoldenIsLoadMenu(const char *id) { return !_stricmp(id, "golden.loadmenu") || !_stricmp(id, "golden.loadrows"); }
 const char *GoldenUnlockWhy() {
     if (!g_weaponOk) return "Unlock: byte check of WM::GiveWeaponByName / main state failed (TruMenu.log '0.3 checks')";
     if (!g_slotsOk) return "Unlock: byte checks of the weapon slots failed (TruMenu.log '0.4 checks')";
@@ -1633,6 +1876,11 @@ const char *GoldenUnlockWhy() {
 // true + reason = the item's sub-module has no state now (rows greyed, commands refused); cheap (flags only)
 bool GoldenItemWhy(const char *id, char *why, size_t n) {
     if (UstIsItem(id)) return UstItemWhy(id, why, n);   // 0.23.3 (UX2): sub-module UnlockStyle
+    if (GoldenIsLoadMenu(id) && g_lmOk == 0) {
+        Out(why, n, "Loading screen: byte checks of the 8:6 manager / menu list failed (TruMenu.log [Golden] loading screen)");
+        return true;
+    }
+    if (!_stricmp(id, "golden.loadrows")) return false;   // Port part: needs only the loading-screen checks
     if (GoldenIsPort(id)) {
         if (g_wnExe || !g_wnRefused) return false;   // 0.23.26 (GS8): in the exe = not greyed, the note says so
         Out(why, n, "Port: bytes at 0x%08lx are neither the original nor ours (TruMenu.log [Golden] HUD name)", kWnCmp);
@@ -1645,11 +1893,13 @@ bool GoldenItemWhy(const char *id, char *why, size_t n) {
 }
 void GoldenModuleState(char *o, size_t n) {
     const char *unlock = GoldenUnlockWhy();
-    Out(o, n, "Port (HUD name kind 5) %s, patched %ld; Unlock (relic %d) %s, screen 23339 checks %s, PDA entry 6 %ld; "
-        "UnlockStyle %ld, hold %ld, popup checks %s",
-        g_wnExe ? "in exe (ours.tu77bd80)" : (g_wnRefused ? "refused (foreign bytes)" : (g_wnWant ? "wanted" : "off")), static_cast<LONG>(g_wnOn), kGoldenIndex,
+    Out(o, n, "Port (HUD name kind 5) %s, patched %ld, loading-screen rows %s; Unlock (relic %d) %s, screen 23339 checks "
+        "%s, PDA entry 6 %ld, loading-screen entry 6 %ld (checks %s); UnlockStyle %ld, hold %ld, popup checks %s",
+        g_wnExe ? "in exe (ours.tu77bd80)" : (g_wnRefused ? "refused (foreign bytes)" : (g_wnWant ? "wanted" : "off")),
+        static_cast<LONG>(g_wnOn), g_lrOn == 1 ? "6" : "5", kGoldenIndex,
         unlock[0] ? unlock : (g_goldenOn ? "on" : "off"),
         g_usChecked > 0 ? "ok" : (g_usChecked < 0 ? "FAILED (toast)" : "not run yet"), static_cast<LONG>(g_wp6On),
+        static_cast<LONG>(g_lmOn), g_lmOk > 0 ? "ok" : (g_lmOk < 0 ? "not run yet" : "FAILED"),
         static_cast<LONG>(g_ustStyle), static_cast<LONG>(g_ustHold),
         g_ustChecked > 0 ? "ok" : (g_ustChecked < 0 ? "FAILED (23339)" : "not run yet"));
 }
@@ -1682,6 +1932,12 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
     {"Golden", "PdaEntry", "1", "0.22.99 (GS7, golden.pda): 1 = once unlocked the PDA weapon page (g_pda 3360) lists the "
                                 "golden shotgun as entry 6 (memory\nonly, words checked, written while the PDA is closed); "
                                 "0 = five entries as the original"},
+    // 0.23.26 (GS8 B6): the loading screen's weapon menu (generalbank 8:6)
+    {"Golden", "LoadMenu", "1", "0.23.26 (GS8, golden.loadmenu): 1 = once unlocked the loading screen's weapon menu "
+                                "(generalbank 8:6) lists the golden shotgun as\nentry 6 (memory only, words checked; the next "
+                                "new loading screen shows it); 0 = five entries as the original"},
+    {"Golden", "LoadMenuRows6", "1", "0.23.26 (GS8, golden.loadrows): 1 = the rows word of that menu (8:6 +0xed20) is 6 as "
+                                     "in the title update (port fix; the PC\nfile has 5); 0 = the file's value"},
     // 0.23.3 (UX2): sub-module UnlockStyle
     {"Golden", "UnlockStyle", "0", "0.23.3 (UX2, golden.style): the look of the unlock message - 0 = screen 23339 corrected "
                                    "(weapon name above the sentence, both\ncentred), 1 = like the DLC 2 hint (the game's "
@@ -1727,6 +1983,17 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.pda", "bool", "0.22.99 [Golden] PdaEntry: 1 = once unlocked the PDA weapon page (g_pda 3360 f8) adds the golden "
                            "shotgun as entry 6 (7 words in its empty line markers, memory only, words checked)", false,
      ValGoldenPda, RunGoldenPda, kTmSet, "Golden:PdaEntry"},   // 0.23.13 (ST2)
+    // 0.23.26 (GS8 B6): the loading screen's weapon menu (generalbank 8:6)
+    {"golden.loadmenu", "bool", "0.23.26 [Golden] LoadMenu: 1 = once unlocked the loading screen's weapon menu (8:6) lists "
+                                "the golden shotgun as entry 6 (count +0xed2c 6, list +0xed30 ours; memory only, words "
+                                "checked; the next new loading screen shows it)", false, ValGoldenLoadMenu,
+     RunGoldenLoadMenu, kTmSet, "Golden:LoadMenu"},
+    {"golden.loadrows", "bool", "0.23.26 [Golden] LoadMenuRows6: 1 = rows word 8:6 +0xed20 = 6 as in the title update "
+                                "(port fix, PC file 5); 0 = the file's value", false, ValGoldenLoadRows, RunGoldenLoadRows,
+     kTmSet, "Golden:LoadMenuRows6"},
+    {"golden.loadstate", "info", "0.23.26: loading-screen menu 8:6 - byte checks, section, entries, rows, label binding, "
+                                 "manager handle, instances built, [0xe7f204] (884 = golden shotgun chosen)", false,
+     ValGoldenLoadState, nullptr},
     {"golden.sentence", "bool", "0.23.0 [Golden] ScreenSentence: 1 = the developer sentence of screen 23339 shows - the 10 "
                                 "init words of m2 (uidebugtext) as on the Xbox before the screen is created (memory only, "
                                 "checked); 0 = the installed words", false, ValGoldenSentence, RunGoldenSentence,
@@ -1804,6 +2071,13 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     {"Freischalt-Meldung: Stand", "Unlock message: state", "golden.style.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"PDA-Waffenseite: Goldene als 6. Eintrag", "PDA weapon page: golden shotgun as entry 6", "golden.pda", "", kQbBool, -1,
      kQcNone, 0, kQbWhite, 0},
+    // 0.23.26 (GS8 B6): the loading screen's weapon menu
+    {"Ladebildschirm: Goldene als 6. Eintrag", "Loading screen: golden shotgun as entry 6", "golden.loadmenu", "", kQbBool,
+     -1, kQcNone, 0, kQbWhite, 0},
+    {"Ladebildschirm: 6 Zeilen wie TU (Port)", "Loading screen: 6 rows as the TU (port)", "golden.loadrows", "", kQbBool,
+     -1, kQcNone, 0, kQbWhite, 0},
+    {"Ladebildschirm-Men\303\274: Stand", "Loading-screen menu: state", "golden.loadstate", "", kQbInfo, -1, kQcNone, 0,
+     kQbWhite, 0},
 };
 const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     // 0.23.0 (GI1)
@@ -1837,11 +2111,16 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
                                 "minus = up"},
     {"golden.style.sentencey", "", "Nur Stil 0: Oberkante des Satzes|Style 0 only: top of the sentence"},
     {"golden.style.hintsec", "", "Nur Stil 2: Anzeigedauer oben rechts|Style 2 only: display time top right"},
+    // 0.23.26 (GS8 B6)
+    {"golden.loadmenu", "", "Nach dem Freischalten 6. Eintrag beim Ladebildschirm|After the unlock entry 6 at the "
+                            "loading screen"},
+    {"golden.loadrows", "", "Zeilen-Wort 6 wie die TU (Port-Fix); aus = Datei|Rows word 6 as the TU (port fix); off = "
+                            "file"},
 };
 const TmSub kGoldenSubs[] = {
-    {"Port", "Port: HUD-Name Waffenart 5", "Port: HUD name weapon kind 5"},
-    {"Unlock", "Freischaltung: Relikt, Bildschirm 23339, Nachgabe, PDA-Eintrag 6",
-     "Unlock: relic, screen 23339, give-back, PDA entry 6"},
+    {"Port", "Port: HUD-Name Waffenart 5, Ladebildschirm 6 Zeilen", "Port: HUD name weapon kind 5, loading screen 6 rows"},
+    {"Unlock", "Freischaltung: Relikt, Bildschirm 23339, Nachgabe, PDA-Eintrag 6, Ladebildschirm-Eintrag 6",
+     "Unlock: relic, screen 23339, give-back, PDA entry 6, loading-screen entry 6"},
     {"UnlockStyle", "Freischalt-Meldung: Stil 0 - 3 (23339 / wie Hinweis), Anhalten (golden.hold)",
      "Unlock message: style 0 - 3 (23339 / like a hint), hold (golden.hold)"},   // 0.23.3 (UX2), 0.23.4 (GR2)
 };
