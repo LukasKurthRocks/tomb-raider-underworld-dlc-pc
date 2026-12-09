@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.24 (build HN2 2026-12-09, hints: HnScreenClass by the ScriptType - the hint "
+const char *const kVersion = "TruMenu 0.23.25 (build CL2 2026-12-09, Continue colours: \"DLC n\" in the ring centre in "
+    "its own colour per DLC ([Saves] ContinueLabelEsc 1, ContinueColorDlc1 / Dlc2), ring glow tint per target ([Saves] "
+    "ContinueRingTint 0 = off until the picture is seen, ContinueRingCentreOnly 1; ring.find / ring.info / ring.tint / "
+    "ring.reset); SND3: the A/B rows landing / voice / calls are game guides (the menu play makes no voice); before: "
+    "0.23.24 HN2 2026-12-09, hints: HnScreenClass by the ScriptType - the hint "
     "popups and 23339 are found, hints.nofreeze lets the world run; one [Hints] line per screen that still stops; the time "
     "is bound to hints.nofreeze (AutoHideMs 1000 .. 60000, [Hints] AutoHideZero), 23339 follows it (UnlockScreen default "
     "1), grey rows with the reason; HN4 hints.countdown: the time left of a hint at the top centre; before: 0.23.23 TRB5 "
@@ -657,9 +661,20 @@ const OptDef kOpts[] = {
     {"Saves", "ContinueLabel", "3", "0.22.90: the game texts whose pointer is swapped while a DLC autosave is picked: 1 = "
                                     "text 122 (RESUME GAME), 2 = text 123\n(PLAY GAME), 3 = both, 0 = no label (LB / RB "
                                     "still pick; TruMenu.log line \"continue menu (L3)\" prints both texts)"},
-    {"Saves", "ContinueLabelEsc", "0", "0.22.90 (save.contesc): colour probe L5 - 1 = the label holds ESC (0x1b) around "
-                                       "\"DLC n\"; light blue there = colouring is\npossible, odd glyphs = it is not. "
-                                       "A test switch, leave 0"},
+    {"Saves", "ContinueLabelEsc", "1", "0.22.90 (save.contesc); 0.23.25 (CL2): 1 = \"DLC n\" in the Continue label is "
+                                       "coloured (ESC 0x1b around it, colour\nContinueColorDlc1 / ContinueColorDlc2); 0 = "
+                                       "the game's colour, as 0.23.24"},
+    {"Saves", "ContinueColorDlc1", "63d1f7", "0.23.25 (CL2, save.contcol1): colour of \"DLC 1\" in the Continue label, RGB "
+                                             "hex; 63d1f7 = the game's own light blue"},
+    {"Saves", "ContinueColorDlc2", "f7c040", "0.23.25 (CL2, save.contcol2): colour of \"DLC 2\" in the Continue label, RGB "
+                                             "hex (f7c040 gold)"},
+    {"Saves", "ContinueRingTint", "0", "0.23.25 (CL2, save.contring): 1 = the pulsing glow in the ring centre follows the "
+                                       "Continue target (a multiplying tint\nof the blue texture: only darker / blue-green "
+                                       "tones); 0 = the game's glow (start value until the owner has seen the picture)"},
+    {"Saves", "ContinueRingCentreOnly", "1", "0.23.25 (CL2, save.contringcentre): 1 = only the centre glow 0x324 is "
+                                             "tinted; 0 = also the second glow 0x8e8"},
+    {"Saves", "ContinueRingDlc1", "c0c0c0", "0.23.25 (CL2): glow tint for DLC 1, RGB hex (c0c0c0 = the game's)"},
+    {"Saves", "ContinueRingDlc2", "40ff40", "0.23.25 (CL2): glow tint for DLC 2, RGB hex - multiplies the blue texture"},
     {"Radial", "Enabled", "0", "0.10: 1 = radial menu: hold HoldButtons for HoldMs - a ring of up to 8 entries from "
                                "TruMenu.radial.txt next to tru.exe,\nhow it is used says Mode; a short press opens TruMenu as "
                                "before (at the release when\nHoldButtons = [Menu] ToggleButtons); 0 = TruMenu exactly as 0.9 "
@@ -36156,6 +36171,69 @@ void ValDlcMark(char *o, size_t n) {
 }
 // ---- end of 0.22.81 continue picks the file ----
 // ======================================================================================================================
+// ---- 0.23.25 continue colour (CL2, build step 8 part A7; draft CL1 work/cl1_0612/TruMenu_Continue_Colors.cpp): the
+// label colour per DLC target. The font flush 0x477360 paints the part between two ESC (0x1b) in ONE colour: 0x47760a
+// `shl eax, 0x18` + 0x47760d `or eax, 0x63d1f7` (immediate at 0x47760e, the only 0x63d1f7 in the exe), alpha from the
+// text entry. While the label names DLC n ([Saves] ContinueLabelEsc 1, now the normal switch, default 1) the immediate
+// holds [Saves] ContinueColorDlc<n> (RGB); it goes back to 0x63d1f7 when the label goes back, the switch goes off or
+// TruMenu unloads - only while the immediate still holds TruMenu's value. Side effect by design of the flush: every ESC
+// part drawn while the immediate is changed takes the colour (the locals tables hold no ESC; ESC only wraps button
+// names, UIText 0x5a7c20) - the immediate is changed only in the top main menu while a DLC target is picked. Callers:
+// ClLabelOn / ClLabelOff in the section "0.22.90 continue choice" below.
+const DvCheck kClChecks[] = {
+    {0x0047760a, "c1e018 0d"},                       // shl eax, 0x18; or eax, imm32 - the immediate is checked apart
+    {0x00477612, "d96c2418 03f9 89442454"},          // fldcw; add edi, ecx; mov [esp+0x54], eax (the glyph colour)
+    {0x004775b3, "83fb1b 0f8582000000 8074241b01"},  // cmp ebx, 0x1b; jne; xor byte [esp+0x1b], 1 (ESC toggles)
+};
+const DWORD kClImm = 0x0047760e, kClOrig = 0x0063d1f7;
+DWORD g_clRgb[3] = {kClOrig, 0x0063d1f7, 0x00f7c040};   // [Saves] -, ContinueColorDlc1, ContinueColorDlc2 (0x00RRGGBB)
+int g_clChk = 0;                                    // 0 = not checked, 1 = ok, -1 = failed / foreign value
+DWORD g_clMine = 0;                                 // the value TruMenu wrote (0 = the original is there)
+char g_clWhy[96] = "not checked yet";
+
+void ClCheck() {
+    DWORD at = 0, imm = 0;
+    const bool code = DvChecks(kClChecks, sizeof(kClChecks) / sizeof(kClChecks[0]), &at);
+    const bool orig = ReadDword(kClImm, &imm) && imm == kClOrig;
+    g_clChk = code && orig ? 1 : -1;
+    if (!code) Out(g_clWhy, sizeof(g_clWhy), "font flush differs at 0x%08lx", at);
+    else if (!orig) Out(g_clWhy, sizeof(g_clWhy), "immediate 0x47760e = 0x%08lx, not 0x63d1f7 (another patch?)", imm);
+    else Out(g_clWhy, sizeof(g_clWhy), "ok");
+    Log(g_clChk > 0 ? 1 : 0, "[Saves] continue colours (CL2): %d byte checks %s (ESC colour 0x47760e); DLC 1 %06lx, DLC 2 "
+        "%06lx%s", static_cast<int>(sizeof(kClChecks) / sizeof(kClChecks[0])) + 1, g_clWhy, g_clRgb[1], g_clRgb[2],
+        g_clChk > 0 ? "" : " - the label keeps the game's colour");
+}
+// the immediate holds the original or TruMenu's own value (anything else: leave it)
+bool ClImmOurs(DWORD *cur) {
+    if (!ReadDword(kClImm, cur)) return false;
+    return *cur == kClOrig || (g_clMine && *cur == g_clMine);
+}
+// game thread; want = 0x00RRGGBB (kClOrig = back to the game's colour)
+void ClWrite(DWORD want, const char *why) {
+    DWORD cur = 0;
+    if (g_clChk == 0) ClCheck();
+    if (g_clChk <= 0) return;
+    want &= 0x00ffffff;                             // the top byte is ORed into the alpha: always 0
+    if (!ClImmOurs(&cur)) {
+        g_clChk = -1;
+        Out(g_clWhy, sizeof(g_clWhy), "immediate changed by someone else (0x%08lx)", cur);
+        Log(0, "[Saves] continue colour: 0x47760e holds 0x%08lx (not 0x63d1f7, not TruMenu's) - left alone, colours off", cur);
+        return;
+    }
+    if (cur == want) {
+        g_clMine = want == kClOrig ? 0 : want;
+        return;
+    }
+    if (!WriteBytes(kClImm, &want, sizeof(want))) {   // code page: protect, copy, flush
+        Log(0, "[Saves] continue colour: 0x47760e not writable - stays 0x%08lx", cur);
+        return;
+    }
+    FlushInstructionCache(GetCurrentProcess(), reinterpret_cast<void *>(kClImm), 4);
+    g_clMine = want == kClOrig ? 0 : want;
+    Log(want == kClOrig ? 2 : 1, "[Saves] continue colour (%s): ESC colour 0x%06lx -> 0x%06lx", why, cur & 0xffffff, want);
+}
+// ---- end of 0.23.25 continue colour ----
+// ======================================================================================================================
 // ---- 0.22.90 (M44e-4 part 2 = M44e step 3): LB / RB pick the autosave "Continue" starts, the centre label follows ----
 // Static (workspace docs/Befund-M44e-Fortsetzen-Autosaves-0212.md C.2 / C.4; ENGINE 6.2 "Continue choice"): the main
 // menu's centre is a cdc::UIText of the ring script (generalbank 7); its draw 0x5a7e40 fetches the text EVERY frame by
@@ -36253,8 +36331,68 @@ bool As3LabelOurs() {
     }
     return g_as3Swapped;
 }
+// 0.23.25 (CL2, A7): the label colour per DLC - the ESC colour write (ClWrite) is its own section "0.23.25 continue
+// colour" above this one (the continue choice itself patches no code)
+void ClLabelOn(int part) {
+    if (part < 1 || part > 2) return;
+    ClWrite(g_clRgb[part], part == 1 ? "DLC 1" : "DLC 2");
+}
+void ClLabelOff(const char *why) {
+    if (!g_clMine) return;
+    ClWrite(kClOrig, why);
+}
+// colour arguments: rrggbb hex, a name, "default", or next / prev (the bar's step rows)
+struct ClNamed { const char *name; DWORD rgb; };
+const ClNamed kClNamed[] = {
+    {"blue", 0x0063d1f7}, {"gold", 0x00f7c040}, {"green", 0x0060e060}, {"red", 0x00f05050}, {"white", 0x00ffffff},
+    {"violet", 0x00c080ff}, {"orange", 0x00ff9030},
+};
+const int kClNamedCount = static_cast<int>(sizeof(kClNamed) / sizeof(kClNamed[0]));
+int ClNamedIndex(DWORD rgb) {
+    for (int k = 0; k < kClNamedCount; ++k) {
+        if (kClNamed[k].rgb == rgb) return k;
+    }
+    return -1;
+}
+// false = not a colour; cur = the value now (for next / prev); def = the INI default
+bool ClParseColour(const char *arg, DWORD cur, DWORD def, DWORD *out) {
+    if (!arg || !arg[0]) return false;
+    if (!_stricmp(arg, "default")) {
+        *out = def;
+        return true;
+    }
+    if (!_stricmp(arg, "next") || !_stricmp(arg, "prev")) {
+        const int at = ClNamedIndex(cur), step = !_stricmp(arg, "next") ? 1 : kClNamedCount - 1;
+        *out = kClNamed[at < 0 ? 0 : (at + step) % kClNamedCount].rgb;
+        return true;
+    }
+    for (const ClNamed &c : kClNamed) {
+        if (!_stricmp(arg, c.name)) {
+            *out = c.rgb;
+            return true;
+        }
+    }
+    char *end = nullptr;
+    const unsigned long v = strtoul(arg[0] == '#' ? arg + 1 : arg, &end, 16);
+    if (!end || end == arg || *end || v > 0xffffff) return false;
+    *out = static_cast<DWORD>(v);
+    return true;
+}
+void ClValRgb(DWORD rgb, char *o, size_t n) {
+    const int at = ClNamedIndex(rgb);
+    Out(o, n, "%06lx%s%s", rgb, at >= 0 ? " " : "", at >= 0 ? kClNamed[at].name : "");
+}
+// INI: hex RGB without prefix, invalid -> the default
+DWORD ClIniColour(const char *ini, const char *key) {
+    char text[16];
+    DWORD v = 0;
+    OptString(ini, "Saves", key, text, sizeof(text));
+    const DWORD def = strtoul(OptDefault("Saves", key), nullptr, 16);
+    return ClParseColour(text, def, def, &v) ? v : def;
+}
 void As3LabelOff(const char *why) {
     g_as3Shown = -1;
+    ClLabelOff(why);                             // 0.23.25 (CL2): the ESC colour back (only while TruMenu's)
     if (!g_as3Swapped) return;
     for (int k = 0; k < 2; ++k) {
         if (!g_as3Orig[k]) continue;
@@ -36292,9 +36430,12 @@ void As3LabelOn(int part) {
         Log(1, "[Saves] continue label: text %lu \"%s\" -> \"%s\" (slot 0x%08lx, language [0x8900e4] = %lu)", kAs3Ids[k], game,
             g_as3Label, slot, lang);
     }
-    if (g_as3Esc && g_as3Swapped)
-        Log(1, "[Saves] continue label (L5): ESC probe on - 0x1b before and after \"DLC %d\". Read in the picture: that part "
-               "light blue = the UIText path passes ESC on (colour possible); odd glyphs or no change = it does not", part);
+    if (g_as3Esc && g_as3Swapped) {
+        ClLabelOn(part);                         // 0.23.25 (CL2): the ESC colour of this DLC
+        Log(1, "[Saves] continue label (L5): ESC probe on - 0x1b before and after \"DLC %d\", colour %06lx (%s). Read in "
+               "the picture: that part coloured = the UIText path passes ESC on; odd glyphs = it does not", part,
+            g_clRgb[part], g_clChk > 0 ? "set" : g_clWhy);
+    }
 }
 void As3Scan() {
     for (int part = 0; part < 3; ++part) {
@@ -36389,16 +36530,24 @@ void As3StartTick() {
     Log(1, "[Saves] continue cycle start: %s - ContinueCycleDefault 0, LB / RB step main -> dlc1 -> dlc2", why);
     As2SetPick(part, "menu start", o, sizeof(o));   // logs "continue target=<part> (src=menu start, was default)"
 }
+void RgForget();                                 // 0.23.25 (CL2) ring glow tint, below
+void RgMenuEntered();
+void RgFollowTarget(int part);
 // every poll (from As2Tick): the menu edge, the label follows the pick
 void As3Tick() {
     if (!g_as3Chk) As3Check();
     const bool menu = g_as3Chk > 0 && As3MenuNow();
+    if (menu && !g_as3InMenu) RgMenuEntered();   // 0.23.25 (CL2): the ring instance when [Saves] ContinueRingTint 1
     if (menu && !g_as3InMenu) As3EnterMenu();
-    if (!menu && g_as3InMenu) As3LabelOff("the top main menu was left");
+    if (!menu && g_as3InMenu) {
+        As3LabelOff("the top main menu was left");
+        RgForget();                              // 0.23.25 (CL2): no call - the ring may be freed
+    }
     g_as3InMenu = menu;
     if (!menu) return;
     As3StartTick();                              // 0.23.11 (RG1)
     const LONG pick = g_as2Pick;
+    RgFollowTarget(g_as3On && (pick == 1 || pick == 2) ? static_cast<int>(pick) : 0);   // 0.23.25 (CL2)
     if (!g_as3On || (pick != 1 && pick != 2)) {
         As3LabelOff("no DLC target");
         return;
@@ -36462,6 +36611,360 @@ void ValAs3Info(char *o, size_t n) {
         g_as3Why, g_as3CycleDefault ? "default first (ContinueCycleDefault 1, as 0.23.10)" :
         "main -> dlc1 -> dlc2, start = the default rule's part (ContinueCycleDefault 0)");
 }
+// 0.23.25 (CL2): save.contcol1 / save.contcol2 - [Saves] ContinueColorDlc1 / 2 (game thread: the label may be live)
+void ClValColour(int part, char *o, size_t n) { ClValRgb(g_clRgb[part], o, n); }
+bool ClRunColour(int part, const char *arg, char *o, size_t n) {
+    DWORD v = 0;
+    const DWORD def = part == 1 ? 0x0063d1f7 : 0x00f7c040;
+    if (!ClParseColour(arg, g_clRgb[part], def, &v)) {
+        Out(o, n, "colour: rrggbb (hex), blue / gold / green / red / white / violet / orange, default, next, prev");
+        return false;
+    }
+    char hex[8];
+    g_clRgb[part] = v;
+    Out(hex, sizeof(hex), "%06lx", v);
+    IniKeep("Saves", part == 1 ? "ContinueColorDlc1" : "ContinueColorDlc2", hex);
+    if (g_as3Swapped && g_as3Shown == part && g_as3Esc) ClLabelOn(part);   // the picked DLC: at once
+    Log(1, "[Saves] continue colour DLC %d = %06lx (src=%s)", part, v, ShotSource(part == 1 ? "save.contcol1" : "save.contcol2"));
+    ClValColour(part, o, n);
+    return true;
+}
+void ValClDlc1(char *o, size_t n) { ClValColour(1, o, n); }
+void ValClDlc2(char *o, size_t n) { ClValColour(2, o, n); }
+bool RunClDlc1(const char *arg, char *o, size_t n) { return ClRunColour(1, arg, o, n); }
+bool RunClDlc2(const char *arg, char *o, size_t n) { return ClRunColour(2, arg, o, n); }
+
+// ---- 0.23.25 (CL2, build step 8 part A8; plan workspace docs/Befund-RC1-Ringfarbe-0612.md, draft CL1): the pulsing glow
+// in the ring centre (generalbank script 7, member 0x324, texture 11 flat blue 24/86/143). ring.find: a worker thread
+// walks private RW memory for the uibitmap handle vtable 0x8477f4 at A, A+0xc, A+0x18 (members 0x6c0 / 0x6cc / 0x6d8) ->
+// instance = A - 0x6c0, checked by RgCheckInst (9 handles, centre texts 122 / 123). ring.tint: game thread, the bitmap's
+// own colour setter = UIBitmap vtable 0x85211c slot 14 = 0x5a1180 (thiscall, 4 floats, ret 0x10) - not the handle's slot
+// 8 (0x4b2ec0 allocates a bitmap when the handle has none). A multiplying tint 0 .. 1 gives only darker / blue-green
+// results (E41 A); real gold needs a white texture (E41 B, a data step, not built). [Saves] ContinueRingTint (default 0
+// = E43: nothing changes until the owner has seen the picture), ContinueRingCentreOnly (default 1 = E42 "centre": only
+// 0x324; 0 = also the second glow 0x8e8 🔶 whether that one is the focus glow), ContinueRingDlc1 / Dlc2 (RGB).
+// The instance is forgotten WITHOUT a call when the top main menu is left (it may be freed); only the top main menu
+// tints. Nothing of this runs while ContinueRingTint is 0 and no ring.* command is given.
+const DWORD kRgHandleVt = 0x008477f4, kRgTextHandleVt = 0x00847a0c, kRgBitmapVt = 0x0085211c, kRgTextVt = 0x008533ac;
+const DWORD kRgSetColour = 0x005a1180;              // UIBitmap vtable slot 14 (0x852154)
+const DvCheck kRgColChecks[] = {
+    {0x00852154, "80115a00"},                        // slot 14 = 0x5a1180
+    {0x005a1180, "558bec83e4f083ec1c"},              // its prologue
+    {0x005a11a7, "8b4e34 8b01 8b401c"},              // property [this+0x34] vf+0x1c
+    {0x0059ca3f, "8b02 894110 8b4204 894114"},       // the setter stores the vector at property +0x10 ..
+};
+struct RgMember { DWORD off; DWORD initArgb; const char *name; };
+const RgMember kRgMembers[] = {                      // generalbank script 7 (RC1 table 2.1)
+    {0x324, 0xffc0c0c0, "glow (pulsing, texture 11)"}, {0x6d8, 0xff3273b9, "symbol (white texture 18)"},
+    {0x6c0, 0xffc8c8c8, "disc (texture 15)"}, {0x8e8, 0x7fc0c0c0, "second glow (texture 11)"},
+};
+const int kRgMemberCount = static_cast<int>(sizeof(kRgMembers) / sizeof(kRgMembers[0]));
+typedef void(__fastcall *RgSetColourFn)(void *bitmap, void *edx, float r, float g, float b, float a);   // thiscall, ret 0x10
+volatile LONG g_rgInst = 0;                          // the script-7 instance found (0 = none)
+volatile LONG g_rgBusy = 0;                          // 1 = a find runs on its worker
+LONG g_rgFinds = 0, g_rgCands = 0;
+DWORD g_rgFindMs = 0;
+int g_rgChk = 0;
+bool g_rgSavedOk[4] = {};
+float g_rgSaved[4][4] = {};                          // per kRgMembers row: the floats before the first tint
+volatile LONG g_rgAuto = 0;                          // [Saves] ContinueRingTint (save.contring)
+volatile LONG g_rgCentreOnly = 1;                    // [Saves] ContinueRingCentreOnly (save.contringcentre)
+DWORD g_rgRgb[3] = {0x00c0c0c0, 0x00c0c0c0, 0x0040ff40};   // [Saves] -, ContinueRingDlc1, ContinueRingDlc2 (RGB)
+int g_rgShown = -1;                                  // the part the glow was last tinted for (-1 = none)
+DWORD g_rgShownInst = 0;
+
+bool RgIs(DWORD at, DWORD want) {
+    DWORD v = 0;
+    return ReadDword(at, &v) && v == want;
+}
+// the text id of a uitext member (0xffffffff = no object yet / not readable)
+DWORD RgTextId(DWORD inst, DWORD member) {
+    DWORD w = 0, p = 0, id = 0xffffffff;
+    if (!RgIs(inst + member, kRgTextHandleVt) || !ReadDword(inst + member + 4, &w) || !w) return 0xffffffff;
+    if (!RgIs(w, kRgTextVt) || !ReadDword(w + 0x210, &p) || !p || !ReadDword(p + 4, &id)) return 0xffffffff;
+    return id;
+}
+// the instance still looks like script 7 of the ring: 9 handles + the two centre texts 122 / 123 (if built)
+bool RgCheckInst(DWORD inst) {
+    static const DWORD kHandles[] = {0x324, 0x6c0, 0x6cc, 0x6d8, 0x8ac, 0x8b8, 0x8c4, 0x8d0, 0x8e8};
+    for (DWORD off : kHandles) {
+        if (!RgIs(inst + off, kRgHandleVt)) return false;
+    }
+    if (!RgIs(inst + 0x330, kRgTextHandleVt) || !RgIs(inst + 0x33c, kRgTextHandleVt)) return false;
+    const DWORD t1 = RgTextId(inst, 0x330), t2 = RgTextId(inst, 0x33c);
+    return (t1 == 0xffffffff || t1 == 122) && (t2 == 0xffffffff || t2 == 123);
+}
+// the bitmap object of a member (0 = not built yet: then nothing is tinted, nothing is allocated)
+DWORD RgBitmap(DWORD inst, DWORD member) {
+    DWORD bmp = 0;
+    if (!RgIs(inst + member, kRgHandleVt) || !ReadDword(inst + member + 4, &bmp) || !bmp) return 0;
+    return RgIs(bmp, kRgBitmapVt) ? bmp : 0;
+}
+bool RgReadColour(DWORD bmp, float *rgba) {
+    DWORD prop = 0;
+    return ReadDword(bmp + 0x34, &prop) && prop && ReadFloats(prop + 0x10, rgba, 4);
+}
+// one private RW region: every 4-aligned 0x8477f4 with the same at +0xc and +0x18 (worker thread, guarded)
+DWORD RgScanRegion(DWORD base, DWORD size, LONG *cands) {
+    __try {
+        const DWORD *p = reinterpret_cast<const DWORD *>(base);
+        const DWORD count = size / 4;
+        for (DWORD k = 0; k + 6 < count; ++k) {
+            if (p[k] != kRgHandleVt || p[k + 3] != kRgHandleVt || p[k + 6] != kRgHandleVt) continue;
+            ++*cands;
+            const DWORD inst = base + k * 4 - 0x6c0;
+            if (RgCheckInst(inst)) return inst;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+    }
+    return 0;
+}
+DWORD WINAPI RgFindThread(void *) {
+    const DWORD t0 = GetTickCount();
+    LONG cands = 0;
+    DWORD found = 0;
+    MEMORY_BASIC_INFORMATION mbi;
+    for (DWORD at = 0x10000; at < 0x7fff0000 && !found; at += static_cast<DWORD>(mbi.RegionSize)) {
+        if (!VirtualQuery(reinterpret_cast<LPCVOID>(static_cast<UINT_PTR>(at)), &mbi, sizeof(mbi))) break;
+        const bool rw = mbi.State == MEM_COMMIT && mbi.Type == MEM_PRIVATE && mbi.Protect == PAGE_READWRITE;
+        if (!rw) continue;
+        found = RgScanRegion(static_cast<DWORD>(reinterpret_cast<UINT_PTR>(mbi.BaseAddress)),
+                             static_cast<DWORD>(mbi.RegionSize), &cands);
+    }
+    g_rgFindMs = GetTickCount() - t0;
+    g_rgCands = cands;
+    InterlockedExchange(&g_rgInst, static_cast<LONG>(found));
+    InterlockedIncrement(&g_rgFinds);
+    Log(1, "[Ring] find: %s0x%08lx (%ld triple candidates, %lu ms)", found ? "script 7 instance " : "nothing ", found, cands,
+        g_rgFindMs);
+    InterlockedExchange(&g_rgBusy, 0);
+    return 0;
+}
+// RING-A (work/ringa_0612, workspace docs/Befund-RING-0612.md section 2, static): the ring's member block without a scan -
+// M = [0xa13f58] (screen manager of script 7), S = [M + 4] (the ring screen, 0 = no ring now), D = [S + 0xc] (member k
+// at D + k). 0 = the chain gives nothing checkable (then the scan on the worker)
+DWORD RgChainInst() {
+    DWORD m = 0, s = 0, d = 0;
+    if (!ReadDword(0x00a13f58, &m) || !m || !ReadDword(m + 4, &s) || !s || !ReadDword(s + 0xc, &d) || !d) return 0;
+    return RgCheckInst(d) ? d : 0;
+}
+bool RgFindStart() {
+    if (InterlockedCompareExchange(&g_rgBusy, 1, 0) != 0) return false;
+    for (int k = 0; k < kRgMemberCount; ++k) g_rgSavedOk[k] = false;
+    const DWORD chain = RgChainInst();
+    if (chain) {
+        InterlockedExchange(&g_rgInst, static_cast<LONG>(chain));
+        InterlockedIncrement(&g_rgFinds);
+        Log(1, "[Ring] find: script 7 instance 0x%08lx through [[[0xa13f58]+4]+0xc] (no scan)", chain);
+        InterlockedExchange(&g_rgBusy, 0);
+        return true;
+    }
+    InterlockedExchange(&g_rgInst, 0);
+    HANDLE h = CreateThread(nullptr, 0, RgFindThread, nullptr, 0, nullptr);
+    if (!h) {
+        InterlockedExchange(&g_rgBusy, 0);
+        return false;
+    }
+    CloseHandle(h);
+    return true;
+}
+int RgMemberRow(DWORD member) {
+    for (int k = 0; k < kRgMemberCount; ++k) {
+        if (kRgMembers[k].off == member) return k;
+    }
+    return -1;
+}
+// game thread only: the game's own setter (0x5a1180), after the instance check
+bool RgSetColour(DWORD member, const float *rgba, char *why, size_t n) {
+    DWORD at = 0;
+    if (g_rgChk == 0) {
+        g_rgChk = DvChecks(kRgColChecks, sizeof(kRgColChecks) / sizeof(kRgColChecks[0]), &at) ? 1 : -1;
+        Log(g_rgChk > 0 ? 1 : 0, "[Ring] colour setter: %d byte checks %s%s", static_cast<int>(sizeof(kRgColChecks) /
+            sizeof(kRgColChecks[0])), g_rgChk > 0 ? "ok" : "FAILED", g_rgChk > 0 ? "" : " - ring.tint / ContinueRingTint off");
+    }
+    if (g_rgChk < 0) {
+        Out(why, n, "colour setter code differs");
+        return false;
+    }
+    if (!As3MenuNow()) {
+        Out(why, n, "only in the top main menu (the instance may be freed elsewhere)");
+        return false;
+    }
+    const DWORD inst = static_cast<DWORD>(g_rgInst);
+    if (!inst || !RgCheckInst(inst)) {
+        Out(why, n, "no ring instance (ring.find in the main menu)");
+        return false;
+    }
+    const DWORD bmp = RgBitmap(inst, member);
+    const int row = RgMemberRow(member);
+    if (!bmp || row < 0) {
+        Out(why, n, "member 0x%lx has no bitmap", member);
+        return false;
+    }
+    if (!g_rgSavedOk[row]) g_rgSavedOk[row] = RgReadColour(bmp, g_rgSaved[row]);
+    float c[4];
+    for (int k = 0; k < 4; ++k) {                // RING-A: the packer 0x474c40 does not clamp - above 1.0 spills over
+        c[k] = rgba[k] < 0.0f ? 0.0f : rgba[k] > 1.0f ? 1.0f : rgba[k];
+    }
+    bool fault = false;
+    __try {
+        reinterpret_cast<RgSetColourFn>(kRgSetColour)(reinterpret_cast<void *>(bmp), nullptr, c[0], c[1], c[2], c[3]);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        fault = true;
+        InterlockedIncrement(&g_ownExceptions);
+    }
+    if (fault) {
+        Out(why, n, "EXCEPTION in 0x5a1180 (caught)");
+        return false;
+    }
+    return true;
+}
+void RgArgbToFloats(DWORD argb, float *rgba) {
+    rgba[0] = ((argb >> 16) & 0xff) / 255.0f;       // order r, g, b, a = the script's f18 arguments (0x79f300)
+    rgba[1] = ((argb >> 8) & 0xff) / 255.0f;
+    rgba[2] = (argb & 0xff) / 255.0f;
+    rgba[3] = ((argb >> 24) & 0xff) / 255.0f;
+}
+// ring.tint <member hex> <rrggbb> [alpha 0..255] | ring.tint <member> f <r> <g> <b> [a]  (game thread)
+bool RunRingTint(const char *arg, char *o, size_t n) {
+    char why[96];
+    float rgba[4] = {1, 1, 1, 1};
+    char f[8] = "";
+    unsigned long member = 0, rgb = 0, alpha = 255;
+    const int got = arg ? sscanf_s(arg, "%lx %7s", &member, f, static_cast<unsigned>(sizeof(f))) : 0;
+    const char *fpos = arg ? strstr(arg, " f ") : nullptr;
+    if (got == 2 && !_stricmp(f, "f") && fpos) {
+        const int k = sscanf_s(fpos + 3, "%f %f %f %f", &rgba[0], &rgba[1], &rgba[2], &rgba[3]);
+        if (k < 3) {
+            Out(o, n, "ring.tint <member> f <r> <g> <b> [a]");
+            return false;
+        }
+    } else {
+        if (!arg || sscanf_s(arg, "%lx %lx %lu", &member, &rgb, &alpha) < 2 || rgb > 0xffffff || alpha > 255) {
+            Out(o, n, "ring.tint <member hex: 324 | 6d8 | 6c0 | 8e8> <rrggbb> [alpha 0..255]");
+            return false;
+        }
+        RgArgbToFloats((alpha << 24) | rgb, rgba);
+    }
+    if (!RgSetColour(member, rgba, why, sizeof(why))) {
+        Out(o, n, "%s", why);
+        return false;
+    }
+    Log(1, "[Ring] tint 0x%lx -> %.3f %.3f %.3f %.3f (src=%s)", member, static_cast<double>(rgba[0]),
+        static_cast<double>(rgba[1]), static_cast<double>(rgba[2]), static_cast<double>(rgba[3]), ShotSource("ring.tint"));
+    Out(o, n, "0x%lx tinted %.3f %.3f %.3f %.3f", member, static_cast<double>(rgba[0]), static_cast<double>(rgba[1]),
+        static_cast<double>(rgba[2]), static_cast<double>(rgba[3]));
+    return true;
+}
+// ring.reset (game thread): every member tinted before -> the floats read then, else its init colour
+bool RunRingReset(const char *, char *o, size_t n) {
+    int done = 0;
+    for (int k = 0; k < kRgMemberCount; ++k) {
+        char why[96];
+        float init[4];
+        RgArgbToFloats(kRgMembers[k].initArgb, init);
+        if (RgSetColour(kRgMembers[k].off, g_rgSavedOk[k] ? g_rgSaved[k] : init, why, sizeof(why))) ++done;
+    }
+    g_rgShown = -1;
+    Log(1, "[Ring] reset: %d members back (src=%s)", done, ShotSource("ring.reset"));
+    Out(o, n, "%d members back", done);
+    return done > 0;
+}
+bool RunRingFind(const char *, char *o, size_t n) {
+    const bool started = RgFindStart();
+    Out(o, n, started ? "find started on a worker - ring.info in a second" : "a find is still running");
+    return started;
+}
+// ring.info: instance, per member bitmap + the four floats now (read only, any thread)
+void ValRingInfo(char *o, size_t n) {
+    const DWORD inst = static_cast<DWORD>(g_rgInst);
+    int w0 = _snprintf_s(o, n, _TRUNCATE, "inst 0x%08lx %s, finds %ld, %ld candidates, %lu ms%s; tint %ld, centre only %ld",
+                         inst, inst && RgCheckInst(inst) ? "ok" : "not valid", g_rgFinds, g_rgCands, g_rgFindMs,
+                         g_rgBusy ? ", running" : "", static_cast<LONG>(g_rgAuto), static_cast<LONG>(g_rgCentreOnly));
+    size_t used = w0 > 0 ? static_cast<size_t>(w0) : strlen(o);
+    for (int k = 0; k < kRgMemberCount && inst && used + 1 < n; ++k) {
+        float c[4] = {};
+        const DWORD bmp = RgBitmap(inst, kRgMembers[k].off);
+        const bool ok = bmp && RgReadColour(bmp, c);
+        const int w = _snprintf_s(o + used, n - used, _TRUNCATE, "; 0x%lx bmp 0x%08lx %.3f %.3f %.3f %.3f%s",
+                                  kRgMembers[k].off, bmp, static_cast<double>(c[0]), static_cast<double>(c[1]),
+                                  static_cast<double>(c[2]), static_cast<double>(c[3]), ok ? "" : " (not readable)");
+        if (w < 0) break;
+        used += static_cast<size_t>(w);
+    }
+}
+// the edge "top main menu left": forget the instance WITHOUT any call (no use-after-free; the game rebuilds the ring)
+void RgForget() {
+    InterlockedExchange(&g_rgInst, 0);
+    g_rgShown = -1;
+    g_rgShownInst = 0;
+    for (int k = 0; k < kRgMemberCount; ++k) g_rgSavedOk[k] = false;
+}
+void RgMenuEntered() {
+    if (g_rgAuto) RgFindStart();
+}
+// one member to the part's colour (part 0 = back to the floats read before the first tint, else its init colour)
+bool RgTintMember(DWORD member, int part) {
+    char why[96];
+    float rgba[4];
+    const int row = RgMemberRow(member);
+    if (row < 0) return false;
+    if (part == 0 && g_rgSavedOk[row]) memcpy(rgba, g_rgSaved[row], sizeof(rgba));
+    else if (part == 0) RgArgbToFloats(kRgMembers[row].initArgb, rgba);
+    else RgArgbToFloats((kRgMembers[row].initArgb & 0xff000000) | g_rgRgb[part], rgba);
+    if (RgSetColour(member, rgba, why, sizeof(why))) return true;
+    Log(2, "[Ring] follow target %d, member 0x%lx: %s", part, member, why);
+    return false;
+}
+// every poll in the top main menu (As3Tick, game thread): the glow follows the Continue target - once per part change
+void RgFollowTarget(int part) {
+    if (!g_rgAuto || g_rgBusy) return;
+    const DWORD chain = RgChainInst();           // the game rebuilt the ring (new S): follow it, the saved floats go
+    if (chain && chain != static_cast<DWORD>(g_rgInst)) {
+        InterlockedExchange(&g_rgInst, static_cast<LONG>(chain));
+        for (int k = 0; k < kRgMemberCount; ++k) g_rgSavedOk[k] = false;
+    }
+    const DWORD inst = static_cast<DWORD>(g_rgInst);
+    if (!inst) return;
+    if (part == g_rgShown && inst == g_rgShownInst) return;
+    if (part == 0 && g_rgShown < 0) {            // nothing tinted yet: the game's colour stays
+        g_rgShown = 0;
+        g_rgShownInst = inst;
+        return;
+    }
+    g_rgShown = part;                            // also after a failure: not again every poll
+    g_rgShownInst = inst;
+    const bool centre = RgTintMember(0x324, part);
+    const bool second = !g_rgCentreOnly && RgTintMember(0x8e8, part);
+    Log(1, "[Ring] glow follows %s: 0x324 %s%s (ContinueRingTint 1, centre only %ld)", part ? kAsPartTag[part] : "main",
+        centre ? "tinted" : "not tinted", g_rgCentreOnly ? "" : second ? ", 0x8e8 tinted" : ", 0x8e8 not tinted",
+        static_cast<LONG>(g_rgCentreOnly));
+}
+void ValRgAuto(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_rgAuto)); }
+bool RunRgAuto(const char *arg, char *o, size_t n) {   // game thread
+    const bool on = BoolArg(arg, g_rgAuto != 0);
+    InterlockedExchange(&g_rgAuto, on ? 1 : 0);
+    IniKeepInt("Saves", "ContinueRingTint", on ? 1 : 0);
+    if (!on && g_rgShown > 0 && g_rgInst) {      // off while tinted: the members back
+        char res[96];
+        RunRingReset("", res, sizeof(res));
+    }
+    if (on && g_as3InMenu && !g_rgInst) RgFindStart();
+    Log(1, "[Saves] ContinueRingTint %d (src=%s)", on ? 1 : 0, ShotSource("save.contring"));
+    Out(o, n, "ContinueRingTint %d%s", on ? 1 : 0, on ? " - the glow follows the Continue target in the main menu" : "");
+    return true;
+}
+void ValRgCentre(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_rgCentreOnly)); }
+bool RunRgCentre(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_rgCentreOnly != 0);
+    InterlockedExchange(&g_rgCentreOnly, on ? 1 : 0);
+    IniKeepInt("Saves", "ContinueRingCentreOnly", on ? 1 : 0);
+    g_rgShown = -1;                              // tinted again at the next poll
+    Out(o, n, "ContinueRingCentreOnly %d", on ? 1 : 0);
+    return true;
+}
+DWORD RgIniColour(const char *ini, const char *key) { return ClIniColour(ini, key); }
+// ---- end of 0.23.25 ring glow tint ----
 // ---- end of 0.22.90 continue choice ----
 // ======================================================================================================================
 // ---- 0.22.81 (M44e-2 part 3, DG1b): the B246 id guard's counter - read only ----
@@ -50162,8 +50665,24 @@ const Item kItems[] = {
     {"save.contcycle", "bool", "0.23.11 [0|1]: 0 = the main menu starts on the part Continue loads, LB / RB step main -> "
                                "dlc1 -> dlc2; 1 = as 0.23.10, default first ([Saves] ContinueCycleDefault)", false,
      ValAs3Cycle, RunAs3Cycle},
-    {"save.contesc", "bool", "0.22.90 [0|1]: colour probe L5 - ESC (0x1b) around \"DLC n\" in the Continue label; light blue "
-                             "= colouring possible ([Saves] ContinueLabelEsc, a test switch)", true, ValAs3Esc, RunAs3Esc},
+    {"save.contesc", "bool", "0.22.90 [0|1]; 0.23.25: \"DLC n\" in the Continue label coloured (ESC 0x1b around it, colour "
+                             "save.contcol1 / save.contcol2; [Saves] ContinueLabelEsc)", true, ValAs3Esc, RunAs3Esc},
+    // 0.23.25 (CL2, build step 8): label colour per DLC, ring glow tint
+    {"save.contcol1", "action", "0.23.25 <rrggbb|name|default|next|prev>: colour of DLC 1 in the Continue label ([Saves] "
+                                "ContinueColorDlc1)", true, ValClDlc1, RunClDlc1},
+    {"save.contcol2", "action", "0.23.25 <rrggbb|name|default|next|prev>: colour of DLC 2 in the Continue label ([Saves] "
+                                "ContinueColorDlc2)", true, ValClDlc2, RunClDlc2},
+    {"save.contring", "bool", "0.23.25 [0|1]: the pulsing glow in the ring centre follows the Continue target ([Saves] "
+                              "ContinueRingTint, default 0)", true, ValRgAuto, RunRgAuto},
+    {"save.contringcentre", "bool", "0.23.25 [0|1]: 1 = only the centre glow 0x324, 0 = also the second glow 0x8e8 ([Saves] "
+                                    "ContinueRingCentreOnly)", true, ValRgCentre, RunRgCentre},
+    {"ring.find", "action", "0.23.25: find the ring script instance (worker thread, top main menu)", false, ValRingInfo,
+     RunRingFind},
+    {"ring.info", "info", "0.23.25: ring instance, bitmaps and colour floats of 0x324 / 0x6d8 / 0x6c0 / 0x8e8", false,
+     ValRingInfo, nullptr},
+    {"ring.tint", "action", "0.23.25 <member> <rrggbb> [alpha] | <member> f <r> <g> <b> [a]: tint one ring member (top main "
+                            "menu)", true, ValRingInfo, RunRingTint},
+    {"ring.reset", "action", "0.23.25: the tinted ring members back", true, ValRingInfo, RunRingReset},
     // 0.22.90 (M44e-4 part 1): the exe stage tucf as TruMenu found it at start (read only)
     {"save.stage", "info", "0.22.90: exe stage tucf per part a / b / c (original / stage / unknown), the Autosave_Other "
                            "counter 0x1242d80, what TruMenu leaves to the exe; 0.22.91: padshadow=0|1 (the upstream "
@@ -56641,6 +57160,16 @@ const QbRow kQbSaves[] = {
      kQbPlayer, 0},                                               // 0.22.90 (M44e-4 part 2)
     {"Fortsetzen: Kreis mit Standard", "Continue: cycle with default", "save.contcycle", "", kQbBool, -1, kQcNone, 0,
      kQbPlayer, 0},                                               // 0.23.11 (RG1)
+    {"Fortsetzen: DLC-Ziel farbig", "Continue: DLC target coloured", "save.contesc", "", kQbBool, -1, kQcNone, 0,
+     kQbPlayer, 0},                                               // 0.23.25 (CL2)
+    {"Fortsetzen: Farbe DLC 1 weiter", "Continue: colour DLC 1 next", "save.contcol1", "next", kQbAction, -1, kQcNone, 0,
+     kQbPlayer, 0},
+    {"Fortsetzen: Farbe DLC 2 weiter", "Continue: colour DLC 2 next", "save.contcol2", "next", kQbAction, -1, kQcNone, 0,
+     kQbPlayer, 0},
+    {"Fortsetzen: Ring-Schein folgt dem Ziel", "Continue: ring glow follows the target", "save.contring", "", kQbBool, -1,
+     kQcNone, 0, kQbPlayer, 0},
+    {"Fortsetzen: Ring nur Mitte", "Continue: ring centre only", "save.contringcentre", "", kQbBool, -1, kQcNone, 0,
+     kQbPlayer, 0},
     {"Fortsetzen: Stand", "Continue: state", "save.continue", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
     {"DLC-Marke", "DLC marker", "save.dlcmark", "", kQbInfo, -1, kQcDlcMark, 0, kQbGrey, 0},   // 0.22.84 (M-0412 SM1); 0.22.96 live
     {"Exe-Stufe tucf: Stand", "Exe stage tucf: state", "save.stage", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},   // 0.22.90
@@ -56752,6 +57281,11 @@ const QbHelp kQbHelp[] = {
     {"save.contfe4", "*", "Hauptmen\303\274 auch bei Front-End-Byte 4 (0.22.83)|Main menu also with front-end byte 4 (0.22.83)"},
     {"save.contchoose", "*", "LB / RB im Hauptmen\303\274: Ziel von Fortsetzen|LB / RB in the main menu: Continue target"},
     {"save.contcycle", "*", "An = alter Kreis ab Standard (bis 0.23.10)|On = the old cycle from the default (to 0.23.10)"},
+    {"save.contesc", "*", "\"DLC n\" in der Ring-Mitte farbig|\"DLC n\" in the ring centre coloured"},
+    {"save.contcol1", "*", "N\303\244chste Farbe f\303\274r DLC 1|Next colour for DLC 1"},
+    {"save.contcol2", "*", "N\303\244chste Farbe f\303\274r DLC 2|Next colour for DLC 2"},
+    {"save.contring", "*", "Schein der Ring-Mitte je Ziel get\303\266nt|Ring centre glow tinted per target"},
+    {"save.contringcentre", "*", "Aus = auch zweiter Schein 0x8e8|Off = also the second glow 0x8e8"},
     {"save.continue", "*", "Letzte Fortsetzen-Entscheidung|Last Continue decision"},
     {"save.dlcmark", "*", "DLC-Marke live / Speicher-Stand (0.22.84)|DLC marker live / save state (0.22.84)"},
     {"save.stage", "*", "Exe-Stufe tucf a / b / c, padshadow, Z\303\244hler Autosave_Other|Exe stage tucf a / b / c, padshadow, Autosave_Other count"},   // 0.22.91
@@ -82999,6 +83533,12 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_as3CycleDefault, OptInt(ini, "Saves", "ContinueCycleDefault") != 0 ? 1 : 0); // 0.23.11 (RG1)
     g_as3Mask = OptInt(ini, "Saves", "ContinueLabel") & 3;                                              // 0.22.90 (M44e-4 2)
     InterlockedExchange(&g_as3Esc, OptInt(ini, "Saves", "ContinueLabelEsc") != 0 ? 1 : 0);              // 0.22.90 probe L5
+    g_clRgb[1] = ClIniColour(ini, "ContinueColorDlc1");                                                 // 0.23.25 (CL2)
+    g_clRgb[2] = ClIniColour(ini, "ContinueColorDlc2");
+    g_rgRgb[1] = RgIniColour(ini, "ContinueRingDlc1");
+    g_rgRgb[2] = RgIniColour(ini, "ContinueRingDlc2");
+    InterlockedExchange(&g_rgAuto, OptInt(ini, "Saves", "ContinueRingTint") != 0 ? 1 : 0);
+    InterlockedExchange(&g_rgCentreOnly, OptInt(ini, "Saves", "ContinueRingCentreOnly") != 0 ? 1 : 0);
     AiReadOptions(ini);                                                              // 0.19 [AI]
     SnReadOptions(ini);                                                              // 0.20.1 [Sound]
     ArReadOptions(ini);                                                              // 0.21 [Arachno] / [Camera]
