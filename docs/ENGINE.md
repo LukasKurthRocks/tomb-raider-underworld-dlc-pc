@@ -1614,7 +1614,8 @@ player's extension object is not loaded), TruDataGuard (`SectionLookup`, `Sectio
 `AutosavePerPart`, `AutosaveSkipEndScene`, `AutosaveSkipEndSceneDlc1`, `ContinuePicksFile` (port = stage `tucf`; the
 end-scene lock is a PC fix and should be named so), TruMenu `SubtitleFallback=1` (PC addition, the Xbox lacks the
 lines too). Off: TruMenu `guard.on` (three known crash sites), TruShadowPower `[Camera] DoppelgangerSettings` stand-in
-(the TU camera records 21237 / 21238 are not in our generalbank, so that TU behaviour is missing 🔶). Tools:
+(used only while the TU camera records 21237 / 21238 are not loaded; they are in our generalbank since 2026-11-11
+and, with the switch on, the plugin uses the TU records themselves, live 2026-12-06). Tools:
 `tools/fade_slots_translate.py` branch `WORKAROUND` (odd slot = even entry when a shader library does not match),
 `tools/web_occluder_patch.py` (hides cobweb triangles; legacy, not wired into the pipeline), `tools/dlc_patch.py`
 (legacy, carries `cine_nowait`), PC substitute shaders in the assemble path. ⬜ `force` / `skip` / `fallback` in the
