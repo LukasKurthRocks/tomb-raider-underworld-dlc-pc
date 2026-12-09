@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.17 (build TRB2 2026-12-09, M20: camera.requests - [Cam] mode request lines "
+const char *const kVersion = "TruMenu 0.23.18 (build LMP1 2026-12-09, lamp.preset near / room / hall / wide / off: the "
+    "lamp's reach and power at once ([Lamp] Preset<Name>Range / Power: 1500 / 2, 3000 / 3, 10000 / 3, 50000 / 8), the "
+    "lamp on, kept in [Lamp] Range / Power / Enabled; the lamp's Height row says it has no effect; before: 0.23.17 TRB2 "
+    "2026-12-09, M20: camera.requests - [Cam] mode request lines "
     "from CameraManager::RequestMode 0x5e8210 with the return address; M33 a: log.target ([Target] lines in the TruXenia "
     "layout) and markup.auto (markup.dump after a unit change); M18: log.cinelara ([CineLara] Lara at the pad poll and at "
     "Present during a cinematic); snd.hear: 'audible (music off not applied here)' where Music off mutes nothing; "

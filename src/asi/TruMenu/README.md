@@ -2973,6 +2973,54 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.18 - LMP1: lamp presets near / room / hall / wide (2026-12-09)
+
+Built on 0.23.17 into the workspace folder `local_results/lmp1_0912/build` (not installed; md5 of `TruMenu.asi`
+`ac3aa8cf368536ec81760c0fe9f7e45d`, 3 541 504 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. The owner in the
+live test of 2026-12-09 (lamp): presets, so the reach is not guessed. One commit per part:
+
+- **`lamp.preset near | room | hall | wide`** (rows Character -> Lamp (Lara) -> **Preset: near / room / hall / wide**,
+  right under "Lamp on"): the lamp's reach (`lamp.range`) and power (`lamp.power`) at once, the lamp on, the colour
+  stays. Defaults from the pictures of 2026-12-09 at `l1_kraken_entrance` (reach pictures at power 2, power pictures
+  at reach 3000; cells = the scene light's own count of the `[Lamp] reach` line):
+
+  | Preset | Reach | Power | Cells | Why |
+  |---|---|---|---|---|
+  | near | 1500 | 2 | 2 | lit only the wall in front; power 8 burnt that wall out |
+  | room | 3000 | 3 | 2 | the old `[Lamp] Range` default, a small room; power 1 was weak there |
+  | hall | 10000 | 3 | 3 | the whole high wall with its reliefs, the hard edge gone |
+  | wide | 50000 | 8 | 4 | hardly more reach than 10000 (one cell more), so the power does the rest; for dark rooms |
+
+  Keys `[Lamp] PresetNearRange` / `PresetNearPower` ... `PresetWideRange` / `PresetWidePower` (reach 50 .. 50000,
+  power 0 .. 50). The answer: `lamp preset hall: range 10000, power 3.00, colour kept, lamp on; cells now N - the
+  game's sphere follows in about 1 frame, the [Lamp] reach line / lamp.probe name the new count (...)`; the row value
+  names the preset or "own values". `lamp.preset off` = `lamp.on 0` (the values stay). The runner writes `[Lamp] Range`
+  / `Power` / `Enabled` itself through the settings memory (a setting: at once with Keep settings on close, for the
+  session only without), so the next start brings the same lamp back. No game memory is written by the preset code;
+  the lamp tick applies the values in the next frame as before. The height is no part of a preset.
+- **"Height ..."** stays; its help line, item text and `[Lamp] Height` comment say that it has no effect (live
+  2026-12-09: the game had moved the light back in 119 of the first 120 frames; it sets the light's place after
+  TruMenu every frame).
+- Checker `check_02318`; `check_02317` also takes "0.23.17 TRB2 " as a kept part; `KOPTS_CHANGES` 0.23.18 +8 keys.
+
+Module / plugin missing: the lamp and its presets are in the core (module plan: "puzzles & world", not built yet);
+`[Modules] Golden=0` / `Sound=0` / `Pad=0` change nothing. When the lamp's byte checks fail (another exe, a plugin at
+its sites) the start line `[Lamp] 0.22.82: disabled - ...` stays the only line, the four rows are grey with that
+reason and `lamp.preset` answers `lamp disabled: <reason> - nothing changed` without writing the INI. Without the
+0.22.94 checks the power goes through the light field as in 0.22.82 and the answer says `cells: -`. TruFlashShadow is
+not touched.
+
+### TO TEST 0.23.18
+
+(Claude alone over TruLink, workspace `docs\Befund-LMP1-0912.md` section "Testanleitung")
+
+- [ ] `l1_kraken_entrance` CP 672, Lara -5942 2875 -1345 facing NW: `menu lamp.preset near` / `room` / `hall` /
+      `wide`, a picture each: only the near wall / a small room / the whole high wall / very bright; `[Lamp] reach`
+      lines with 2 / 2 / 3 / 4 cells.
+- [ ] `menu lamp.preset off`: lamp off; TruMenu.ini `[Lamp] Range=50000`, `Power=8`, `Enabled=0` (Keep settings on).
+- [ ] The dark room of DLC 1 (`dlc_treasureroom`, inside at -19197 9912 -5017): `hall` and `wide` compared.
+- [ ] Bar: four Preset rows under "Lamp on"; the help of "Height ..." says "No effect".
+
 ## 0.23.17 - TRB2: camera requests, jump target search, Lara in cutscenes, two display fixes (2026-12-09)
 
 Built on 0.23.16 into the workspace folder `local_results/trb2_0912/build` (not installed; md5 of `TruMenu.asi`

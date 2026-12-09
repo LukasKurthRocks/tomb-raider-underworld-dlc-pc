@@ -11600,7 +11600,7 @@ def check_02317():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.17 (build TRB2' not in ver or '0.23.16 B16 ' not in ver:
+    if ('TruMenu 0.23.17 (build TRB2' not in ver and '0.23.17 TRB2 ' not in ver) or '0.23.16 B16 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.17 TRB2 part and keep the 0.23.16 B16 part')
     opts, rows = opt_rows(src), item_rows(src)
     for key in TRB2_KEYS:
@@ -11655,6 +11655,71 @@ def check_02317():
         problems.append('README.md: section "## 0.23.17 - TRB2 ..." with "### TO TEST 0.23.17" missing')
     return problems, 'TRB2 (M20 [Cam] hook 0x5e8210, M33 a [Target] + markup.auto, M18 [CineLara], snd.hear asks FMOD, ' \
                      'media.music.now + g1; %d keys, %d items, read only)' % (len(TRB2_KEYS), len(TRB2_ITEMS))
+
+
+LMP1_PRESETS = (('near', 'Near', '1500', '2'), ('room', 'Room', '3000', '3'), ('hall', 'Hall', '10000', '3'),
+                ('wide', 'Wide', '50000', '8'))
+
+
+def check_02318():
+    """0.23.18 (LMP1, workspace docs/Befund-LMP1-0912.md): kVersion starts with 0.23.18 LMP1 and keeps 0.23.17 TRB2;
+    lamp.preset near / room / hall / wide / off: eight [Lamp] Preset<Name>Range / Power keys with the defaults of the
+    pictures of 2026-12-09 (kOpts, the code table, TruMenu.ini), read in ReadOptions right after LpReadIni; the action
+    item off the game thread with keep kTmSet; the section writes no game memory and the INI only through IniKeep
+    ([Lamp] Range / Power / Enabled), the runner refuses before any write while the lamp is disabled; four rows right
+    under "Lamp on" with one help row each, greyed through RadialWhy; the Height row stays and its help says it has no
+    effect; README section with TO TEST"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.18 (build LMP1' not in ver or '0.23.17 TRB2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.18 LMP1 part and keep the 0.23.17 TRB2 part')
+    opts, rows = opt_rows(src), item_rows(src)
+    ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read().replace('\r\n', '\n')
+    for name, key, reach, power in LMP1_PRESETS:
+        for suffix, want in (('Range', reach), ('Power', power)):
+            k = 'Preset%s%s' % (key, suffix)
+            if opts.get(('Lamp', k), (None,))[0] != want:
+                problems.append('TruMenu.cpp: kOpts [Lamp] %s (default "%s") missing' % (k, want))
+            if '\n%s=%s\n' % (k, want) not in ini: problems.append('TruMenu.ini: %s=%s missing' % (k, want))
+        if '{"%s", "%s", %s.0f, %s.0f}' % (name, key, reach, power) not in src:
+            problems.append('TruMenu.cpp: g_lmpPresets must hold {"%s", "%s", %s.0f, %s.0f}' % (name, key, reach, power))
+    ro = fn_body(src, 'void ReadOptions(')
+    if not (0 <= ro.find('LpReadIni(ini);') < ro.find('LmpReadIni(ini);')):
+        problems.append('TruMenu.cpp: ReadOptions must call LmpReadIni after LpReadIni')
+    if 'lamp.preset' not in rows or not re.search(
+            r'\{"lamp\.preset", "action", [^{}]*?,\s*false,\s*ValLpPreset,\s*RunLpPreset,\s*kTmSet\}', rows['lamp.preset'][1]):
+        problems.append('TruMenu.cpp: item lamp.preset (action, off the game thread, kTmSet) missing')
+    sec = src[src.find('// ---- 0.23.18 (LMP1): lamp presets'):src.find('// ---- end of 0.23.18 LMP1 lamp presets ----')]
+    if not sec:
+        return problems + ['TruMenu.cpp: section "0.23.18 (LMP1): lamp presets" missing'], ''
+    for bad in ('LpPutFloat(', 'LpPutByte(', 'WriteBytes(', 'WritePrivateProfileStringA(', 'TmIniWrite('):
+        if bad in sec: problems.append('TruMenu.cpp: the 0.23.18 section must not call %s (TruMenu values + IniKeep only)'
+                                       % bad)
+    for need in ('IniKeep("Lamp", "Range", v);', 'IniKeep("Lamp", "Power", v);', 'IniKeepInt("Lamp", "Enabled", on ? 1 : 0);'):
+        if need not in fn_body(src, 'void LmpKeep('): problems.append('TruMenu.cpp: LmpKeep must hold %r' % need)
+    run = fn_body(src, 'bool RunLpPreset(')
+    if not (0 <= run.find('if (g_lpChecked < 0)') < run.find('LmpKeep(')):
+        problems.append('TruMenu.cpp: RunLpPreset must refuse a disabled lamp before it writes the INI')
+    if 'if (!_stricmp(id, "lamp.preset")) return LmpPresetWhy();' not in fn_body(src, 'const char *RadialWhy('):
+        problems.append('TruMenu.cpp: RadialWhy must grey lamp.preset with LmpPresetWhy')
+    group = src[src.find('{"Lampe an", "Lamp on", "lamp.on", "", kQbBool'):]
+    group = group[:group.find('"lamp.color"')]
+    for name, _, _, _ in LMP1_PRESETS:
+        if '"lamp.preset", "%s", kQbAction' % name not in group:
+            problems.append('TruMenu.cpp: row lamp.preset %s must stand right under "Lamp on"' % name)
+        if '{"lamp.preset", "%s", "' % name not in src: problems.append('TruMenu.cpp: help row lamp.preset %s missing' % name)
+    if '"lamp.height", "", kQbAction' not in src:
+        problems.append('TruMenu.cpp: the row "Height ..." (lamp.height) must stay')
+    height = re.sub(r'"\s*"', '', rows.get('lamp.height', ('', ''))[1])   # the item text with its literals joined
+    if '{"lamp.height", "*", "Wirkt nicht' not in src or 'no effect' not in height:
+        problems.append('TruMenu.cpp: help / item text of lamp.height must say that it has no effect')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.18 - LMP1' not in readme or '\n### TO TEST 0.23.18' not in readme:
+        problems.append('README.md: section "## 0.23.18 - LMP1 ..." with "### TO TEST 0.23.18" missing')
+    return problems, 'LMP1 (lamp.preset near / room / hall / wide / off: %d keys, 1 item, 4 rows + help, greyed with ' \
+                     'the lamp\'s reason, INI only through IniKeep, no game memory; Height help "no effect")' % (
+                         2 * len(LMP1_PRESETS))
 
 
 def check_02283():
@@ -13708,6 +13773,10 @@ def main(argv):
     for p in cproblems317: print('Q02317 %s' % p)
     if not cproblems317: print('ok: 0.23.17 %s' % csummary317)
     problems += cproblems317
+    cproblems318, csummary318 = check_02318()   # 0.23.18 (LMP1)
+    for p in cproblems318: print('Q02318 %s' % p)
+    if not cproblems318: print('ok: 0.23.18 %s' % csummary318)
+    problems += cproblems318
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
