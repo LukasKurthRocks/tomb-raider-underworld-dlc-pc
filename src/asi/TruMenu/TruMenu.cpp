@@ -1473,6 +1473,12 @@ const OptDef kOpts[] = {
                                    "hint.close); 0 = accept hides only the prompt line, the box goes after its time.\n"
                                    "Only with NoFreeze=1; top-right hints and hints with the game's own time are not "
                                    "touched"},
+    {"Hints", "AcceptClosesTimed", "0", "(HN5b, hints.acceptclosestimed): 1 = accept also closes a hint with the game's "
+                                        "own time (hint_05, 10 s) at once;\n0 = as the original, accept takes only its "
+                                        "button line. Only with NoFreeze=1"},
+    {"Hints", "AcceptNoJump", "1", "(HN5b, hints.acceptnojump): 1 = the pad A that accepts a hint (prompt shown) does "
+                                   "not make Lara jump\n(chart condition 152 gets action 52 without 'pressed' until A "
+                                   "is released); 0 = as 0.23.28. Only with NoFreeze=1; pad only"},
     {"Modules", "HideOff", "0", "0.23.1 (MOD1, menu.modules): the quick-bar rows of a module that is off ([Modules] <Name>=0 or "
                                 "not built in): 1 = hidden,\n0 = greyed with the reason; its commands answer \"module <Name> "
                                 "off: <reason>\" either way"},
@@ -1802,6 +1808,7 @@ WORD QbPad(DWORD index, WORD buttons, bool active, WORD *inject);   // below (g_
 void CnPadTick(DWORD index, WORD buttons, bool active);   // 0.22.7 [Cine] pad combos (section "0.22 cutscene pause")
 void CnKeyTick();                                         // 0.22.7 [Cine] keyboard keys (render thread)
 void SkPadTick(DWORD index, WORD buttons, bool active);   // 0.22.88 (SK1): the A press (section "0.22.88 (SK1)")
+void HjPadTick(DWORD index, WORD buttons, bool active);   // (HN5b): A on a hint prompt (section "[Hints] AcceptNoJump")
 bool g_qbRunning = false;                    // a bar row runs an item (render thread): src=quick
 int g_qbLang = 1;                            // [Quick] Language: 0 de, 1 en (quick.lang; 0.22.18: default en)
 volatile LONG g_ocOn = 0;                    // 0.17 [Shot] OnCine / shot.oncine (section "---- 0.17 cutscene shots")
@@ -2361,6 +2368,7 @@ int OnPad(DWORD index, bool connected, const PadState *state, BYTE source, WORD 
     WORD qbInject = 0;
     CnPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // 0.22.7 [Cine] pad combos
     SkPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // 0.22.88 (SK1): A press
+    HjPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);   // (HN5b): A on a hint prompt
     WORD qbClear = QbPad(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen, &qbInject);
     if (clear) *clear = qbClear;
     if (inject) *inject = qbInject;
@@ -49816,6 +49824,10 @@ void ValHintsCountdown(char *o, size_t n);   // 0.23.24 (HN4), section "[Hints] 
 bool RunHintsCountdown(const char *arg, char *o, size_t n);
 void ValHintsAcceptCloses(char *o, size_t n);   // 0.23.28 (HN5), section "[Hints] AcceptCloses"
 bool RunHintsAcceptCloses(const char *arg, char *o, size_t n);
+void ValHintsAcceptClosesTimed(char *o, size_t n);   // (HN5b), section "[Hints] AcceptNoJump"
+bool RunHintsAcceptClosesTimed(const char *arg, char *o, size_t n);
+void ValHintsAcceptNoJump(char *o, size_t n);        // (HN5b), section "[Hints] AcceptNoJump"
+bool RunHintsAcceptNoJump(const char *arg, char *o, size_t n);
 void ValWeaponValues(char *o, size_t n);     // 0.23.0 (GI1), section "weapon values"
 bool RunWeaponValues(const char *arg, char *o, size_t n);
 void ValSndReset(char *o, size_t n);        // 0.22.54, below (next to ReadOptions)
@@ -50977,6 +50989,14 @@ const Item kItems[] = {
                                    "TruMenu set closes the box at once; 0 = accept hides only the prompt line, the box "
                                    "goes after hints.autohide; only with hints.nofreeze 1", false, ValHintsAcceptCloses,
      RunHintsAcceptCloses},
+    {"hints.acceptclosestimed", "bool", "(HN5b) [Hints] AcceptClosesTimed: 1 = accept also closes a hint with the "
+                                        "game's own time (hint_05, 10 s) at once; 0 = as the original (accept takes "
+                                        "only the button line); only with hints.nofreeze 1", false,
+     ValHintsAcceptClosesTimed, RunHintsAcceptClosesTimed},
+    {"hints.acceptnojump", "bool", "(HN5b) [Hints] AcceptNoJump: 1 = the pad A that accepts a hint does not make Lara "
+                                   "jump (condition 152 gets the jump without 'pressed' until A is released); 0 = as "
+                                   "0.23.28; only with hints.nofreeze 1", false, ValHintsAcceptNoJump,
+     RunHintsAcceptNoJump},
     {"weapon.values", "action", "0.23.0 [<name>] [raw]: the values of the loaded weapons (tuning T / T2 of the object data "
                                 "+0xe0 / +0x1bc, projectile P +0x1c / +0x88) - pellets, clip, ammo, fire pause, damage, "
                                 "range, lock-on range, akimbo, noise; raw = the words of T and P into the log (read only)",
@@ -51907,6 +51927,7 @@ void QueueItem(const char *id, const char *arg) {
 
 __declspec(thread) char t_answer[49152];
 // 0.23.31 (MRG2): 16384 -> 20480 - settings.show at the defaults needs 16276 + 120 with the 492 keys of CUR1 + GSU1 (Q02225)
+// (HN5b made the same change on its branch; 0.23.32 MRG3 kept one line)
 __declspec(thread) char t_value[20480];
 
 const char *CmdRunLine(const char *line, bool wait, const char *source);   // 0.6 command bar, below
@@ -56175,6 +56196,10 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.23.28 (HN5, owner 2026-12-09 20:53): accept closes the running hint at once
     {"Hinweise: Best\303\244tigen schlie\303\237t sofort", "Hints: accept closes at once", "hints.acceptcloses", "",
      kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
+    {"Hinweise: Best\303\244tigen schlie\303\237t auch mit Spielzeit", "Hints: accept closes timed ones too",
+     "hints.acceptclosestimed", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},   // (HN5b)
+    {"Hinweise: Best\303\244tigen ohne Sprung", "Hints: accept without a jump", "hints.acceptnojump", "",
+     kQbBool, -1, kQcNone, 0, kQbPlayer, 0},                                  // (HN5b)
     {"Positions-Anzeige", "Position overlay", "overlay.position", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Lara-drin-Zeile", "Lara-in line", "overlay.larain", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Blickrichtung + Kamera", "Facing + camera", "overlay.facing", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // 0.22.83
@@ -58043,6 +58068,10 @@ const QbHelp kQbHelp[] = {
     // 0.23.28 (HN5)
     {"hints.acceptcloses", "", "A schlie\303\237t den Kasten sofort, nicht nur die Knopf-Zeile|A closes the box "
                                "at once, not only the button line"},
+    {"hints.acceptclosestimed", "", "A schlie\303\237t auch Hinweise mit eigener Spielzeit|A also closes "
+                                    "hints with the game's own time"},                                       // (HN5b)
+    {"hints.acceptnojump", "", "A auf einem Hinweis l\303\244sst Lara nicht springen|A on a hint does not make "
+                               "Lara jump"},                                                             // (HN5b)
     {"weapon.give", "*", "Rechts = geben (wie PDA), links = wegnehmen|Right = give (as the PDA), left = take it"},
     {"gear.give", "*", "Rechts = geben; wegnehmen: kein Spiel-Weg bekannt|Right = give; take: no game path known"},
     TRUMENU_MODULE_HELP("Golden"),           // 0.23.1 (MOD1): golden.* (6 rows) - TruMenu_Golden.cpp kGoldenHelp
@@ -66697,10 +66726,12 @@ bool HnOursAt() {
     return ReadByte(kHnCall, &op) && op == 0xe8 && ReadDword(kHnCall + 1, &rel) && rel == want;
 }
 void HaPopupTick();                            // 0.23.0 (GI1), below
+void HjTick();                                 // (HN5b), section "[Hints] AcceptNoJump"
 // game thread (GoldenTick): applies hints.nofreeze / [Hints] NoFreeze and hints.unlockscreen / [Hints] UnlockScreen once
 // per change; 0.23.0 (GI1): then [Hints] AutoHideMs on the popup manager's list
 void HnTick() {
     HaPopupTick();
+    HjTick();                                    // (HN5b): condition 152 wrapped once NoFreeze is in
     const bool want = g_hnWant != 0 || g_hnUsWant != 0 || g_hnUnlockWant != 0;   // 0.23.4 (GR2): golden.hold 0
     if (want == (g_hnOn != 0)) return;
     bool tail = true;
@@ -66878,6 +66909,9 @@ bool HcNote(DWORD node, unsigned __int64 now, DWORD timeBits) {
 // 'paused' also sets +0x50 = 0 and hides the box) - another pausing screen up, or TruMenu did not look for more than
 // 250 ms (no tick while paused) = left as it is. Top-right hints (form 04000000) never run f8: the flag stays 0.
 volatile LONG g_haAccept = 1;                  // [Hints] AcceptCloses
+// (HN5b, HN5 F5 open with the owner): [Hints] AcceptClosesTimed (default 0) - accept also closes a hint with the game's
+// own time (hint_05, 10 s) at once; 0 = as the original, accept takes only the button line
+volatile LONG g_haTimedAccept = 0;
 // 0.23.28 (HN5, owner 2026-12-09 21:00 "lass die ganz da bitte"): hint.show ... 0 (module Golden, HintBench) = our
 // bench hint keeps -1 (no AutoHideMs) and goes on accept; set by module Golden (TruMenu_Module.h)
 volatile LONG g_haKeepBench = 0;
@@ -66886,6 +66920,7 @@ const DWORD kHaAcceptGapMs = 250;
 struct HaTimed {
     DWORD node, flagAt;                        // the node / GetTickCount of the last look with the flag 1
     BYTE modal, done, seen;                    // flag 1 seen / decided / seen in this tick's walk
+    BYTE own;                                  // (HN5b) the game's own time (AcceptClosesTimed), not TruMenu's
 };
 HaTimed g_haTimed[8] = {};
 DWORD g_haOwnLast = 0;                         // the last node with the game's own time that got its line
@@ -66962,8 +66997,9 @@ void HaAcceptCheck(HaTimed &t, unsigned __int64 *now) {
                "stays", text, tick - t.flagAt > kHaAcceptGapMs ? "no look for > 250 ms" : "another pausing screen up");
         return;
     }
-    if (!g_haAccept) {
-        Log(1, "[Hints] accept on a timed hint '%s' - AcceptCloses 0: the box stays until its time", text);
+    if (t.own ? !g_haTimedAccept : !g_haAccept) {   // (HN5b): a node with the game's own time follows AcceptClosesTimed
+        Log(1, "[Hints] accept on a timed hint '%s' - %s 0: the box stays until its time", text,
+            t.own ? "AcceptClosesTimed" : "AcceptCloses");
         return;
     }
     if (!*now) *now = HaNow();
@@ -66979,7 +67015,8 @@ void HaOwnTimeNote(DWORD node, DWORD timeBits) {
     memcpy(&t, &timeBits, sizeof(t));
     HaNodeName(node, text, sizeof(text));
     Log(1, "[Hints] popup '%s' (node 0x%08lx) has the game's own time %.2f s - AutoHideMs leaves it (only -1 = until "
-           "accept is timed), accept does not close it early", text, node, static_cast<double>(t));
+           "accept is timed), %s", text, node, static_cast<double>(t),
+        g_haTimedAccept ? "AcceptClosesTimed 1: accept closes it at once" : "accept does not close it early");
 }
 bool HaIsBench(DWORD node) {
     char text[48] = "";
@@ -67012,7 +67049,12 @@ void HaTimedNode(DWORD node, DWORD time, unsigned __int64 *now) {
     HaTimed *t = HaTimedFind(node);
     if (!t) {
         HaOwnTimeNote(node, time);
-        return;
+        // (HN5b): AcceptClosesTimed 1 watches it for accept as well; module Golden's unlock popup stays its own
+        if (!g_haTimedAccept || HaUnlockNode(node)) return;
+        HaTimedAdd(node);
+        t = HaTimedFind(node);
+        if (!t) return;
+        t->own = 1;
     }
     t->seen = 1;
     HaAcceptCheck(*t, now);
@@ -67101,6 +67143,166 @@ bool RunHintsAcceptCloses(const char *arg, char *o, size_t n) {
         "[Hints] AcceptCloses=%d written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
     return true;
 }
+// (HN5b): hints.acceptclosestimed / [Hints] AcceptClosesTimed (HN5 F5, the owner decides; default 0 = as the original)
+void ValHintsAcceptClosesTimed(char *o, size_t n) {
+    Out(o, n, "%d%s", g_haTimedAccept ? 1 : 0, g_haTimedAccept && !g_hnWant ? " (waits for hints.nofreeze)" : "");
+}
+bool RunHintsAcceptClosesTimed(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_haTimedAccept != 0);
+    InterlockedExchange(&g_haTimedAccept, on ? 1 : 0);
+    IniKeepInt("Hints", "AcceptClosesTimed", on ? 1 : 0);
+    Log(1, "[Hints] hints.acceptclosestimed %d: [Hints] AcceptClosesTimed=%d written (accept on a hint with the game's "
+           "own time, hint_05 10 s, closes the box at once; only with hints.nofreeze 1)", on ? 1 : 0, on ? 1 : 0);
+    Out(o, n, "hints.acceptclosestimed %d (1 = accept also closes a hint with the game's own time at once, 0 = accept "
+        "takes only its button line as the original; [Hints] AcceptClosesTimed=%d written to TruMenu.ini)", on ? 1 : 0,
+        on ? 1 : 0);
+    return true;
+}
+// ---- (HN5b, live 2026-12-09 22:03 - 22:06): [Hints] AcceptNoJump - the A that accepts a hint does not make Lara jump ----
+// With NoFreeze the world runs under a hint, so the A press reaches both the hint (8:9 func 9 / vt 14, flag +0x50
+// 1 -> 0: "[Hints] accept on a timed hint ... closed now") and Lara ("[Press] jump pressed" 3 - 4 ms before, the
+// same frame); in the original the hint pauses the game and the player chart never sees that press. Lara's jump is
+// chart condition 152 0x760c40 (cdecl: action, -, context; bool in al): action record [[[0xa02b68]+0x18]] + action *
+// 0x30, bit 0x10 = pressed (0x760c6f .. 0x760c89), then the NOT form 0x782130; every jump-off reads it with value 52
+// (kinds {150,152,52}; ENGINE "Condition 690 and 152", "Rock vein jump turns back"). The hint's accept does not go
+// through 0x760c40. TruMenu: an A press (raw XInput 0x1000) in PadHook - the game's input poll, before its UI and
+// player updates - while NoFreeze is on and a popup node shows its prompt (flag +0x50 == 1, the same test as
+// AcceptCloses; own and game hints alike) arms a swallow until A is released; while armed, 0x760c40 for action 52
+// answers with bit 0x10 of the record cleared for the call only (the record is put back at once, the UI and every
+// other reader see it unchanged). One line per swallowed press. Pad only: Enter / Space on the keyboard are not seen.
+volatile LONG g_hjWant = 1;                      // [Hints] AcceptNoJump
+volatile LONG g_hjArmed = 0, g_hjSwallows = 0, g_hjRefused = 0;
+const int kHjJumpAction = 52;
+const DWORD kHjPressedBit = 0x10;
+const DWORD kHjCond = 0x00760c40;                // condition 152
+const ChCheck kHjChecks[] = {
+    {0x00760c40, "8b442404 53 56 8b742414 50 56 e88f140200"},             // entry: action, context, the note call
+    {0x00760c6f, "8b0d682ba000 8b5118 8b0a 8d0440 c1e004 8b1408 80e210"},  // record [[[0xa02b68]+0x18]] + a * 0x30, 0x10
+};
+typedef char(__cdecl *HjCondFn)(int action, int unused, int context);
+HjCondFn g_hjCond = nullptr;                     // the trampoline (the original 6 bytes, then 0x760c46)
+bool g_hjTried = false, g_hjNoted = false;
+DWORD g_hjPad = 0, g_hjNode = 0, g_hjArmAt = 0;
+char g_hjText[48] = "?";
+char g_hjWhy[96] = "not tried yet";
+WORD g_hjPadPrev[4] = {};
+void *B1Detour(DWORD at, int len, void *hook);   // section "B1 5b W5 log.perch": jmp + nops, trampoline back
+bool B1ActOk();                                  // the same section: action set byte checks (0x760c40 among them)
+DWORD HjJumpRecord() {
+    DWORD a = 0, b = 0, c = 0;
+    if (!ReadDword(0x00a02b68, &a) || !a || !ReadDword(a + 0x18, &b) || !b || !ReadDword(b, &c) || !c) return 0;
+    return c + kHjJumpAction * 0x30;
+}
+bool HjStore(DWORD at, DWORD value) {            // the action record only (heap), SEH guarded
+    if (LowAddress(at)) return false;
+    __try {
+        *reinterpret_cast<volatile DWORD *>(at) = value;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+void HjNoteSwallow(DWORD bits) {
+    InterlockedIncrement(&g_hjSwallows);
+    if (g_hjNoted) return;
+    g_hjNoted = true;
+    Log(1, "[Hints] AcceptNoJump: A on hint '%s' (node 0x%08lx, pad %lu) kept from Lara - condition 152 asked for action "
+           "52 (record 0x%lx) and got it without bit 0x10, until A is released", g_hjText, g_hjNode, g_hjPad, bits);
+}
+char HjCondMasked(HjCondFn orig, int action, int unused, int context) {
+    const DWORD rec = HjJumpRecord();
+    DWORD bits = 0;
+    if (!rec || !ReadDword(rec, &bits) || !(bits & kHjPressedBit) || !HjStore(rec, bits & ~kHjPressedBit))
+        return orig(action, unused, context);
+    const char result = orig(action, unused, context);
+    HjStore(rec, bits);
+    HjNoteSwallow(bits);
+    return result;
+}
+char __cdecl HjCondHook(int action, int unused, int context) {   // game thread (player chart)
+    const HjCondFn orig = g_hjCond;
+    if (action != kHjJumpAction || !g_hjArmed) return orig(action, unused, context);
+    return HjCondMasked(orig, action, unused, context);
+}
+// game thread (HnTick): the detour once, when AcceptNoJump and NoFreeze are both on; it stays (unarmed = the original)
+void HjTick() {
+    if (g_hjTried || !g_hjWant || !g_hnWant || !g_hnOn) return;
+    g_hjTried = true;
+    for (const ChCheck &c : kHjChecks) {
+        if (HexBytesAt(c.at, c.hex)) continue;
+        Out(g_hjWhy, sizeof(g_hjWhy), "bytes differ at 0x%08lx", c.at);
+        InterlockedExchange(&g_hjRefused, 1);
+        Log(0, "[Hints] AcceptNoJump: %s - condition 152 not wrapped, Lara may jump on accept (as before)", g_hjWhy);
+        return;
+    }
+    B1ActOk();                                   // its one-time check reads 0x760c40 before our jmp goes in ([Press])
+    g_hjCond = reinterpret_cast<HjCondFn>(B1Detour(kHjCond, 6, reinterpret_cast<void *>(&HjCondHook)));
+    if (!g_hjCond) {
+        Out(g_hjWhy, sizeof(g_hjWhy), "detour at 0x%08lx failed", kHjCond);
+        InterlockedExchange(&g_hjRefused, 1);
+        Log(0, "[Hints] AcceptNoJump: %s - Lara may jump on accept (as before)", g_hjWhy);
+        return;
+    }
+    Out(g_hjWhy, sizeof(g_hjWhy), "ok");
+    Log(1, "[Hints] AcceptNoJump: %d byte checks ok, condition 152 0x%08lx wrapped (passes through unless an A on a "
+           "hint prompt is held)", static_cast<int>(sizeof(kHjChecks) / sizeof(kHjChecks[0])), kHjCond);
+}
+// the first popup node that shows its prompt (8:9 flag +0x50 == 1); 0 = none
+DWORD HjPromptNode() {
+    DWORD mgr = 0, head = 0, node = 0;
+    if (!HaOk() || !ReadDword(kPopupMgr, &mgr) || !mgr || !ReadDword(mgr, &head) || !head || !ReadDword(head, &node))
+        return 0;
+    for (int i = 0; node && node != head && i < 32; ++i) {
+        if (HaPromptFlag(node) == 1) return node;
+        DWORD next = 0;
+        if (!ReadDword(node, &next)) return 0;
+        node = next;
+    }
+    return 0;
+}
+void HjDisarm() {
+    InterlockedExchange(&g_hjArmed, 0);
+    if (g_hjNoted) return;
+    Log(1, "[Hints] AcceptNoJump: A on hint '%s' released after %lu ms - condition 152 never asked for a pressed jump "
+           "meanwhile (nothing kept)", g_hjText, GetTickCount() - g_hjArmAt);
+}
+void HjArm(DWORD index, DWORD node) {
+    g_hjPad = index;
+    g_hjNode = node;
+    g_hjArmAt = GetTickCount();
+    g_hjNoted = false;
+    strcpy_s(g_hjText, sizeof(g_hjText), "?");
+    HaNodeName(node, g_hjText, sizeof(g_hjText));
+    InterlockedExchange(&g_hjArmed, 1);
+}
+// OnPad (PadHook, the game's input poll): A down on a hint prompt arms, A up on that pad disarms
+void HjPadTick(DWORD index, WORD buttons, bool active) {
+    if (index > 3) return;
+    const bool down = (buttons & 0x1000) != 0, was = (g_hjPadPrev[index] & 0x1000) != 0;
+    g_hjPadPrev[index] = buttons;
+    if (!down) {
+        if (g_hjArmed && g_hjPad == index) HjDisarm();
+        return;
+    }
+    if (was || !active || g_hjArmed || !g_hjWant || !g_hjCond || !g_hnOn || !g_hnWant) return;
+    const DWORD node = HjPromptNode();
+    if (node) HjArm(index, node);
+}
+void ValHintsAcceptNoJump(char *o, size_t n) {
+    Out(o, n, "%d%s (%ld kept)", g_hjWant ? 1 : 0, g_hjRefused ? " - refused, see TruMenu.log" :
+        g_hjWant && !g_hnWant ? " (waits for hints.nofreeze)" : "", static_cast<LONG>(g_hjSwallows));
+}
+bool RunHintsAcceptNoJump(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_hjWant != 0);
+    InterlockedExchange(&g_hjWant, on ? 1 : 0);
+    if (!on) InterlockedExchange(&g_hjArmed, 0);
+    IniKeepInt("Hints", "AcceptNoJump", on ? 1 : 0);
+    Log(1, "[Hints] hints.acceptnojump %d: [Hints] AcceptNoJump=%d written (the A that accepts a hint does not reach "
+           "Lara's jump; only with hints.nofreeze 1)", on ? 1 : 0, on ? 1 : 0);
+    Out(o, n, "hints.acceptnojump %d (1 = the A that accepts a hint does not make Lara jump, 0 = as 0.23.28; "
+        "[Hints] AcceptNoJump=%d written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
+    return true;
+}
 // 0.23.1 (MOD1): UsAutoHide (screen 23339 hidden after AutoHideMs with [Hints] UnlockScreen) is in TruMenu_Golden.cpp
 void ValHintsAutoHide(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_haMs)); }
 bool RunHintsAutoHide(const char *arg, char *o, size_t n) {
@@ -67136,6 +67338,7 @@ bool RunHintsUnlockScreen(const char *arg, char *o, size_t n) {
 // 0.23.24 (HN2): why a hints.* row is greyed ("" = usable) - the time, 23339 and the countdown need hints.nofreeze
 const char *HintsRowWhy(const char *id) {
     if (g_hnRefused) return "hook bytes at 0x78bb0a differ (TruMenu.log [Hints])";
+    if (!_stricmp(id, "hints.acceptnojump") && g_hjRefused) return "condition 152 bytes differ (TruMenu.log [Hints])";
     if (!_stricmp(id, "hints.nofreeze") || g_hnWant) return "";
     return "needs hints.nofreeze 1 (off: accept as the original)";
 }
@@ -84353,6 +84556,8 @@ void ReadOptions(const char *dir) {
         InterlockedExchange(&g_haZeroOk, OptInt(ini, "Hints", "AutoHideZero") != 0 ? 1 : 0);   // 0.23.24 (HN2 F1)
         InterlockedExchange(&g_hcOn, OptInt(ini, "Hints", "Countdown") != 0 ? 1 : 0);          // 0.23.24 (HN4)
         InterlockedExchange(&g_haAccept, OptInt(ini, "Hints", "AcceptCloses") != 0 ? 1 : 0);   // 0.23.28 (HN5)
+        InterlockedExchange(&g_haTimedAccept, OptInt(ini, "Hints", "AcceptClosesTimed") != 0 ? 1 : 0);   // (HN5b)
+        InterlockedExchange(&g_hjWant, OptInt(ini, "Hints", "AcceptNoJump") != 0 ? 1 : 0);              // (HN5b)
         const int style = OptInt(ini, "Hints", "CountdownStyle");
         InterlockedExchange(&g_hcStyle, style < 0 || style > 2 ? 0 : style);
         const int ms = OptInt(ini, "Hints", "AutoHideMs");

@@ -5405,6 +5405,7 @@ KOPTS_CHANGES = (
     ('0.23.29', ('Menu:HideGameCursor', 'Menu:HideGameCursorWay'), ()),
     ('0.23.30', ('Golden:UnlockBoxText', 'Golden:UnlockBoxColour', 'Golden:UnlockBoxImage', 'Golden:UnlockBoxSec',
                  'Golden:UnlockBoxHold', 'Golden:UnlockBoxImageId'), ()),
+    ('HN5b', ('Hints:AcceptClosesTimed', 'Hints:AcceptNoJump'), ()),   # version set by the merge
 )
 
 
@@ -12536,6 +12537,48 @@ def check_02328():
                      '0.23.28b ESC colour owner CL2 / bench, hint.image vt 35 with hash-checked ids)'
 
 
+def check_hn5b():
+    """(HN5b, live 2026-12-09 22:03: the A that accepted a hint made Lara jump with NoFreeze): [Hints] AcceptNoJump
+    (default 1) and [Hints] AcceptClosesTimed (default 0, HN5 F5) with items, bar rows, help rows and ReadOptions;
+    condition 152 0x760c40 wrapped once by HjTick (HnTick, game thread) through B1Detour(kHjCond, 6, ...) after both
+    byte checks and after B1ActOk read its own check; HjCondHook passes through unless armed and action 52; the
+    masked call clears only bit 0x10 of the record and puts it back at once; HjPadTick arms on an A rising edge with a
+    prompt shown (HaPromptFlag == 1) and disarms on release; HaAcceptCheck gates nodes with the game's own time by
+    AcceptClosesTimed. No version check - the merge sets it."""
+    problems = []
+    src = read_cpp()
+    for need in ('{"Hints", "AcceptNoJump", "1", ', '{"Hints", "AcceptClosesTimed", "0", ',
+                 '{"hints.acceptnojump", "bool", ', '{"hints.acceptclosestimed", "bool", ',
+                 '"hints.acceptnojump", "",', '"hints.acceptclosestimed", "",',
+                 '{"hints.acceptnojump", "", ', '{"hints.acceptclosestimed", "", ',
+                 'OptInt(ini, "Hints", "AcceptNoJump")', 'OptInt(ini, "Hints", "AcceptClosesTimed")',
+                 '{0x00760c40, "8b442404 53 56 8b742414 50 56 e88f140200"},',
+                 'HjPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (HN5b)' % need)
+    tick = fn_body(src, 'void HjTick(')
+    if 'B1Detour(kHjCond, 6, ' not in tick or tick.find('B1ActOk();') > tick.find('B1Detour(') or \
+            'HexBytesAt(c.at, c.hex)' not in tick or '!g_hnWant' not in tick:
+        problems.append('TruMenu.cpp: HjTick must check the bytes, let B1ActOk read first, then detour once with NoFreeze')
+    if 'HjTick();' not in fn_body(src, 'void HnTick('):
+        problems.append('TruMenu.cpp: HnTick must call HjTick (game thread)')
+    hook = fn_body(src, 'char __cdecl HjCondHook(')
+    if 'action != kHjJumpAction || !g_hjArmed' not in hook:
+        problems.append('TruMenu.cpp: HjCondHook must pass through unless armed and action 52')
+    mask = fn_body(src, 'char HjCondMasked(')
+    if 'bits & ~kHjPressedBit' not in mask or 'HjStore(rec, bits);' not in mask or \
+            mask.find('HjStore(rec, bits);') < mask.find('const char result = orig('):
+        problems.append('TruMenu.cpp: HjCondMasked must clear bit 0x10 for the call only and put the record back')
+    pad = fn_body(src, 'void HjPadTick(')
+    if 'HjDisarm();' not in pad or 'HjPromptNode()' not in pad or 'g_hjCond' not in pad:
+        problems.append('TruMenu.cpp: HjPadTick must arm on a prompt with the hook in and disarm on release')
+    if 'HaPromptFlag(node) == 1' not in fn_body(src, 'DWORD HjPromptNode('):
+        problems.append('TruMenu.cpp: HjPromptNode must look for the prompt flag 1')
+    if 't.own ? !g_haTimedAccept : !g_haAccept' not in fn_body(src, 'void HaAcceptCheck('):
+        problems.append('TruMenu.cpp: HaAcceptCheck must gate own-time nodes by AcceptClosesTimed')
+    return problems, 'HN5b (A on a hint prompt kept from condition 152 / action 52 until release, [Hints] AcceptNoJump; ' \
+                     '[Hints] AcceptClosesTimed for hints with the game\'s own time)'
+
+
 def check_02330():
     """0.23.30 (GSU1, workspace docs/Befund-GSU1-0912.md): kVersion starts with 0.23.30 GSU1 and keeps 0.23.28 HN5.
     Module Golden, sub-module UnlockStyle: styles 4 / 5 open the hint bench's box through RunHintShow (not copied), the
@@ -14840,6 +14883,10 @@ def main(argv):
     for p in cproblems331: print('Q02331 %s' % p)
     if not cproblems331: print('ok: 0.23.31 %s' % csummary331)
     problems += cproblems331
+    cproblemsh5b, csummaryh5b = check_hn5b()    # (HN5b), version set by the merge
+    for p in cproblemsh5b: print('QHN5b %s' % p)
+    if not cproblemsh5b: print('ok: HN5b %s' % csummaryh5b)
+    problems += cproblemsh5b
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
