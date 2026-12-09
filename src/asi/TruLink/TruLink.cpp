@@ -1,7 +1,7 @@
 // TruLink.asi - live read / write channel into the running tru.exe (Steam, image base 0x400000) for our tests.
 //
 // A small TCP server bound to 127.0.0.1 ONLY (port from TruLink.ini, default 9265; 9264 is FMOD's profiler port)
-// takes one client at a time and answers a line-based text protocol (README.md): memory reads / writes, the object
+// takes one client at a time (0.5.6: 1 + MaxWaiters) and answers a line-based text protocol (README.md): memory reads / writes, the object
 // table, the player instance, our loaded plugins, and two game functions (CAMERA_SetMode 0x5f39f0 / camera restore
 // 0x5edf50, INSTANCE_Post 0x5b3750). It replaces the cdb command-file channel of the earlier debug sessions.
 //
@@ -28,6 +28,11 @@
 // in every address ([[0xad75e4]+0x15a]) with addr, and named patches from a text file (patch.load, patch.on / off with
 // all-or-nothing byte checks on the game thread, patch.list, patch.drop).
 //
+// 0.5.6 (TL1) lets a caller wait for the game instead of sleeping: game.status / wait.state (TruMenu 0.23.20's exports
+// TruMenuGameStatus / TruMenuStateIs), a broadcast of TruMenu's log lines ([TruLink] Broadcast=1, TruMenuSetLineSink)
+// with wait.event <pattern> <seconds>, and 1 + [TruLink] MaxWaiters connections at a time (a waiting connection holds
+// its answer, the others go on). Without TruMenu these answer "err TruMenu not loaded".
+//
 // Every game address is checked against the expected bytes at load; on a mismatch the affected command answers
 // "err" and the reason is logged. Loaded by the Ultimate ASI Loader (binkw32.dll of the installed game).
 
@@ -51,7 +56,9 @@
 
 namespace {
 
-const char kVersion[] = "0.5.5";           // 0.5.5 (TRB4, M35): write.journal / write.undo, hold, pointer chains
+const char kVersion[] = "0.5.6";           // 0.5.6 (TL1): game.status, wait.state, broadcast of TruMenu's log lines
+                                           // ([TruLink] Broadcast) + wait.event, 1 + MaxWaiters clients at a time;
+                                           // 0.5.5 (TRB4, M35): write.journal / write.undo, hold, pointer chains
                                            // in addresses + addr, named patches (patch.load / on / off / list / drop);
                                            // 0.5.4: obj.near uses the live place of spawned instances (bones);
                                            // 0.5.3: obj.msg (forwarded to TruMenu 0.22.61's obj.msg, the game's send 0x5b3750);
@@ -110,6 +117,8 @@ int g_logLevel = 1;                     // 0 errors, 1 info + every write / game
 int g_port = 9265;
 int g_allowForce = 1;                   // 0 = the "force" flag is refused
 int g_timeoutMs = 5000;                 // wait for the game thread (camera / post)
+int g_broadcast = 0;                    // 0.5.6 (TL1): [TruLink] Broadcast - 1 = receive TruMenu's log lines (wait.event)
+int g_maxWaiters = 4;                   // 0.5.6 (TL1): [TruLink] MaxWaiters - connections waiting at once (0 .. 8)
 
 char g_logPath[MAX_PATH];
 char g_dir[MAX_PATH];                   // 0.5.5 (TRB4 4): folder of TruLink.asi (relative patch.load paths)
@@ -623,6 +632,12 @@ void CmdHelp() {
               "objects                       object table 0xdb7400: index id state object (block)\n"
               "modules                       loaded .asi plugins + versions (block)\n"
               "menu list | menu <id> [arg]   TruMenu items: list (block) | run one by id (ok / err line)\n"
+              "game.status                   what the game does now, one line (needs TruMenu 0.23.20, module Pad)\n"
+              "wait.state <state> <s>        answers when game.status reaches the state (mainmenu submenu frontend film\n"
+              "                              teaser transition outfit loading stuck level play cine pause frames, !<state>)\n"
+              "                              or err timeout + the status; the connection waits, others go on\n"
+              "wait.event <pattern> <s>      ([TruLink] Broadcast=1) the first new TruMenu.log line containing <pattern>\n"
+              "                              (case ignored) or err timeout; 1 + MaxWaiters connections at a time\n"
               "scan <type> eq|ne|gt|lt <v> | range <lo> <hi> | unknown [tol x] [align 1|2|4] [at <addr> <len>]\n"
               "                              first scan of writable memory; types u8 s8 u16 s16 u32 s32 float\n"
               "scan next eq|ne|gt|lt <v> | range <lo> <hi> | changed | unchanged | increased | decreased |\n"
@@ -661,6 +676,10 @@ void CmdHelp() {
 int WjRows();                                  // 0.5.5 (TRB4 1): write journal, below CmdRead32
 int WjOpen();
 int PatchCounts(int *on);                      // 0.5.5 (TRB4 4): section "named patches"
+int ClientsNow();                              // 0.5.6 (TL1): section "broadcast, wait.event / wait.state"
+int WaitersNow();
+const char *EvWhy();
+LONG EvLines();
 
 void CmdStatus() {
     DWORD slot = 0;
@@ -687,6 +706,8 @@ void CmdStatus() {
     int patchesOn = 0;
     const int patches = PatchCounts(&patchesOn);                                     // 0.5.5 (TRB4 4)
     g_out.Add("patches %d loaded, %d set on\n", patches, patchesOn);
+    g_out.Add("broadcast %d (%s), %ld line(s) received; clients %d of %d, waiting %d of %d\n", g_broadcast, EvWhy(),
+              EvLines(), ClientsNow(), 1 + g_maxWaiters, WaitersNow(), g_maxWaiters);   // 0.5.6 (TL1)
     g_out.Add(".\n");
 }
 
@@ -3538,6 +3559,231 @@ void CmdObj(int op, char **tok, int count, bool force) {
 }
 void CmdMarkRefs(char **tok, int count, bool force) { CmdObj(kOpMarkRefs, tok, count, force); }   // 0.5.1
 
+// ---- 0.5.6 (TL1): broadcast of TruMenu's log lines, wait.event / wait.state, several clients ----
+// [TruLink] Broadcast=1: the server thread hands EvSink to TruMenu 0.23.20 (export TruMenuSetLineSink; tried once a
+// second until TruMenu.asi is there - it loads after TruLink.asi). TruMenu then passes every line it writes to
+// TruMenu.log (stamp included) once, on its writing thread; EvSink copies it into a ring of kEvMax lines (the lock is
+// held only for the copy). wait.event <pattern> <seconds>: the first line after the command that contains <pattern>
+// (case ignored). wait.state <state> <seconds>: TruMenu's export TruMenuStateIs every 100 ms (the names of game.status
+// / wait.state, module Pad). A waiting connection gets its one answer later; its further lines stay in its buffer until
+// then. The server takes 1 + [TruLink] MaxWaiters connections at a time, so a caller can wait in one connection (a
+// background command) and go on testing in another; a dropped connection ends its wait. Without TruMenu every status
+// part answers "err TruMenu not loaded" and TruLink runs on.
+const int kWaitersMax = 8;
+const int kEvMax = 512, kEvLen = 512;
+CRITICAL_SECTION g_evLock;
+char g_evRing[kEvMax][kEvLen];
+volatile LONG g_evSeq = 0;                     // lines received so far (ring slot = seq % kEvMax)
+int g_evSink = 0;                              // 1 = TruMenu took EvSink, -1 = TruMenu without the export (no retry)
+char g_evWhy[160] = "off ([TruLink] Broadcast=0)";
+DWORD g_evTryAt = 0;
+bool g_evLogged = false;                       // the one "not there yet" line
+
+const char *EvWhy() { return g_evWhy; }
+LONG EvLines() { return g_evSeq; }
+void __cdecl EvSink(const char *line) {        // any thread (TruMenu's Log): copy and return
+    if (!line) return;
+    EnterCriticalSection(&g_evLock);
+    const LONG seq = g_evSeq;
+    strncpy_s(g_evRing[seq % kEvMax], kEvLen, line, _TRUNCATE);
+    InterlockedExchange(&g_evSeq, seq + 1);
+    LeaveCriticalSection(&g_evLock);
+}
+typedef int(__cdecl *LineSinkFn)(void(__cdecl *sink)(const char *));
+typedef int(__cdecl *StateIsFn)(const char *state, char *out, int size);
+typedef int(__cdecl *GameStatusFn)(char *out, int size);
+FARPROC MenuExport(const char *name, const char **why) {
+    HMODULE menu = GetModuleHandleA("TruMenu.asi");
+    FARPROC fn = menu ? GetProcAddress(menu, name) : nullptr;
+    *why = !menu ? "TruMenu not loaded" : !fn ? "TruMenu too old (needs TruMenu 0.23.20)" : "";
+    return fn;
+}
+// server thread, every loop: hand EvSink to TruMenu (once a second until it is taken)
+void EvRegisterTick() {
+    if (!g_broadcast || g_evSink) return;
+    const DWORD now = GetTickCount();
+    if (g_evTryAt && now - g_evTryAt < 1000) return;
+    g_evTryAt = now ? now : 1;
+    const char *why = "";
+    LineSinkFn set = reinterpret_cast<LineSinkFn>(MenuExport("TruMenuSetLineSink", &why));
+    if (!set) {
+        _snprintf_s(g_evWhy, sizeof(g_evWhy), _TRUNCATE, "%s", why);
+        if (GetModuleHandleA("TruMenu.asi")) g_evSink = -1;   // loaded, but without the export: no retry
+        if (!g_evLogged || g_evSink < 0) Log(g_evSink < 0 ? 0 : 1, "broadcast: %s%s", why,
+                                             g_evSink < 0 ? " - wait.event refused" : " yet - tried again every second");
+        g_evLogged = true;
+        return;
+    }
+    set(EvSink);
+    g_evSink = 1;
+    _snprintf_s(g_evWhy, sizeof(g_evWhy), _TRUNCATE, "receiving TruMenu.log lines");
+    Log(1, "broadcast: TruMenu passes every TruMenu.log line to TruLink from now on (wait.event)");
+}
+
+enum WaitKind { kWaitNone = 0, kWaitEvent, kWaitState };
+struct Client {
+    SOCKET s;
+    int used;
+    char buf[8192];
+    int wait;                                  // WaitKind
+    DWORD waitStart, waitMs, lastPoll;
+    LONG evSeq, evSeen, evLost;
+    char what[128];                            // the pattern / the state
+};
+const int kClientMax = 1 + kWaitersMax;
+Client g_cl[kClientMax];
+Client *g_cur = nullptr;                       // the client whose line HandleLine runs (server thread)
+bool SendAll(SOCKET s, const char *data, size_t length);
+int WaitersNow() {
+    int n = 0;
+    for (const Client &c : g_cl) n += c.s != INVALID_SOCKET && c.wait ? 1 : 0;
+    return n;
+}
+int ClientsNow() {
+    int n = 0;
+    for (const Client &c : g_cl) n += c.s != INVALID_SOCKET ? 1 : 0;
+    return n;
+}
+bool HasNoCase(const char *hay, const char *needle) {
+    const size_t n = strlen(needle);
+    for (; *hay; ++hay)
+        if (!_strnicmp(hay, needle, n)) return true;
+    return false;
+}
+// "<...> <seconds>" -> the seconds (1 .. 3600) from the last token; false = not a number / out of range
+bool WaitSeconds(const char *s, DWORD *ms) {
+    char *end = nullptr;
+    const long v = strtol(s, &end, 10);
+    if (!s[0] || *end || v < 1 || v > 3600) return false;
+    *ms = static_cast<DWORD>(v) * 1000;
+    return true;
+}
+// true + g_out = refused before a wait starts
+bool WaitRefused(const char *cmd) {
+    if (!g_cur) { g_out.Add("err %s: no connection (internal)\n", cmd); return true; }
+    if (g_maxWaiters <= 0) { g_out.Add("err %s: [TruLink] MaxWaiters=0 - waits are off\n", cmd); return true; }
+    if (WaitersNow() >= g_maxWaiters) {
+        g_out.Add("err %s: %d connection(s) wait already ([TruLink] MaxWaiters=%d)\n", cmd, WaitersNow(), g_maxWaiters);
+        return true;
+    }
+    return false;
+}
+void WaitStart(int kind, const char *what, DWORD ms) {
+    Client &c = *g_cur;
+    c.wait = kind;
+    c.waitStart = GetTickCount();
+    c.waitMs = ms;
+    c.lastPoll = 0;
+    c.evSeq = g_evSeq;
+    c.evSeen = c.evLost = 0;
+    strncpy_s(c.what, sizeof(c.what), what, _TRUNCATE);
+    Log(1, "%s '%s' up to %lu s (%d waiting)", kind == kWaitEvent ? "wait.event" : "wait.state", c.what, ms / 1000,
+        WaitersNow());
+}
+// wait.event <pattern...> <seconds>
+void CmdWaitEvent(char **tok, int count) {
+    DWORD ms = 0;
+    if (count < 3 || !WaitSeconds(tok[count - 1], &ms)) {
+        g_out.Add("err usage: wait.event <pattern (text, case ignored)> <seconds 1 .. 3600>\n");
+        return;
+    }
+    if (!g_broadcast) { g_out.Add("err wait.event: broadcast off - [TruLink] Broadcast=1 in TruLink.ini (read at the start)\n"); return; }
+    if (g_evSink != 1) { g_out.Add("err wait.event: %s\n", g_evWhy); return; }
+    if (WaitRefused("wait.event")) return;
+    char pattern[128] = "";
+    for (int i = 1; i < count - 1; ++i) {
+        if (i > 1) strncat_s(pattern, sizeof(pattern), " ", _TRUNCATE);
+        strncat_s(pattern, sizeof(pattern), tok[i], _TRUNCATE);
+    }
+    WaitStart(kWaitEvent, pattern, ms);
+}
+// wait.state <state> <seconds>: answered at once when the state holds now
+void CmdWaitState(char **tok, int count) {
+    DWORD ms = 0;
+    if (count != 3 || !WaitSeconds(tok[2], &ms)) {
+        g_out.Add("err usage: wait.state <state> <seconds 1 .. 3600> (states: menu game.status / TruMenu wait.state)\n");
+        return;
+    }
+    const char *why = "";
+    StateIsFn is = reinterpret_cast<StateIsFn>(MenuExport("TruMenuStateIs", &why));
+    if (!is) { g_out.Add("err wait.state: %s\n", why); return; }
+    static char line[1024];
+    const int r = is(tok[1], line, static_cast<int>(sizeof(line)));
+    if (r == 1) { g_out.Add("ok state %s after 0 ms: %s\n", tok[1], line); return; }
+    if (r < 0) { g_out.Add("err wait.state: %s\n", line); return; }
+    if (WaitRefused("wait.state")) return;
+    WaitStart(kWaitState, tok[1], ms);
+}
+// game.status: TruMenu's line (the same as "menu game.status")
+void CmdGameStatus() {
+    const char *why = "";
+    GameStatusFn fn = reinterpret_cast<GameStatusFn>(MenuExport("TruMenuGameStatus", &why));
+    if (!fn) { g_out.Add("err game.status: %s\n", why); return; }
+    static char line[1024];
+    const int r = fn(line, static_cast<int>(sizeof(line)));
+    g_out.Add("%s %s\n", r == 1 ? "ok" : "err", line);
+}
+void WaitAnswer(Client &c, const char *text) {
+    Log(1, "%s '%s' answered after %lu ms: %.200s", c.wait == kWaitEvent ? "wait.event" : "wait.state", c.what,
+        GetTickCount() - c.waitStart, text);
+    c.wait = kWaitNone;
+    if (!SendAll(c.s, text, strlen(text))) {
+        closesocket(c.s);
+        c.s = INVALID_SOCKET;
+        Log(1, "client closed (send failed after a wait)");
+    }
+}
+// the new ring lines of one waiting client; true + out = a line matched
+bool WaitEventCheck(Client &c, char *out, size_t n) {
+    bool hit = false;
+    EnterCriticalSection(&g_evLock);
+    const LONG seq = g_evSeq;
+    if (seq - c.evSeq > kEvMax) {              // the ring went round: those lines are gone
+        c.evLost += seq - kEvMax - c.evSeq;
+        c.evSeq = seq - kEvMax;
+    }
+    for (; c.evSeq < seq && !hit; ++c.evSeq) {
+        const char *line = g_evRing[c.evSeq % kEvMax];
+        ++c.evSeen;
+        if (!HasNoCase(line, c.what)) continue;
+        _snprintf_s(out, n, _TRUNCATE, "ok event after %lu ms: %s\n", GetTickCount() - c.waitStart, line);
+        hit = true;
+    }
+    LeaveCriticalSection(&g_evLock);
+    return hit;
+}
+void WaitTickOne(Client &c, DWORD now) {
+    static char out[1200];
+    const bool late = now - c.waitStart >= c.waitMs;
+    if (c.wait == kWaitEvent) {
+        if (WaitEventCheck(c, out, sizeof(out))) { WaitAnswer(c, out); return; }
+        if (!late) return;
+        _snprintf_s(out, sizeof(out), _TRUNCATE, "err timeout after %lu s: no TruMenu.log line with '%s' (%ld new line(s) "
+                    "seen%s)\n", c.waitMs / 1000, c.what, c.evSeen, c.evLost ? ", some lost: ring full" : "");
+        WaitAnswer(c, out);
+        return;
+    }
+    if (!late && now - c.lastPoll < 100) return;
+    c.lastPoll = now;
+    const char *why = "";
+    StateIsFn is = reinterpret_cast<StateIsFn>(MenuExport("TruMenuStateIs", &why));
+    static char line[1024];
+    const int r = is ? is(c.what, line, static_cast<int>(sizeof(line))) : -3;
+    if (r == 1) _snprintf_s(out, sizeof(out), _TRUNCATE, "ok state %s after %lu ms: %s\n", c.what, now - c.waitStart, line);
+    else if (r == -3) _snprintf_s(out, sizeof(out), _TRUNCATE, "err wait.state: %s\n", why);
+    else if (r < 0) _snprintf_s(out, sizeof(out), _TRUNCATE, "err wait.state: %s\n", line);
+    else if (late) _snprintf_s(out, sizeof(out), _TRUNCATE, "err timeout after %lu s waiting for %s: %s\n", c.waitMs / 1000,
+                               c.what, line);
+    else return;
+    WaitAnswer(c, out);
+}
+// server thread, every loop: answer the waits that are over
+void WaitTick() {
+    const DWORD now = GetTickCount();
+    for (Client &c : g_cl)
+        if (c.s != INVALID_SOCKET && c.wait) WaitTickOne(c, now);
+}
+
 // one line in, answer in g_out; returns false to close the connection
 bool HandleLine(char *line) {
     g_out.Reset();
@@ -3575,6 +3821,9 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "objects")) CmdObjects();
     else if (!_stricmp(cmd, "modules")) CmdModules();
     else if (!_stricmp(cmd, "menu")) CmdMenu(tok, count);
+    else if (!_stricmp(cmd, "wait.event")) CmdWaitEvent(tok, count);   // 0.5.6 (TL1)
+    else if (!_stricmp(cmd, "wait.state")) CmdWaitState(tok, count);
+    else if (!_stricmp(cmd, "game.status")) CmdGameStatus();
     else if (!_stricmp(cmd, "obj.msg")) CmdObjMsg(tok, count);   // 0.5.3
     else if (!_stricmp(cmd, "scan")) CmdScan(tok, count);
     else if (!_stricmp(cmd, "watch")) CmdWatch(tok, count, force);
@@ -3623,6 +3872,80 @@ bool SendAll(SOCKET s, const char *data, size_t length) {
     return true;
 }
 
+// 0.5.6 (TL1): a new connection into a free slot (1 + MaxWaiters); none free = "err busy" as before
+void ServerAccept(SOCKET listener, int slots) {
+    sockaddr_in peer;
+    int peerLength = sizeof(peer);
+    SOCKET s = accept(listener, reinterpret_cast<sockaddr *>(&peer), &peerLength);
+    if (s == INVALID_SOCKET) return;
+    u_long blocking = 0;
+    ioctlsocket(s, FIONBIO, &blocking);
+    DWORD sendTimeout = 5000;
+    setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&sendTimeout), sizeof(sendTimeout));
+    if ((ntohl(peer.sin_addr.s_addr) >> 24) != 127) {
+        closesocket(s);                                        // cannot happen on a loopback socket - belt and braces
+        return;
+    }
+    for (int i = 0; i < slots; ++i) {
+        Client &c = g_cl[i];
+        if (c.s != INVALID_SOCKET) continue;
+        c.s = s;
+        c.used = 0;
+        c.wait = kWaitNone;
+        Log(1, "client connected (port %u, slot %d, %d connected)", ntohs(peer.sin_port), i, ClientsNow());
+        return;
+    }
+    char busy[96];
+    _snprintf_s(busy, sizeof(busy), _TRUNCATE, "err busy: %d client(s) connected (1 + MaxWaiters %d)\n", slots,
+                g_maxWaiters);
+    SendAll(s, busy, strlen(busy));
+    closesocket(s);
+    Log(2, "client refused (busy, %d slots)", slots);
+}
+void ServerClose(Client &c, const char *why) {
+    closesocket(c.s);
+    c.s = INVALID_SOCKET;
+    Log(1, "client %s%s", why, c.wait ? " - its wait ended unanswered" : "");
+    c.wait = kWaitNone;
+    c.used = 0;
+}
+// bytes in; false = the connection is gone
+bool ServerRecv(Client &c) {
+    const int room = static_cast<int>(sizeof(c.buf)) - 1 - c.used;
+    if (room <= 0) { ServerClose(c, "closed: its line buffer is full while it waits"); return false; }
+    int r = recv(c.s, c.buf + c.used, room, 0);
+    if (r <= 0) { ServerClose(c, "disconnected"); return false; }
+    c.used += r;
+    return true;
+}
+// the complete lines of one client, one answer each; a wait command stops here (its answer comes from WaitTick)
+void ServerLines(Client &c) {
+    bool keep = true;
+    while (!c.wait) {
+        char *newline = static_cast<char *>(memchr(c.buf, '\n', static_cast<size_t>(c.used)));
+        if (!newline) break;
+        *newline = 0;
+        int consumed = static_cast<int>(newline - c.buf) + 1;
+        if (newline > c.buf && newline[-1] == '\r') newline[-1] = 0;
+        static char line[sizeof(Client::buf)];
+        strcpy_s(line, sizeof(line), c.buf);
+        memmove(c.buf, c.buf + consumed, static_cast<size_t>(c.used - consumed));
+        c.used -= consumed;
+        Log(2, "> %s", line);
+        g_cur = &c;
+        keep = HandleLine(line);
+        g_cur = nullptr;
+        if (g_out.n && !SendAll(c.s, g_out.buf, g_out.n)) keep = false;
+        if (!keep) break;
+    }
+    if (keep && c.used >= static_cast<int>(sizeof(c.buf)) - 1) {
+        const char tooLong[] = "err line too long\n";
+        SendAll(c.s, tooLong, sizeof(tooLong) - 1);
+        c.used = 0;
+    }
+    if (!keep) ServerClose(c, "closed");
+}
+
 DWORD WINAPI ServerThread(LPVOID) {
     WSADATA wsa;
     if (WSAStartup(MAKEWORD(2, 2), &wsa) != 0) { Log(0, "WSAStartup failed - no server"); return 0; }
@@ -3643,80 +3966,34 @@ DWORD WINAPI ServerThread(LPVOID) {
     }
     u_long nonBlocking = 1;
     ioctlsocket(listener, FIONBIO, &nonBlocking);
-    Log(1, "listening on 127.0.0.1:%d (one client at a time)", g_port);
-    SOCKET client = INVALID_SOCKET;
-    static char buf[8192];
-    int used = 0;
+    const int slots = 1 + g_maxWaiters;                        // 0.5.6 (TL1): one + the waiting connections
+    for (Client &c : g_cl) { c.s = INVALID_SOCKET; c.used = 0; c.wait = kWaitNone; }
+    Log(1, "listening on 127.0.0.1:%d (%d client(s) at a time: one + MaxWaiters %d; broadcast %d)", g_port, slots,
+        g_maxWaiters, g_broadcast);
     while (!g_stop) {
         fd_set readable;
         FD_ZERO(&readable);
         FD_SET(listener, &readable);
-        if (client != INVALID_SOCKET) FD_SET(client, &readable);
-        timeval tv = {0, static_cast<long>(g_watchIntervalMs < 250 ? g_watchIntervalMs : 250) * 1000};
+        for (int i = 0; i < slots; ++i)
+            if (g_cl[i].s != INVALID_SOCKET) FD_SET(g_cl[i].s, &readable);
+        long waitMs = g_watchIntervalMs < 250 ? g_watchIntervalMs : 250;
+        if (WaitersNow() && waitMs > 100) waitMs = 100;        // 0.5.6: wait.state polls every 100 ms
+        timeval tv = {0, waitMs * 1000};
         int n = select(0, &readable, nullptr, nullptr, &tv);
         PollWatches();                                         // 0.3: watches, every WatchIntervalMs
+        EvRegisterTick();                                      // 0.5.6: broadcast receiver to TruMenu
+        WaitTick();                                            // 0.5.6: waits that are over
         if (n == SOCKET_ERROR) { Sleep(250); continue; }
-        if (n == 0) continue;
-        if (FD_ISSET(listener, &readable)) {
-            sockaddr_in peer;
-            int peerLength = sizeof(peer);
-            SOCKET s = accept(listener, reinterpret_cast<sockaddr *>(&peer), &peerLength);
-            if (s != INVALID_SOCKET) {
-                u_long blocking = 0;
-                ioctlsocket(s, FIONBIO, &blocking);
-                DWORD sendTimeout = 5000;
-                setsockopt(s, SOL_SOCKET, SO_SNDTIMEO, reinterpret_cast<const char *>(&sendTimeout), sizeof(sendTimeout));
-                if ((ntohl(peer.sin_addr.s_addr) >> 24) != 127) {
-                    closesocket(s);                            // cannot happen on a loopback socket - belt and braces
-                } else if (client != INVALID_SOCKET) {
-                    const char busy[] = "err busy: another client is connected\n";
-                    SendAll(s, busy, sizeof(busy) - 1);
-                    closesocket(s);
-                    Log(2, "second client refused (busy)");
-                } else {
-                    client = s;
-                    used = 0;
-                    Log(1, "client connected (port %u)", ntohs(peer.sin_port));
-                }
-            }
-        }
-        if (client == INVALID_SOCKET || !FD_ISSET(client, &readable)) continue;
-        int r = recv(client, buf + used, static_cast<int>(sizeof(buf)) - 1 - used, 0);
-        if (r <= 0) {
-            closesocket(client);
-            client = INVALID_SOCKET;
-            Log(1, "client disconnected");
-            continue;
-        }
-        used += r;
-        bool keep = true;
-        for (;;) {
-            char *newline = static_cast<char *>(memchr(buf, '\n', static_cast<size_t>(used)));
-            if (!newline) break;
-            *newline = 0;
-            int consumed = static_cast<int>(newline - buf) + 1;
-            if (newline > buf && newline[-1] == '\r') newline[-1] = 0;
-            char line[sizeof(buf)];
-            strcpy_s(line, sizeof(line), buf);
-            memmove(buf, buf + consumed, static_cast<size_t>(used - consumed));
-            used -= consumed;
-            Log(2, "> %s", line);
-            keep = HandleLine(line);
-            if (g_out.n && !SendAll(client, g_out.buf, g_out.n)) keep = false;
-            if (!keep) break;
-        }
-        if (keep && used >= static_cast<int>(sizeof(buf)) - 1) {
-            const char tooLong[] = "err line too long\n";
-            SendAll(client, tooLong, sizeof(tooLong) - 1);
-            used = 0;
-        }
-        if (!keep) {
-            closesocket(client);
-            client = INVALID_SOCKET;
-            Log(1, "client closed");
+        if (n > 0 && FD_ISSET(listener, &readable)) ServerAccept(listener, slots);
+        for (int i = 0; i < slots; ++i) {
+            Client &c = g_cl[i];
+            if (c.s == INVALID_SOCKET) continue;
+            if (n > 0 && FD_ISSET(c.s, &readable) && !ServerRecv(c)) continue;
+            if (!c.wait) ServerLines(c);
         }
     }
-    if (client != INVALID_SOCKET) closesocket(client);
+    for (Client &c : g_cl)
+        if (c.s != INVALID_SOCKET) closesocket(c.s);
     closesocket(listener);
     return 0;
 }
@@ -3738,6 +4015,10 @@ void ReadOptions(const char *dir) {
     if (g_scanMaxSeconds < 1) g_scanMaxSeconds = 1;
     g_watchIntervalMs = GetPrivateProfileIntA("TruLink", "WatchIntervalMs", 100, ini);
     if (g_watchIntervalMs < 20) g_watchIntervalMs = 20;
+    g_broadcast = GetPrivateProfileIntA("TruLink", "Broadcast", 0, ini) != 0 ? 1 : 0;   // 0.5.6 (TL1)
+    g_maxWaiters = GetPrivateProfileIntA("TruLink", "MaxWaiters", 4, ini);
+    if (g_maxWaiters < 0) g_maxWaiters = 0;
+    if (g_maxWaiters > kWaitersMax) g_maxWaiters = kWaitersMax;
 }
 
 void Start(HMODULE self) {
@@ -3802,6 +4083,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
         DisableThreadLibraryCalls(instance);
         InitializeCriticalSection(&g_logLock);
         InitializeCriticalSection(&g_holdLock);                // 0.5.5 (TRB4 2)
+        InitializeCriticalSection(&g_evLock);                  // 0.5.6 (TL1): broadcast ring
         Start(instance);
     } else if (reason == DLL_PROCESS_DETACH) {
         g_stop = 1;
@@ -3811,5 +4093,5 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so TruLink's own "modules" command and other tools can identify the plugin
 extern "C" __declspec(dllexport) const char *TruLinkVersion() {
-    return "TruLink 0.5.5 (127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop)";
+    return "TruLink 0.5.6 (127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop; 0.5.6: game.status, wait.state, broadcast + wait.event, 1 + MaxWaiters clients)";
 }

@@ -1807,6 +1807,20 @@ CRITICAL_SECTION g_favLock;
 const char *const kFavDefault = "player.invincible,player.health,time.scale,time.pause,level.reload,camera.free,"
                                 "overlay.position,log.overlay,costume.next";
 
+// 0.23.20 (TL1, broadcast): TruLink's receiver of TruMenu's log lines (TruMenuSetLineSink, set only with [TruLink]
+// Broadcast=1 in TruLink.ini; nullptr = nobody listens - nothing is passed on). Every line Log writes goes to it once,
+// stamp included, after the file write and outside the log lock; the receiver copies it and never calls back.
+typedef void(__cdecl *TmLineSink)(const char *line);
+TmLineSink volatile g_lineSink = nullptr;
+volatile LONG g_lineSinkFaults = 0;
+void LineSinkPass(TmLineSink sink, const char *line) {
+    __try {
+        sink(line);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_lineSinkFaults);
+        g_lineSink = nullptr;                // a receiver that faults is dropped (TruLink unloaded?)
+    }
+}
 void Log(int level, _Printf_format_string_ const char *fmt, ...) {
     if (level > g_logLevel || !g_logPath[0]) return;
     char line[2048];                         // 0.22.25: was 512 - light.cut lines (1400) and table lists were cut
@@ -1824,6 +1838,8 @@ void Log(int level, _Printf_format_string_ const char *fmt, ...) {
         fclose(f);
     }
     LeaveCriticalSection(&g_logLock);
+    const TmLineSink sink = g_lineSink;      // 0.23.20 (TL1): broadcast to TruLink (wait.event)
+    if (sink) LineSinkPass(sink, line);
 }
 
 bool HexBytesAt(DWORD address, const char *hex) {
@@ -82795,6 +82811,20 @@ extern "C" __declspec(dllexport) const char *__cdecl TruMenuList() { return List
 // waits up to 3 s for the next game frame and returns "ok ..." / "err ...".
 extern "C" __declspec(dllexport) const char *__cdecl TruMenuInvoke(const char *id, const char *arg) {
     return InvokeItem(id, arg);
+}
+
+// 0.23.20 (TL1, TruLink 0.5.6 broadcast / wait.event): TruLink hands its receiver here when [TruLink] Broadcast=1 (nullptr
+// = stop). From then on every line TruMenu writes to TruMenu.log (stamp included) is passed to it once, on the writing
+// thread, outside the log lock; the receiver must copy it, return at once and never call TruMenu. Returns 1. One log line
+// per change of the receiver.
+extern "C" __declspec(dllexport) int __cdecl TruMenuSetLineSink(void(__cdecl *sink)(const char *line)) {
+    const TmLineSink before = g_lineSink;
+    g_lineSink = nullptr;                    // the line below is not broadcast
+    if (before != sink)
+        Log(1, "[Broadcast] 0.23.20: %s", sink ? "TruLink receives every TruMenu.log line from now on (wait.event)" :
+                                                 "TruLink stopped receiving TruMenu.log lines");
+    g_lineSink = sink;
+    return 1;
 }
 
 // 0.10.5: other plugins (TruShadowHud, TruTrace, ...) request a screenshot of the next frame. <name> as shot.save
