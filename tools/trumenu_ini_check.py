@@ -12596,7 +12596,8 @@ def check_02329():
       the game's functions 0x482740 / 0x59a860 / 0x59a870; ShotFrame waits through GcShotHold for clean shots; INI keys
       [Menu] HideGameCursor (1) / HideGameCursorWay (3) with reads; item, bar row on page TruMenu, help row, grey reason.
     2 pos.save writes the 9th field cam= (PosCamField), PosLoad reads up to 9 fields, pos.go names it (PosGoCam).
-    3 player.face: item (game thread), rot z = pi - degrees in 0 .. 2 pi through SetYaw.
+    3 player.face: item (game thread), rot z = pi - degrees in 0 .. 2 pi through SetYaw; cam.set: 3 byte checks, photo
+      mode, FreeCamera +0x90 / +0xe0 only.
     4 page TruMenu group Colours (text / ring colour DLC 1 / 2 next / back, ring tint), save.contringcol1 / 2.
     5 module Pad: wait.state unit=<unit>.
     README section with TO TEST."""
@@ -12648,6 +12649,17 @@ def check_02329():
         if need not in face: problems.append('TruMenu.cpp: RunPlayerFace must hold %r' % need)
     if '{"player.face", "action", ' not in src or 'ValPlayerFace, RunPlayerFace}' not in src:
         problems.append('TruMenu.cpp: item player.face missing')
+    # 3b cam.set: 3 byte checks first, photo mode, writes only FreeCamera +0x90 / +0xe0 (12 bytes each) under __try
+    cs = fn_body(src, 'bool RunCamSet(')
+    for need in ('DvChecks(kCamSetChecks', 'RunPhotoOn("", res, sizeof(res))', 'cur != kPmFreeCam',
+                 'memcpy(reinterpret_cast<void *>(kPmFreeCam + 0x90), v, 12);',
+                 'memcpy(reinterpret_cast<void *>(kPmFreeCam + 0xe0), dir, 12);', '__try {', '"pos ", 4'):
+        if need not in cs: problems.append('TruMenu.cpp: RunCamSet must hold %r' % need)
+    if cs.find('DvChecks(kCamSetChecks') > cs.find('memcpy('):
+        problems.append('TruMenu.cpp: RunCamSet must check the bytes before it writes')
+    if '{"cam.set", "action", ' not in src or 'ValCamSet, RunCamSet}' not in src or \
+            'if (!_stricmp(id, "cam.set")) return "";' not in fn_body(src, 'const char *M21RadWhy('):
+        problems.append('TruMenu.cpp: item cam.set (and its own grey rule in M21RadWhy) missing')
     # 4 page TruMenu group Colours: text / ring colour DLC 1 / 2 next / back + ring tint; ring colour items
     tm = section(src, 'const QbRow kQbTm[] = {', '};')
     for need in ('"tm_colours", kQbGroup', '"save.contcol1", "next"', '"save.contcol1", "prev"', '"save.contcol2", "next"',
@@ -12668,7 +12680,8 @@ def check_02329():
     if '\n## 0.23.29 - CUR1' not in readme or '\n### TO TEST 0.23.29' not in readme:
         problems.append('README.md: section "## 0.23.29 - CUR1 ..." with "### TO TEST 0.23.29" missing')
     return problems, 'CUR1 (menu.hidegamecursor: 7 byte checks, 3 script-native sites, clean shots wait for it; ' \
-                     'pos.save cam= / pos.go names it; player.face; page TruMenu group Colours with ring colour items; ' \
+                     'pos.save cam= / pos.go names it; cam.set through photo mode; player.face; page TruMenu group ' \
+                     'Colours with ring colour items; ' \
                      'wait.state unit=)'
 
 

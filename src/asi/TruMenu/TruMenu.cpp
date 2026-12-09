@@ -80,7 +80,8 @@ const char *const kVersion = "TruMenu 0.23.30 (build GSU1 2026-12-09, golden sho
     "0.23.29 CUR1 2026-12-09, menu.hidegamecursor: the game's own blue UI "
     "pointer is not placed - its menu scripts see no mouse (natives 0x4b2360 / 0x4b1fa3 / 0x4b1fc0, [Menu] "
     "HideGameCursor 1, HideGameCursorWay 3), shot.save clean hides it either way; pos.save keeps the camera (cam=), "
-    "pos.go names it; player.face <degrees>; page TruMenu group Colours (text / ring colour DLC 1 / 2 next / back, "
+    "pos.go names it, cam.set <x y z facing pitch> | pos <name> places the camera through photo mode (FreeCamera "
+    "+0x90 / +0xe0); player.face <degrees>; page TruMenu group Colours (text / ring colour DLC 1 / 2 next / back, "
     "save.contringcol1 / 2, ring tint); wait.state unit=<unit>; before: "
     "0.23.28 HN5 2026-12-09, 0.23.28b: hint bench colour {gold} / {rrggbb} .. "
     "{/} through one owner of the ESC colour 0x47760e (continue label CL2 or the bench), hint.image on | off | <id> "
@@ -33791,6 +33792,7 @@ const char *M21RadWhy(const char *id) {
     if (!_stricmp(id, "arachno.on")) return g_arOk || g_arSndOk ? "" : g_arWhy;
     if (!_strnicmp(id, "arachno.", 8)) return g_arOk ? "" : g_arWhy;
     if (!_stricmp(id, "cam.rumble")) return g_rbOk ? "" : g_rbWhy;
+    if (!_stricmp(id, "cam.set")) return "";   // 0.23.29 (CUR1): own byte checks at the call, not the shake's
     if (!_strnicmp(id, "cam.", 4)) return g_csOk ? "" : g_csWhy;
     return "";
 }
@@ -42078,6 +42080,8 @@ bool RunPosGo(const char *arg, char *o, size_t n);
 bool RunPosGoLoad(const char *arg, char *o, size_t n);   // 0.18, defined below
 bool RunPlayerFace(const char *arg, char *o, size_t n);  // 0.23.29 (CUR1), after RunPosSave
 void ValPlayerFace(char *o, size_t n);
+bool RunCamSet(const char *arg, char *o, size_t n);      // 0.23.29 (CUR1), after RunPosSave
+void ValCamSet(char *o, size_t n);
 bool RunCcpSave(const char *arg, char *o, size_t n);   // 0.23.23 (TRB5 M16), section "0.23.23 custom checkpoints"
 bool RunCcpGo(const char *arg, char *o, size_t n);
 void ValCcpList(char *o, size_t n);
@@ -50878,10 +50882,14 @@ const Item kItems[] = {
     {"pos.go", "action", "0.17 <name>|last: Lara to a saved position - only when its unit is loaded, converted with the "
                          "unit's shift then and now; otherwise refused with the reason; 0.23.19: no ground below the "
                          "target or saved in flight = cheat.flight 1; 0.23.29: names the saved camera and how far the "
-                         "camera is from it (setting it needs cam.set, not built)", true, ValPos, RunPosGo},
+                         "camera is from it (cam.set pos <name> puts it there)", true, ValPos, RunPosGo},
     {"player.face", "action", "0.23.29 (CUR1) <degrees>: Lara's facing as the overlay's 'facing' (compass: 0 N = +y, 90 E "
                               "= +x, 180 S, 270 W); writes rot z = pi - degrees (0 .. 2 pi), as pos.go does", true,
      ValPlayerFace, RunPlayerFace},
+    {"cam.set", "action", "0.23.29 (CUR1) <x y z> <facing deg> <pitch deg> | pos <name>: the camera at that place and view "
+                          "(as the overlay's Cam line / a pos.save cam= field) through photo mode - photo.on first when it "
+                          "is off (world paused, HUD hidden), writes the game's FreeCamera position +0x90 and forward +0xe0 "
+                          "(3 byte checks); photo.off = back", true, ValCamSet, RunCamSet},
     // 0.18 (coordinator / Lukas, live 2026-11-06)
     {"pos.goload", "action", "0.18 <name>|last [load]: as pos.go, but when the unit is not loaded - 0.20: first over a "
                              "loaded neighbour's stream portal (cheat.flight 1, pos.portal, wait.unit, pos.go), only "
@@ -62353,8 +62361,8 @@ const char *g_posWhy = "not checked";
 // 0.23.19 (TRB1, M30 c): flight = the 8th field "flight=1|0" (pos.save writes it; 1 = Lara flew, cheatMode byte), -1 =
 // a line of an older TruMenu without it (pos.go then leaves the flight as it is); older TruMenus read 7 fields only
 // 0.23.29 (CUR1): the 9th field "cam=x y z facing pitch" = the camera at pos.save (FcCamera, the overlay's camera line;
-// facing / pitch in degrees); camOk false = an older line without it (still valid). pos.go names it in its answer; it
-// cannot set it yet (cam.set is not built - docs Befund-CUR1-0912 part 2)
+// facing / pitch in degrees); camOk false = an older line without it (still valid). pos.go names it in its answer;
+// cam.set pos <name> puts the camera there (photo mode)
 struct PosRow { char name[40], unit[48], saved[24]; float p[3], yaw, shift[3], origin[3], cam[5]; int flight; bool camOk; };
 void PosCamField(char *o, size_t n);         // 0.23.29 (CUR1), after RunPosSave
 void PosGoCam(const PosRow &r, const float *shiftNow, char *o, size_t n);
@@ -62473,14 +62481,14 @@ void PosGoCam(const PosRow &r, const float *shiftNow, char *o, size_t n) {
     for (int i = 0; i < 3; ++i) want[i] = r.cam[i] - r.shift[i] + shiftNow[i];
     const FcCam c = FcCamera();
     if (!c.posOk || !c.dirOk) {
-        Out(o, n, " - saved camera %.0f %.0f %.0f %.0f deg %+.0f deg (camera now not read; cam.set not built)", want[0],
-            want[1], want[2], r.cam[3], r.cam[4]);
+        Out(o, n, " - saved camera %.0f %.0f %.0f %.0f deg %+.0f deg (camera now not read; cam.set pos %s)", want[0],
+            want[1], want[2], r.cam[3], r.cam[4], r.name);
         return;
     }
     const float dx = c.p[0] - want[0], dy = c.p[1] - want[1], dz = c.p[2] - want[2];
-    Out(o, n, " - saved camera %.0f %.0f %.0f %.0f deg %+.0f deg, now %.0f away, facing %.0f deg %+.0f deg (cam.set not "
-        "built)", want[0], want[1], want[2], r.cam[3], r.cam[4], sqrtf(dx * dx + dy * dy + dz * dz),
-        FcBearing(c.f[0], c.f[1]), asinf(c.f[2]) * kFcRad);
+    Out(o, n, " - saved camera %.0f %.0f %.0f %.0f deg %+.0f deg, now %.0f away, facing %.0f deg %+.0f deg (cam.set pos "
+        "%s)", want[0], want[1], want[2], r.cam[3], r.cam[4], sqrtf(dx * dx + dy * dy + dz * dz),
+        FcBearing(c.f[0], c.f[1]), asinf(c.f[2]) * kFcRad, r.name);
 }
 // 0.23.29 (CUR1, coordinator: AUD1 gap 2): player.face <deg> - Lara's facing in the overlay's degrees (compass, N = +y,
 // clockwise; "facing" of the Lara line). The overlay's bearing is atan2(sin z, -cos z) of rot z (FcLaraBearing), so
@@ -62506,6 +62514,75 @@ bool RunPlayerFace(const char *arg, char *o, size_t n) {
         static_cast<double>(before[2]), static_cast<double>(yaw));
     Out(o, n, "player.face %.0f deg %s (rot %.3f)", static_cast<double>(deg), FcCompass(deg), static_cast<double>(yaw));
     return true;
+}
+// 0.23.29 (CUR1, owner 2026-12-09: "Für dich ist das direkte setzen der Werte besser"): cam.set <x y z> <facing>
+// <pitch> | cam.set pos <name> - the camera at a place and view direction through photo mode (the game's FreeCamera;
+// photo.on first when it is off, photo.off = back to the game camera). Read in tru.exe: activate 0x5f91b0 copies the
+// replaced camera's vf+0x30 into FreeCamera +0x90 (position) and its transform row +0x20 into +0xe0 (the forward row the
+// overlay's camera facing reads); the update 0x5f9770 builds the camera from these two every frame (0x5f97c6:
+// 0x5e0970(this, +0x90, +0xe0) after the stick / mouse steps), then the inverse +0x50 and the rotation +0xa0. So writing
+// +0x90 / +0xe0 (x y z, the 4th word kept) places it - not verified live (CUR1 T10: direction sign, mouse drift).
+const DvCheck kCamSetChecks[] = {
+    {0x005f9206,"8b17 8b4230 8bcf ffd0 8b08 898e90000000"},                     // activate: vf+0x30 -> +0x90
+    {0x005f923b, "0f284020 0f29442410"},                                        // activate: transform +0x20 -> +0xe0
+    {0x005f97c6, "8d8ee0000000 51 8d9690000000 52 8bce e89571feff"},             // update: 0x5e0970(+0x90, +0xe0)
+};
+bool RunCamSet(const char *arg, char *o, size_t n) {
+    DWORD at = 0;
+    if (!DvChecks(kCamSetChecks, sizeof(kCamSetChecks) / sizeof(kCamSetChecks[0]), &at)) {
+        Out(o, n, "disabled: FreeCamera code differs at 0x%08lx", at);
+        return false;
+    }
+    float v[5] = {};
+    char name[48] = "";
+    const char *a = arg ? arg : "";
+    if (!_strnicmp(a, "pos ", 4)) {          // the camera a pos.save line keeps, with the unit's shift now
+        strncpy_s(name, sizeof(name), a + 4, _TRUNCATE);
+        DvTrim(name);
+        static PosRow rows[kPosMax];
+        const int k = PosLoad(rows, kPosMax);
+        int hit = -1;
+        for (int i = 0; i < k; ++i)
+            if (!_stricmp(rows[i].name, name)) hit = i;
+        if (hit < 0 || !rows[hit].camOk) { Out(o, n, "no position '%s' with a camera (pos.save 0.23.29)", name); return false; }
+        float shift[3], origin[3];
+        if (!PosUnitFrame(rows[hit].unit, shift, origin)) { Out(o, n, "unit %s is not loaded", rows[hit].unit); return false; }
+        for (int i = 0; i < 3; ++i) v[i] = rows[hit].cam[i] - rows[hit].shift[i] + shift[i];
+        v[3] = rows[hit].cam[3];
+        v[4] = rows[hit].cam[4];
+    } else if (!ParseFloats(a, v, 5)) {
+        Out(o, n, "usage: cam.set <x y z> <facing deg> <pitch deg> (as the overlay's Cam line) | cam.set pos <name>");
+        return false;
+    }
+    if (!g_pmActive) {
+        char res[256];
+        if (!RunPhotoOn("", res, sizeof(res))) { Out(o, n, "photo.on: %s", res); return false; }
+    }
+    DWORD cur = 0;
+    if (!ReadDword(kCurrentCamera, &cur) || cur != kPmFreeCam) {
+        Out(o, n, "refused: the FreeCamera is not current (0x%08lx)", cur);
+        return false;
+    }
+    const float b = v[3] / kFcRad, p = v[4] / kFcRad;
+    const float dir[3] = {sinf(b) * cosf(p), cosf(b) * cosf(p), sinf(p)};
+    bool ok = true;
+    __try {
+        memcpy(reinterpret_cast<void *>(kPmFreeCam + 0x90), v, 12);
+        memcpy(reinterpret_cast<void *>(kPmFreeCam + 0xe0), dir, 12);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        ok = false;
+    }
+    Log(1, "cam.set%s%s (src=%s): FreeCamera +0x90 = %.1f %.1f %.1f, +0xe0 = %.3f %.3f %.3f (facing %.1f, pitch %.1f) %s",
+        name[0] ? " pos " : "", name, ShotSource("cam.set"), v[0], v[1], v[2], dir[0], dir[1], dir[2], v[3], v[4],
+        ok ? "written" : "FAULTED");
+    if (!ok) { Out(o, n, "write faulted"); return false; }
+    Out(o, n, "cam.set: camera at %.0f %.0f %.0f, facing %.0f deg %s, pitch %+.0f deg (photo mode; photo.off = back)", v[0],
+        v[1], v[2], v[3], FcCompass(v[3]), v[4]);
+    return true;
+}
+void ValCamSet(char *o, size_t n) {
+    FcCameraText(o, n);
 }
 void ValPlayerFace(char *o, size_t n) {
     float p[3], r[3];
@@ -62598,7 +62675,7 @@ bool RunPosGo(const char *arg, char *o, size_t n) {
     if (!SetPlayerPosition(player, target, "pos.go")) { Out(o, n, "write failed%s", flightNote); return false; }
     SetYaw(player, r.yaw);
     char camNote[200];
-    PosGoCam(r, shift, camNote, sizeof(camNote));   // 0.23.29 (CUR1): the saved camera (set: not built yet)
+    PosGoCam(r, shift, camNote, sizeof(camNote));   // 0.23.29 (CUR1): the saved camera (set: cam.set pos <name>)
     Log(1, "pos.go %s: unit %s (Lara was in %s), saved %.1f %.1f %.1f with shift %.1f %.1f %.1f, shift now %.1f %.1f %.1f "
            "-> %.1f %.1f %.1f, yaw %.3f%s%s", r.name, r.unit, lara[0] ? lara : "-", r.p[0], r.p[1], r.p[2], r.shift[0],
         r.shift[1], r.shift[2], shift[0], shift[1], shift[2], target[0], target[1], target[2], r.yaw, flightNote, camNote);

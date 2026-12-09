@@ -3039,7 +3039,8 @@ of the exe reads the position; the only other readers are three script natives -
 | `menu.hidegamecursor 1\|0` | `[Menu] HideGameCursor` (default **1**, kept in TruMenu.ini). On: the three script natives answer "mouse not active" and a position far outside the picture; the engine's hover / click path keeps the real mouse. `[Menu] HideGameCursorWay` = bit 1 (active) / bit 2 (position), default 3 - for an A/B test of which one the scripts use. The value shows how often the scripts asked (active, hidden, position) and how many clean shots waited. Seven byte checks at the start; one failed = the row grey with the reason, nothing written, one log line |
 | `shot.save clean` | with the switch off, a clean shot forces the hiding for 3 Presents first (600 ms), then captures |
 | `pos.save [name]` | also writes the camera as a 9th field `cam=x y z facing pitch` (the overlay's camera line; lines without it stay valid) |
-| `pos.go <name>` | names the saved camera and how far the camera is from it now; setting the camera needs `cam.set` (not built, see the workspace finding) |
+| `pos.go <name>` | names the saved camera and how far the camera is from it now (`cam.set pos <name>` puts it there) |
+| `cam.set <x y z> <facing> <pitch>` / `cam.set pos <name>` | the camera at that place and view (numbers as the overlay's Cam line, or a `cam=` field) through photo mode: `photo.on` first when it is off (world paused, HUD hidden), then the game's FreeCamera position +0x90 and forward +0xe0 are written - the FreeCamera update 0x5f9770 builds the camera from those two each frame (0x5f97c6). 3 byte checks; `photo.off` = back. Not verified live: the sign of the forward row and mouse drift in photo mode |
 | `player.face <degrees>` | Lara's facing in the overlay's degrees (0 N = +y, 90 E, 180 S, 270 W): rot z = pi - degrees in 0 .. 2 pi (lampe_rot_nw: rot 3.540 = 337 deg) |
 | `save.contringcol1 / 2 <rrggbb\|name\|default\|next\|prev>` | the ring glow colour per DLC (`[Saves] ContinueRingDlc1 / 2`, before only in the INI or by `ring.tint`); with `save.contring` on the glow is tinted again at the next poll of the top main menu |
 | `wait.state unit=<unit> [s]` | module Pad: answers when Lara is in that unit and the level runs (not loading); `wait.state level` alone answers at once when the game is in any level |
@@ -3062,6 +3063,9 @@ script handles the mouse itself (not the engine widgets) may not react to the mo
 - [ ] CUR1 T4: in a level after mouse use: no arrow on Lara / next to hint boxes
 - [ ] CUR1 T5: `menu pos.save cur1_t5` - the line in TruMenu.positions.txt ends `|cam=...`; turn the camera, `menu pos.go
   cur1_t5` - the answer names the saved camera and the distance; an old line (lampe_rot_nw) still works
+- [ ] CUR1 T10: at the dungeon exit gate (`pos.go tore_blick`): `menu cam.set -7460 2027 2780 273 -18` - photo mode on, the
+  view as in `local_results/bautest_0912` (Stellen.md); the overlay's Cam line shows the same numbers (facing 273, pitch
+  -18; if it looks the other way: the forward row has the other sign). `menu cam.set pos cur1_t5` after T5; `photo.off`
 - [ ] CUR1 T6: `menu player.face 337` - Lara faces NW, the overlay shows facing 337 deg; `player.face 90` - E
 - [ ] CUR1 T8: page TruMenu, group Colours: text colour DLC 1 next - the Continue label of DLC 1 changes colour (main
   menu, LB / RB choice); ring colour DLC 2 next with ring tint on - the centre glow changes when DLC 2 is the target;
