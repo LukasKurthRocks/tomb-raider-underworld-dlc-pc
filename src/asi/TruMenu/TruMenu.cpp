@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.20 (build TL1 2026-12-09, SK2: the panel skip walks the null-terminated vec3 "
+const char *const kVersion = "TruMenu 0.23.21 (build TRB1b 2026-12-09, M26: joint.set takes the placed id of a multibody "
+    "object and drives the part whose graph watches that joint (dlc1_uo_goo_pit_lever 10713; the runtime ids of the parts "
+    "change with every load), clear answers for a missing / runtime id; Puzzles nearby -> Targets: 'Pull down (solve)' "
+    "under a hang lever with the placed id; the joint rows are no longer cut by the switch / plate / target rows; "
+    "before: 0.23.20 TL1 2026-12-09, SK2: the panel skip walks the null-terminated vec3 "
     "list ([0xa13f70] = 0, 11th byte check 0x5a3c23, [PanelSkip] vec3 list line); module Pad: game.status (state word, "
     "main state, front end, film, ring + sub-ring, loading screen / STUCK?, unit, checkpoint, cinematic, pause, control, "
     "frames), wait.state <state> [s], pad.ring <1 .. 14> on the game's sector middles; exports TruMenuGameStatus / "
@@ -10151,7 +10155,11 @@ void ValJointSet(char *o, size_t n) {
     Out(o, n, "driving %ld joint %d to %.2f since %.1f s", g_jt.intro, g_jt.index, static_cast<double>(g_jt.target),
         (GetTickCount() - g_jt.start) / 1000.0);
 }
+DWORD JtPlacedPart(DWORD inst, int index, int *link, char *why, size_t n);   // 0.23.21 (TRB1b), section "0.23.21 TRB1b"
+void JtObjName(DWORD inst, char *o, size_t n);                              // 0.23.21 (TRB1b), same section
 // joint.set <intro> <joint index> <value> | stop  (game thread item; kCmdDanger: a cheat, asks twice)
+// 0.23.21 (TRB1b): <intro> may be the placed id of a multibody object (dlc1_uo_goo_pit_lever 10713) - the part whose
+// graph watches that joint is driven; the answer names the object; a missing runtime id says that those change per load
 bool RunJointSet(const char *arg, char *o, size_t n) {
     if (!g_jtOk) { Out(o, n, "disabled: pre-check failed (%s)", g_jtWhy); return false; }
     if (arg && !_stricmp(arg, "stop")) {
@@ -10170,10 +10178,29 @@ bool RunJointSet(const char *arg, char *o, size_t n) {
     if (!InLevel()) { Out(o, n, "needs a level"); return false; }
     if (g_jtOn) JtStop("replaced by a new joint.set", true);
     char why[160];
-    const DWORD inst = FindInstance(who, why, sizeof(why));
-    if (!inst) { Out(o, n, "%s", why); return false; }
-    const DWORD b = UberStateOf(inst);
-    if (!b) { Out(o, n, "%s has no uber state", who); return false; }
+    DWORD inst = FindInstance(who, why, sizeof(why));
+    if (!inst) {                             // 0.23.21 (TRB1b): runtime ids (1073741xxx) are given out again per load
+        const bool runtime = strtoul(who, nullptr, 10) >= 0x40000000UL;
+        Out(o, n, "%s%s", why, runtime ? " - runtime ids (1073741xxx) change with every load: take the placed id "
+                                         "(puzzle.list Targets / obj.info) or the id uber.dump shows now" : "");
+        return false;
+    }
+    DWORD b = UberStateOf(inst);
+    char via[64] = "";                       // 0.23.21 (TRB1b): "10713 -> part 0 " for a placed multibody instance
+    if (!b) {
+        char pwhy[160] = "";
+        int link = -1;
+        const DWORD part = JtPlacedPart(inst, index, &link, pwhy, sizeof(pwhy));
+        b = part ? UberStateOf(part) : 0;
+        if (!b) { Out(o, n, "%s has no uber state%s%s", who, pwhy[0] ? " - " : "", pwhy); return false; }
+        DWORD partIntro = 0;
+        ReadDword(part + 0x58, &partIntro);
+        Out(via, sizeof(via), "%s -> part %d ", who, link);
+        Log(1, "joint.set %s: placed multibody instance -> part %d (intro %lu) watches joint %d", who, link, partIntro, index);
+        inst = part;
+    }
+    char objName[48] = "";
+    JtObjName(inst, objName, sizeof(objName));
     DWORD jrec = 0, joint = 0;
     if (!JtAt(b, index, &jrec, &joint)) { Out(o, n, "%s: no joint %d (multibody list)", who, index); return false; }
     const int type = JtType(joint);
@@ -10210,13 +10237,13 @@ bool RunJointSet(const char *arg, char *o, size_t n) {
     InterlockedExchange(&g_jtOn, 1);
     char nodeName[32];
     UberNodeName(b, d.node, nodeName, sizeof(nodeName));
-    Log(1, "joint.set %ld joint %d (%s) %.2f -> %.2f in node %ld %s; saved limits [%.4f, %.4f] limit %d motor %d%s; "
+    Log(1, "joint.set %s%ld %s joint %d (%s) %.2f -> %.2f in node %ld %s; saved limits [%.4f, %.4f] limit %d motor %d%s; "
         "0.22.54 ramp %s, guards: limits / away / overshoot (src=%s)",
-        d.intro, index, JtTypeName(type, false), static_cast<double>(cur), static_cast<double>(d.target), d.node, nodeName,
-        static_cast<double>(lim[0]), static_cast<double>(lim[1]), d.saveLimit ? 1 : 0, d.saveMotor ? 1 : 0, clampNote,
+        via, d.intro, objName, index, JtTypeName(type, false), static_cast<double>(cur), static_cast<double>(d.target), d.node,
+        nodeName, static_cast<double>(lim[0]), static_cast<double>(lim[1]), d.saveLimit ? 1 : 0, d.saveMotor ? 1 : 0, clampNote,
         type == 1 ? "90 deg/s, lead 10 deg" : "300 units/s, lead 30 units", ShotSource("joint.set"));
-    Out(o, n, "joint.set %ld joint %d (%s): %.2f -> %.2f, node %s - the game decides (TruMenu.log)", d.intro, index,
-        JtTypeName(type, false), static_cast<double>(cur), static_cast<double>(d.target), nodeName);
+    Out(o, n, "joint.set %s%ld %s joint %d (%s): %.2f -> %.2f, node %s - the game decides (TruMenu.log)", via, d.intro,
+        objName, index, JtTypeName(type, false), static_cast<double>(cur), static_cast<double>(d.target), nodeName);
     return true;
 }
 // 0.22.72 (B7 M25 live.set): one field of axis 0 written live through the engine's own setters (the same ones joint.set
@@ -49586,7 +49613,8 @@ const Item kItems[] = {
      ValUber, RunUberDump},
     {"joint.set", "action", "0.22.31 <intro> <joint index> <value>|stop: cheat (Q106) - drives a hinge (degrees) / rail "
                             "(units) joint of an uber object with the engine's limit setters until the game changes the "
-                            "node (solved) or 6 s; uber.dump / page Kapitel group Raetsel list them", true, ValJointSet,
+                            "node (solved) or 6 s; uber.dump / page Kapitel group Raetsel list them; 0.23.21: a placed "
+                            "multibody id (goo pit lever 10713) drives its part that watches the joint", true, ValJointSet,
      RunJointSet},
     // 0.22.56 (package P2b) puzzle helpers - the game's own paths through TruLink 0.5's code (TruLinkAct.h)
     {"puzzle.figures", "action", "0.22.56 <intro>|stop: cheat - steps each link of a ring puzzle (shadow pillars) to the "
@@ -64205,6 +64233,7 @@ bool PzPullOutRows(const PzObj &o, DWORD x, bool de) {
 DWORD PoInHolder(DWORD inst);                // 0.22.68 (B2 4), section "holder rule"
 extern int g_poChecked;
 void RbRows(bool de, ImU32 kHead, ImU32 kSub, ImU32 kAct);   // 0.22.68 (B2 5), section "rune blocks"
+bool PzHangTargetRow(PzRow *obj, DWORD x, LONG placed, const char *name, bool de, ImU32 col);   // 0.23.21 (TRB1b)
 void PzNewRows(bool de, DWORD player, const float *lara) {
     if (!PzNeed(tlobj::kGrpList, tlobj::kGrpUber, tlobj::kGrpMulti, tlobj::kGrpScript, tlobj::kGrpSuper)) {
         PzRow *r = PzAdd(IM_COL32(170, 170, 170, 255));
@@ -64404,6 +64433,7 @@ void PzNewRows(bool de, DWORD player, const float *lara) {
         Out(r->state, sizeof(r->state), "%s%s%s", kt, node[0] ? ", " : "", node);
         Out(r->count, sizeof(r->count), "%s", PzMetres(o.d2, m, sizeof(m)));
         if (!PzHintRow(o.intro, de)) return;  // 0.22.59 (R1 point 4)
+        if (x && !PzHangTargetRow(r, x, o.intro, o.name, de, kAct)) return;   // 0.23.21 (TRB1b M26): hang lever pull
         for (int e = 0; e < g_peN; ++e) {     // "braucht Gewicht auf Platte x" (a plate naming it is up)
             if (g_pe[e].to != o.intro) continue;
             const DWORD pi = tlobj::InstByIntro(static_cast<DWORD>(g_pe[e].from));
@@ -75724,6 +75754,114 @@ bool PzHangLever(DWORD b) {
     return false;
 }
 // ---- end of 0.23.19 TRB1 hang levers (rows: PzRefresh) ----
+// ---- 0.23.21 (TRB1b, M26): hang levers by their placed id ----
+// Live 09.12. 14:13 - 14:15 (TruMenu 0.23.19 test, TruMenu.log / TruLink logs of that run): the test's 1073741940 was
+// the lever on 29.11. but dlc1_uo_dragon_slider (the sliding dragon plates) on 09.12. - the runtime ids of the parts are
+// given out again per load; the lever's placed id 10713 stays, but has no uber state of its own (obj.info: "intro 10713
+// (placed) ... multibody X ... link 0 intro 1073741957 ... joint 0 rail limits [-158.03, 0.00]"), so "joint.set 10713"
+// answered "has no uber state". The lever is a hang lever (29.11.: [Hang] Lara hangs on it, Initial -> at_bottom ->
+// locked); its state is the uber state of part 0 (link 0), the placed instance only holds the parts and the gate ref.
+// Here: joint.set resolves a placed id to the part whose graph watches that joint (condition 14 / 15 on its record);
+// the Targets row of such a lever gets "Pull down (solve)" with the placed id. Reads only; joint.set keeps its guards.
+// "dlc1_uo_goo_pit_lever" for the answer (object name of the instance, "" when unreadable)
+void JtObjName(DWORD inst, char *o, size_t n) {
+    DWORD object = 0, oid = 0;
+    o[0] = 0;
+    if (!ReadDword(inst + 0x10, &object) || !object || !ReadDword(object + 0x14, &oid)) return;
+    if (!ObjectName(static_cast<int>(oid & 0xffff), o, n)) o[0] = 0;
+}
+// uber state b has a joint-range transition (condition 14 / 15) on joint record jrec in any node
+bool JtWatches(DWORD b, DWORD jrec) {
+    DWORD desc = 0, count = 0, nodes = 0;
+    if (!jrec || !ReadDword(b + 0x78, &desc) || !desc || !ReadDword(desc + 4, &count) || count > 64 ||
+        !ReadDword(desc + 8, &nodes) || !nodes)
+        return false;
+    for (DWORD k = 0; k < count; ++k) {
+        DWORD tn = 0, tp = 0;
+        if (!ReadDword(nodes + 28 * k + 0xc, &tn) || tn > 64 || !ReadDword(nodes + 28 * k + 0x10, &tp) || !tp) continue;
+        for (DWORD j = 0; j < tn; ++j) {
+            DWORD t = 0, cond = 0, rec = 0;
+            if (!ReadDword(tp + 4 * j, &t) || !t || !ReadDword(t + 0x18, &cond) || (cond != 14 && cond != 15)) continue;
+            if (ReadDword(t + 0x20, &rec) && rec == jrec) return true;
+        }
+    }
+    return false;
+}
+// a placed multibody instance (its slot holds X + 4, TruLink tlobj::Multi) -> the part (link) whose graph watches joint
+// `index`; 0 + why when the parts cannot be read or none watches it
+DWORD JtPlacedPart(DWORD inst, int index, int *link, char *why, size_t n) {
+    *link = -1;
+    if (!g_mbOk) { Out(why, n, "multibody parts off (%s)", g_mbWhy); return 0; }
+    if (!PzNeed(tlobj::kGrpMulti, tlobj::kGrpUber)) {
+        Out(why, n, "multibody parts off (TruLink 0.5 checks, TruMenu.log)");
+        return 0;
+    }
+    const DWORD x = tlobj::Multi(inst);
+    if (!x) { Out(why, n, "and no multibody object"); return 0; }
+    char ids[80] = "";
+    size_t used = 0;
+    for (int l = 0; l < tlobj::Links(x); ++l) {
+        const DWORD li = tlobj::LinkInst(x, l), lb = li ? UberStateOf(li) : 0;
+        if (li) LabelAdd(ids, sizeof(ids), &used, "%s%lu", used ? " / " : "", tlobj::D(li + 0x58));
+        DWORD jrec = 0, joint = 0;
+        if (!lb || !JtAt(lb, index, &jrec, &joint) || !JtWatches(lb, jrec)) continue;
+        *link = l;
+        return li;
+    }
+    Out(why, n, "a placed multibody object, parts %s: none watches joint %d (joint.set <part id> drives one anyway)", ids,
+        index);
+    return 0;
+}
+// the hang-lever pull among the transitions of node k of b (PzHangPull)
+bool PzHangPullIn(DWORD b, DWORD k, int *index, float *target) {
+    DWORD desc = 0, count = 0, nodes = 0, tn = 0, tp = 0;
+    if (!ReadDword(b + 0x78, &desc) || !desc || !ReadDword(desc + 4, &count) || count > 64 || k >= count ||
+        !ReadDword(desc + 8, &nodes) || !nodes || !ReadDword(nodes + 28 * k + 0xc, &tn) || tn > 64 ||
+        !ReadDword(nodes + 28 * k + 0x10, &tp) || !tp)
+        return false;
+    for (DWORD j = 0; j < tn; ++j) {
+        DWORD t = 0;
+        if (ReadDword(tp + 4 * j, &t) && t && PzHangPull(b, t, index, target)) return true;
+    }
+    return false;
+}
+// Puzzles nearby -> Targets: under the row obj of the placed multibody object x (name with "lever"), the first part
+// that is a hang lever: its node into obj's state; in the node with the pull "Pull down (solve)" = joint.set <placed>
+// <index> <target> (an action row: dropped with Actions off, right twice through QbPzAct), else one list row with the
+// node. false = the row list is full
+bool PzHangTargetRow(PzRow *obj, DWORD x, LONG placed, const char *name, bool de, ImU32 col) {
+    if (!PzLeverName(name)) return true;
+    for (int l = 0; l < tlobj::Links(x); ++l) {
+        const DWORD li = tlobj::LinkInst(x, l), lb = li ? UberStateOf(li) : 0;
+        if (!lb || !PzHangLever(lb)) continue;
+        DWORD node = 0, trans = 0, intro = 0;
+        ReadDword(lb + 0x84, &node);
+        ReadDword(lb + 0x80, &trans);
+        ReadDword(li + 0x58, &intro);
+        char nodeName[32];
+        UberNodeName(lb, static_cast<LONG>(node), nodeName, sizeof(nodeName));
+        Out(obj->state, sizeof(obj->state), "%s%s", de ? "H\303\244nge-Hebel: " : "hang lever: ", nodeName[0] ? nodeName : "?");
+        int index = -1;
+        float pull = 0.0f;
+        const bool here = !trans && PzHangPullIn(lb, node, &index, &pull);
+        const bool tried = here && JtWasTried(static_cast<LONG>(intro), index, static_cast<LONG>(node));
+        char arg[48] = "";
+        if (here && !tried) Out(arg, sizeof(arg), "%ld %d %.2f", placed, index, static_cast<double>(pull));
+        PzRow *r = PzLine(col, arg[0] ? "joint.set" : "", arg);
+        if (!r) return false;
+        r->act = arg[0] != 0;                // a list row (tried / other node) stays with Actions off
+        Out(r->name, sizeof(r->name), "      %s", de ? "Herunterziehen (l\303\266sen)" : "Pull down (solve)");
+        if (arg[0])
+            Out(r->state, sizeof(r->state), de ? "Teil %d %lu, rechts 2\303\227" : "part %d %lu, right 2x", l, intro);
+        else if (tried)
+            Out(r->state, sizeof(r->state), "%s", de ? "Bereich hier nicht scharf (versucht)" : "range not armed here (tried)");
+        else
+            Out(r->state, sizeof(r->state), de ? "kein Zug in '%s'" : "no pull in '%s'", nodeName[0] ? nodeName : "?");
+        return true;
+    }
+    return true;
+}
+// ---- end of 0.23.21 TRB1b hang levers by their placed id ----
 void PzRefresh(bool de) {
     g_pzN = g_pzPuzzles = g_pzOthers = 0;
     DWORD player = 0;
@@ -75763,8 +75901,11 @@ void PzRefresh(bool de) {
         for (int k = i; k > 0 && ((c[k].joint && !c[k - 1].joint) || (c[k].joint == c[k - 1].joint && c[k].d2 < c[k - 1].d2)); --k) {
             const Cand t = c[k]; c[k] = c[k - 1]; c[k - 1] = t;
         }
+    // 0.23.21 (TRB1b, live 09.12. 14:14 dlc_dungeon: 40 Targets rows had counted g_pzPuzzles past 16 in PzNewRows, so no
+    // joint object was listed at all - only 8 "(event)" rows): the joint objects have their own count
+    int jointRows = 0;
     for (int i = 0; i < cn; ++i) {
-        if (c[i].joint ? g_pzPuzzles >= 16 : g_pzOthers >= 8) continue;
+        if (c[i].joint ? jointRows >= 16 : g_pzOthers >= 8) continue;
         DWORD object = 0, oid = 0, intro = 0, node = 0, trans = 0, desc = 0, count = 0, nodes = 0;
         ReadDword(c[i].inst + 0x10, &object);
         if (object) ReadDword(object + 0x14, &oid);
@@ -75787,7 +75928,7 @@ void PzRefresh(bool de) {
             }
         PzRow *o = PzAdd(c[i].joint ? IM_COL32(255, 210, 90, 255) : IM_COL32(170, 170, 170, 255));
         if (!o) break;
-        if (c[i].joint) ++g_pzPuzzles; else ++g_pzOthers;
+        if (c[i].joint) { ++g_pzPuzzles; ++jointRows; } else ++g_pzOthers;
         MbPart part;                         // 0.22.55: which part of a multibody object (link n, its node)
         char partText[56] = "";
         if (MbPartOf(c[i].inst, &part)) MbPartText(part, de, partText, sizeof(partText));
