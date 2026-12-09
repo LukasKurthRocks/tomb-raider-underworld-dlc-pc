@@ -1,20 +1,23 @@
-"""MOD1 proof: every byte check of TruMenu before (a commit, TruMenu.cpp alone) and now (core + modules) - the table rows
-{0xADDR, "hex"} and the calls HexBytesAt(<addr expr>, "hex"), compared as multisets (adjacent string literals joined,
-hex without spaces, lower case). Read only.
+"""Every byte check of TruMenu before (a commit) and now (the working tree) - the table rows {0xADDR, "hex"} and the
+calls HexBytesAt(<addr expr>, "hex"), compared as multisets (adjacent string literals joined, hex without spaces, lower
+case). Both sides are put together the same way: core + header + modules (tools/trumenu_sources.py; the base through
+menu_tables.base_sources, a commit before MOD1 = TruMenu.cpp alone). Read only (the base files are written to
+<workspace>/local_results/mod1_0612/base/<sha>/).
 
   ../bin/pyt -t 110 work/mod1_0612/checks_compare.py [--base 81bcf2a] [--out FILE]
-Exit 0 = the same checks, 1 = a difference (listed).
+Base = the last TruMenu build tested in game (PreBuild passes it). Exit 0 = the same checks, 1 = a difference (listed).
 """
 import collections
 import os
 import re
-import subprocess
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.dirname(os.path.dirname(HERE))
 sys.path.insert(0, os.path.join(ROOT, 'tools'))
+sys.path.insert(0, HERE)
 import trumenu_sources  # noqa: E402
+import menu_tables  # noqa: E402
 
 LIT = r'"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*'
 ROW = re.compile(r'\{\s*(0x[0-9a-fA-F]+)\s*,\s*(' + LIT + r')')
@@ -39,12 +42,12 @@ def checks(text):
 def main(argv):
     rev = argv[argv.index('--base') + 1] if '--base' in argv[:-1] else '81bcf2a'
     out = argv[argv.index('--out') + 1] if '--out' in argv[:-1] else None
-    raw = subprocess.run(['git', 'show', '%s:src/asi/TruMenu/TruMenu.cpp' % rev], cwd=ROOT, capture_output=True,
-                         check=True).stdout.decode('utf-8')
-    before = checks(raw)
+    before = checks(menu_tables.base_sources(rev))
     after = checks(trumenu_sources.read_sources())
-    lines = ['MOD1 byte checks: base %s %d rows + %d calls, now %d rows + %d calls (core + modules)' % (
-        rev, sum(v for k, v in before.items() if k[0] == 'row'), sum(v for k, v in before.items() if k[0] == 'call'),
+    lines = ['byte checks: base %s (%s) %d rows + %d calls, now (%s) %d rows + %d calls' % (
+        rev, menu_tables.describe(os.path.join(menu_tables.BASE_DIR, menu_tables.resolve(rev))),
+        sum(v for k, v in before.items() if k[0] == 'row'), sum(v for k, v in before.items() if k[0] == 'call'),
+        menu_tables.describe(trumenu_sources.DIR),
         sum(v for k, v in after.items() if k[0] == 'row'), sum(v for k, v in after.items() if k[0] == 'call'))]
     gone, new = before - after, after - before
     for k, v in sorted(gone.items(), key=str):
