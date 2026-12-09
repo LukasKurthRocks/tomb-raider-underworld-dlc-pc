@@ -2979,6 +2979,13 @@ Built on 0.23.25 (0.23.26 is a parallel build; the two are merged afterwards) in
 `local_results/hb2_0912/build` (not installed; md5 and size in the workspace `docs\Befund-HB2-0912.md`; 0 warnings in
 the TruMenu sources). Offline work: nothing of this build has been played.
 
+**Merged with 0.23.26 (GS8) on 2026-12-09 (MRG1):** both commits of HB2 cherry-picked onto the GS8 state; one build
+with both parts into the workspace folder `local_results/mrg1_0912/build` (not installed, not played; md5 and size in
+the workspace `docs\Befund-MRG1-0912.md`; 0 warnings in the TruMenu sources). Module Golden then has 17 keys / 27 items
+/ 28 rows / 22 help rows (GS8 17 / 23 / 24 / 18 + HB2's four items, rows and help rows; no new key). The test of this
+build = **TO TEST 0.23.27 below and TO TEST 0.23.26 (GS8 T1 - T10)**; in the bar group Golden shotgun the GS8 rows
+(PDA ammo, loading screen) come first, the four Hint bench rows last.
+
 Why: the hint switches of 0.23.24 (`hints.nofreeze`, `hints.autohide`, `hints.countdown`) are tested by walking to a
 hint in DLC 2. The bench puts a real hint on the screen over TruLink (`menu hint.show ...`), so every test runs where
 Lara stands.
