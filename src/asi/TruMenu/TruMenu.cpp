@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.16 (build B16 2026-12-08, TMS2: the display switches ([Debug] layers, "
+const char *const kVersion = "TruMenu 0.23.17 (build TRB2 2026-12-09, M20: camera.requests - [Cam] mode request lines "
+    "from CameraManager::RequestMode 0x5e8210 with the return address; M33 a: log.target ([Target] lines in the TruXenia "
+    "layout) and markup.auto (markup.dump after a unit change); M18: log.cinelara ([CineLara] Lara at the pad poll and at "
+    "Present during a cinematic); snd.hear: 'audible (music off not applied here)' where Music off mutes nothing; "
+    "media.music.now names the main menu music (sound group 1, mu_menu); before: 0.23.16 B16 2026-12-08, TMS2: the "
+    "display switches ([Debug] layers, "
     "names, NavDraw, ...) and [Cheats] State follow Keep settings / Keep cheats on close - every INI write through "
     "TmIniWrite, [Debug] / [Cheats] Persist only read; NM1: [Sound] SoundStartLog (was HistoryLog, still read); DS2: "
     "switch sets Test cheats (+ adrenaline, shadow power, arachnophobia; slow motion / pause world unticked) and Explore "

@@ -11567,7 +11567,7 @@ def check_02316(switches_path):
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.16 (build B16' not in ver or '0.23.15 DS1 ' not in ver:
+    if ('TruMenu 0.23.16 (build B16' not in ver and '0.23.16 B16 ' not in ver) or '0.23.15 DS1 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.16 B16 part and keep the 0.23.15 DS1 part')
     rows = item_rows(src)
     problems += tms2_write_problems(src)
@@ -11581,6 +11581,78 @@ def check_02316(switches_path):
     return problems, 'B16 (TMS2 writes only through TmIniWrite (%d allowed places), NM1 SoundStartLog, DS2 %d set members, ' \
                      'ST2C foldable Configured groups, SND2 %d A/B rows)' % (len(INI_WRITE_ALLOWED), len(DS2_MEMBERS),
                                                                          len(SND2_ROWS))
+
+
+TRB2_KEYS = ('CameraRequests', 'Target', 'MarkupAutoDump', 'CineLara')
+TRB2_ITEMS = ('camera.requests', 'log.target', 'markup.auto', 'log.cinelara')
+
+
+def check_02317():
+    """0.23.17 (TRB2, workspace docs/Befund-TRB2-0912.md): kVersion starts with 0.23.17 TRB2 and keeps 0.23.16 B16;
+    M20 camera.requests (the 6-byte entry hook of CameraManager::RequestMode 0x5e8210 with byte check, pass-through,
+    put in once by CrqTick), M33 a log.target / markup.auto, M18 log.cinelara: [Log] keys default 0 read in
+    ReadOptions, bool items off the game thread, four rows in the group Logs (0.23.17) of page Debug / display;
+    TrbGameTick after SgTick in PadHook's frame block, TrbPresentTick after CameraTick in Render; the section writes
+    game memory only in CrqTick; snd.hear asks FMOD (W8MusicOffIdle); media.music.now names the g1 stream without an
+    FMOD call; README section with TO TEST"""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.17 (build TRB2' not in ver or '0.23.16 B16 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.17 TRB2 part and keep the 0.23.16 B16 part')
+    opts, rows = opt_rows(src), item_rows(src)
+    for key in TRB2_KEYS:
+        if opts.get(('Log', key), (None,))[0] != '0':
+            problems.append('TruMenu.cpp: kOpts [Log] %s (default "0") missing' % key)
+        if 'OptInt(ini, "Log", "%s")' % key not in fn_body(src, 'void ReadOptions('):
+            problems.append('TruMenu.cpp: ReadOptions must read [Log] %s' % key)
+    for item in TRB2_ITEMS:
+        if item not in rows or rows[item][0] != 'bool':
+            problems.append('TruMenu.cpp: item %s (bool) missing' % item)
+        elif not re.search(r'\{"%s", "bool", [^{}]*?,\s*false,\s*Val\w+,\s*Run\w+\}' % re.escape(item), src):
+            problems.append('TruMenu.cpp: item %s must not run on the game thread (its tick does the work)' % item)
+    sec = src[src.find('// ---- 0.23.17 TRB2 logs'):src.find('// ---- end of 0.23.17 TRB2 logs ----')]
+    if not sec:
+        return problems + ['TruMenu.cpp: section "0.23.17 TRB2 logs" missing'], ''
+    for need in ('kCrqFn = 0x005e8210', 'kCrqHex = "56 8b 74 24 08 57"', 'HexBytesAt(kCrqFn, kCrqHex)',
+                 'return g_crqTramp(self, edx, mode);', 'const DWORD r = g_crqTramp(self, edx, mode);',
+                 'if (!g_crqOn || g_crqTried) return;', 'kTgList = 0x00fae35c', '[Target] search #%ld in %s: %d candidate(s)',
+                 'RunMarkupDump("", r, sizeof(r))', 'CinematicNow()', '[CineLara] cine #%ld: pad poll'):
+        if need not in sec: problems.append('TruMenu.cpp: the 0.23.17 section must hold %r' % need)
+    if sec.count('WriteBytes(') != 1 or 'WriteBytes(' not in fn_body(src, 'void CrqTick('):
+        problems.append('TruMenu.cpp: the 0.23.17 section writes game memory only in CrqTick (the hook)')
+    tick = fn_body(src, 'void TrbGameTick(')
+    for call in ('CrqTick();', 'TgTick();', 'MkAutoTick();', 'ClPadTick();'):
+        if call not in tick: problems.append('TruMenu.cpp: TrbGameTick must call %s' % call)
+    pad = src[src.find('\n        SgTick();'):]
+    if not (0 <= pad.find('\n        TrbGameTick();') < pad.find('\n        ArTick();')):
+        problems.append('TruMenu.cpp: TrbGameTick must run in PadHook\'s frame block after SgTick')
+    ren = fn_body(src, 'void Render(')
+    if not (0 <= ren.find('CameraTick();') < ren.find('TrbPresentTick();')):
+        problems.append('TruMenu.cpp: Render must call TrbPresentTick after CameraTick')
+    hear = fn_body(src, 'void W8HearText(')
+    if 'W8MusicOffIdle()' not in hear or 'music off not applied here' not in hear:
+        problems.append('TruMenu.cpp: W8HearText must ask W8MusicOffIdle ("music off not applied here")')
+    if 'SnCgState(cg, &muted, &paused)' not in fn_body(src, 'bool W8MusicGroupsMuted('):
+        problems.append('TruMenu.cpp: W8MusicGroupsMuted must read the FMOD group chain (SnCgState)')
+    mm = fn_body(src, 'void MusicMenuStream(')
+    if 'kMenuGroup = 1' not in mm or 'W7Wave(' in mm or 'reinterpret_cast<' in mm:
+        problems.append('TruMenu.cpp: MusicMenuStream must count group 1 with reads only (no wave map, no game call)')
+    if 'MusicMenuStream(menu, sizeof(menu));' not in fn_body(src, 'void ValMusicNow('):
+        problems.append('TruMenu.cpp: ValMusicNow must append MusicMenuStream')
+    group = src[src.find('"-", "dbg_trb2", kQbGroup'):]
+    group = group[:group.find('};')]
+    for item in TRB2_ITEMS:
+        if '"%s", "", kQbBool' % item not in group:
+            problems.append('TruMenu.cpp: group Logs (0.23.17) must hold a bool row %s' % item)
+    ini = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.ini'), encoding='utf-8-sig').read().replace('\r\n', '\n')
+    for key in TRB2_KEYS:
+        if '\n%s=0\n' % key not in ini: problems.append('TruMenu.ini: %s=0 missing' % key)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.17 - TRB2' not in readme or '\n### TO TEST 0.23.17' not in readme:
+        problems.append('README.md: section "## 0.23.17 - TRB2 ..." with "### TO TEST 0.23.17" missing')
+    return problems, 'TRB2 (M20 [Cam] hook 0x5e8210, M33 a [Target] + markup.auto, M18 [CineLara], snd.hear asks FMOD, ' \
+                     'media.music.now + g1; %d keys, %d items, read only)' % (len(TRB2_KEYS), len(TRB2_ITEMS))
 
 
 def check_02283():
@@ -13630,6 +13702,10 @@ def main(argv):
     for p in cproblems316: print('Q02316 %s' % p)
     if not cproblems316: print('ok: 0.23.16 %s' % csummary316)
     problems += cproblems316
+    cproblems317, csummary317 = check_02317()   # 0.23.17 (TRB2)
+    for p in cproblems317: print('Q02317 %s' % p)
+    if not cproblems317: print('ok: 0.23.17 %s' % csummary317)
+    problems += cproblems317
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

@@ -2973,6 +2973,61 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.17 - TRB2: camera requests, jump target search, Lara in cutscenes, two display fixes (2026-12-09)
+
+Built on 0.23.16 into the workspace folder `local_results/trb2_0912/build` (not installed; md5 of `TruMenu.asi`
+`f8ef88ef854602256bca6092476710d5`, 3 536 384 bytes; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played. Package TR-B2 "Logs" of the workspace backlog review
+(M20, M33 a, M18) plus two display faults of the live test of 2026-12-09, one commit each. All new switches are read
+only, default 0, in the new group Debug / display -> **Logs (0.23.17)**:
+
+- **M20 - `camera.requests`** (`[Log] CameraRequests`, row "Camera requests to log ([Cam])"): the first time it is on,
+  a 6-byte entry hook goes into CameraManager::RequestMode **0x5e8210** on the game thread (byte check
+  `56 8b 74 24 08 57`, trampoline; pass-through while off; refused with one reason line when the bytes differ, e.g.
+  another plugin's hook). Every request that changes the mode writes `[Cam] mode request A -> B by 0x<return address>
+  (<module>): +0x58 now X (stored | the chooser 0x5e7db0 picked another | 0x37: only +0x7e = 1 | kept), applied +0x54
+  Y, Lara in <record>`; at most 4000 lines per session. Static: the per-frame chooser 0x5e7fe0 never stores 6, so the
+  grapple's mode 6 comes through 0x5e8210 (ENGINE.md section 22 "Camera mode requests (M20)").
+- **M33 a - `log.target`** (`[Log] Target`, row "Jump target search to log ([Target])"): once per game frame the jump
+  target search's candidate list {count 0xfae35c, cap, data 0xfae364} ({box, segment} per candidate) and T+0xa64 /
+  T+0xc94 are read; on a change `[Target] search #n in <record>: N candidate(s) (list 0x00fae35c cap C), ids {..},
+  result gt+0xa64 ..., attach gt+0xc94 ..., T+0xb00 .. T+0xc90 .., Lara x y z (pc: list polled once per frame)` and one
+  `[Target]   cand k/N: box .. #id (rec # item #) type flags owner seg | CHOSEN (gt+0xa64) / attach (gt+0xc94) / not
+  chosen` per candidate (at most 32; 3000 searches per session) - the TruXenia layout `compare_pc_xenia_logs.py`
+  reads. No hook: class filter, exclusion list and arc test per candidate are not logged (that needs a hook in
+  0x70f300, proposal in the workspace finding).
+- **M33 a - `markup.auto`** (`[Log] MarkupAutoDump`, row "Markup boxes on a unit change"): `[Markup] auto: unit 'A' ->
+  'B' - markup.dump in 1.5 s`, then one `markup.dump` (15 m) through its own runner; the switch-on counts as a change.
+- **M18 - `log.cinelara`** (`[Log] CineLara`, row "Lara in cutscenes to log ([CineLara])"): while an in-game cinematic
+  plays, a start line, then per frame a sample at the pad poll and one at Present: `[CineLara] cine #n: pad poll x y z
+  -> Present x y z (d u pad poll -> Present, d u last Present -> pad poll), +0x14 .. (skip 0x200000 set / clear)
+  +0x18 .. (bit 1 ..)`; a line on movement > 0.5 u or a flag change, else one per second; at most 600 lines per
+  cinematic, 6000 per session; an end line. The evidence asked for before any `cine.free` switch (the instance loop
+  skips Lara's process at 0x5b6f2a / 0x5b6f33). That the instance loop runs between pad poll and Present is not proven.
+- **`snd.hear` display fix** (live 2026-12-09 11:21:17: `snd.hear mu_menu normal` answered "muted (kind)" while the
+  menu music played): "Music off" (`[Media] MuteMusic=1`) mutes the music channel groups only from the pad hook's frame
+  block, which does not run in the main menu. The answer (and the bar's value rows) now asks FMOD whether a music
+  channel group is muted: "audible (music off not applied here)" / "hoerbar (Musik aus wirkt hier nicht)" for a music
+  sub-group, "music off set, not applied here" for the kind. The switch logic is unchanged.
+- **`media.music.now`** also names the main menu music (no srmusic slot, the stream of sound group 1, sub-group
+  `mu_menu`): `... all 8 srmusic slots empty; menu music (g1, mu_menu): 2 voice(s), 2 playing, volume 0.17` (voice pool,
+  reads only, no game call, any thread).
+- Checker `check_02317`; `check_02316` also takes "0.23.16 B16 " as a kept part; `KOPTS_CHANGES` 0.23.17 +4 keys.
+
+Module / plugin missing: none of the parts belongs to a module or needs another plugin (all in the core, read only).
+`[Modules] Golden=0` / `Sound=0` / `Pad=0` change nothing here. A different TruMenu / plugin hook at 0x5e8210 makes
+`camera.requests` refuse with one line ("bytes at 0x005e8210 differ") and grey answers; nothing is written then.
+
+### TO TEST 0.23.17
+
+(Claude alone over TruLink, workspace `docs\Befund-TRB2-0912.md` section "Testanleitung")
+
+- [ ] `menu camera.requests 1`, DLC 1 grapple ring: `[Cam] mode request 1 -> 6 by 0x...` with a tru.exe address.
+- [ ] `menu log.target 1`, a jump next to edges: `[Target] search #n ... ids {..}, result gt+0xa64 ...` + `cand` lines.
+- [ ] `menu markup.auto 1`, walk through a portal: `[Markup] auto: unit ...` then `[Markup] dump #n`.
+- [ ] `menu log.cinelara 1`, a cutscene: `[CineLara] cine #n start`, sample lines, `end`.
+- [ ] Main menu, `[Media] MuteMusic=1`: `menu snd.hear mu_menu stumm` then `normal` -> "audible (music off not applied
+      here)"; `menu media.music.now` -> "menu music (g1, mu_menu): 2 voice(s) ...".
+
 ## 0.23.16 - B16: keep switches through TmIniWrite, SoundStartLog, switch sets, foldable Configured, A/B rows (2026-12-08)
 
 Built on 0.23.15 into the workspace folder `local_results/b16_0812/build` (not installed; md5 of `TruMenu.asi`
