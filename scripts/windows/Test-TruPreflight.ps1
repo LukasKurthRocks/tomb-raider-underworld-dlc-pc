@@ -41,7 +41,14 @@
       * cdb.exe (x86, default Windows Kits 10 path or -CdbPath),
       * free disk space on the game drive, the workspace drive and the WER crash dump drive; free RAM (+ the largest
         processes, information only),
-      * TruGuard: installed asi / ini sha256 as information only (no judgement),
+      * plugin states (with or without -RunProfile): every installed <plugin>.asi / .ini of ours against the states
+        its install scripts know - the $earlierBuilds list of scripts\windows\Set-<plugin>.ps1 (read as text, not
+        run), the builds below work\asi the Set script accepts (only work\asi\<file>, or every folder below when the
+        script has Get-OwnHashes), the completed installs in <workspace>\logs\Install-TruPlugin\*.log and, with
+        -RunProfile, the profile's sha256; an .asi none of them knows = fail (-AllowUnknown: warn, for a deliberate
+        test build), an unknown .ini = info (the Set scripts keep an edited .ini),
+      * the colleague's plugin is never checked: its name is matched before any file access (Test-TruColleagueName),
+        its files are not hashed or opened and its name is not written to the table or the log,
       * save folder (Documents\Eidos\Tomb Raider - Underworld, OneDrive or local; or -SaveFolder): number, size and
         newest date of the *.TRUSave files (listed only, never opened),
       * HKLM ...\Windows Error Reporting\LocalDumps\tru.exe (information) and the game's Fullscreen value
@@ -68,6 +75,11 @@
 .PARAMETER SkipDataChecks
     Do not run the four data checks of the profile's DRMs (objdata_texlist_check / soundplex_sequence_fix scan /
     script_clash_fix check / navgraph_raw_fix scan, together about 3-4 minutes).
+.PARAMETER AllowUnknown
+    An installed .asi of ours that no install script knows is a warning instead of a fail (a deliberate test build).
+.PARAMETER SkipRegistry
+    Do not read the two registry values (LocalDumps\tru.exe, Graphics\Fullscreen); with -GamePath the run then reads
+    no registry value at all (without it Find-TruGamePath reads the Steam path).
 .PARAMETER Trace
     PowerShell line trace (Set-PSDebug -Trace 1).
 
@@ -87,6 +99,8 @@ param(
     [ValidateRange(1, 1024)][int]$MinFreeRamGB = 4,
     [switch]$SkipTreeHashes,
     [switch]$SkipDataChecks,
+    [switch]$AllowUnknown,
+    [switch]$SkipRegistry,
     [switch]$Trace
 )
 
@@ -108,6 +122,9 @@ Set-TruLogFile -Path $logFile
 # our plugins (same list as Invoke-TruTestRun.ps1)
 $knownAsis = 'TruDlc2Player', 'TruDoppelganger', 'TruRockVein', 'TruShadowPower', 'TruLink', 'TruGuard', 'TruMenu',
               'TruDataGuard', 'TruShadowCombat', 'TruShadowHud', 'TruTrace'
+# plugin state check: our plugins with a Set-<plugin>.ps1 (the colleague's plugin is skipped by Test-TruColleagueName)
+$PluginStateNames = @($KnownAsis) + @('TruQoL', 'TruMercLang')
+$Sha256Cache = @{}
 # generalbank builds with a meaning (docs\Befund-Direktstart.md, docs\Befund-Felsrinne.md, TODO.md)
 $generalbankKnown = @{
     'b57d8c482accab7afab59ee20bd8ccad' = 'test patch 41e (direct start: attract timer loads dlc_level2_start) - test only, never ship'
@@ -670,6 +687,166 @@ function Get-TruProfileDrm {
     return @{ Paths = $out.ToArray(); Base = $nBase }
 }
 
+function Test-TruColleagueName {
+    # the colleague's plugin is never checked: every plugin name, file name and folder name goes through this before
+    # any file access; a match is skipped and only counted, its name is not written anywhere
+    param([string]$Name)
+    return ($Name -like '*truguard*')
+}
+
+function Get-CachedSha256 {
+    # sha256 of a build file, each file hashed once per run
+    param([string]$Path)
+    if (!$Sha256Cache.ContainsKey($Path)) { $Sha256Cache[$Path] = Get-Sha256 $Path }
+    return $Sha256Cache[$Path]
+}
+
+function Get-TruSetScriptHash {
+    # the $earlierBuilds block of scripts\windows\Set-<plugin>.ps1 as text (the script is not run): file name (lower
+    # case) -> sha256 list; Recursive = the script accepts every build below work\asi (Get-OwnHashes), else only
+    # work\asi\<file>
+    param([string]$ScriptPath)
+    $Result = @{ Found = $false; Recursive = $false; Hashes = @{} }
+    if (!(Test-Path -LiteralPath $ScriptPath -PathType Leaf)) { return $Result }
+    $Result.Found = $true
+    $Lines = [IO.File]::ReadAllLines($ScriptPath)
+    $Result.Recursive = [bool]@($Lines | Where-Object { $_ -match '^function Get-OwnHashes' }).Count
+    $InBlock = $false
+    $Key = ''
+    foreach ($Line in $Lines) {
+        if (!$InBlock) {
+            $InBlock = $Line -match '^\$earlierBuilds\s*=\s*@\{'
+            continue
+        }
+        if ($Line -match '^\}') { break }
+        if ($Line -match "^\s*'(?<File>[A-Za-z0-9_.]+)'\s*=\s*@\(") { $Key = $Matches['File'].ToLowerInvariant() }
+        if (!$Key) { continue }
+        if (!$Result.Hashes.ContainsKey($Key)) { $Result.Hashes[$Key] = New-Object System.Collections.Generic.List[string] }
+        $Code = ($Line -split '#', 2)[0]
+        foreach ($Hit in [regex]::Matches($Code, '\b[0-9a-fA-F]{64}\b')) { $Result.Hashes[$Key].Add($Hit.Value.ToLowerInvariant()) }
+    }
+    return $Result
+}
+
+function Get-TruOwnBuildMap {
+    # every file of the given names below Root (work\asi): file name (lower case) -> paths; folders whose name matches
+    # Test-TruColleagueName are skipped without being opened, junctions are not followed
+    param([string]$Root, [string[]]$FileNames)
+    $Map = @{}
+    foreach ($FileName in $FileNames) { $Map[$FileName.ToLowerInvariant()] = New-Object System.Collections.Generic.List[string] }
+    if (!(Test-Path -LiteralPath $Root -PathType Container)) { return $Map }
+    $Pending = New-Object System.Collections.Generic.Queue[string]
+    $Pending.Enqueue($Root)
+    while ($Pending.Count) {
+        $Folder = $Pending.Dequeue()
+        foreach ($FileName in $FileNames) {
+            $Candidate = Join-Path $Folder $FileName
+            if (Test-Path -LiteralPath $Candidate -PathType Leaf) { $Map[$FileName.ToLowerInvariant()].Add($Candidate) }
+        }
+        foreach ($Sub in @(Get-ChildItem -LiteralPath $Folder -Directory -Force -ErrorAction SilentlyContinue)) {
+            if (Test-TruColleagueName $Sub.Name) { continue }
+            if ($Sub.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+            $Pending.Enqueue($Sub.FullName)
+        }
+    }
+    return $Map
+}
+
+function Get-TruInstallLogHash {
+    # md5 of every completed install of Install-TruPlugin.ps1 (<workspace>\logs\Install-TruPlugin\*.log, line
+    # "ok   installed <file> <md5>, log ..."; dry runs write no such line): file name (lower case) -> list of
+    # @{ Md5; Log }, oldest first
+    param([string]$LogDir)
+    $Result = @{}
+    if (!(Test-Path -LiteralPath $LogDir -PathType Container)) { return $Result }
+    foreach ($Log in @(Get-ChildItem -LiteralPath $LogDir -File -Filter 'Install-TruPlugin_*.log' -ErrorAction SilentlyContinue | Sort-Object Name)) {
+        foreach ($Line in [IO.File]::ReadAllLines($Log.FullName)) {
+            if ($Line -notmatch 'ok   installed (?<File>\S+) (?<Md5>[0-9a-f]{32}), log ') { continue }
+            $Key = $Matches['File'].ToLowerInvariant()
+            if (Test-TruColleagueName $Key) { continue }
+            if (!$Result.ContainsKey($Key)) { $Result[$Key] = New-Object System.Collections.Generic.List[object] }
+            $Result[$Key].Add([pscustomobject]@{ Md5 = $Matches['Md5']; Log = $Log.BaseName })
+        }
+    }
+    return $Result
+}
+
+function Get-TruKnownSummary {
+    # short text of the states the scripts know for one file (fail row): counts plus the newest installs / builds
+    param([string]$SetName, $SetInfo, [string[]]$SetHashes, [string[]]$BuildFiles, [object[]]$LogEntries, [string]$ProfileSha)
+    $Parts = New-Object System.Collections.Generic.List[string]
+    if ($SetInfo.Found) { $Parts.Add(('{0}: {1} earlier build(s){2}' -f $SetName, $SetHashes.Count, $(if ($SetHashes.Count) { ', newest ' + (Get-Short $SetHashes[-1]) } else { '' }))) }
+    else { $Parts.Add("no $SetName") }
+    $Parts.Add(('{0} build(s) below work\asi{1}' -f $BuildFiles.Count, $(if ($SetInfo.Recursive) { '' } else { ' (top folder only)' })))
+    $Newest = @($LogEntries | Select-Object -Last 3 | ForEach-Object { '{0} ({1})' -f (Get-Short $_.Md5), ($_.Log -replace '^Install-TruPlugin_', '') })
+    $Parts.Add(('Install-TruPlugin.ps1: {0} install(s){1}' -f $LogEntries.Count, $(if ($Newest.Count) { ', newest md5 ' + ($Newest -join ', ') } else { '' })))
+    if ($ProfileSha) { $Parts.Add('profile sha256 ' + (Get-Short $ProfileSha)) }
+    return ($Parts -join '; ')
+}
+
+function Test-TruPluginFile {
+    # one installed plugin file against the states its install scripts know; adds one row, returns ok / unknown /
+    # absent
+    param([string]$Plugin, [string]$FileName, $SetInfo, [string[]]$BuildFiles, $InstallLog, [string]$ProfileSha)
+    $Target = Join-Path $GamePath $FileName
+    if (!(Test-Path -LiteralPath $Target -PathType Leaf)) { return 'absent' }
+    $Key = $FileName.ToLowerInvariant()
+    $SetName = "Set-$Plugin.ps1"
+    $Sha = Get-Sha256 $Target
+    $Md5 = Get-Md5 $Target
+    Write-Log "plugin state $FileName md5 $Md5 sha256 $Sha" -Level DEBUG
+    $SetHashes = @(if ($SetInfo.Hashes.ContainsKey($Key)) { $SetInfo.Hashes[$Key] })
+    $LogEntries = @(if ($InstallLog.ContainsKey($Key)) { $InstallLog[$Key] })
+    $Source = ''
+    if ($ProfileSha -and $ProfileSha -eq $Sha) { $Source = 'the build of the profile' }
+    if (!$Source -and $SetHashes -contains $Sha) { $Source = "an earlier build listed in $SetName" }
+    foreach ($Build in $BuildFiles) {
+        if ($Source) { break }
+        if ((Get-CachedSha256 $Build) -eq $Sha) { $Source = 'the build ' + $Build.Substring($Repo.Length + 1) }
+    }
+    $LogHit = @($LogEntries | Where-Object { $_.Md5 -eq $Md5 } | Select-Object -Last 1)
+    if (!$Source -and $LogHit.Count) { $Source = 'installed by Install-TruPlugin.ps1 (' + $LogHit[0].Log + ')' }
+    if ($Source) {
+        Add-Row 'Plugins' $FileName 'ok' ('md5 {0} = {1}' -f $Md5, $Source)
+        return 'ok'
+    }
+    $Known = Get-TruKnownSummary -SetName $SetName -SetInfo $SetInfo -SetHashes $SetHashes -BuildFiles $BuildFiles -LogEntries $LogEntries -ProfileSha $ProfileSha
+    if ($FileName -like '*.ini') {
+        Add-Row 'Plugins' $FileName 'info' ('md5 {0} (sha256 {1}) is no sample .ini the scripts know - edited or another build; {2} keeps an edited .ini. Known: {3}' -f $Md5, (Get-Short $Sha), $SetName, $Known)
+        return 'unknown'
+    }
+    $State = if ($AllowUnknown) { 'warn' } else { 'fail' }
+    $Note = if ($AllowUnknown) { '-AllowUnknown: reported as a warning' } else { 'not installed by one of our scripts; -AllowUnknown for a deliberate test build' }
+    Add-Row 'Plugins' $FileName $State ('UNKNOWN md5 {0} (sha256 {1}) in {2}: known to none of {3} / work\asi / Install-TruPlugin.ps1 - {4}. Known: {5}' -f $Md5, (Get-Short $Sha), $GamePath, $SetName, $Note, $Known)
+    return 'unknown'
+}
+
+function Test-TruPluginState {
+    # every installed plugin file of ours against its install scripts; one summary row
+    param($Prof)
+    $InstallLog = Get-TruInstallLogHash -LogDir (Join-Path $Paths.Logs 'Install-TruPlugin')
+    $Plugins = @($PluginStateNames | Where-Object { !(Test-TruColleagueName $_) } | Select-Object -Unique)
+    $Skipped = @($PluginStateNames | Where-Object { Test-TruColleagueName $_ } | Select-Object -Unique).Count
+    $FileNames = @($Plugins | ForEach-Object { "$_.asi"; "$_.ini" })
+    $BuildMap = Get-TruOwnBuildMap -Root (Join-Path $Repo 'work\asi') -FileNames $FileNames
+    $Count = @{ ok = 0; unknown = 0; absent = 0 }
+    foreach ($Plugin in $Plugins) {
+        $SetInfo = Get-TruSetScriptHash -ScriptPath (Join-Path $PSScriptRoot "Set-$Plugin.ps1")
+        $ProfileAsi = if ($Prof) { @($Prof.asis) | Where-Object { $_ -and $_.name -eq $Plugin } | Select-Object -First 1 } else { $null }
+        foreach ($FileName in "$Plugin.asi", "$Plugin.ini") {
+            $AllBuilds = @($BuildMap[$FileName.ToLowerInvariant()])
+            $Top = Join-Path (Join-Path $Repo 'work\asi') $FileName
+            $BuildFiles = if ($SetInfo.Recursive) { $AllBuilds } else { @($AllBuilds | Where-Object { $_ -eq $Top }) }
+            $ProfileSha = if ($ProfileAsi -and $FileName -like '*.asi') { [string]$ProfileAsi.sha256 } else { '' }
+            $Result = Test-TruPluginFile -Plugin $Plugin -FileName $FileName -SetInfo $SetInfo -BuildFiles $BuildFiles -InstallLog $InstallLog -ProfileSha $ProfileSha
+            $Count[$Result]++
+        }
+    }
+    $Detail = '{0} plugin(s), {1} installed file(s) known, {2} unknown, {3} not installed; known = Set-<plugin>.ps1 $earlierBuilds, work\asi, logs\Install-TruPlugin{4}; {5} plugin(s) of the colleague skipped (not read)' -f
+        $Plugins.Count, $Count.ok, $Count.unknown, $Count.absent, $(if ($Prof) { ', profile' } else { '' }), $Skipped
+    Add-Row 'Plugins' 'Plugin states' 'info' $Detail
+}
+
 if ($Trace) { Set-PSDebug -Trace 1 }
 try {
     Write-Log "Test-TruPreflight profile=$RunProfile session=$Session log=$logFile (read-only)" -Level VERBOSE
@@ -702,7 +879,7 @@ try {
     else { Add-Row 'Trees' 'Previous harness run' 'ok' 'no runs\installed-state.json (nothing to undo)' }
 
     $open = @(Get-ChildItem -LiteralPath $backupDir -Directory -Filter 'tree_*' -ErrorAction SilentlyContinue |
-        Where-Object { $_.Name -notlike '*.restored' } | Sort-Object Name)
+        Where-Object { $_.Name -notlike '*.restored' -and !(Test-TruColleagueName $_.Name) } | Sort-Object Name)
     $treesWithGb = New-Object System.Collections.Generic.List[string]
     $treeText = New-Object System.Collections.Generic.List[string]
     foreach ($t in $open) {
@@ -928,18 +1105,16 @@ try {
             if (!$a) { continue }
             $n = [string]$a.name
             $profAsiNames += $n
+            if (Test-TruColleagueName $n) {
+                # the colleague's plugin: not hashed, not opened, not named (the run installs it from the profile)
+                Add-Row 'Colleague' 'Colleague plugin' 'info' 'in the profile - not checked here (skipped before any file access)'
+                continue
+            }
             $dir = if ($a.sourceDir) { Resolve-WorkspacePath $a.sourceDir } else { Join-Path $repo 'work\asi' }
             $srcAsi = Join-Path $dir "$n.asi"
             $want = [string]$a.sha256
             $inst = if ($gameOk) { Join-Path $GamePath "$n.asi" } else { $null }
             $instSha = if ($inst -and (Test-Path -LiteralPath $inst)) { Get-Sha256 $inst } else { $null }
-            if ($n -eq 'TruGuard') {
-                # information only, no judgement: only the installed files are hashed (the sources are not opened)
-                $iniG = if ($gameOk) { Join-Path $GamePath 'TruGuard.ini' } else { $null }
-                $iniSha = if ($iniG -and (Test-Path -LiteralPath $iniG)) { Get-Sha256 $iniG } else { $null }
-                Add-Row 'TruGuard' 'TruGuard (information only)' 'info' ('installed asi {0}, ini {1}; profile names asi {2}' -f $(if ($instSha) { $instSha } else { 'none' }), $(if ($iniSha) { $iniSha } else { 'none' }), $(if ($want) { $want } else { '-' }))
-                continue
-            }
             $srcSha = if (Test-Path -LiteralPath $srcAsi) { Get-Sha256 $srcAsi } else { $null }
             Write-Log "$n source $srcAsi $srcSha / installed $instSha / profile $want" -Level DEBUG
             if (!$srcSha) { Add-Row 'ASI' "$n.asi" 'fail' "source missing: $srcAsi (the run aborts)"; continue }
@@ -973,13 +1148,13 @@ try {
             Add-Row 'INI' "$n.ini" $(if ($diff.Count) { 'info' } else { 'ok' }) $iniDetail
         }
         if ($gameOk) {
-            $extra = @($knownAsis | Where-Object { $profAsiNames -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $GamePath "$_.asi")) })
+            $extra = @($knownAsis | Where-Object { !(Test-TruColleagueName $_) -and $profAsiNames -notcontains $_ -and (Test-Path -LiteralPath (Join-Path $GamePath "$_.asi")) })
             if ($extra.Count) {
                 $how = if ($prof.removeOtherAsis -ne $false) { 'the run removes them (removeOtherAsis)' } else { 'they stay (removeOtherAsis false)' }
                 Add-Row 'ASI' 'Our ASIs not in the profile' 'info' (($extra -join ', ') + " - $how")
             }
             else { Add-Row 'ASI' 'Our ASIs not in the profile' 'ok' 'none installed' }
-            $foreign = @(Get-ChildItem -LiteralPath $GamePath -Filter '*.asi' -File | Where-Object { $knownAsis -notcontains $_.BaseName })
+            $foreign = @(Get-ChildItem -LiteralPath $GamePath -Filter '*.asi' -File | Where-Object { !(Test-TruColleagueName $_.Name) -and $knownAsis -notcontains $_.BaseName })
             if ($foreign.Count) { Add-Row 'ASI' 'Other ASI files' 'info' (($foreign | ForEach-Object { '{0} {1}' -f $_.Name, (Get-Short (Get-Sha256 $_.FullName)) }) -join ', ') }
         }
 
@@ -1040,11 +1215,9 @@ try {
             }
         }
     }
-    elseif ($gameOk) {
-        $g = Join-Path $GamePath 'TruGuard.asi'
-        if (Test-Path -LiteralPath $g) { Add-Row 'TruGuard' 'TruGuard (information only)' 'info' ('installed asi {0}' -f (Get-Sha256 $g)) }
-        else { Add-Row 'TruGuard' 'TruGuard (information only)' 'info' 'not installed' }
-    }
+
+    # ---- plugin states: installed plugin files of ours known to their install scripts ----
+    if ($GameOk) { Test-TruPluginState -Prof $Prof }
 
     # ---- debugger ----
     if (!$CdbPath) { $CdbPath = Join-Path ${env:ProgramFiles(x86)} 'Windows Kits\10\Debuggers\x86\cdb.exe' }
@@ -1112,17 +1285,20 @@ try {
     else { Add-Row 'Saves' 'Save folder' 'warn' ('not found (tried: {0})' -f ($saveCandidates -join '; ')) }
 
     # ---- registry (information) ----
-    $ld = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\tru.exe' -ErrorAction SilentlyContinue
-    if ($ld) {
-        $dumps = @(Get-ChildItem -LiteralPath $crashDir -Filter 'tru.exe.*.dmp' -File -ErrorAction SilentlyContinue)
-        $dsize = ($dumps | Measure-Object -Property Length -Sum).Sum
-        Add-Row 'Registry' 'LocalDumps\tru.exe' 'info' ('still set: DumpType={0} DumpCount={1}{2}; {3} tru.exe dump(s) in CrashDumps ({4}) - remove after the crash hunt (TODO)' -f
-            $ld.DumpType, $ld.DumpCount, $(if ($ld.DumpFolder) { " DumpFolder=$($ld.DumpFolder)" } else { '' }), $dumps.Count, (Format-GB ([double]$dsize)))
+    if ($SkipRegistry) { Add-Row 'Registry' 'LocalDumps\tru.exe, Graphics\Fullscreen' 'info' '-SkipRegistry: not read' }
+    else {
+        $ld = Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\LocalDumps\tru.exe' -ErrorAction SilentlyContinue
+        if ($ld) {
+            $dumps = @(Get-ChildItem -LiteralPath $crashDir -Filter 'tru.exe.*.dmp' -File -ErrorAction SilentlyContinue)
+            $dsize = ($dumps | Measure-Object -Property Length -Sum).Sum
+            Add-Row 'Registry' 'LocalDumps\tru.exe' 'info' ('still set: DumpType={0} DumpCount={1}{2}; {3} tru.exe dump(s) in CrashDumps ({4}) - remove after the crash hunt (TODO)' -f
+                $ld.DumpType, $ld.DumpCount, $(if ($ld.DumpFolder) { " DumpFolder=$($ld.DumpFolder)" } else { '' }), $dumps.Count, (Format-GB ([double]$dsize)))
+        }
+        else { Add-Row 'Registry' 'LocalDumps\tru.exe' 'info' 'not set' }
+        $gfx = Get-ItemProperty -LiteralPath 'HKCU:\Software\Crystal Dynamics\Tomb Raider: Underworld\Graphics' -ErrorAction SilentlyContinue
+        if ($gfx -and $null -ne $gfx.Fullscreen) { Add-Row 'Registry' 'Graphics\Fullscreen' 'info' ('Fullscreen={0} ({1})' -f $gfx.Fullscreen, $(if ($gfx.Fullscreen -eq 0) { 'windowed - TODO: back to 1 after the tests' } else { 'fullscreen' })) }
+        else { Add-Row 'Registry' 'Graphics\Fullscreen' 'info' 'value not found' }
     }
-    else { Add-Row 'Registry' 'LocalDumps\tru.exe' 'info' 'not set' }
-    $gfx = Get-ItemProperty -LiteralPath 'HKCU:\Software\Crystal Dynamics\Tomb Raider: Underworld\Graphics' -ErrorAction SilentlyContinue
-    if ($gfx -and $null -ne $gfx.Fullscreen) { Add-Row 'Registry' 'Graphics\Fullscreen' 'info' ('Fullscreen={0} ({1})' -f $gfx.Fullscreen, $(if ($gfx.Fullscreen -eq 0) { 'windowed - TODO: back to 1 after the tests' } else { 'fullscreen' })) }
-    else { Add-Row 'Registry' 'Graphics\Fullscreen' 'info' 'value not found' }
 
     # ---- table ----
     Write-Log ''
