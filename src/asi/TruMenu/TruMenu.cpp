@@ -75612,6 +75612,57 @@ void PzGameTick() {
     }
 }
 // ---- end of 0.22.56 puzzles nearby ----
+// ---- 0.23.19 (TRB1, M26): hang levers as a puzzle kind ----
+// The owner 2026-11-29 ~20:15 at the DLC 1 dungeon (dlc1_uo_goo_pit_lever, 4 of them, each closes one goo pit gate and
+// opens one of the 4 bolts of dlc1_uo_dungeon_final_gate): the lever showed "?" / "list only". Proven live (log
+// TruMenu_lever_hang.log, 20:14:59 - 20:15:03 and 20:20): Lara's weight pulls the lever's rail into the range
+// [-316.06, -154.87) of its limits [-158.03, 0] -> Initial -> at_bottom -> locked, its gate goes down; "joint.set
+// 1073741937 0 -157" did the same (locked, gate 1073741949 closed, bolt 1073741965 solved after ~6 s).
+// Recognised by the data, not by an id: an object whose name holds "lever" and a "into range" transition (condition 14)
+// of a rail joint (type 3) with its limit on, whose range reaches past one limit and ends inside the limits - only a
+// pull to that limit enters it. The row runs joint.set <intro> <index> <middle of the range cut to the limits> (the
+// same item as the live proof; right twice, a cheat, only with "Actions (cheats)" on); the object row names the kind.
+// Nothing else writes: joint.set keeps its own guards (limits back after 6 s / a node change).
+bool PzLeverName(const char *name) {
+    char low[64];
+    strncpy_s(low, sizeof(low), name ? name : "", _TRUNCATE);
+    _strlwr_s(low, sizeof(low));
+    return strstr(low, "lever") != nullptr;
+}
+// transition t of uber state b: the hang-lever pull - joint index and target (false = no such range)
+bool PzHangPull(DWORD b, DWORD t, int *index, float *target) {
+    DWORD cond = 0, jrec = 0, rrec = 0, joint = 0, flags = 0;
+    float lo = 0.0f, hi = 0.0f, lim[2] = {0.0f, 0.0f};
+    if (!ReadDword(t + 0x18, &cond) || cond != 14 || !ReadDword(t + 0x20, &jrec) || !jrec || !ReadDword(t + 0x24, &rrec) ||
+        !rrec || !JtRange(rrec, &lo, &hi) || !JtFind(b, jrec, index, &joint) || JtType(joint) != 3 ||
+        !ReadFloats(joint + 0xd8, lim, 2) || !ReadDword(joint + 0x174, &flags) || !(flags & 2) || !(lim[0] < lim[1]))
+        return false;
+    const bool low = lo < lim[0] && hi > lim[0] && hi <= lim[1];    // past the lower limit: pulled down to it
+    const bool high = hi > lim[1] && lo < lim[1] && lo >= lim[0];   // past the upper limit: pulled up to it
+    if (!low && !high) return false;
+    const float a = low ? lim[0] : lo, z = low ? hi : lim[1];
+    *target = (a + z) * 0.5f;
+    return true;
+}
+// any node of b has such a transition (the object row's kind)
+bool PzHangLever(DWORD b) {
+    DWORD desc = 0, count = 0, nodes = 0;
+    if (!ReadDword(b + 0x78, &desc) || !desc || !ReadDword(desc + 4, &count) || count > 64 || !ReadDword(desc + 8, &nodes) ||
+        !nodes)
+        return false;
+    for (DWORD k = 0; k < count; ++k) {
+        DWORD tn = 0, tp = 0;
+        if (!ReadDword(nodes + 28 * k + 0xc, &tn) || tn > 64 || !ReadDword(nodes + 28 * k + 0x10, &tp) || !tp) continue;
+        for (DWORD j = 0; j < tn; ++j) {
+            DWORD t = 0;
+            int index = -1;
+            float target = 0.0f;
+            if (ReadDword(tp + 4 * j, &t) && t && PzHangPull(b, t, &index, &target)) return true;
+        }
+    }
+    return false;
+}
+// ---- end of 0.23.19 TRB1 hang levers (rows: PzRefresh) ----
 void PzRefresh(bool de) {
     g_pzN = g_pzPuzzles = g_pzOthers = 0;
     DWORD player = 0;
@@ -75680,7 +75731,8 @@ void PzRefresh(bool de) {
         char partText[56] = "";
         if (MbPartOf(c[i].inst, &part)) MbPartText(part, de, partText, sizeof(partText));
         Out(o->name, sizeof(o->name), "  %s%s %lu%s", name, partText, intro, c[i].joint ? "" : (de ? " (Ereignis)" : " (event)"));
-        Out(o->state, sizeof(o->state), "%s", state);
+        const bool hang = c[i].joint && PzLeverName(name) && PzHangLever(c[i].b);   // 0.23.19 (TRB1 M26)
+        Out(o->state, sizeof(o->state), "%s%s", hang ? (de ? "H\303\244nge-Hebel: " : "hang lever: ") : "", state);
         Out(o->count, sizeof(o->count), "%.0f%s", sqrtf(c[i].d2), other ? (de ? " +Knoten" : " +nodes") : "");
         if (!c[i].joint || trans || !nodes || node >= count) continue;
         DWORD tn = 0, tp = 0;                // the current node's joint-range transitions
@@ -75735,6 +75787,17 @@ void PzRefresh(bool de) {
             // 0.22.56: no "solve" row any more (it drove a rail with closed locks) - the range and its target are shown
             (void)target;
             const bool tried = JtWasTried(static_cast<LONG>(intro), index, static_cast<LONG>(node));
+            int pullIndex = -1;                  // 0.23.19 (TRB1 M26): a hang lever's pull is the one runnable range
+            float pull = 0.0f;
+            if (hang && !tried && PzHangPull(c[i].b, t, &pullIndex, &pull) && pullIndex == index) {
+                if (g_pzActions) {
+                    Out(r->arg, sizeof(r->arg), "joint.set %lu %d %.2f", intro, index, static_cast<double>(pull));
+                    r->act = true;
+                }
+                Out(r->state, sizeof(r->state), "%s", g_pzActions ? (de ? "Herunterziehen (l\303\266sen)" : "Pull down (solve)")
+                                                     : (de ? "Hebel-Zug (Aktionen aus)" : "lever pull (actions off)"));
+                continue;
+            }
             Out(r->state, sizeof(r->state), "%s", tried ? (de ? "Bereich hier nicht scharf (versucht)"
                                                               : "range not armed here (tried)")
                                                   : motion ? (de ? "Bewegungs-Melder, kein Ziel" : "motion detector, no target")
@@ -75860,7 +75923,9 @@ void QbPzAct(const QbDyn &q, int dir) {
                      : !strcmp(item, "puzzle.insert") ? (de ? "Einstecken" : "Insert")   // 0.22.61
                      : !strcmp(item, "puzzle.pullto") ? (de ? "Figur aufs Ziel" : "Figure to target")   // 0.22.62 (S1 g)
                      : !strcmp(item, "puzzle.hints") ? (de ? "Hinweise an / aus" : "Hints on / off")   // 0.22.62 (S1 b)
-                     : !strcmp(item, "puzzle.actions") ? (de ? "Aktionen an / aus" : "Actions on / off") : item;
+                     : !strcmp(item, "puzzle.actions") ? (de ? "Aktionen an / aus" : "Actions on / off")
+                     : !strcmp(item, "joint.set") ? (de ? "Hebel herunterziehen" : "Pull the lever down")   // 0.23.19 (M26)
+                     : item;
     char key[160];
     Out(key, sizeof(key), "pz %s", q.arg);
     if (strcmp(arg, "off") && !QbConfirm(key, what, de ? "Cheat: nur Spiel-eigene Wege (Befehle, Motor, Platzierung)"
