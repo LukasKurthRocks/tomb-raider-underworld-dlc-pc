@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.28 (build HN5 2026-12-09, 0.23.28b: hint bench colour {gold} / {rrggbb} .. "
+const char *const kVersion = "TruMenu 0.23.30 (build GSU1 2026-12-09, golden shotgun unlock styles 4 / 5: the bench box "
+    "with only the sentence in a colour, kept until accept, style 5 with the HUD picture of the golden shotgun "
+    "([Golden] UnlockBox*), hud.weaponicon reads the HUD weapon symbols (generalbank 8:37 +0x37c .. +0x3d0); before: "
+    "0.23.28 HN5 2026-12-09, 0.23.28b: hint bench colour {gold} / {rrggbb} .. "
     "{/} through one owner of the ESC colour 0x47760e (continue label CL2 or the bench), hint.image on | off | <id> "
     "(8:9 f10 = vt 35 shows the picture left, a texture id only from the hash [0xc56fdc]); hints: accept on a modal "
     "hint whose time TruMenu "
@@ -58507,7 +58510,7 @@ int QbValueCount(int val) {
          : val == kQvScrollStep ? kQbScrollStepMax                               // 0.22.73 (M1a M2c) quick.step
          : val == kQvGiveDelay ? 7                                               // 0.22.99 (GS7) golden.delay
          : val == kQvHintHide ? 7                                                // 0.23.0 (GI1) hints.autohide
-         : val == kQvUnlockStyle ? 4                                             // 0.23.3 (UX2) golden.style
+         : val == kQvUnlockStyle ? 6                                             // 0.23.3 (UX2) golden.style; 0.23.30 (GSU1) 4 / 5
          : val == kQvSoFade ? kS5FadeStepN : val == kQvSoArea ? S5AreaCount() : 0;   // 0.22.51 S5
 }
 // 0.22.16: sub.lang steps - game language, English, French, German, Italian, Spanish, Dutch (the DLC 2 records' ids)

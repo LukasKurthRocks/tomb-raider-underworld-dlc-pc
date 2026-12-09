@@ -156,6 +156,8 @@ bool TmKeyRow(const char *section, const char *key, int *page, int *src, const c
 int OptInt(const char *ini, const char *section, const char *key);   // default from the tables (kOpts + modules)
 void IniKeepInt(const char *section, const char *key, long value);   // writes one key of TruMenu.ini now
                                               // (0.23.12: or for the session only - the key's OptDef::keep class)
+void IniKeep(const char *section, const char *key, const char *value);   // 0.23.30 (GSU1): the same for a text value
+void OptString(const char *ini, const char *section, const char *key, char *out, DWORD size);   // default from the tables
 extern int g_qbLang;                          // bar language: 0 de, 1 en
 // game memory (every read / write guarded; false = not readable / not written)
 bool ReadDword(DWORD address, DWORD *out);

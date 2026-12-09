@@ -2973,6 +2973,50 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.30 - GSU1: unlock message styles 4 / 5 - the bench box with the golden sentence, the HUD picture (2026-12-09)
+
+Built on 0.23.28b (HN5) into the workspace folder `local_results/gsu1_0912/build` (not installed; md5 and size in the
+workspace `docs\Befund-GSU1-0912.md`). Offline work: nothing of this build has been played. 0.23.29 is a parallel
+build (cursor) not in this one.
+
+Why (owner's live test 2026-12-09 21:00 - 21:15, DLC 2, the bench box with only the golden sentence): "this instead of
+the blue text in the huge debug box" - keep it as variant A of the golden shotgun's unlock message with its own settings
+in the golden group; variant B = the same with the golden shotgun's picture from the HUD. The default style
+(`[Golden] UnlockStyle`) is not changed (open decision); 4 and 5 are new styles beside 0 - 3.
+
+| Part | What it does |
+|---|---|
+| `golden.style 4` (variant A) | the unlock message (pickup or `golden.screen`) is the hint bench's box: `hint.show "{<colour>}<sentence>{/} 1 <seconds>"` through `RunHintShow` (not copied): modal form, no heading, only the sentence of 23339 (+0x940, else the same text) in one colour; seconds 0 = kept until accept. The node belongs to module Golden (its `UstOwner` answers for it), so `hints.autohide` / `[Hints] AcceptCloses` leave it; accept closes it here (the box screen seen on the UI stack, then off it -> node time now, as `golden.close`). Fails (a bench hint up, byte checks) -> screen 23339 as before |
+| `golden.style 5` (variant B) | style 4 plus the picture left (8:9 f10 = vt 35, m9) with the golden shotgun's texture - only a proven id: `[Golden] UnlockBoxImageId`, else the HUD symbol's own texture (below) while the golden shotgun is in a weapon slot (one log line `golden picture: texture N taken from the HUD symbol 8:37 +0x3ac`); none -> style 4 and one line `no proven picture id ... (nothing guessed)` |
+| HUD weapon symbols (static) | generalbank 8:37 f16 asks the current weapon name (`uigamedata` native 0x20 = 0x7a0db0 -> 0x77bd80) and shows one uibitmap member per name with `(8,89)` f18 + f4: `wp_handgun` +0x37c, `wp_thorhammer` +0x388, `wp_uzi` +0x394, `wp_shotgun` +0x3a0, **`wp_dlc_gold_shotgun` +0x3ac** (m103, file init picture **7036**; shotgun 99, handgun 96), `wp_assault_rifle` +0x3b8, `wp_tranq` +0x3c4, `wp_speargun` +0x3d0 |
+| `hud.weaponicon` (read only) | finds the screen of script 8:37 on the visible list / UI stack, its member data `[[screen+0x240]+0xc]`, and lists the texture id (bitmap +0x218) of all 8 symbols, the golden one first with "loaded" (texture hash) and the file value; no HUD = the reason. Log line `[Golden] hud.weaponicon: ...` |
+| `hint.image golden` | now takes the same proven id (`[Golden] UnlockBoxImageId`, else the HUD symbol while the weapon is in a slot); none = refused with the reason |
+| settings (group Golden shotgun, after "Unlock message style 0 - 5") | `[Golden] UnlockBoxText` (`golden.box.text`, 0 = sentence, 1 = name + sentence), `UnlockBoxColour` (`golden.box.colour`, gold / blue / green / red / white / violet / orange / rrggbb), `UnlockBoxImage` (`golden.box.image`, style 5 picture on / off), `UnlockBoxSec` (`golden.box.sec`, 0 = until accept, 1 .. 60), `UnlockBoxHold` (`golden.box.hold`, 0 = the world runs, 1 = it stops; `golden.hold` stays for styles 0 - 3; a running box wants the 0x78bb0a hook like `golden.hold 0`), `UnlockBoxImageId` (`golden.box.imageid <id> \| off`, only an id in the texture hash now; empty = unknown) |
+
+Robust: module Golden off = none of this runs; no HUD screen / no bitmap / an id not in the hash = an answer or one
+log line, never a write; the only writes are the bench's own (form word, ESC colour, m9 texture through
+`BitmapTexture`) and the node time through `HaNodeSet`. Open (workspace finding): the pause menu also takes the box
+screen off the UI stack (8:9 func 7 'paused') - that would count as accept here.
+
+### TO TEST 0.23.30
+
+- [ ] GSU1 T1 `menu golden.style 4`, `menu golden.screen` (any level): box top middle with only the sentence in gold,
+      no heading, the world runs (`golden.box.hold 0`), no time; log `[Golden] unlock style 4 (golden.screen (test)):
+      bench box added`; area photo
+- [ ] GSU1 T2 then A: the box goes at once; log `unlock style 4: accepted after .. ms` and `the box is gone`
+- [ ] GSU1 T3 `menu golden.box.sec 5`, `menu golden.screen`, wait: box gone after 5 s; `menu golden.box.sec 0` back
+- [ ] GSU1 T4 `menu golden.box.colour 40c0ff`, `golden.screen`: sentence light blue; `menu golden.box.colour gold` back
+- [ ] GSU1 T5 `menu golden.box.text 1`, `golden.screen`: weapon name above the sentence, both coloured; then `0`
+- [ ] GSU1 T6 `menu golden.box.hold 1`, `golden.screen`: the world stops until A; then `menu golden.box.hold 0`
+- [ ] GSU1 T7 DLC 1 with the golden shotgun drawn: `menu hud.weaponicon` - golden texture id, "loaded", file 7036;
+      HUD area photo
+- [ ] GSU1 T8 `menu golden.style 5`, `golden.screen` with the golden shotgun in a slot: picture left = the HUD symbol;
+      log `golden picture: texture .. taken from the HUD symbol`; without it in a slot: style 4 look and the line
+      `no proven picture id`
+- [ ] GSU1 T9 `menu golden.box.imageid <id from T7>`, `golden.screen` (style 5): the same picture from the INI;
+      `menu golden.box.imageid off` back; `menu hint.image golden` takes the same id
+- [ ] GSU1 T10 box up, pause menu open / close without A: note whether the box goes (open question)
+
 ## 0.23.28 - HN5: accept closes a running DLC 2 hint at once (2026-12-09)
 
 Built on 0.23.27 (MRG1) into the workspace folder `local_results/hn5_0912/build` (not installed; md5 and size in the

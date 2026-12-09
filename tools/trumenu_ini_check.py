@@ -1001,7 +1001,8 @@ def check_quick(ini_path, radial_path):
         elif kind == 'kQbAction' and items[item] != 'action' and not (item == 'player.health' and not arg) and \
                 not (item == 'game.vol.music' and arg == '128') and \
                 not (item in ('puzzle.thorgap', 'puzzle.thorstep', 'puzzle.thorfoot') and not arg) and \
-                not (item in ('golden.style.titley', 'golden.style.sentencey', 'golden.style.hintsec') and not arg) and \
+                not (item in ('golden.style.titley', 'golden.style.sentencey', 'golden.style.hintsec',
+                              'golden.box.sec') and not arg) and \
                 not (item == 'pad.logreal' and not arg):
             # 0.22.18: music volume warning; 0.22.62 / 0.22.68: typed Thor values (kQfLine, int items);
             # 0.23.3 (UX2): typed unlock-style values (kQfLine, int items of module Golden); 0.23.5 (PAD1): pad.logreal
@@ -5401,6 +5402,8 @@ KOPTS_CHANGES = (
                  'Saves:ContinueRingCentreOnly', 'Saves:ContinueRingDlc1', 'Saves:ContinueRingDlc2'), ()),
     ('0.23.26', ('Golden:LoadMenu', 'Golden:LoadMenuRows6', 'Golden:PdaAmmo'), ()),
     ('0.23.28', ('Hints:AcceptCloses',), ()),
+    ('0.23.30', ('Golden:UnlockBoxText', 'Golden:UnlockBoxColour', 'Golden:UnlockBoxImage', 'Golden:UnlockBoxSec',
+                 'Golden:UnlockBoxHold', 'Golden:UnlockBoxImageId'), ()),
 )
 
 
@@ -10556,7 +10559,8 @@ def check_02303():
             problems.append('module Golden: marker / table %s with at least %d rows wanted (%s)' % (kind, rows, report))
     # 0.23.4 (GR2, decision E1): golden.style.pause / UnlockPauseBy / kQvUnlockPause replaced by golden.hold (check_02304)
     for need in ('{"Golden", "UnlockStyle", "0", ', '{"golden.style", "int", ',
-                 '"Unlock message style 0 - 3", "golden.style", "", kQbValue', 'kQvUnlockStyle,',
+                 # 0.23.30 (GSU1): styles 4 / 5 added - the row names 0 - 5
+                 '"Unlock message style 0 - 5", "golden.style", "", kQbValue', 'kQvUnlockStyle,',
                  '{"UnlockStyle", ', 'GoldenTick, GoldenShutdown, '):
         if need not in src:
             problems.append('TruMenu_Golden.cpp: %r missing' % need)
@@ -10564,7 +10568,8 @@ def check_02303():
         problems.append('TruMenu: UnlockStyle is a sub-module of Golden (decision E3 = C), no own module GoldenStyle')
     help_row = src[src.find('{"golden.style", "", "'):]
     help_row = help_row[:help_row.find('},')]
-    if 'DLC 2' not in help_row or 'oben rechts' not in help_row or 'top right' not in help_row:
+    # 0.23.30 (GSU1): six styles in 60 characters - "oben re." for the German
+    if 'DLC 2' not in help_row or 'oben re' not in help_row or 'top right' not in help_row:
         problems.append('TruMenu_Golden.cpp: the golden.style help row must name the styles (DE / EN)')
     opn = fn_body(src, 'void UsOpen(')
     if not 0 <= opn.find('UstOpen(why)') < opn.find('UsOpenTry('):
@@ -10591,7 +10596,7 @@ def check_02303():
     # 0.23.28 (HN5): the -1 nodes are handled in HaUntilAcceptNode (called from HaPopupTick)
     if 'HaUnlockNode(node)' not in fn_body(core, 'void HaPopupTick(') + fn_body(core, 'void HaUntilAcceptNode('):
         problems.append('TruMenu.cpp: HaPopupTick must leave the unlock popup node alone')
-    for val, need in (('kQvUnlockStyle', ' ? 4'),):              # 0.23.4 (GR2): kQvUnlockPause gone
+    for val, need in (('kQvUnlockStyle', ' ? 6'),):              # 0.23.4 (GR2): kQvUnlockPause gone; 0.23.30 (GSU1): 0 .. 5
         if 'val == %s%s' % (val, need) not in fn_body(core, 'int QbValueCount('):
             problems.append('TruMenu.cpp: QbValueCount must count %s' % val)
         for fn in ('void QbValueArg(', 'int QbValueNow(', 'bool QbValueDefault('):
@@ -12500,17 +12505,86 @@ def check_02328():
     img = fn_body(gold, 'bool RunHintImage(')
     if 'TexLoaded(id, err, sizeof(err))' not in img or '"golden"' not in img:
         problems.append('TruMenu_Golden.cpp: RunHintImage must check the id in the hash and answer golden with a reason')
+    # 0.23.30 (GSU1): the box's own picture first (want = g_hb.imageId, else g_hbImageId)
     if 'UsCallVt(screen, kHbVtImage' not in fn_body(gold, 'bool HbImageShow(') or \
-            'BitmapTexture(bmp, g_hbImageId' not in fn_body(gold, 'bool HbImageShow('):
+            'BitmapTexture(bmp, want' not in fn_body(gold, 'bool HbImageShow('):
         problems.append('TruMenu_Golden.cpp: HbImageShow must call vt 35 through UsCallVt and set the texture checked')
     import trumenu_sources
     report = '\n'.join(trumenu_sources.report(CPP))
+    # 0.23.30 (GSU1): HN5's counts as the floor (check_02330 counts GSU1's box rows exactly)
     for kind, rows in (('OPTS', 17), ('ITEMS', 28), ('ROWS', 29), ('HELP', 23)):
-        if '  %s Golden: %d rows' % (kind, rows) not in report:
-            problems.append('module Golden: marker / table %s with %d rows wanted (HN5 hint.image)' % (kind, rows))
+        m = re.search(r'  %s Golden: (\d+) rows' % kind, report)
+        if not m or int(m.group(1)) < rows:
+            problems.append('module Golden: marker / table %s with at least %d rows wanted (HN5 hint.image)' % (kind, rows))
     return problems, 'HN5 (accept closes a modal hint TruMenu timed: flag +0x50 1 -> 0, pause excluded, [Hints] ' \
                      'AcceptCloses; hint_05 own-time line; hint.show ... 1 0 keeps the bench hint until accept; ' \
                      '0.23.28b ESC colour owner CL2 / bench, hint.image vt 35 with hash-checked ids)'
+
+
+def check_02330():
+    """0.23.30 (GSU1, workspace docs/Befund-GSU1-0912.md): kVersion starts with 0.23.30 GSU1 and keeps 0.23.28 HN5.
+    Module Golden, sub-module UnlockStyle: styles 4 / 5 open the hint bench's box through RunHintShow (not copied), the
+    six [Golden] UnlockBox* keys with items, rows and help rows; UstOwner answers for the box (UnlockBoxHold), the hook is
+    wanted for a running box; style 5 takes a picture id only from [Golden] UnlockBoxImageId or the HUD symbol 8:37 +0x3ac
+    (TexLoaded both times, the HUD one logged), never a fixed number; hud.weaponicon reads only (no write in its body);
+    accept closes the box through HaNodeSet; README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.30 (build GSU1' not in ver or '0.23.28 HN5 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.30 GSU1 part and keep the 0.23.28 HN5 part')
+    if 'val == kQvUnlockStyle ? 6' not in src:
+        problems.append('TruMenu.cpp: golden.style has 6 values in the bar (0 .. 5)')
+    gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    keys = ('UnlockBoxText', 'UnlockBoxColour', 'UnlockBoxImage', 'UnlockBoxSec', 'UnlockBoxHold', 'UnlockBoxImageId')
+    for key in keys:
+        if '{"Golden", "%s", ' % key not in gold: problems.append('TruMenu_Golden.cpp: [Golden] %s missing (GSU1)' % key)
+    for item in ('golden.box.text', 'golden.box.colour', 'golden.box.image', 'golden.box.sec', 'golden.box.hold',
+                 'golden.box.imageid', 'hud.weaponicon'):
+        for form in ('{"%s", "' % item, '"%s", "", kQb' % item, '{"%s", "", "' % item):
+            if form not in gold: problems.append('TruMenu_Golden.cpp: %r missing (GSU1 item / row / help)' % (form,))
+    if 'if (UstIsBoxStyle(style)) return UstBoxOpen(style, why);' not in fn_body(gold, 'bool UstOpen('):
+        problems.append('TruMenu_Golden.cpp: UstOpen must hand styles 4 / 5 to UstBoxOpen')
+    box = fn_body(gold, 'bool UstBoxOpen(')
+    for need in ('RunHintShow(arg, answer, sizeof(answer));', 'UstBoxImageId(reason, sizeof(reason))',
+                 'nothing guessed', 'g_hb.imagePending = imageId != 0;'):
+        if need not in box: problems.append('TruMenu_Golden.cpp: UstBoxOpen must hold %r' % need)
+    pic = fn_body(gold, 'DWORD UstBoxImageId(')
+    for need in ('TexLoaded(ini, err, sizeof(err))', 'GoldenHas()', 'HudIconId(data, kHudGolden, &bmp)',
+                 'TexLoaded(id, err, sizeof(err))', 'taken from the HUD symbol'):
+        if need not in pic: problems.append('TruMenu_Golden.cpp: UstBoxImageId must hold %r' % need)
+    if 'kHudGoldenFileId' in pic.replace('kHudGoldenFileId);', ''):
+        problems.append('TruMenu_Golden.cpp: UstBoxImageId must not use the file id as a picture (log only)')
+    for name in ('bool RunHudWeaponIcon(', 'DWORD HudIconId(', 'DWORD HudData(', 'DWORD HudFindIn('):
+        body = fn_body(gold, name)
+        for bad in ('WriteBytes', 'UstWriteDword', 'HaNodeSet', 'IniKeep', 'BitmapTexture(*bmp, id'):
+            if bad in body: problems.append('TruMenu_Golden.cpp: %s must not write (%s)' % (name, bad))
+    if 'BitmapTexture(*bmp, 0, &id' not in fn_body(gold, 'DWORD HudIconId('):
+        problems.append('TruMenu_Golden.cpp: HudIconId must read through BitmapTexture with id 0')
+    if 'g_boxHold ? 0 : 1' not in fn_body(gold, 'int UstBoxOwner(') or \
+            'UstBoxOwner(screen, scriptObj)' not in fn_body(gold, 'int UstOwner('):
+        problems.append('TruMenu_Golden.cpp: UstOwner must ask UstBoxOwner (UnlockBoxHold)')
+    if 'UstIsBoxStyle(g_ustStyle) && !g_boxHold' not in fn_body(gold, 'void UstHookWant('):
+        problems.append('TruMenu_Golden.cpp: UstHookWant must want the hook for a running box')
+    if 'HaNodeSet(g_hb.node, clock, 0);' not in fn_body(gold, 'void UstBoxTick(') or 'UstBoxTick();' not in gold:
+        problems.append('TruMenu_Golden.cpp: UstBoxTick must close the box after accept and run in GoldenTick')
+    for need in ('{"wp_dlc_gold_shotgun", 0x3ac}', 'kHudScript = 37', 'style < 0 || style > 5 ? 0 : style',
+                 '(g_ustStyle + 1) % 6'):
+        if need not in gold: problems.append('TruMenu_Golden.cpp: %r missing (GSU1)' % need)
+    hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('void IniKeep(const char *section', 'void OptString(const char *ini'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (GSU1)' % need)
+    import trumenu_sources
+    report = '\n'.join(trumenu_sources.report(CPP))
+    for kind, rows in (('OPTS', 23), ('ITEMS', 35), ('ROWS', 36), ('HELP', 30)):
+        if '  %s Golden: %d rows' % (kind, rows) not in report:
+            problems.append('module Golden: marker / table %s with %d rows wanted (GSU1)' % (kind, rows))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.30 - GSU1' not in readme or '\n### TO TEST 0.23.30' not in readme:
+        problems.append('README.md: section "## 0.23.30 - GSU1 ..." with "### TO TEST 0.23.30" missing')
+    return problems, 'GSU1 (unlock styles 4 / 5 = the bench box through RunHintShow, six [Golden] UnlockBox* keys, ' \
+                     'own hold through UstOwner, picture id only from the INI or the HUD symbol 8:37 +0x3ac, ' \
+                     'hud.weaponicon read only, accept closes the box)'
 
 
 def check_02283():
@@ -14608,6 +14682,10 @@ def main(argv):
     for p in cproblems328: print('Q02328 %s' % p)
     if not cproblems328: print('ok: 0.23.28 %s' % csummary328)
     problems += cproblems328
+    cproblems330, csummary330 = check_02330()   # 0.23.30 (GSU1)
+    for p in cproblems330: print('Q02330 %s' % p)
+    if not cproblems330: print('ok: 0.23.30 %s' % csummary330)
+    problems += cproblems330
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

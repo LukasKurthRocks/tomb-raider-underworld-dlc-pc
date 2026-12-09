@@ -319,6 +319,9 @@ bool UstRuns(bool popup);
 LONG UstHoldNow();                           // 0.23.7 (GR3): golden.hold
 void UstTick();
 void HbTick();                               // 0.23.27 (HB2): sub-module HintBench
+void UstBoxTick();                           // 0.23.30 (GSU1): styles 4 / 5 (the bench box)
+int UstBoxOwner(DWORD screen, DWORD scriptObj);
+bool UstBoxOpen(LONG style, const char *why);
 // the relic bit 0 -> 1: the message only at the first unlock (owner 17:16: a pickup in a new game shows none)
 void GoldenPickup() {
     InterlockedExchange(&g_goldenDeclined, 0);
@@ -361,7 +364,8 @@ void GoldenTick() {
     UsTick();                                // 0.22.99 (GS7): unlock screen 23339 (request, open, release)
     UstTick();                               // 0.23.3 (UX2): styles 1 / 2 - our hint popup (form word, auto-hide)
     HbTick();                                // 0.23.27 (HB2): hint.show - form word back, our node followed
-    Wp6Tick();                               // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
+    UstBoxTick();                            // 0.23.30 (GSU1): styles 4 / 5 - accept closes the box, gone = forgotten
+    Wp6Tick();                              // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
     PaTick();                                // 0.23.26 (GS8 B4): [Golden] PdaAmmo, once a second, PDA closed
     LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
     LsWatchTick();                           // 0.23.26 (GS8 B6): one line per loading-screen instance
@@ -1338,6 +1342,10 @@ const DWORD kUstSentenceAt = 0x940;
 const DWORD kUstTitleTextId = 5172;          // GOLDEN SHOTGUN in six languages (5174 = the same since GS4 only)
 volatile LONG g_ustStyle = 0, g_ustTitleY10 = -16, g_ustSentenceY10 = -10, g_ustHintSec = 8, g_ustHintMark = 1;
 volatile LONG g_ustHold = 1;                // 0.23.4 (GR2): [Golden] UnlockHold (0.23.3 had UnlockPauseBy)
+// 0.23.30 (GSU1): styles 4 / 5 = the bench box - [Golden] UnlockBoxText / Colour / Image / Sec / Hold / ImageId
+volatile LONG g_boxText = 0, g_boxImage = 1, g_boxSec = 0, g_boxHold = 0, g_boxImageId = 0;
+char g_boxColour[16] = "gold";
+bool UstIsBoxStyle(LONG s) { return s == 4 || s == 5; }
 int g_ustChecked = 0;                       // 0 = not yet, 1 = ok, -1 = failed
 struct UstState {
     DWORD section9;                          // 8:9 bytes whose form word TruMenu wrote (0 = none)
@@ -1363,6 +1371,8 @@ const char *UstStyleName(LONG s) {
     if (s == 1) return "like the DLC 2 hint (popup, modal)";
     if (s == 2) return "like the main-game hint (popup, top right)";
     if (s == 3) return "screen 23339 as 0.23.2";
+    if (s == 4) return "bench box A (only the sentence in a colour, kept until accept)";   // 0.23.30 (GSU1)
+    if (s == 5) return "bench box B (A + the HUD picture of the golden shotgun)";
     return "screen 23339 corrected (heading above, centred)";
 }
 const char *UstHoldName(LONG hold) {
@@ -1371,7 +1381,11 @@ const char *UstHoldName(LONG hold) {
 // 0.23.4 (GR2): the message runs (does not stop the game) = golden.hold 0, for 23339 and the popup alike; the hook
 // itself is g_hnOn (the core puts it in while g_hnUnlockWant is set)
 bool UstRuns(bool) { return g_ustHold == 0; }
-void UstHookWant() { InterlockedExchange(&g_hnUnlockWant, g_ustHold ? 0 : 1); }
+// 0.23.30 (GSU1): the box styles 4 / 5 have their own hold ([Golden] UnlockBoxHold); the hook is wanted by either
+void UstHookWant() {
+    const bool box = UstIsBoxStyle(g_ustStyle) && !g_boxHold;
+    InterlockedExchange(&g_hnUnlockWant, !g_ustHold || box ? 1 : 0);
+}
 bool UstWordsHold(DWORD bytes, const UstWord *w, int n) {
     for (int i = 0; i < n; ++i) {
         DWORD v = 0;
@@ -1524,7 +1538,8 @@ bool UstModalRan(DWORD screenObj) {
     BYTE flag = 0;
     return screenObj && ReadDword(screenObj + 0xc, &data) && data && ReadByte(data + 0x50, &flag) && flag == 1;
 }
-bool UstBusy() { return g_ust.style != 0; }
+bool UstBoxUp();                             // 0.23.30 (GSU1), sub-module UnlockStyle (box) below
+bool UstBusy() { return g_ust.style != 0 || UstBoxUp(); }
 // 0.23.7 (GR3, live 2026-12-08 01:16:35 / 01:17:13): golden.hold 0 never reached screen 23339 - the core hands over cls
 // from HnScreenClass, a WORD read at root +0x14 that the ScriptType ctor overwrote (0x57850f; the log shows "script
 // 36032" for every screen, never 23339 or 9). Our screen is now known by pointer (ScriptUIScreen / NsUIScreen of the
@@ -1563,6 +1578,8 @@ int UstOwner(DWORD screen, DWORD scriptObj, DWORD cls) {
         if (screen) Us23339Asked(screen, how, answer);   // screen 0 = the auto-hide walk asking about a popup node
         return answer;
     }
+    const int box = UstBoxOwner(screen, scriptObj);   // 0.23.30 (GSU1): styles 4 / 5, the bench box
+    if (box >= 0) return box;
     if (!g_ust.style) return -1;
     UstNoteNode();
     if (!g_ust.screen || (scriptObj != g_ust.screen && screen != g_ust.screen)) return -1;
@@ -1575,6 +1592,7 @@ int UstOwner(DWORD screen, DWORD scriptObj, DWORD cls) {
 // UsOpen (game thread, level ready): styles 1 / 2 add our hint popup; false = screen 23339 (styles 0 / 3 or a failure)
 bool UstOpen(const char *why) {
     const LONG style = g_ustStyle;
+    if (UstIsBoxStyle(style)) return UstBoxOpen(style, why);   // 0.23.30 (GSU1): the bench box (false = 23339)
     if (style != 1 && style != 2) return false;
     char err[160] = "", text[256] = "";
     if (g_ust.style) {
@@ -1668,7 +1686,9 @@ bool UstClose23339(char *o, size_t n) {
 void ValGoldenClose(char *o, size_t n) {
     Out(o, n, "%s", g_ust.style ? "popup up" : (g_us.slot ? "screen 23339 up" : "nothing up"));
 }
+bool RunHintClose(const char *arg, char *o, size_t n);   // 0.23.27 (HB2), below
 bool RunGoldenClose(const char *, char *o, size_t n) {
+    if (UstBoxUp()) return RunHintClose("trumenu_hint", o, n);   // 0.23.30 (GSU1): styles 4 / 5 = the bench box
     if (g_ust.style && g_ust.node) return UstCloseNode(o, n);
     if (g_us.slot && g_us.obj) return UstClose23339(o, n);
     Out(o, n, "golden.close: no unlock message is up (golden.style.state)");
@@ -1752,6 +1772,7 @@ struct HbState {
     LONG style, ms;                         // 1 modal, 2 top right; the time asked for (-1 = until accept)
     DWORD texts;                            // hint.text calls that went through
     bool imagePending;                      // 0.23.28b (HN5): hint.image on - f10 still to call
+    DWORD imageId;                          // 0.23.30 (GSU1): the unlock box's own picture (0 = hint.image's)
 };
 HbState g_hb = {};
 void HbModeRestore(const char *why) {
@@ -1818,10 +1839,11 @@ bool HbImageShow(DWORD screen, char *err, size_t n) {
     DWORD sid = 0, data = 0, old = 0;
     if (!PullOk()) { Out(err, n, "script call checks failed (puzzle.pull)"); return false; }
     if (!UsCallVt(screen, kHbVtImage, &sid, err, n)) return false;
-    if (!g_hbImageId) return true;
+    const DWORD want = g_hb.imageId ? g_hb.imageId : g_hbImageId;   // 0.23.30 (GSU1): the unlock box's picture first
+    if (!want) return true;
     const DWORD bmp = ReadDword(screen + 0xc, &data) && data ? RgBitmap(data, kHbImageMember) : 0;
-    if (!BitmapTexture(bmp, g_hbImageId, &old, err, n)) return false;
-    Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu", bmp, old, g_hbImageId);
+    if (!BitmapTexture(bmp, want, &old, err, n)) return false;
+    Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu", bmp, old, want);
     return true;
 }
 // "<text> [style 1 | 2] [seconds]": up to two numbers at the end; "\n" in the text = a new line
@@ -2067,12 +2089,13 @@ void HbImagePending(DWORD screen) {
     g_hb.imagePending = false;
     const bool ok = HbImageShow(screen, err, sizeof(err));
     Log(ok ? 1 : 0, "[HintBench] picture: 8:9 f10 (vt 35) %s%s%s", ok ? "ran - m9 / m10 shown" : "not run: ", ok ? "" : err,
-        g_hbImageId ? " (texture asked for)" : " (picture 76)");
+        g_hb.imageId || g_hbImageId ? " (texture asked for)" : " (picture 76)");
 }
 void ValHintImage(char *o, size_t n) {
     if (g_hbImageId) Out(o, n, "%s, texture %lu", g_hbImage ? "on" : "off", g_hbImageId);
     else Out(o, n, "%s (picture 76)", g_hbImage ? "on" : "off");
 }
+DWORD UstBoxImageId(char *why, size_t n);   // 0.23.30 (GSU1), below
 // hint.image on | off | <id> | golden: on = our next hint (and the open one) shows m9 / m10 through f10
 bool RunHintImage(const char *arg, char *o, size_t n) {
     char err[160] = "";
@@ -2080,10 +2103,12 @@ bool RunHintImage(const char *arg, char *o, size_t n) {
         Out(o, n, "hint.image on | off | <texture id> | golden - the picture left in our hint (8:9 f10, m9)");
         return true;
     }
+    // 0.23.30 (GSU1): golden = [Golden] UnlockBoxImageId, else the HUD symbol's own texture (8:37 +0x3ac) while the golden
+    // shotgun is in a slot (UstBoxImageId; one log line); no proven id = refused with the reason, nothing guessed
+    DWORD golden = 0;
     if (!_stricmp(arg, "golden")) {
-        Out(o, n, "hint.image golden: the texture id of the golden shotgun's HUD symbol is not known yet (the HUD name of "
-            "kind 5 is a name, not a texture; nothing guessed) - use hint.image <id> with a loaded id");
-        return true;
+        golden = UstBoxImageId(err, sizeof(err));
+        if (!golden) { Out(o, n, "hint.image golden: no proven texture id - %s (nothing guessed)", err); return true; }
     }
     if (!_stricmp(arg, "off")) {
         g_hbImage = 0;
@@ -2093,8 +2118,8 @@ bool RunHintImage(const char *arg, char *o, size_t n) {
     }
     const bool on = !_stricmp(arg, "on");
     char *end = nullptr;
-    const unsigned long id = on ? 0 : strtoul(arg, &end, 0);
-    if (!on && (!end || *end || !id)) { Out(o, n, "hint.image: on, off, golden or a texture id"); return true; }
+    const unsigned long id = golden ? golden : (on ? 0 : strtoul(arg, &end, 0));
+    if (!golden && !on && (!end || *end || !id)) { Out(o, n, "hint.image: on, off, golden or a texture id"); return true; }
     if (id && !TexLoaded(id, err, sizeof(err))) { Out(o, n, "hint.image %lu refused: %s", id, err); return true; }
     g_hbImage = 1;
     if (id) g_hbImageId = id;
@@ -2108,6 +2133,265 @@ bool RunHintImage(const char *arg, char *o, size_t n) {
     const bool ok = HbImageShow(screen, err, sizeof(err));
     Log(ok ? 1 : 0, "[HintBench] hint.image %s on the open hint: %s", arg, ok ? "f10 ran" : err);
     Out(o, n, "hint.image %s: %s", arg, ok ? "shown on our hint" : err);
+    return true;
+}
+
+// ---- 0.23.30 (GSU1, owner live 2026-12-09 21:00 - 21:15): unlock styles 4 / 5 = the bench box as the unlock message ----
+// Style 4 (variant A): the hint bench's modal box (RunHintShow with "<text> 1 <seconds>", not copied) with only the
+// sentence (optionally the weapon name above it) in one colour ({gold} / {rrggbb} .. {/}), no heading, kept until accept
+// ([Golden] UnlockBoxSec 0) and the world runs ([Golden] UnlockBoxHold 0). Style 5 (variant B): the same plus the picture
+// left (8:9 f10 = vt 35, m9) with the golden shotgun's HUD texture - only a proven id: [Golden] UnlockBoxImageId, else
+// the HUD symbol's own texture while the golden shotgun is in a slot (logged); none = style 4 and one log line.
+// The node belongs to Golden (UstOwner answers for it, so the core's AutoHideMs / AcceptCloses leave it): accept closes
+// it here (its screen seen on the UI stack, then off it -> node time now, as golden.close does).
+// HUD (workspace docs\Befund-GSU1-0912.md): generalbank 8:37 f16 asks the current weapon name (uigamedata native 0x20 =
+// 0x7a0db0 -> 0x77bd80) and shows one uibitmap member per name (f18 + f4 of class (8,89)): wp_handgun +0x37c,
+// wp_thorhammer +0x388, wp_uzi +0x394, wp_shotgun +0x3a0, wp_dlc_gold_shotgun +0x3ac (m103, file init picture 7036),
+// wp_assault_rifle +0x3b8, wp_tranq +0x3c4, wp_speargun +0x3d0.
+struct HudIcon { const char *name; DWORD member; };
+const HudIcon kHudIcons[] = {
+    {"wp_handgun", 0x37c}, {"wp_thorhammer", 0x388}, {"wp_uzi", 0x394}, {"wp_shotgun", 0x3a0},
+    {"wp_dlc_gold_shotgun", 0x3ac}, {"wp_assault_rifle", 0x3b8}, {"wp_tranq", 0x3c4}, {"wp_speargun", 0x3d0},
+};
+const DWORD kHudScript = 37, kHudGolden = 0x3ac, kHudGoldenFileId = 7036;
+const DWORD kGsUiStackHead = 0x00cdc9fc, kGsUiVisibleHead = 0x00cdc9e0, kGsUiListEnd = 0x00cdcc3c;
+struct BoxState {
+    bool on, onStack, accepted;
+    LONG style;
+    DWORD since, imageId;
+};
+BoxState g_box = {};
+DWORD g_hudLastId = 0;                      // hud.weaponicon: the golden symbol's texture of the last read
+bool UstBoxUp() { return g_box.on; }
+// one UI list {next, screen}: the first screen of the HUD script 8:37 (0 = none); *count = screens seen
+DWORD HudFindIn(DWORD head, int *count) {
+    DWORD node = 0, end = 0;
+    *count = 0;
+    if (!ReadDword(head, &node) || !ReadDword(kGsUiListEnd, &end)) return 0;
+    for (int i = 0; node && node != end && i < 256; ++i) {
+        DWORD screen = 0, next = 0;
+        if (!ReadDword(node + 4, &screen) || !ReadDword(node, &next)) return 0;
+        node = next;
+        ++*count;
+        if (screen && ScreenIsScript(screen, kHudScript)) return screen;
+    }
+    return 0;
+}
+// the HUD's member data [[screen+0x240]+0xc] (visible list first, then the UI stack); 0 = none, why says it
+DWORD HudData(char *why, size_t n) {
+    int stack = 0, visible = 0;
+    DWORD screen = HudFindIn(kGsUiVisibleHead, &visible), so = 0, data = 0;
+    if (!screen) screen = HudFindIn(kGsUiStackHead, &stack);
+    if (!screen) {
+        Out(why, n, "%s (visible list %d, UI stack %d screens)", S5ScriptObject(kHudScript) ?
+            "no screen of the HUD script 8:37 is up" : "the HUD script 8:37 is not resident", visible, stack);
+        return 0;
+    }
+    if (!ReadDword(screen + 0x240, &so) || !so || !ReadDword(so + 0xc, &data) || !data) {
+        Out(why, n, "HUD screen 0x%08lx has no member data ([[screen+0x240]+0xc])", screen);
+        return 0;
+    }
+    return data;
+}
+// the texture id of one HUD symbol (B+0x218 through BitmapTexture with id 0 = read only); 0 = no bitmap / property
+DWORD HudIconId(DWORD data, DWORD member, DWORD *bmp) {
+    DWORD id = 0;
+    char err[96] = "";
+    *bmp = RgBitmap(data, member);
+    return *bmp && BitmapTexture(*bmp, 0, &id, err, sizeof(err)) ? id : 0;
+}
+// the golden shotgun's picture id: [Golden] UnlockBoxImageId (loaded), else the HUD symbol 8:37 +0x3ac while the weapon
+// is in a slot (logged); 0 = no proven id (why says it)
+DWORD UstBoxImageId(char *why, size_t n) {
+    char err[160] = "";
+    const DWORD ini = static_cast<DWORD>(g_boxImageId);
+    if (ini) {
+        if (TexLoaded(ini, err, sizeof(err))) { Out(why, n, "[Golden] UnlockBoxImageId %lu", ini); return ini; }
+        Out(why, n, "[Golden] UnlockBoxImageId %lu: %s", ini, err);
+        return 0;
+    }
+    if (!GoldenHas()) {
+        Out(why, n, "[Golden] UnlockBoxImageId is empty and the golden shotgun is in no slot (HUD symbol not taken)");
+        return 0;
+    }
+    const DWORD data = HudData(err, sizeof(err));
+    if (!data) { Out(why, n, "[Golden] UnlockBoxImageId is empty; %s", err); return 0; }
+    DWORD bmp = 0;
+    const DWORD id = HudIconId(data, kHudGolden, &bmp);
+    if (!id) {
+        Out(why, n, "[Golden] UnlockBoxImageId is empty; HUD symbol 8:37 +0x3ac has no texture yet (bitmap 0x%08lx)", bmp);
+        return 0;
+    }
+    if (!TexLoaded(id, err, sizeof(err))) { Out(why, n, "HUD symbol 8:37 +0x3ac texture %lu: %s", id, err); return 0; }
+    Log(1, "[Golden] golden picture: texture %lu taken from the HUD symbol 8:37 +0x3ac (bitmap 0x%08lx, the golden shotgun "
+           "in a slot; file init %lu) - [Golden] UnlockBoxImageId stays empty", id, bmp, kHudGoldenFileId);
+    Out(why, n, "HUD symbol 8:37 +0x3ac texture %lu", id);
+    return id;
+}
+// hud.weaponicon (game thread, read only): the texture ids of the 8 HUD weapon symbols, the golden one in front
+void ValHudWeaponIcon(char *o, size_t n) {
+    if (g_hudLastId) Out(o, n, "golden %lu (last read)", g_hudLastId);
+    else Out(o, n, "not read yet");
+}
+bool RunHudWeaponIcon(const char *, char *o, size_t n) {
+    char why[160] = "", list[400] = "", loaded[160] = "";
+    const DWORD data = HudData(why, sizeof(why));
+    if (!data) {
+        Log(1, "[Golden] hud.weaponicon: %s - nothing read", why);
+        Out(o, n, "hud.weaponicon: %s", why);
+        return true;
+    }
+    size_t w = 0;
+    DWORD golden = 0, goldenBmp = 0;
+    for (const HudIcon &h : kHudIcons) {
+        DWORD bmp = 0;
+        const DWORD id = HudIconId(data, h.member, &bmp);
+        if (h.member == kHudGolden) { golden = id; goldenBmp = bmp; }
+        const int k = _snprintf_s(list + w, sizeof(list) - w, _TRUNCATE, "%s%s %lu", w ? ", " : "", h.name + 3, id);
+        if (k > 0) w += static_cast<size_t>(k);
+    }
+    const bool ok = golden && TexLoaded(golden, loaded, sizeof(loaded));
+    g_hudLastId = golden;
+    Log(1, "[Golden] hud.weaponicon: HUD 8:37 data 0x%08lx, textures (bitmap +0x218) %s; golden +0x3ac bitmap 0x%08lx "
+           "texture %lu (%s; file init %lu; golden shotgun in a slot %s)", data, list, goldenBmp, golden,
+        ok ? "loaded" : (golden ? loaded : "no bitmap yet"), kHudGoldenFileId, GoldenHas() ? "yes" : "no");
+    Out(o, n, "hud.weaponicon: golden %lu (%s, file %lu); %s", golden, ok ? "loaded" : "not loaded / none",
+        kHudGoldenFileId, list);
+    return true;
+}
+int UstBoxOwner(DWORD screen, DWORD scriptObj) {
+    if (!g_box.on || !g_hb.screen) return -1;
+    if (scriptObj != g_hb.screen && screen != g_hb.screen) return -1;
+    return g_boxHold ? 0 : 1;                // 1 = runs, 0 = stops until accept
+}
+// the hint.show argument: "{c}<sentence>{/} 1 <s>" or "{c}<name>{/}\n{c}<sentence>{/} 1 <s>"
+void UstBoxCompose(char *o, size_t n) {
+    char sentence[96] = "", title[96] = "", colour[16] = "gold";
+    DWORD rgb = 0;
+    if (EscColourParse(g_boxColour, &rgb)) strncpy_s(colour, sizeof(colour), g_boxColour, _TRUNCATE);
+    UstSentence(sentence, sizeof(sentence));
+    const LONG sec = g_boxSec;
+    if (!g_boxText) { Out(o, n, "{%s}%s{/} 1 %ld", colour, sentence, sec); return; }
+    if (!As3GameText(kUstTitleTextId, title, sizeof(title), nullptr, nullptr) || !title[0])
+        strncpy_s(title, sizeof(title), "GOLDEN SHOTGUN", _TRUNCATE);
+    Out(o, n, "{%s}%s{/}\n{%s}%s{/} 1 %ld", colour, title, colour, sentence, sec);
+}
+bool UstBoxOpen(LONG style, const char *why) {
+    if (g_box.on) { Log(1, "[Golden] unlock style %ld (%s): our box is still up - not added twice", style, why); return true; }
+    if (g_hb.style) {
+        Log(0, "[Golden] unlock style %ld (%s): a bench hint is up (hint.close first) - screen 23339 instead", style, why);
+        return false;
+    }
+    DWORD imageId = 0;
+    char reason[200] = "", arg[300] = "", answer[256] = "";
+    if (style == 5 && g_boxImage) {
+        imageId = UstBoxImageId(reason, sizeof(reason));
+        if (!imageId)
+            Log(1, "[Golden] unlock style 5 (%s): no proven picture id of the golden shotgun - %s; shown as style 4 "
+                   "(nothing guessed)", why, reason);
+    }
+    UstBoxCompose(arg, sizeof(arg));
+    RunHintShow(arg, answer, sizeof(answer));
+    if (!g_hb.style) {
+        Log(0, "[Golden] unlock style %ld (%s): the box was not added - %s; screen 23339 instead", style, why, answer);
+        return false;
+    }
+    g_hb.imageId = imageId;                  // style 4 / no id: no picture, whatever hint.image says
+    g_hb.imagePending = imageId != 0;
+    g_box = BoxState{};
+    g_box.on = true;
+    g_box.style = style;
+    g_box.since = GetTickCount();
+    g_box.imageId = imageId;
+    Log(1, "[Golden] unlock style %ld (%s): bench box added - %s, colour %s, %s, world %s, picture %s (%s); hook "
+           "0x78bb0a %ld", style, why, g_boxText ? "name + sentence" : "sentence only", g_boxColour,
+        g_boxSec ? "timed (UnlockBoxSec)" : "kept until accept", g_boxHold ? "stops until accept" : "runs",
+        imageId ? "on" : "off", imageId ? reason : (style == 5 ? "no proven id" : "style 4"), static_cast<LONG>(g_hnOn));
+    return true;
+}
+// game thread, every frame (GoldenTick, after HbTick): accept closes the box; the box gone = forgotten
+void UstBoxTick() {
+    if (!g_box.on) return;
+    const DWORD now = GetTickCount();
+    if (!g_hb.style) {
+        Log(1, "[Golden] unlock style %ld: the box is gone (%lu ms after the add; %s)", g_box.style, now - g_box.since,
+            g_box.accepted ? "after accept" : "its time, hint.close / golden.close or a stage change");
+        g_box = BoxState{};
+        return;
+    }
+    DWORD ui = 0;
+    if (!g_hb.screen || !g_hb.node || !ReadDword(g_hb.screen + 0x20, &ui) || !ui) return;   // NsUIScreen +0x20
+    if (UiStackHas(ui)) { g_box.onStack = true; return; }
+    if (!g_box.onStack || g_box.accepted) return;
+    g_box.accepted = true;
+    const unsigned __int64 clock = HaOk() ? HaNow() : 0;
+    if (!clock) {
+        Log(0, "[Golden] unlock style %ld: accepted after %lu ms, but the popup clock / tick checks failed - the box stays "
+               "(golden.close)", g_box.style, now - g_box.since);
+        return;
+    }
+    HaNodeSet(g_hb.node, clock, 0);
+    Log(1, "[Golden] unlock style %ld: accepted after %lu ms - the box screen left the UI stack, node 0x%08lx time -> now "
+           "(closes next frame)", g_box.style, now - g_box.since, g_hb.node);
+}
+// the box settings (sub-module UnlockStyle): bools and the colour / id as text
+void ValBoxText(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxText)); }
+bool RunBoxBool(volatile LONG *var, const char *key, const char *what, const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, *var != 0);
+    InterlockedExchange(var, on ? 1 : 0);
+    IniKeepInt("Golden", key, on ? 1 : 0);
+    UstHookWant();
+    Log(1, "[Golden] %s = %d (%s; next golden.screen / unlock)", key, on ? 1 : 0, what);
+    Out(o, n, "[Golden] %s = %d (%s; next golden.screen / unlock)", key, on ? 1 : 0, what);
+    return true;
+}
+bool RunBoxText(const char *a, char *o, size_t n) {
+    return RunBoxBool(&g_boxText, "UnlockBoxText", "styles 4 / 5: 1 = name + sentence, 0 = sentence only", a, o, n);
+}
+void ValBoxImage(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxImage)); }
+bool RunBoxImage(const char *a, char *o, size_t n) {
+    return RunBoxBool(&g_boxImage, "UnlockBoxImage", "style 5: the golden shotgun's picture left", a, o, n);
+}
+void ValBoxHold(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxHold)); }
+bool RunBoxHold(const char *a, char *o, size_t n) {
+    return RunBoxBool(&g_boxHold, "UnlockBoxHold", "styles 4 / 5: 1 = the world stops until accept", a, o, n);
+}
+void ValBoxSec(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxSec)); }
+bool UstRunInt(volatile LONG *var, const char *key, LONG lo, LONG hi, const char *arg, char *o, size_t n);   // below
+bool RunBoxSec(const char *a, char *o, size_t n) { return UstRunInt(&g_boxSec, "UnlockBoxSec", 0, 60, a, o, n); }
+void ValBoxColour(char *o, size_t n) { Out(o, n, "%s", g_boxColour); }
+bool RunBoxColour(const char *arg, char *o, size_t n) {
+    DWORD rgb = 0;
+    const char *kinds = "gold, blue, green, red, white, violet, orange or rrggbb";
+    if (!arg || !arg[0]) { Out(o, n, "[Golden] UnlockBoxColour = %s (%s)", g_boxColour, kinds); return true; }
+    if (!EscColourParse(arg, &rgb)) { Out(o, n, "golden.box.colour: %s", kinds); return true; }
+    strncpy_s(g_boxColour, sizeof(g_boxColour), arg, _TRUNCATE);
+    IniKeep("Golden", "UnlockBoxColour", g_boxColour);
+    Log(1, "[Golden] UnlockBoxColour = %s (%06lx; next golden.screen / unlock)", g_boxColour, rgb);
+    Out(o, n, "[Golden] UnlockBoxColour = %s (%06lx; next golden.screen / unlock)", g_boxColour, rgb);
+    return true;
+}
+void ValBoxImageId(char *o, size_t n) {
+    if (g_boxImageId) Out(o, n, "%ld", static_cast<LONG>(g_boxImageId));
+    else Out(o, n, "empty (unknown)");
+}
+// golden.box.imageid <id> | off: an id only when it is in the texture hash now (measured live, nothing guessed)
+bool RunBoxImageId(const char *arg, char *o, size_t n) {
+    char err[160] = "", *end = nullptr;
+    if (!arg || !arg[0]) { ValBoxImageId(o, n); return true; }
+    if (!_stricmp(arg, "off") || !strcmp(arg, "0")) {
+        InterlockedExchange(&g_boxImageId, 0);
+        IniKeep("Golden", "UnlockBoxImageId", "");
+        Out(o, n, "[Golden] UnlockBoxImageId emptied (style 5 takes the HUD symbol while the golden shotgun is in a slot)");
+        return true;
+    }
+    const unsigned long id = strtoul(arg, &end, 0);
+    if (!end || *end || !id || id > 0x7fffffff) { Out(o, n, "golden.box.imageid <texture id> | off"); return true; }
+    if (!TexLoaded(id, err, sizeof(err))) { Out(o, n, "golden.box.imageid %lu refused: %s", id, err); return true; }
+    InterlockedExchange(&g_boxImageId, static_cast<LONG>(id));
+    IniKeepInt("Golden", "UnlockBoxImageId", static_cast<long>(id));
+    Log(1, "[Golden] UnlockBoxImageId = %lu (loaded now; style 5 and hint.image golden take it)", id);
+    Out(o, n, "[Golden] UnlockBoxImageId = %lu (style 5 / hint.image golden)", id);
     return true;
 }
 bool HbIsItem(const char *id) { return !_strnicmp(id, "hint.", 5); }
@@ -2138,8 +2422,18 @@ void UstReadOptions(const char *ini) {
     LONG sec = OptInt(ini, "Golden", "UnlockHintSec");
     LONG hold = static_cast<LONG>(GetPrivateProfileIntA("Golden", "UnlockHold", kUstAbsent, ini));
     if (hold == kUstAbsent) hold = UstHoldFromOld(ini);
-    InterlockedExchange(&g_ustStyle, style < 0 || style > 3 ? 0 : style);
+    InterlockedExchange(&g_ustStyle, style < 0 || style > 5 ? 0 : style);   // 0.23.30 (GSU1): 4 / 5 = the bench box
     InterlockedExchange(&g_ustHold, hold != 0 ? 1 : 0);
+    InterlockedExchange(&g_boxText, OptInt(ini, "Golden", "UnlockBoxText") != 0 ? 1 : 0);
+    InterlockedExchange(&g_boxImage, OptInt(ini, "Golden", "UnlockBoxImage") != 0 ? 1 : 0);
+    InterlockedExchange(&g_boxHold, OptInt(ini, "Golden", "UnlockBoxHold") != 0 ? 1 : 0);
+    const LONG boxSec = OptInt(ini, "Golden", "UnlockBoxSec"), boxId = OptInt(ini, "Golden", "UnlockBoxImageId");
+    InterlockedExchange(&g_boxSec, boxSec < 0 || boxSec > 60 ? 0 : boxSec);
+    InterlockedExchange(&g_boxImageId, boxId > 0 ? boxId : 0);   // empty = unknown
+    char colour[16] = "";
+    DWORD rgb = 0;
+    OptString(ini, "Golden", "UnlockBoxColour", colour, sizeof(colour));
+    strncpy_s(g_boxColour, sizeof(g_boxColour), EscColourParse(colour, &rgb) ? colour : "gold", _TRUNCATE);
     UstHookWant();
     InterlockedExchange(&g_ustHintSec, sec < 2 || sec > 60 ? 8 : sec);
     InterlockedExchange(&g_ustTitleY10, OptInt(ini, "Golden", "UnlockTitleY10"));
@@ -2159,9 +2453,10 @@ bool UstRunInt(volatile LONG *var, const char *key, LONG lo, LONG hi, const char
 }
 void ValUstStyle(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ustStyle)); }
 bool RunUstStyle(const char *arg, char *o, size_t n) {
-    const LONG v = arg && arg[0] ? atol(arg) : (g_ustStyle + 1) % 4;   // no argument = the next style
-    if (v < 0 || v > 3) { Out(o, n, "golden.style <0 | 1 | 2 | 3>"); return true; }
+    const LONG v = arg && arg[0] ? atol(arg) : (g_ustStyle + 1) % 6;   // no argument = the next style
+    if (v < 0 || v > 5) { Out(o, n, "golden.style <0 .. 5>"); return true; }
     InterlockedExchange(&g_ustStyle, v);
+    UstHookWant();                           // 0.23.30 (GSU1): styles 4 / 5 follow [Golden] UnlockBoxHold
     IniKeepInt("Golden", "UnlockStyle", v);
     Log(1, "[Golden] unlock style -> %ld (%s); takes effect at the next unlock message / golden.screen", v, UstStyleName(v));
     Out(o, n, "golden.style %ld = %s (next golden.screen / unlock)", v, UstStyleName(v));
@@ -2204,9 +2499,11 @@ bool UstItemWhy(const char *id, char *why, size_t n) {
     const bool layout = !_stricmp(id, "golden.style.titley") || !_stricmp(id, "golden.style.sentencey");
     if (layout && g_ustStyle != 0) { Out(why, n, "UnlockStyle: only style 0 (screen 23339 corrected)"); return true; }
     if (!_stricmp(id, "golden.style.hintsec") && g_ustStyle != 2) { Out(why, n, "UnlockStyle: only style 2 (top right)"); return true; }
-    return false;
+    return false;                            // 0.23.30 (GSU1): the box rows stay usable before the style is 4 / 5
 }
-bool UstIsItem(const char *id) { return !_strnicmp(id, "golden.style", 12) || !_stricmp(id, "golden.hold"); }
+bool UstIsItem(const char *id) {
+    return !_strnicmp(id, "golden.style", 12) || !_stricmp(id, "golden.hold") || !_strnicmp(id, "golden.box.", 11);
+}
 void GoldenShutdown() {
     UstModeRestore("shutdown");
     HbModeRestore("shutdown");               // 0.23.27 (HB2)
@@ -2331,6 +2628,7 @@ const char *GoldenUnlockWhy() {
 // true + reason = the item's sub-module has no state now (rows greyed, commands refused); cheap (flags only)
 bool GoldenItemWhy(const char *id, char *why, size_t n) {
     if (UstIsItem(id)) return UstItemWhy(id, why, n);   // 0.23.3 (UX2): sub-module UnlockStyle
+    if (!_stricmp(id, "hud.weaponicon")) return false;  // 0.23.30 (GSU1): read only, answers itself when no HUD is up
     if (HbIsItem(id)) return HbItemWhy(id, why, n);     // 0.23.27 (HB2): sub-module HintBench
     if (GoldenIsLoadMenu(id) && g_lmOk == 0) {
         Out(why, n, "Loading screen: byte checks of the 8:6 manager / menu list failed (TruMenu.log [Golden] loading screen)");
@@ -2413,6 +2711,21 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
     {"Golden", "UnlockHintSec", "8", "0.23.3 (UX2, golden.style.hintsec): style 2 - seconds the top-right hint stays (2 .. 60)"},
     {"Golden", "UnlockHintMark", "1", "0.23.3 (UX2): styles 1 / 2 - 1 = the weapon name in the hint's highlight colour (ESC "
                                       "marks), 0 = plain white"},
+    // 0.23.30 (GSU1): styles 4 / 5 = the hint bench's box as the unlock message
+    {"Golden", "UnlockBoxText", "0", "0.23.30 (GSU1, golden.box.text): styles 4 / 5 - 0 = only the sentence, 1 = the weapon "
+                                     "name above the sentence"},
+    {"Golden", "UnlockBoxColour", "gold", "0.23.30 (GSU1, golden.box.colour): styles 4 / 5 - the colour of the text: gold, "
+                                          "blue, green, red, white, violet,\norange or rrggbb (the ESC colour 0x47760e "
+                                          "while the box is up)"},
+    {"Golden", "UnlockBoxImage", "1", "0.23.30 (GSU1, golden.box.image): style 5 - 1 = the golden shotgun's picture left in "
+                                      "the box, 0 = none (as style 4)"},
+    {"Golden", "UnlockBoxSec", "0", "0.23.30 (GSU1, golden.box.sec): styles 4 / 5 - 0 = the box stays until accept, 1 .. 60 "
+                                    "= seconds"},
+    {"Golden", "UnlockBoxHold", "0", "0.23.30 (GSU1, golden.box.hold): styles 4 / 5 - 0 = the world runs, 1 = it stops "
+                                     "until accept (golden.hold is for styles 0 - 3)"},
+    {"Golden", "UnlockBoxImageId", "", "0.23.30 (GSU1, golden.box.imageid): style 5 / hint.image golden - the texture id of "
+                                       "the golden shotgun's picture; empty =\nunknown: the HUD symbol's own texture "
+                                       "(8:37 +0x3ac, read while the weapon is in a slot), else no picture"},
 };
 const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.enabled", "bool", "0.22.97 [Golden] Enabled: 1 = reward bit 219 (DLC 1 relic) set and no golden shotgun in "
@@ -2465,9 +2778,27 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
                                "the last checkpoint); outside DLC 1 step 3 is skipped", true, ValGoldenReset,
      RunGoldenReset},
     // 0.23.3 (UX2): sub-module UnlockStyle
-    {"golden.style", "int", "0.23.3 [Golden] UnlockStyle <0 | 1 | 2 | 3>: 0 = 23339 corrected, 1 = like the DLC 2 hint, 2 = "
-                            "like the main-game hint, 3 = 23339 as 0.23.2 (no argument = next); golden.screen shows it",
+    {"golden.style", "int", "0.23.3 [Golden] UnlockStyle <0 .. 5>: 0 = 23339 corrected, 1 = like the DLC 2 hint, 2 = "
+                            "like the main-game hint, 3 = 23339 as 0.23.2, 4 = bench box (sentence), 5 = 4 + picture "
+                            "(0.23.30; no argument = next); golden.screen shows it",
      false, ValUstStyle, RunUstStyle},
+    // 0.23.30 (GSU1): the box of styles 4 / 5 and the HUD weapon symbols
+    {"golden.box.text", "bool", "0.23.30 [Golden] UnlockBoxText: 1 = weapon name above the sentence, 0 = only the sentence "
+                                "(styles 4 / 5)", false, ValBoxText, RunBoxText},
+    {"golden.box.colour", "action", "0.23.30 [Golden] UnlockBoxColour <gold | blue | green | red | white | violet | orange | "
+                                    "rrggbb>: the text colour of the box (styles 4 / 5)", false, ValBoxColour, RunBoxColour},
+    {"golden.box.image", "bool", "0.23.30 [Golden] UnlockBoxImage: 1 = style 5 shows the golden shotgun's picture left (a "
+                                 "proven texture id only), 0 = none", false, ValBoxImage, RunBoxImage},
+    {"golden.box.sec", "int", "0.23.30 [Golden] UnlockBoxSec <0 .. 60>: 0 = the box stays until accept, else seconds "
+                              "(styles 4 / 5)", false, ValBoxSec, RunBoxSec},
+    {"golden.box.hold", "bool", "0.23.30 [Golden] UnlockBoxHold: 1 = the box stops the world until accept, 0 = it runs "
+                                "(styles 4 / 5)", false, ValBoxHold, RunBoxHold},
+    {"golden.box.imageid", "action", "0.23.30 [Golden] UnlockBoxImageId <texture id | off>: the golden picture's texture "
+                                     "(only an id in the texture hash now); empty = the HUD symbol's own", false,
+     ValBoxImageId, RunBoxImageId},
+    {"hud.weaponicon", "action", "0.23.30: read the HUD weapon symbols (generalbank 8:37 +0x37c .. +0x3d0, bitmap +0x218), "
+                                 "the golden one (+0x3ac) first; read only, a reason when no HUD is up", true,
+     ValHudWeaponIcon, RunHudWeaponIcon, kTmSession},
     {"golden.hold", "bool", "0.23.4 [Golden] UnlockHold: 1 = the golden shotgun's unlock message holds the game until accept "
                             "(styles 0 / 1 / 3; style 2 never); 0 = the world runs, hints.autohide closes it; independent of "
                             "the hints switches (replaces golden.style.pause)", false, ValUstHold, RunUstHold},
@@ -2536,8 +2867,23 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},                       // 0.23.0 (GI1)
     // 0.23.3 (UX2): sub-module UnlockStyle - the style (left / right 0 .. 3), the layout values; 0.23.4 (GR2): golden.hold
     // in place of golden.style.pause
-    {"Stil der Freischalt-Meldung", "Unlock message style 0 - 3", "golden.style", "", kQbValue, -1, kQcNone, kQvUnlockStyle,
+    {"Stil der Freischalt-Meldung", "Unlock message style 0 - 5", "golden.style", "", kQbValue, -1, kQcNone, kQvUnlockStyle,
      kQbWhite, 0},
+    // 0.23.30 (GSU1): the box of styles 4 / 5 (variant A = sentence, B = + picture) - its own settings
+    {"Freischalt-Kasten: Name + Satz", "Unlock box: name + sentence", "golden.box.text", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Freischalt-Kasten: Farbe (gold / rrggbb)", "Unlock box: colour (gold / rrggbb)", "golden.box.colour", "", kQbAction,
+     -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Freischalt-Kasten: Bild der Goldenen (Stil 5)", "Unlock box: golden picture (style 5)",
+     "golden.box.image", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Freischalt-Kasten: Sekunden (0 = bis Best\303\244tigen)", "Unlock box: seconds (0 = until accept)",
+     "golden.box.sec", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Freischalt-Kasten: h\303\244lt das Spiel an", "Unlock box: holds the game", "golden.box.hold", "", kQbBool, -1,
+     kQcNone, 0, kQbWhite, 0},
+    {"Freischalt-Kasten: Bild-Id (leer = HUD)", "Unlock box: picture id (empty = HUD)", "golden.box.imageid", "", kQbAction,
+     -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"HUD-Waffensymbole lesen (Test)", "Read the HUD weapon symbols (test)", "hud.weaponicon", "", kQbAction, -1, kQcNone,
+     0, kQbWhite, 0},
     {"Goldene: Freischalt-Meldung h\303\244lt das Spiel an",
      "Golden shotgun: unlock message holds the game", "golden.hold", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Bildschirm: H\303\266he Name (1/10)", "Unlock screen: name height (1/10 unit)", "golden.style.titley", "",
@@ -2587,8 +2933,16 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     {"golden.reset", "", "Weg, l\303\244dt Checkpoint; Artefakt + Freischalt-Meldung neu|Gone, reloads checkpoint; relic + "
                          "unlock message again"},
     // 0.23.3 (UX2): sub-module UnlockStyle (at most 60 characters per language)
-    {"golden.style", "", "0 korrigiert, 1 wie DLC 2, 2 oben rechts, 3 wie bisher|0 corrected, 1 like DLC 2, 2 top right, "
-                         "3 as before"},
+    {"golden.style", "", "0 korr., 1 DLC 2, 2 oben re., 3 alt, 4 Kasten, 5 + Bild|0 corr., 1 DLC 2, 2 top right, 3 old, "
+                         "4 box, 5 + picture"},
+    // 0.23.30 (GSU1): the box of styles 4 / 5
+    {"golden.box.text", "", "An: Waffenname \303\274ber dem Satz (Stil 4 / 5)|On: weapon name above the sentence (4 / 5)"},
+    {"golden.box.colour", "", "Textfarbe: gold, blue, ... oder rrggbb|Text colour: gold, blue, ... or rrggbb"},
+    {"golden.box.image", "", "Stil 5: Bild der Goldenen links (nur belegte Id)|Style 5: golden picture left (proven id only)"},
+    {"golden.box.sec", "", "0 = bleibt bis Best\303\244tigen, sonst Sekunden|0 = stays until accept, else seconds"},
+    {"golden.box.hold", "", "An: Welt steht bis Best\303\244tigen (Stil 4 / 5)|On: the world stops until accept (4 / 5)"},
+    {"golden.box.imageid", "", "Textur-Id des Bildes; leer = HUD-Symbol|Texture id of the picture; empty = HUD symbol"},
+    {"hud.weaponicon", "", "Nur lesen: Textur-Ids der HUD-Waffensymbole|Read only: texture ids of the HUD weapon symbols"},
     // 0.23.4 (GR2)
     {"golden.hold", "", "An: Meldung h\303\244lt an bis Best\303\244tigen; Stil 2 nie|On: message holds until accept; "
                         "style 2 never"},
@@ -2621,8 +2975,8 @@ const TmSub kGoldenSubs[] = {
     {"Port", "Port: HUD-Name Waffenart 5, Ladebildschirm 6 Zeilen", "Port: HUD name weapon kind 5, loading screen 6 rows"},
     {"Unlock", "Freischaltung: Relikt, Bildschirm 23339, Nachgabe, PDA-Eintrag 6, Ladebildschirm-Eintrag 6",
      "Unlock: relic, screen 23339, give-back, PDA entry 6, loading-screen entry 6"},
-    {"UnlockStyle", "Freischalt-Meldung: Stil 0 - 3 (23339 / wie Hinweis), Anhalten (golden.hold)",
-     "Unlock message: style 0 - 3 (23339 / like a hint), hold (golden.hold)"},   // 0.23.3 (UX2), 0.23.4 (GR2)
+    {"UnlockStyle", "Freischalt-Meldung: Stil 0 - 5 (23339 / wie Hinweis / Kasten), Anhalten (golden.hold)",
+     "Unlock message: style 0 - 5 (23339 / like a hint / box), hold (golden.hold)"},   // 0.23.3 (UX2) .. 0.23.30 (GSU1)
     {"HintBench", "Hinweis-Werkbank: hint.show / text / close / state (Test)",
      "Hint bench: hint.show / text / close / state (test)"},   // 0.23.27 (HB2)
 };
