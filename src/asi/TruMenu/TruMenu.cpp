@@ -1399,14 +1399,21 @@ const OptDef kOpts[] = {
                               "Missing = taken from the old key DPad (DPad=1 -> 0, DPad=0 -> 1)"},
     {"Hints", "NoFreeze", "1", "0.22.99 (GS7, hints.nofreeze; default 1 since 0.23.0): 1 = the hint popups (uipopupmgr, e.g. "
                                "the DLC 2 tutorial hints) stay\non screen but do not stop the game (the call 0x78bb0a skips "
-                               "the popup class); 0 = as the original (the game stops until the\nhint is closed)"},
+                               "the popup class); 0 = as the original (the game stops until the\nhint is closed). 0.23.24 "
+                               "(HN2): 1 = the world runs and the hint hides after AutoHideMs (accept closes it earlier);\n"
+                               "0 = stop and accept, no time"},
     {"Hints", "AutoHideMs", "6000", "0.23.0 (GI1, hints.autohide): with NoFreeze=1 a hint hides itself after this many ms "
                                     "(1000 .. 60000) - its time in the popup\nmanager goes from -1 (until accept) to the "
-                                    "value, the game's own timer closes it as its 10 s hint in dlc_level2_start;\n0 = until "
-                                    "accept (the original)"},
-    {"Hints", "UnlockScreen", "0", "0.23.0 (GI1, hints.unlockscreen): 1 = the golden shotgun's unlock screen 23339 lets the "
-                                   "game run and hides after AutoHideMs\n(its vt 3, what accept calls); 0 = it stops the game "
-                                   "until accept (as 0.22.99)"},
+                                    "value, the game's own timer closes it as its 10 s hint in dlc_level2_start.\n0.23.24 "
+                                    "(HN2 F1 A, open): 0 counts as 6000 unless AutoHideZero=1; with NoFreeze=0 no time "
+                                    "(accept)"},
+    {"Hints", "AutoHideZero", "0", "0.23.24 (HN2 F1, open decision; 0 = variant A): 1 = AutoHideMs=0 allowed again (the "
+                                   "world runs, the hint stays until accept,\nas 0.23.0); 0 = a running hint always hides "
+                                   "after a time (0 counts as 6000)"},
+    {"Hints", "UnlockScreen", "1", "0.23.0 (GI1, hints.unlockscreen): the golden shotgun's unlock screen 23339. 0.23.24 (HN2 "
+                                   "F2 A, open; default 1, was 0): 1 = it follows\nNoFreeze (runs and hides after "
+                                   "AutoHideMs when NoFreeze=1, stops when NoFreeze=0); 0 = it always stops until accept.\n"
+                                   "With module Golden built in, golden.hold decides for 23339"},
     {"Modules", "HideOff", "0", "0.23.1 (MOD1, menu.modules): the quick-bar rows of a module that is off ([Modules] <Name>=0 or "
                                 "not built in): 1 = hidden,\n0 = greyed with the reason; its commands answer \"module <Name> "
                                 "off: <reason>\" either way"},
@@ -50040,12 +50047,14 @@ const Item kItems[] = {
     {"hints.nofreeze", "bool", "0.22.99 [Hints] NoFreeze: 1 = the hint popups (uipopupmgr, e.g. DLC 2 tutorial hints) do "
                                "not stop the game - the call 0x78bb0a (0x5a9b40 before the pause 0x5d4780(1)) skips the "
                                "popup class; 0 = original", false, ValHintsNoFreeze, RunHintsNoFreeze},
-    {"hints.autohide", "int", "0.23.0 [Hints] AutoHideMs <0 | 1000 .. 60000>: with hints.nofreeze 1 a hint hides itself after "
+    {"hints.autohide", "int", "0.23.0 [Hints] AutoHideMs <1000 .. 60000>: with hints.nofreeze 1 a hint hides itself after "
                               "this time - its popup node time -1 -> the value, the game's popup tick 0x4ccf20 closes it "
-                              "(0x7a5160, vt 3); 0 = until accept", false, ValHintsAutoHide, RunHintsAutoHide},
-    {"hints.unlockscreen", "bool", "0.23.0 [Hints] UnlockScreen: 1 = the unlock screen 23339 does not stop the game and "
-                                   "hides after hints.autohide (its vt 3 = what accept calls); 0 = it stops the game until "
-                                   "accept", false, ValHintsUnlockScreen, RunHintsUnlockScreen},
+                              "(0x7a5160, vt 3); 0.23.24 (HN2 F1 A): 0 = 6000 unless [Hints] AutoHideZero=1 (then 0 = "
+                              "until accept)", false, ValHintsAutoHide, RunHintsAutoHide},
+    {"hints.unlockscreen", "bool", "0.23.0 [Hints] UnlockScreen; 0.23.24 (HN2 F2 A): 1 = the unlock screen 23339 follows "
+                                   "hints.nofreeze (runs and hides after hints.autohide, its vt 3 = what accept calls); "
+                                   "0 = it always stops the game until accept", false, ValHintsUnlockScreen,
+     RunHintsUnlockScreen},
     {"weapon.values", "action", "0.23.0 [<name>] [raw]: the values of the loaded weapons (tuning T / T2 of the object data "
                                 "+0xe0 / +0x1bc, projectile P +0x1c / +0x88) - pellets, clip, ammo, fire pause, damage, "
                                 "range, lock-on range, akimbo, noise; raw = the words of T and P into the log (read only)",
@@ -52895,6 +52904,7 @@ void RadialLoad() {
 }
 
 const char *ModuleItemWhy(const char *id);   // 0.23.1 (MOD1), section "0.23.1 modules"
+const char *HintsRowWhy(const char *id);     // 0.23.24 (HN2), section "[Hints] NoFreeze"
 // why an entry is greyed out right now ("" = usable): the item's byte pre-check, the INI switches, a level
 const char *RadialWhy(const RadItem &e) {
     if (e.child >= 0 || e.special) return "";
@@ -52914,6 +52924,10 @@ const char *RadialWhy(const RadItem &e) {
         if (_stricmp(id, c.id) != 0) continue;
         if (!g_cheatsEnabled) return "cheats off ([Cheats] Enabled=0)";
         if (!c.ok) return c.why;
+    }
+    if (!_strnicmp(id, "hints.", 6)) {       // 0.23.24 (HN2): time / 23339 / countdown only with hints.nofreeze 1
+        const char *hnWhy = HintsRowWhy(id);
+        if (hnWhy[0]) return hnWhy;
     }
     if (!_stricmp(id, "power.infinite")) return PiWhy();   // 0.22.19: TruShadowPower 0.23+ loaded, its INI there
     if (!_stricmp(id, "save.autopart")) return AsPerPartRowWhy();   // 0.22.90: fixed by the exe (stage tucf.c)
@@ -57014,8 +57028,9 @@ const QbHelp kQbHelp[] = {
     {"game.quit", "*", "Zweimal / 1 s halten = sofort beenden; TruLink: einmal|Twice / hold 1 s = quit at once; TruLink: "
                        "once"},
     // 0.23.0 (GI1)
-    {"hints.autohide", "", "Hinweis verschwindet nach der Zeit; 0 = bis Best\303\244tigen|The hint goes after the time; 0 = "
-                           "until accept"},
+    // 0.23.24 (HN2 F1 A): no 0 step; grey while hints.nofreeze is off
+    {"hints.autohide", "", "Hinweis verschwindet nach der Zeit (nur ohne Anhalten)|The hint goes after the time (only "
+                           "without stopping)"},
     // 0.23.4 (GR2): with module Golden the unlock message follows golden.hold (this switch only without the module)
     {"hints.unlockscreen", "", "Nur ohne Modul Golden; sonst golden.hold|Only without module Golden; else golden.hold"},
     {"weapon.give", "*", "Rechts = geben (wie PDA), links = wegnehmen|Right = give (as the PDA), left = take it"},
@@ -57807,8 +57822,9 @@ int QbItemInt(const char *id, int def) {
     char t[32];
     return ItemValueText(id, t, sizeof(t)) && t[0] ? atoi(t) : def;
 }
-// 0.23.0 (GI1): [Hints] AutoHideMs - the steps of the row "Hinweise ausblenden nach (ms)" (0 = until accept)
-const int kHaSteps[7] = {0, 3000, 4000, 6000, 8000, 10000, 15000};
+// 0.23.0 (GI1): [Hints] AutoHideMs - the steps of the row "Hinweise ausblenden nach (ms)"; 0.23.24 (HN2 F1 A): no 0
+// step any more (a running hint always hides after a time), 30 s added
+const int kHaSteps[7] = {3000, 4000, 6000, 8000, 10000, 15000, 30000};
 extern volatile LONG g_haMs;
 // value rows: the steps left / right walk through (as the item's argument), the step of the current value
 int QbValueCount(int val) {
@@ -57880,7 +57896,7 @@ void QbValueArg(int val, int i, char *o, size_t n) {
     case kQvSoTint: Out(o, n, "%d", i); break;              // 0.22.52
     case kQvScrollStep: Out(o, n, "%d", i + 1); break;      // 0.22.73 (M1a M2c) quick.step
     case kQvGiveDelay: Out(o, n, "%d", kGdDelaySteps[i < 0 || i > 6 ? 2 : i]); break;   // 0.22.99 (GS7) golden.delay
-    case kQvHintHide: Out(o, n, "%d", kHaSteps[i < 0 || i > 6 ? 3 : i]); break;          // 0.23.0 (GI1) hints.autohide
+    case kQvHintHide: Out(o, n, "%d", kHaSteps[i < 0 || i > 6 ? 2 : i]); break;          // 0.23.0 (GI1); 0.23.24: 2 = 6000
     case kQvUnlockStyle: Out(o, n, "%d", i); break;         // 0.23.3 (UX2) golden.style 0 .. 3
     case kQvHear: Out(o, n, "%s", kW8HearWord[i < 0 || i > 2 ? 0 : i]); break;   // 0.22.53 W11 (the row arg in front: QbHearArg)
     default: o[0] = 0;
@@ -65450,6 +65466,10 @@ const BYTE kHnOrigCall[5] = {0xe8, 0x31, 0xe0, 0xe1, 0xff};
 // g_hnOn = the call at 0x78bb0a is ours, each switch decides on its own which screens do not count
 volatile LONG g_hnWant = 1, g_hnUsWant = 0, g_hnOn = 0, g_hnSkips = 0;
 volatile LONG g_hnUnlockWant = 0;            // 0.23.4 (GR2): module Golden, golden.hold 0 (TruMenu_Module.h)
+// 0.23.24 (HN2 F2 A, open decision): [Hints] UnlockScreen as written (default 1); g_hnUsWant = the switch in effect =
+// NoFreeze and UnlockScreen - 23339 follows hints.nofreeze (module Golden reads g_hnUsWant unchanged)
+volatile LONG g_hnUsRaw = 1, g_hnRefused = 0;   // g_hnRefused: the hook bytes were neither the original nor ours
+void HnUsApply() { InterlockedExchange(&g_hnUsWant, g_hnWant && g_hnUsRaw ? 1 : 0); }
 DWORD g_hnLastSkip = 0;
 DWORD HnPopupClass() {
     DWORD mgr = 0, id = 0;
@@ -65544,6 +65564,7 @@ void HnTick() {
     if (!ok) {
         Log(0, "[Hints] NoFreeze / UnlockScreen %s refused - bytes at 0x%08lx / 0x%08lx are neither the original nor ours",
             want ? "on" : "off", kHnCall, kHnQuery);
+        InterlockedExchange(&g_hnRefused, 1);    // 0.23.24 (HN2): the rows say why (HintsRowWhy)
         InterlockedExchange(&g_hnWant, 0);
         InterlockedExchange(&g_hnUsWant, 0);
         InterlockedExchange(&g_hnUnlockWant, 0);
@@ -65563,6 +65584,7 @@ void ValHintsNoFreeze(char *o, size_t n) {
 bool RunHintsNoFreeze(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_hnWant != 0);
     InterlockedExchange(&g_hnWant, on ? 1 : 0);
+    HnUsApply();                             // 0.23.24 (HN2 F2 A): 23339 follows the same switch
     // 0.23.7 (GR3, owner test #tgr2: after a restart it was 1 again): the switch is written to TruMenu.ini now
     IniKeepInt("Hints", "NoFreeze", on ? 1 : 0);
     Log(1, "[Hints] hints.nofreeze %d: [Hints] NoFreeze=%d written to TruMenu.ini (kept after a restart)", on ? 1 : 0,
@@ -65603,6 +65625,14 @@ const ChCheck kHaChecks[] = {
     {0x008416d0, "000000e04d62503f"},                                  // 0.001 (double)
 };
 volatile LONG g_haMs = 6000, g_haSet = 0;
+// 0.23.24 (HN2 F1 A, open decision): a running hint always hides after a time - AutoHideMs 1000 .. 60000, 0 counts as
+// the default 6000; [Hints] AutoHideZero=1 = variant B (0 = the world runs, the hint stays until accept, as 0.23.0)
+const LONG kHaDefaultMs = 6000;
+volatile LONG g_haZeroOk = 0;
+LONG HaClampMs(long ms) {
+    if (ms <= 0) return g_haZeroOk ? 0 : kHaDefaultMs;
+    return ms < 1000 ? 1000 : (ms > 60000 ? 60000 : ms);
+}
 int g_haChecked = 0;                           // 0 = not yet, 1 = ok, -1 = failed
 bool HaOk() {
     if (g_haChecked) return g_haChecked > 0;
@@ -65673,26 +65703,40 @@ void HaPopupTick() {
 // 0.23.1 (MOD1): UsAutoHide (screen 23339 hidden after AutoHideMs with [Hints] UnlockScreen) is in TruMenu_Golden.cpp
 void ValHintsAutoHide(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_haMs)); }
 bool RunHintsAutoHide(const char *arg, char *o, size_t n) {
-    if (!arg || !*arg) { Out(o, n, "hints.autohide %ld ms (0 = until accept, 1000 .. 60000)", static_cast<LONG>(g_haMs)); return true; }
-    long ms = atol(arg);
-    ms = ms <= 0 ? 0 : (ms < 1000 ? 1000 : (ms > 60000 ? 60000 : ms));
+    if (!arg || !*arg) {
+        Out(o, n, "hints.autohide %ld ms (1000 .. 60000%s; only with hints.nofreeze 1)", static_cast<LONG>(g_haMs),
+            g_haZeroOk ? ", 0 = until accept" : "");
+        return true;
+    }
+    const LONG ms = HaClampMs(atol(arg));    // 0.23.24 (HN2 F1 A): 0 -> 6000 unless [Hints] AutoHideZero=1
     InterlockedExchange(&g_haMs, ms);
     IniKeepInt("Hints", "AutoHideMs", ms);
-    Log(1, "[Hints] hints.autohide %ld: with NoFreeze a hint hides itself after %ld ms (0 = until accept; [Hints] "
-           "AutoHideMs written)", ms, ms);
+    Log(1, "[Hints] hints.autohide %ld: with NoFreeze a hint hides itself after %ld ms ([Hints] AutoHideMs written; "
+           "AutoHideZero %ld)", ms, ms, static_cast<LONG>(g_haZeroOk));
     Out(o, n, "hints.autohide %ld ms ([Hints] AutoHideMs written to TruMenu.ini; needs hints.nofreeze 1)", ms);
     return true;
 }
-void ValHintsUnlockScreen(char *o, size_t n) { Out(o, n, "%d", g_hnOn && g_hnUsWant ? 1 : 0); }
+// 0.23.24 (HN2 F2 A): the row shows the switch as written; "waits for hints.nofreeze" while NoFreeze is off
+void ValHintsUnlockScreen(char *o, size_t n) {
+    Out(o, n, "%d%s", g_hnUsRaw ? 1 : 0, g_hnUsRaw && !g_hnWant ? " (waits for hints.nofreeze)" : "");
+}
 bool RunHintsUnlockScreen(const char *arg, char *o, size_t n) {
-    const bool on = BoolArg(arg, g_hnUsWant != 0);
-    InterlockedExchange(&g_hnUsWant, on ? 1 : 0);
+    const bool on = BoolArg(arg, g_hnUsRaw != 0);
+    InterlockedExchange(&g_hnUsRaw, on ? 1 : 0);
+    HnUsApply();
     IniKeepInt("Hints", "UnlockScreen", on ? 1 : 0);   // 0.23.7 (GR3): the same gap as hints.nofreeze (never written)
-    Log(1, "[Hints] hints.unlockscreen %d: [Hints] UnlockScreen=%d written to TruMenu.ini", on ? 1 : 0, on ? 1 : 0);
-    Out(o, n, "hints.unlockscreen %d requested (1 = the unlock screen 23339 lets the game run and hides after "
-        "hints.autohide; 0 = it stops the game until accept; [Hints] UnlockScreen=%d written to TruMenu.ini)", on ? 1 : 0,
-        on ? 1 : 0);
+    Log(1, "[Hints] hints.unlockscreen %d: [Hints] UnlockScreen=%d written to TruMenu.ini (in effect %ld: needs "
+           "hints.nofreeze)", on ? 1 : 0, on ? 1 : 0, static_cast<LONG>(g_hnUsWant));
+    Out(o, n, "hints.unlockscreen %d requested (1 = the unlock screen 23339 follows hints.nofreeze: runs and hides after "
+        "hints.autohide; 0 = it always stops the game until accept; [Hints] UnlockScreen=%d written to TruMenu.ini)",
+        on ? 1 : 0, on ? 1 : 0);
     return true;
+}
+// 0.23.24 (HN2): why a hints.* row is greyed ("" = usable) - the time, 23339 and the countdown need hints.nofreeze
+const char *HintsRowWhy(const char *id) {
+    if (g_hnRefused) return "hook bytes at 0x78bb0a differ (TruMenu.log [Hints])";
+    if (!_stricmp(id, "hints.nofreeze") || g_hnWant) return "";
+    return "needs hints.nofreeze 1 (off: accept as the original)";
 }
 // 0.23.1 (MOD1): [Golden] PdaEntry (GS5 B3, g_pda 3360 f8 entry 6) is in TruMenu_Golden.cpp
 struct PzPull {
@@ -82890,11 +82934,16 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_dpad, DpLockRead(ini) ? 0 : 1);   // 0.22.98 (GS6), DpadTick; 0.23.4 (GR2) [DLC2] DPadLock
     ModulesReadOptions(ini);                 // 0.23.1 (MOD1): [Modules], then [Golden] (TruMenu_Golden.cpp) and the others
     InterlockedExchange(&g_hnWant, OptInt(ini, "Hints", "NoFreeze") != 0 ? 1 : 0);            // 0.22.99 (GS7, A9)
-    InterlockedExchange(&g_hnUsWant, OptInt(ini, "Hints", "UnlockScreen") != 0 ? 1 : 0);      // 0.23.0 (GI1)
+    InterlockedExchange(&g_hnUsRaw, OptInt(ini, "Hints", "UnlockScreen") != 0 ? 1 : 0);       // 0.23.0 (GI1)
+    HnUsApply();                                 // 0.23.24 (HN2 F2 A): in effect = NoFreeze and UnlockScreen
     InterlockedExchange(&g_quitTruLink, OptInt(ini, "Quit", "AllowTruLink") != 0 ? 1 : 0);    // 0.23.9 (GQ1)
     {                                                                                          // 0.23.0 (GI1)
+        InterlockedExchange(&g_haZeroOk, OptInt(ini, "Hints", "AutoHideZero") != 0 ? 1 : 0);   // 0.23.24 (HN2 F1)
         const int ms = OptInt(ini, "Hints", "AutoHideMs");
-        InterlockedExchange(&g_haMs, ms <= 0 ? 0 : (ms < 1000 ? 1000 : (ms > 60000 ? 60000 : ms)));
+        InterlockedExchange(&g_haMs, HaClampMs(ms));
+        if (ms <= 0 && !g_haZeroOk)
+            Log(1, "[Hints] AutoHideMs %d in TruMenu.ini counts as %ld (a running hint hides after a time; "
+                   "[Hints] AutoHideZero=1 keeps 0 = until accept)", ms, kHaDefaultMs);
     }
     ToastReadOptions(ini);                                                           // 0.22.80 (ER0) [Toast]
     InterlockedExchange(&g_toastSolo, OptInt(ini, "Toast", "SoundSolo") != 0 ? 1 : 0);   // 0.22.83 (M44e-3 3): default 0
