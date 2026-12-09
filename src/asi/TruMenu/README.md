@@ -2973,6 +2973,43 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.26 - GS8: golden.hud recognises the HUD name of kind 5 in the exe (2026-12-09)
+
+Built on 0.23.25 into the workspace folder `local_results/gs8_0912/build` (not installed; md5 and size in the workspace
+`docs\Befund-GS8-0912.md`). Offline work: nothing of this build has been played.
+Why: the exe built from our catalogue plus entry `ours.tu77bd80` (golden shotgun HUD icon, PR-G, in game 2026-12-07)
+carries the TU's sixth case itself; `golden.hud` then refused its memory patch ("bytes ... are neither the original nor
+ours") and greyed the row - true, but misleading (MENU_TO_EXE "Open").
+
+- Module Golden, sub-module Port: `WnExeHasPort` recognises the exe form **by shape**, not by one address: `cmp eax,5`
+  at 0x77be4a, the jump table operand still 0x77bfa4 with its five original targets (0x77be5a .. 0x77bf33), and a
+  sixth entry right after the table (0x77bfb8, the int3 filler) that points at `push <name>; jmp 0x77bf6a` whose name
+  is `wp_dlc_gold_shotgun` (in the catalogue entry the code sits in the `.text` zero tail 0x83dc60). Read only, once
+  per run, one log line `[Golden] HUD name kind 5 is in tru.exe itself (ours.tu77bd80 ...) - golden.hud writes nothing`.
+- Then `WnTick` writes nothing, `menu golden.hud 0|1` answers "in the exe, nothing written" and leaves the switch, the
+  row note says `in exe` / `in der exe` (not greyed), the module line (`modules`) names it. The value still shows the switch (GR2).
+  With an exe without the entry nothing changes (the memory patch as before).
+- Checker `check_02326`; `check_02325` takes the 0.23.25 part as "before".
+
+Module / plugin missing: no other plugin is needed. Module Golden off = no row, no check. A half-patched exe (compare 5
+without the sixth case, or the reverse) stays "refused" as before.
+
+Not built (plan in the workspace finding, decisions open): B6 sixth entry of the loading-screen weapon choice (E18 /
+E23 decided, the draft `work/gs8a_0612/TruMenu_Golden.cpp` predates MOD1 / GR2 / UX2 and must be merged), RegiveMode
+(E19), SaveAfterUnlock (E20), PDA page 2 / ammo (E24 / E25), SnapId (E26).
+
+### TO TEST 0.23.26
+
+(Claude over TruLink and the log, workspace `docs\Befund-GS8-0912.md` section "Testanleitung")
+
+- [ ] GS8 T1 with the exe that holds `ours.tu77bd80`: `TruMenu.log` holds the line `[Golden] HUD name kind 5 is in
+      tru.exe itself` once, no `patch refused`; `menu modules` names `Port (HUD name kind 5) in exe (ours.tu77bd80)`.
+- [ ] GS8 T2 bar Level data -> Golden shotgun -> "HUD name golden shotgun": note `in exe`, not grey; `menu golden.hud
+      0` answers "nothing written", TruLink `read 0x77be4c 1` still `05`.
+- [ ] GS8 T3 in DLC 1 with the golden shotgun drawn: its own HUD icon (screenshot, region).
+- [ ] GS8 T4 with an exe without the entry: no "in tru.exe itself" line; `golden.hud 1` patches as before (`HUD name
+      kind 5 on`), the icon as in T3.
+
 ## 0.23.25 - CL2: Continue colours per DLC, ring glow tint; SND3 A/B rows as game guides (2026-12-09)
 
 Built on 0.23.24 into the workspace folder `local_results/cl2_0912/build` (not installed; md5 and size in the workspace

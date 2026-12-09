@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.25 (build CL2 2026-12-09, Continue colours: \"DLC n\" in the ring centre in "
+const char *const kVersion = "TruMenu 0.23.26 (build GS8 2026-12-09, golden.hud recognises the HUD name of kind 5 in "
+    "tru.exe itself (catalogue entry ours.tu77bd80: compare 5, sixth table entry in the int3 filler) and reports \"in "
+    "exe\" without writing; before: 0.23.25 CL2 2026-12-09, Continue colours: \"DLC n\" in the ring centre in "
     "its own colour per DLC ([Saves] ContinueLabelEsc 1, ContinueColorDlc1 / Dlc2), ring glow tint per target ([Saves] "
     "ContinueRingTint 0 = off until the picture is seen, ContinueRingCentreOnly 1; ring.find / ring.info / ring.tint / "
     "ring.reset); SND3: the A/B rows landing / voice / calls are game guides (the menu play makes no voice); before: "

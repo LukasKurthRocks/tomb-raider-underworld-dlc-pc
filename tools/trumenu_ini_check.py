@@ -12215,7 +12215,7 @@ def check_02325():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.25 (build CL2' not in ver or '0.23.24 HN2 ' not in ver:
+    if 'TruMenu 0.23.25 (build CL2' not in ver and '0.23.25 CL2 ' not in ver or '0.23.24 HN2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.25 CL2 part and keep the 0.23.24 HN2 part')
     for need in ('const DWORD kClImm = 0x0047760e, kClOrig = 0x0063d1f7;', '{0x0047760a, "c1e018 0d"},',
                  '{0x00477612, "d96c2418 03f9 89442454"},', '{0x004775b3, "83fb1b 0f8582000000 8074241b01"},',
@@ -12262,6 +12262,51 @@ def check_02325():
     return problems, 'CL2 + SND3 (label colour per DLC through 0x47760e only while TruMenu\'s; ring glow tint off by ' \
                      'default, chain [[[0xa13f58]+4]+0xc] + scan, clamped, menu only; A/B rows 22711 / 22713 / 26183 / ' \
                      '22714 are game guides)'
+
+
+def check_02326():
+    """0.23.26 (GS8, workspace docs/Befund-GS8-0912.md, DOC5 O0569): kVersion starts with 0.23.26 GS8 and keeps the
+    0.23.25 CL2 part. golden.hud recognises the exe form of catalogue entry ours.tu77bd80 by shape (compare 5, table
+    operand 0x77bfa4 unchanged, five original targets, sixth entry = push "wp_dlc_gold_shotgun"; jmp 0x77bf6a), once per
+    run, one log line; then WnTick writes nothing, RunGoldenHud writes nothing, the row note says "in exe", the row is
+    not greyed, the module state names it. ValGoldenHud still shows the switch (GR2). README section with TO TEST."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.26 (build GS8' not in ver and '0.23.26 GS8 ' not in ver or '0.23.25 CL2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.26 GS8 part and keep the 0.23.25 CL2 part')
+    golden = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    gold = fn_body(golden, 'bool WnCaseIsGold(')
+    for need in ('push != 0x68', 'jmp != 0xe9', 'at + 10 + rel == 0x0077bf6a',
+                 '"77705f646c635f676f6c645f73686f7467756e00"'):
+        if need not in gold: problems.append('TruMenu_Golden.cpp: WnCaseIsGold must hold %r' % need)
+    port = fn_body(golden, 'bool WnExeHasPort(')
+    for need in ('kind != 5', 'op != kWnTable', 't < 0x0077be5a || t > 0x0077bf33', 'ReadDword(kWnTable + 4 * 5, &sixth)',
+                 'WnCaseIsGold(sixth)'):
+        if need not in port: problems.append('TruMenu_Golden.cpp: WnExeHasPort must hold %r' % need)
+    if 'Write' in port or 'Write' in gold:
+        problems.append('TruMenu_Golden.cpp: the exe-form test must only read')
+    chk = fn_body(golden, 'void WnExeCheck(')
+    if 'static bool checked' not in chk or chk.count('Log(') != 1:
+        problems.append('TruMenu_Golden.cpp: WnExeCheck must run once per run with one log line')
+    tick = fn_body(golden, 'void WnTick(')
+    if not 0 <= tick.find('WnExeCheck();') < tick.find('if (g_wnExe) return;') < tick.find('WnWrite('):
+        problems.append('TruMenu_Golden.cpp: WnTick must check the exe form and return before any write')
+    run = fn_body(golden, 'bool RunGoldenHud(')
+    if not 0 <= run.find('if (g_wnExe) {') < run.find('InterlockedExchange(&g_wnWant'):
+        problems.append('TruMenu_Golden.cpp: RunGoldenHud must answer "in the exe" before it changes the switch')
+    if 'in der exe' not in fn_body(golden, 'bool GoldenHudNote(') or \
+            'g_wnExe || !g_wnRefused' not in fn_body(golden, 'bool GoldenItemWhy('):
+        problems.append('TruMenu_Golden.cpp: GoldenHudNote must say "in exe" and GoldenItemWhy must not grey it')
+    if 'in exe (ours.tu77bd80)' not in fn_body(golden, 'void GoldenModuleState('):
+        problems.append('TruMenu_Golden.cpp: GoldenModuleState must name the exe form')
+    if 'g_wnWant' not in fn_body(golden, 'void ValGoldenHud('):
+        problems.append('TruMenu_Golden.cpp: ValGoldenHud must still show the switch (GR2)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.26 - GS8' not in readme or '\n### TO TEST 0.23.26' not in readme:
+        problems.append('README.md: section "## 0.23.26 - GS8 ..." with "### TO TEST 0.23.26" missing')
+    return problems, 'GS8 (golden.hud: exe form of ours.tu77bd80 recognised by shape, once, read only; "in exe", ' \
+                     'nothing written)'
 
 
 def check_02283():
@@ -14347,6 +14392,10 @@ def main(argv):
     for p in cproblems325: print('Q02325 %s' % p)
     if not cproblems325: print('ok: 0.23.25 %s' % csummary325)
     problems += cproblems325
+    cproblems326, csummary326 = check_02326()   # 0.23.26 (GS8)
+    for p in cproblems326: print('Q02326 %s' % p)
+    if not cproblems326: print('ok: 0.23.26 %s' % csummary326)
+    problems += cproblems326
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
