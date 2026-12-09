@@ -232,6 +232,11 @@ bool BitmapScaleRead(DWORD bmp, float *xyz);
 bool BitmapScaleSet(DWORD bmp, const float *xyz, char *err, size_t n);
 bool BitmapColourRead(DWORD bmp, float *rgba);
 bool BitmapColourSet(DWORD bmp, const float *rgba, char *err, size_t n);
+// 0.23.34 (GSU1d): position property [W+0x24] of a UI widget (bitmap or text; vec3 vtable 0x851f10, back pointer
+// checked; setter 0x59c950) and the widget of a uitext member; game thread
+bool WidgetPosRead(DWORD w, float *xyz);
+bool WidgetPosSet(DWORD w, const float *xyz, char *err, size_t n);
+DWORD RgTextWidget(DWORD inst, DWORD member);
 // the unlock message's screens decide themselves whether they stop the game: 1 = ours, runs; 0 = ours, stops (as the
 // original); -1 = not ours (the core's [Hints] rules apply). screen = ScriptUIScreen (0 = unknown), scriptObj = its
 // script object (popup node +0x18 / ScriptUIScreen +0x240), cls = its script id (0 = unknown). Set by module Golden.

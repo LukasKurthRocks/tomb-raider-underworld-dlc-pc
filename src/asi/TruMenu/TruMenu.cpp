@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.33 (build RNG3 2026-12-09, the Continue ring glow in the picked DLC's label "
+const char *const kVersion = "TruMenu 0.23.34 (build GSU1d 2026-12-09, the golden box picture from its first frame - "
+    "texture before f10, veiled until a Present shows it (GSU1c) - and its layout 1 - 6, default 3 above ([Golden] "
+    "UnlockBoxLayout / ImagePos / ImageSize / ImageAlpha / ImageLayer, golden.box.layout); [Hints] AcceptClosesTimed "
+    "default 1; before: 0.23.33 RNG3 2026-12-09, the Continue ring glow in the picked DLC's label "
     "colour through a white copy of texture 11 ([Saves] ContinueRingGold, save.contringgold; the second glow keeps its "
     "look); before: 0.23.32 MRG3 2026-12-09, one build of GSU1b (hint box picture: source size, "
     "white frame hidden), HN5b (the A that accepts a hint does not make Lara jump, [Hints] AcceptNoJump / "
@@ -1491,9 +1494,10 @@ const OptDef kOpts[] = {
                                    "hint.close); 0 = accept hides only the prompt line, the box goes after its time.\n"
                                    "Only with NoFreeze=1; top-right hints and hints with the game's own time are not "
                                    "touched"},
-    {"Hints", "AcceptClosesTimed", "0", "(HN5b, hints.acceptclosestimed): 1 = accept also closes a hint with the game's "
+    {"Hints", "AcceptClosesTimed", "1", "(HN5b, hints.acceptclosestimed): 1 = accept also closes a hint with the game's "
                                         "own time (hint_05, 10 s) at once;\n0 = as the original, accept takes only its "
-                                        "button line. Only with NoFreeze=1"},
+                                        "button line. Only with NoFreeze=1. 0.23.34: default 1 (owner 2026-12-09, HN5 F5:\n"
+                                        "DLC 2 hints run their time and end when it is over or a button is pressed)"},
     {"Hints", "AcceptNoJump", "1", "(HN5b, hints.acceptnojump): 1 = the pad A that accepts a hint (prompt shown) does "
                                    "not make Lara jump\n(chart condition 152 gets action 52 without 'pressed' until A "
                                    "is released); 0 = as 0.23.28. Only with NoFreeze=1; pad only"},
@@ -36913,6 +36917,45 @@ bool BitmapScaleSet(DWORD bmp, const float *xyz, char *err, size_t n) {
     }
     return true;
 }
+// 0.23.34 (GSU1d): a UI widget's position [W+0x24] = W+0xa0 - built in the widget ctor 0x5ad590 like the scale
+// (0x5ad70a lea eax,[esi+0xa0]; 0x5ad710 mov [esi+0x24],eax; 0x5ad71f mov [eax+0x24],esi = points back; 0x5ad722 ..
+// 0x5ad75e first value through its slot 7 [vt+0x1c], as the scale at 0x5ad771 .. 0x5ad776). Taken only when the property
+// has the vec3 vtable 0x851f10 and points back to the widget; bitmaps and texts alike (uitext = the same ctor 🔶,
+// checked by the back pointer at run time). The meaning "position" rests on the uibitmap init +0x1c / +0x20 / +0x24
+// (tools/dlc_screen_panel.py); the first read on m9 is logged against its init -4.1 / -7.025 / 0.
+DWORD WidgetVecProp(DWORD w, DWORD at) {
+    DWORD prop = 0;
+    if (!w || !ReadDword(w + at, &prop) || !prop || !RgIs(prop, kBmScaleVt) || !RgIs(prop + 0x24, w)) return 0;
+    return prop;
+}
+bool WidgetPosRead(DWORD w, float *xyz) {
+    const DWORD prop = WidgetVecProp(w, 0x24);
+    return prop && ReadFloats(prop + 0x10, xyz, 3);
+}
+bool WidgetPosSet(DWORD w, const float *xyz, char *err, size_t n) {
+    if (!BmChecked(&g_bmScaleChk, kBmScaleChecks, sizeof(kBmScaleChecks) / sizeof(kBmScaleChecks[0]), "scale", err, n))
+        return false;
+    const DWORD prop = WidgetVecProp(w, 0x24);
+    float v[4] = {xyz[0], xyz[1], xyz[2], 0.0f};
+    if (!prop || !ReadFloats(prop + 0x1c, v + 3, 1)) {
+        Out(err, n, "widget 0x%08lx: no position property (vtable 0x851f10 at [W+0x24] pointing back)", w);
+        return false;
+    }
+    __try {
+        reinterpret_cast<BmVecSetFn>(kBmScaleSet)(reinterpret_cast<void *>(prop), nullptr, v);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        Out(err, n, "EXCEPTION in 0x59c950 (position, caught)");
+        return false;
+    }
+    return true;
+}
+// 0.23.34 (GSU1d): the widget of a uitext member (handle vtable 0x847a0c, widget vtable 0x8533ac); 0 = not built
+DWORD RgTextWidget(DWORD inst, DWORD member) {
+    DWORD w = 0;
+    if (!RgIs(inst + member, kRgTextHandleVt) || !ReadDword(inst + member + 4, &w) || !w) return 0;
+    return RgIs(w, kRgTextVt) ? w : 0;
+}
 bool BitmapColourRead(DWORD bmp, float *rgba) {
     return bmp && RgIs(bmp, kRgBitmapVt) && RgReadColour(bmp, rgba);
 }
@@ -51707,8 +51750,8 @@ const Item kItems[] = {
                                    "goes after hints.autohide; only with hints.nofreeze 1", false, ValHintsAcceptCloses,
      RunHintsAcceptCloses},
     {"hints.acceptclosestimed", "bool", "(HN5b) [Hints] AcceptClosesTimed: 1 = accept also closes a hint with the "
-                                        "game's own time (hint_05, 10 s) at once; 0 = as the original (accept takes "
-                                        "only the button line); only with hints.nofreeze 1", false,
+                                        "game's own time (hint_05, 10 s) at once (default since 0.23.34); 0 = as the "
+                                        "original (accept takes only the button line); only with hints.nofreeze 1", false,
      ValHintsAcceptClosesTimed, RunHintsAcceptClosesTimed},
     {"hints.acceptnojump", "bool", "(HN5b) [Hints] AcceptNoJump: 1 = the pad A that accepts a hint does not make Lara "
                                    "jump (condition 152 gets the jump without 'pressed' until A is released); 0 = as "
@@ -67644,7 +67687,7 @@ bool HcNote(DWORD node, unsigned __int64 now, DWORD timeBits) {
 volatile LONG g_haAccept = 1;                  // [Hints] AcceptCloses
 // (HN5b, HN5 F5 open with the owner): [Hints] AcceptClosesTimed (default 0) - accept also closes a hint with the game's
 // own time (hint_05, 10 s) at once; 0 = as the original, accept takes only the button line
-volatile LONG g_haTimedAccept = 0;
+volatile LONG g_haTimedAccept = 1;          // 0.23.34: default 1 (owner, HN5 F5)
 // 0.23.28 (HN5, owner 2026-12-09 21:00 "lass die ganz da bitte"): hint.show ... 0 (module Golden, HintBench) = our
 // bench hint keeps -1 (no AutoHideMs) and goes on accept; set by module Golden (TruMenu_Module.h)
 volatile LONG g_haKeepBench = 0;

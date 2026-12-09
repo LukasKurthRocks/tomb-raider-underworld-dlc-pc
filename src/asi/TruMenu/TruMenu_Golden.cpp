@@ -1345,6 +1345,35 @@ volatile LONG g_ustHold = 1;                // 0.23.4 (GR2): [Golden] UnlockHold
 // 0.23.30 (GSU1): styles 4 / 5 = the bench box - [Golden] UnlockBoxText / Colour / Image / Sec / Hold / ImageId
 volatile LONG g_boxText = 0, g_boxImage = 1, g_boxSec = 0, g_boxHold = 0, g_boxImageId = 0;
 char g_boxColour[16] = "gold";
+// 0.23.34 (GSU1d, owner 2026-12-09 23:24 / 23:50 "Ja, starte" = default 3): the picture's place in the style-5 box.
+// Six layouts (workspace preview local_results\bautest_0912\fps\gold_layout_varianten.png); every value of the table
+// is a starting value in UI units, not measured (the box's units per pixel are not read yet) - the live test sets them
+// with golden.box.pos / size and they go into this table. Picture position = m9's own position (init -4.1 / -7.025)
+// + dx / dy; text = m1 where f10 put it (textF10 1) or where it was before f10 (0) + textDx. Layer: m9's z = m1's z
+// -/+ 1 (front / behind 🔶 - whether z orders UI bitmaps is not proven, the live test shows it). Lines: empty lines
+// above / below the sentence so the box grows (🔶 the box sizes by its text, as hint.text's "keeps its size" hints).
+struct BoxLayout {
+    const char *name;
+    float dx, dy, w, h;                      // picture offset from m9's init / size (0 = the source's own, GSU1b)
+    LONG alpha, layer;                       // percent / 0 front, 1 behind
+    bool textF10;                            // text where f10 moved it (picture left) or where it was
+    float textDx;
+    LONG linesTop, linesBottom;
+};
+const BoxLayout kBoxLayouts[] = {
+    {"left", 0.0f, 0.0f, 0.0f, 0.0f, 100, 0, true, 0.0f, 0, 0},
+    {"right", 12.0f, 0.0f, 0.0f, 0.0f, 100, 0, false, -1.0f, 0, 0},
+    {"above", 5.5f, -2.0f, 0.0f, 0.0f, 100, 0, false, 0.0f, 2, 0},
+    {"below", 5.5f, 2.6f, 0.0f, 0.0f, 100, 0, false, 0.0f, 0, 2},
+    {"behind", 5.5f, 0.0f, 6.4f, 3.0f, 35, 1, false, 0.0f, 0, 0},
+    {"slightly behind", 0.0f, 0.0f, 0.0f, 0.0f, 60, 1, false, 2.0f, 0, 0},
+};
+const LONG kBoxLayoutCount = 6, kBoxLayoutDefault = 3;
+volatile LONG g_boxLayout = kBoxLayoutDefault;
+// fine values over the layout: [Golden] UnlockBoxImagePos "dx dy" / UnlockBoxImageSize "w h" (empty = the layout's),
+// UnlockBoxImageAlpha 0 .. 100 / UnlockBoxImageLayer 0 | 1 (-1 = the layout's)
+char g_boxPos[32] = "", g_boxSize[32] = "";
+volatile LONG g_boxAlpha = -1, g_boxLayer = -1;
 bool UstIsBoxStyle(LONG s) { return s == 4 || s == 5; }
 int g_ustChecked = 0;                       // 0 = not yet, 1 = ok, -1 = failed
 struct UstState {
@@ -1822,6 +1851,12 @@ struct HbState {
     AcceptWatch picAccept;                  // 0.23.32 (MRG3 A12): accept puts the fit back, a pause keeps it
     DWORD picBmp, frameBmp, picOldId;
     float scaleOld[3], colourOld[4];
+    // 0.23.34 (GSU1c): m9 veiled (alpha 0) until its texture is seen at the next Present; (GSU1d) layout: m9 position /
+    // colour and m1 (text) position as they were, for HbPictureBack
+    bool veil, picColourSaved, posSaved, textSaved;
+    LONG veilFrame, veilLooks;
+    DWORD picWant, textW, veilAt;
+    float picColourOld[4], posOld[3], textOld[3], textF10[3];
 };
 HbState g_hb = {};
 void HbModeRestore(const char *why) {
@@ -1895,18 +1930,172 @@ void HbColourBack(const char *why) {
 }
 void HbPictureFit(DWORD data, DWORD bmp, DWORD oldId, DWORD id);   // (GSU1b), below
 bool HbPictureSize(DWORD id, float *wh, char *src, size_t n);       // (GSU1b), after HudIconId
-// f10 on our hint (m9 + m10 shown), then m9's texture when hint.image <id> asked for one
+void HbLayoutApply(DWORD data, const char *why);   // 0.23.34 (GSU1d), below
+void HbLayoutBefore(DWORD data, DWORD bmp);        // 0.23.34 (GSU1d), below
+void HbVeil(DWORD bmp);                            // 0.23.34 (GSU1c), below
+// f10 on our hint (m9 + m10 shown) with m9's texture when hint.image <id> asked for one.
+// 0.23.34 (GSU1c, owner 23:23 "für sehr kurze Zeit die Silhouette von Lara"): until 0.23.33 the texture went in AFTER
+// f10 (log 23:22:39 .771 texture, .778 'f10 ran'), and f10 = m9 / m10 (8,89) f4 + m1 f25 / f26 sets no texture
+// (gb_9.txt func 10) - picture 76 was shown for the frames between. Now: texture + fit while m9 is still hidden (f0
+// hid it), m9 veiled (alpha 0), then f10, the texture read again right after f10 (a reset is logged and undone), and
+// m9 shown only at a later Present with the texture still ours (HbVeilTick). Every write logs the Present number.
 bool HbImageShow(DWORD screen, char *err, size_t n) {
-    DWORD sid = 0, data = 0, old = 0;
+    DWORD sid = 0, data = 0, old = 0, now = 0;
     if (!PullOk()) { Out(err, n, "script call checks failed (puzzle.pull)"); return false; }
-    if (!UsCallVt(screen, kHbVtImage, &sid, err, n)) return false;
     const DWORD want = g_hb.imageId ? g_hb.imageId : g_hbImageId;   // 0.23.30 (GSU1): the unlock box's picture first
+    if (!ReadDword(screen + 0xc, &data)) data = 0;
+    DWORD bmp = want && data ? RgBitmap(data, kHbImageMember) : 0;
+    const bool before = bmp != 0;
+    if (g_hb.imageId && data) HbLayoutBefore(data, bmp);   // 0.23.34 (GSU1d): m9 / m1 positions before f10
+    if (before) {
+        if (!BitmapTexture(bmp, want, &old, err, n)) return false;
+        Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu before f10 (present %ld, m9 still hidden)",
+            bmp, old, want, static_cast<LONG>(g_dpFrame));
+        if (want != kHbGamePicture) HbPictureFit(data, bmp, old, want);   // (GSU1b)
+        HbVeil(bmp);
+    }
+    if (!UsCallVt(screen, kHbVtImage, &sid, err, n)) return false;
     if (!want) return true;
-    const DWORD bmp = ReadDword(screen + 0xc, &data) && data ? RgBitmap(data, kHbImageMember) : 0;
-    if (!BitmapTexture(bmp, want, &old, err, n)) return false;
-    Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu", bmp, old, want);
-    if (want != kHbGamePicture) HbPictureFit(data, bmp, old, want);   // (GSU1b)
+    if (!before) {
+        // m9 had no bitmap before f10 (not seen so far): the old order, veiled at once
+        bmp = data ? RgBitmap(data, kHbImageMember) : 0;
+        if (!BitmapTexture(bmp, want, &old, err, n)) return false;
+        Log(1, "[HintBench] picture m9 (bitmap 0x%08lx): texture %lu -> %lu after f10 (present %ld; no bitmap before)",
+            bmp, old, want, static_cast<LONG>(g_dpFrame));
+        HbVeil(bmp);
+        if (want != kHbGamePicture) HbPictureFit(data, bmp, old, want);
+    } else if (BitmapTexture(bmp, 0, &now, err, n) && now != want) {
+        Log(1, "[HintBench] picture m9: f10 set the texture back to %lu (present %ld) - %lu again (GSU1c)", now,
+            static_cast<LONG>(g_dpFrame), want);
+        BitmapTexture(bmp, want, &now, err, n);
+    } else {
+        Log(1, "[HintBench] picture m9: texture %lu kept through f10 (present %ld, GSU1c)", want,
+            static_cast<LONG>(g_dpFrame));
+    }
+    if (before) {
+        // f10's (8,89) f4 shows m9 / m10 - whether it resets their colour is not read: veil and fit once more
+        HbVeil(bmp);
+        if (want != kHbGamePicture) HbPictureFit(data, bmp, old, want);
+    }
+    if (g_hb.imageId) HbLayoutApply(data, "f10");   // 0.23.34 (GSU1d): the unlock box only
     return true;
+}
+// 0.23.34 (GSU1c): m9 alpha 0 (its colour kept for HbPictureBack / the unveil)
+void HbVeil(DWORD bmp) {
+    char err[96] = "";
+    if (!g_hb.picColourSaved) g_hb.picColourSaved = BitmapColourRead(bmp, g_hb.picColourOld);
+    if (!g_hb.picColourSaved) { Log(0, "[HintBench] picture veil: m9 colour not readable - not veiled (GSU1c)"); return; }
+    const float clear[4] = {g_hb.picColourOld[0], g_hb.picColourOld[1], g_hb.picColourOld[2], 0.0f};
+    if (!BitmapColourSet(bmp, clear, err, sizeof(err))) { Log(0, "[HintBench] picture veil: %s (GSU1c)", err); return; }
+    g_hb.veil = true;
+    g_hb.veilFrame = g_dpFrame;
+    g_hb.veilLooks = 0;
+    g_hb.picWant = 0;
+    if (!BitmapTexture(bmp, 0, &g_hb.picWant, err, sizeof(err))) g_hb.picWant = 0;
+    if (!g_hb.picBmp) g_hb.picBmp = bmp;
+    g_hb.veilAt = GetTickCount();
+    Log(1, "[HintBench] picture veil: m9 alpha 0 at present %ld (texture %lu)", static_cast<LONG>(g_hb.veilFrame),
+        g_hb.picWant);
+}
+// ---- 0.23.34 (GSU1d): the layout of the unlock box's picture (kBoxLayouts + the fine values) ----
+const DWORD kHbTextMember = 0x10;           // m1 uidebugtext (f10: op0f 16 -> f25 / f26 = moved right)
+void HbLayoutValues(BoxLayout *o, LONG *index) {
+    LONG k = g_boxLayout;
+    if (k < 1 || k > kBoxLayoutCount) k = kBoxLayoutDefault;
+    *index = k;
+    *o = kBoxLayouts[k - 1];
+    float a = 0.0f, b = 0.0f;
+    if (g_boxPos[0] && sscanf_s(g_boxPos, "%f %f", &a, &b) == 2) { o->dx = a; o->dy = b; }
+    if (g_boxSize[0] && sscanf_s(g_boxSize, "%f %f", &a, &b) == 2 && a > 0.0f && b > 0.0f && a <= 20.0f && b <= 20.0f) {
+        o->w = a;
+        o->h = b;
+    }
+    if (g_boxAlpha >= 0 && g_boxAlpha <= 100) o->alpha = g_boxAlpha;
+    if (g_boxLayer == 0 || g_boxLayer == 1) o->layer = g_boxLayer;
+}
+// m9's alpha when shown: the bench's own colour, the unlock box's times the layout's percent
+float HbPictureAlpha() {
+    const float own = g_hb.picColourSaved ? g_hb.picColourOld[3] : 1.0f;
+    if (!g_hb.imageId) return own;
+    BoxLayout l = {};
+    LONG k = 0;
+    HbLayoutValues(&l, &k);
+    return own * static_cast<float>(l.alpha) / 100.0f;
+}
+// before f10: m9's position (its init) and m1's (where the text stands without a picture)
+void HbLayoutBefore(DWORD data, DWORD bmp) {
+    const DWORD tw = RgTextWidget(data, kHbTextMember);
+    if (bmp && !g_hb.posSaved) g_hb.posSaved = WidgetPosRead(bmp, g_hb.posOld);
+    if (tw && !g_hb.textSaved) {
+        g_hb.textW = tw;
+        g_hb.textSaved = WidgetPosRead(tw, g_hb.textOld);
+    }
+    Log(1, "[HintBench] layout (GSU1d): before f10 m9 position [B+0x24] %s %.3f %.3f %.3f (init -4.100 -7.025 0.000), "
+           "m1 text widget 0x%08lx position %s %.3f %.3f %.3f", g_hb.posSaved ? "reads" : "NOT readable",
+        g_hb.posOld[0], g_hb.posOld[1], g_hb.posOld[2], tw, g_hb.textSaved ? "reads" : "NOT readable", g_hb.textOld[0],
+        g_hb.textOld[1], g_hb.textOld[2]);
+}
+// put m9 (position, size, z) and m1 (position) where the layout says; m9's alpha only at the unveil (HbVeilTick)
+void HbLayoutApply(DWORD data, const char *why) {
+    BoxLayout l = {};
+    LONG k = 0;
+    HbLayoutValues(&l, &k);
+    char err[96] = "", pic[96] = "kept", size[64] = "kept", text[96] = "kept (f10's)";
+    const DWORD bmp = RgBitmap(data, kHbImageMember);
+    if (!bmp || !g_hb.posSaved) {
+        Log(0, "[HintBench] layout %ld '%s' (%s): m9 %s - picture stays where f10 put it", k, l.name, why,
+            bmp ? "position not readable" : "has no bitmap");
+        return;
+    }
+    float tz = g_hb.posOld[2];
+    if (g_hb.textSaved && g_hb.textW == RgTextWidget(data, kHbTextMember)) {
+        float now[3] = {};
+        if (WidgetPosRead(g_hb.textW, now)) {
+            if (!g_hb.textF10[0] && !g_hb.textF10[1]) memcpy(g_hb.textF10, now, sizeof(now));
+            const float *base = l.textF10 ? g_hb.textF10 : g_hb.textOld;
+            const float t[3] = {base[0] + l.textDx, base[1], base[2]};
+            tz = t[2];
+            if (!l.textF10 || l.textDx != 0.0f)
+                Out(text, sizeof(text), "%.2f %.2f %s", t[0], t[1], WidgetPosSet(g_hb.textW, t, err, sizeof(err)) ? "set" : err);
+        }
+    }
+    const float p[3] = {g_hb.posOld[0] + l.dx, g_hb.posOld[1] + l.dy, l.layer ? tz + 1.0f : tz - 1.0f};
+    Out(pic, sizeof(pic), "%.2f %.2f z %.2f %s", p[0], p[1], p[2], WidgetPosSet(bmp, p, err, sizeof(err)) ? "set" : err);
+    if (l.w > 0.0f && l.h > 0.0f && g_hb.scaleSaved) {
+        const float wh[3] = {l.w, l.h, g_hb.scaleOld[2]};
+        Out(size, sizeof(size), "%.2f x %.2f %s", l.w, l.h, BitmapScaleSet(bmp, wh, err, sizeof(err)) ? "set" : err);
+    }
+    Log(1, "[HintBench] layout %ld '%s' (%s, present %ld): m9 at %s, size %s, alpha %ld %%, %s; m1 text %s", k, l.name,
+        why, static_cast<LONG>(g_dpFrame), pic, size, l.alpha, l.layer ? "behind the text (z +1)" : "in front (z -1)",
+        text);
+}
+// game thread, every frame while veiled: show m9 at a later Present (>= 150 ms after the veil for f10's 0.1 s text
+// move) with its texture still ours; a texture not ours is set again and logged with the Present number
+void HbVeilTick(DWORD screen) {
+    if (!g_hb.veil) return;
+    DWORD data = 0, id = 0;
+    char err[96] = "";
+    const LONG frame = g_dpFrame;
+    ++g_hb.veilLooks;
+    const bool alive = ReadDword(screen + 0xc, &data) && data && RgBitmap(data, kHbImageMember) == g_hb.picBmp;
+    if (!alive) { g_hb.veil = false; return; }
+    if (BitmapTexture(g_hb.picBmp, 0, &id, err, sizeof(err)) && g_hb.picWant && id != g_hb.picWant && g_hb.veilLooks < 120) {
+        Log(1, "[HintBench] picture veil: texture %lu at present %ld (not %lu) - set again, still veiled (GSU1c)", id,
+            frame, g_hb.picWant);
+        BitmapTexture(g_hb.picBmp, g_hb.picWant, &id, err, sizeof(err));
+        g_hb.veilFrame = frame;
+        return;
+    }
+    const bool early = frame == g_hb.veilFrame || GetTickCount() - g_hb.veilAt < 150;
+    if (early && g_hb.veilLooks < 120) return;
+    g_hb.veil = false;
+    if (g_hb.imageId) HbLayoutApply(data, "unveil");
+    const float a = HbPictureAlpha();
+    const float rgba[4] = {g_hb.picColourOld[0], g_hb.picColourOld[1], g_hb.picColourOld[2], a};
+    const bool ok = BitmapColourSet(g_hb.picBmp, rgba, err, sizeof(err));
+    Log(ok ? 1 : 0, "[HintBench] picture shown at present %ld (%ld presents after the veil, %ld looks): texture %lu, "
+           "alpha %.2f%s%s (GSU1c)", frame, frame - g_hb.veilFrame, g_hb.veilLooks, id, a, ok ? "" : " - not set: ",
+        ok ? "" : err);
 }
 // (GSU1b) m9 to the source picture's size, m10 (white frame) alpha 0; what was there is kept for HbPictureBack
 void HbPictureFit(DWORD data, DWORD bmp, DWORD oldId, DWORD id) {
@@ -1956,6 +2145,12 @@ void HbPictureBack(const char *why) {
     if (g_hb.picOldId) BitmapTexture(g_hb.picBmp, g_hb.picOldId, &old, err, sizeof(err));
     if (g_hb.colourSaved && RgBitmap(data, kHbFrameMember) == g_hb.frameBmp)
         BitmapColourSet(g_hb.frameBmp, g_hb.colourOld, err, sizeof(err));
+    // 0.23.34 (GSU1c / GSU1d): m9's colour (veil / layout alpha), position and m1's position as f10 left them
+    g_hb.veil = false;
+    if (g_hb.picColourSaved) BitmapColourSet(g_hb.picBmp, g_hb.picColourOld, err, sizeof(err));
+    if (g_hb.posSaved) WidgetPosSet(g_hb.picBmp, g_hb.posOld, err, sizeof(err));
+    if (g_hb.textSaved && (g_hb.textF10[0] || g_hb.textF10[1]) && g_hb.textW == RgTextWidget(data, kHbTextMember))
+        WidgetPosSet(g_hb.textW, g_hb.textF10, err, sizeof(err));
     Log(1, "[HintBench] picture back (%s): m9 %.2f x %.2f texture %lu, m10 colour back%s%s (GSU1b)", why,
         g_hb.scaleOld[0], g_hb.scaleOld[1], g_hb.picOldId, err[0] ? "; " : "", err);
 }
@@ -2203,6 +2398,7 @@ void HbTick() {
         else if (now - g_hb.wroteAt > 1000) HbModeRestore("timeout 1000 ms");
     }
     if (node && g_hb.imagePending && !g_hb.section9) HbImagePending(screen);   // 0.23.28b: after f8 set the form
+    if (node && g_hb.veil) HbVeilTick(screen);                                 // 0.23.34 (GSU1c)
     if (node && g_hb.picChanged) HbPictureWatch(screen);                       // (GSU1b)
     if (node || now - g_hb.since < 2000) return;
     Log(1, "[HintBench] our hint is gone (%lu ms after the add, %lu text changes)", now - g_hb.since, g_hb.texts);
@@ -2439,16 +2635,29 @@ int UstBoxOwner(DWORD screen, DWORD scriptObj) {
     return g_boxHold ? 0 : 1;                // 1 = runs, 0 = stops until accept
 }
 // the hint.show argument: "{c}<sentence>{/} 1 <s>" or "{c}<name>{/}\n{c}<sentence>{/} 1 <s>"
-void UstBoxCompose(char *o, size_t n) {
-    char sentence[96] = "", title[96] = "", colour[16] = "gold";
+// 0.23.34 (GSU1d): with a picture, the layout's empty lines above / below (the box grows with its text 🔶)
+void UstBoxLines(LONG count, char *o, size_t n) {
+    size_t w = 0;
+    for (LONG i = 0; i < count && i < 6 && w + 2 < n; ++i) o[w++] = '\n';
+    o[w] = 0;
+}
+void UstBoxCompose(char *o, size_t n, bool picture) {
+    char sentence[96] = "", title[96] = "", colour[16] = "gold", top[8] = "", bottom[8] = "";
     DWORD rgb = 0;
+    if (picture) {
+        BoxLayout l = {};
+        LONG k = 0;
+        HbLayoutValues(&l, &k);
+        UstBoxLines(l.linesTop, top, sizeof(top));
+        UstBoxLines(l.linesBottom, bottom, sizeof(bottom));
+    }
     if (EscColourParse(g_boxColour, &rgb)) strncpy_s(colour, sizeof(colour), g_boxColour, _TRUNCATE);
     UstSentence(sentence, sizeof(sentence));
     const LONG sec = g_boxSec;
-    if (!g_boxText) { Out(o, n, "{%s}%s{/} 1 %ld", colour, sentence, sec); return; }
+    if (!g_boxText) { Out(o, n, "%s{%s}%s{/}%s 1 %ld", top, colour, sentence, bottom, sec); return; }
     if (!As3GameText(kUstTitleTextId, title, sizeof(title), nullptr, nullptr) || !title[0])
         strncpy_s(title, sizeof(title), "GOLDEN SHOTGUN", _TRUNCATE);
-    Out(o, n, "{%s}%s{/}\n{%s}%s{/} 1 %ld", colour, title, colour, sentence, sec);
+    Out(o, n, "%s{%s}%s{/}\n{%s}%s{/}%s 1 %ld", top, colour, title, colour, sentence, bottom, sec);
 }
 bool UstBoxOpen(LONG style, const char *why) {
     if (g_box.on) { Log(1, "[Golden] unlock style %ld (%s): our box is still up - not added twice", style, why); return true; }
@@ -2464,7 +2673,7 @@ bool UstBoxOpen(LONG style, const char *why) {
             Log(1, "[Golden] unlock style 5 (%s): no proven picture id of the golden shotgun - %s; shown as style 4 "
                    "(nothing guessed)", why, reason);
     }
-    UstBoxCompose(arg, sizeof(arg));
+    UstBoxCompose(arg, sizeof(arg), imageId != 0);
     RunHintShow(arg, answer, sizeof(answer));
     if (!g_hb.style) {
         Log(0, "[Golden] unlock style %ld (%s): the box was not added - %s; screen 23339 instead", style, why, answer);
@@ -2605,6 +2814,80 @@ bool RunBoxImageId(const char *arg, char *o, size_t n) {
     Out(o, n, "[Golden] UnlockBoxImageId = %lu (style 5 / hint.image golden)", id);
     return true;
 }
+// ---- 0.23.34 (GSU1d): golden.box.layout / pos / size / alpha / layer - at once on an open style-5 box ----
+// the open unlock box with its picture: layout and alpha again (empty lines only at the next box); text for the answer
+void BoxLayoutNow(char *note, size_t n) {
+    DWORD screen = 0, data = 0;
+    char err[96] = "";
+    const DWORD node = g_box.on && g_hb.imageId ? PopupFindNode(kHbName, &screen) : 0;
+    if (!node || node != g_hb.node || !screen || !ReadDword(screen + 0xc, &data) || !data || !g_hb.picBmp) {
+        Out(note, n, "next golden.screen / unlock");
+        return;
+    }
+    HbLayoutApply(data, "setting changed");
+    if (g_hb.veil) { Out(note, n, "open box: applied (picture still veiled)"); return; }
+    const float rgba[4] = {g_hb.picColourOld[0], g_hb.picColourOld[1], g_hb.picColourOld[2], HbPictureAlpha()};
+    const bool ok = !g_hb.picColourSaved || BitmapColourSet(g_hb.picBmp, rgba, err, sizeof(err));
+    Out(note, n, "open box: applied%s%s; empty lines from the next box", ok ? "" : ", alpha not set: ", ok ? "" : err);
+}
+void ValBoxLayout(char *o, size_t n) {
+    BoxLayout l = {};
+    LONG k = 0;
+    HbLayoutValues(&l, &k);
+    Out(o, n, "%ld %s", k, l.name);
+}
+bool RunBoxLayout(const char *arg, char *o, size_t n) {
+    char note[128] = "";
+    if (!arg || !arg[0]) {
+        Out(o, n, "golden.box.layout 1 left | 2 right | 3 above (default) | 4 below | 5 behind 35 %% | 6 slightly behind 60 %%");
+        return true;
+    }
+    const LONG v = atol(arg);
+    if (v < 1 || v > kBoxLayoutCount) { Out(o, n, "golden.box.layout: 1 .. 6"); return true; }
+    InterlockedExchange(&g_boxLayout, v);
+    IniKeepInt("Golden", "UnlockBoxLayout", v);
+    BoxLayoutNow(note, sizeof(note));
+    Log(1, "[Golden] UnlockBoxLayout = %ld '%s' (%s)", v, kBoxLayouts[v - 1].name, note);
+    Out(o, n, "[Golden] UnlockBoxLayout = %ld %s (%s)", v, kBoxLayouts[v - 1].name, note);
+    return true;
+}
+// "a b" (two numbers) or "off" / empty = the layout's value
+bool RunBoxPair(char *var, size_t size, const char *key, const char *arg, char *o, size_t n) {
+    char note[128] = "";
+    float a = 0.0f, b = 0.0f;
+    if (!arg || !arg[0]) { Out(o, n, "[Golden] %s = %s (two numbers, off = the layout's)", key, var[0] ? var : "layout"); return true; }
+    const bool off = !_stricmp(arg, "off");
+    if (!off && sscanf_s(arg, "%f %f", &a, &b) != 2) { Out(o, n, "golden.box: %s needs two numbers or off", key); return true; }
+    if (off) var[0] = 0;
+    else Out(var, size, "%.2f %.2f", a, b);
+    IniKeep("Golden", key, var);
+    BoxLayoutNow(note, sizeof(note));
+    Log(1, "[Golden] %s = '%s' (%s)", key, var, note);
+    Out(o, n, "[Golden] %s = %s (%s)", key, var[0] ? var : "layout", note);
+    return true;
+}
+void ValBoxPos(char *o, size_t n) { Out(o, n, "%s", g_boxPos[0] ? g_boxPos : "layout"); }
+bool RunBoxPos(const char *a, char *o, size_t n) { return RunBoxPair(g_boxPos, sizeof(g_boxPos), "UnlockBoxImagePos", a, o, n); }
+void ValBoxSize(char *o, size_t n) { Out(o, n, "%s", g_boxSize[0] ? g_boxSize : "layout"); }
+bool RunBoxSize(const char *a, char *o, size_t n) {
+    return RunBoxPair(g_boxSize, sizeof(g_boxSize), "UnlockBoxImageSize", a, o, n);
+}
+bool RunBoxIntNow(volatile LONG *var, const char *key, LONG lo, LONG hi, const char *arg, char *o, size_t n) {
+    char note[128] = "";
+    if (!arg || !arg[0]) { Out(o, n, "[Golden] %s = %ld (%ld .. %ld, -1 = the layout's)", key, static_cast<LONG>(*var), lo, hi); return true; }
+    const LONG v = atol(arg);
+    if (v < lo || v > hi) { Out(o, n, "[Golden] %s: %ld .. %ld", key, lo, hi); return true; }
+    InterlockedExchange(var, v);
+    IniKeepInt("Golden", key, v);
+    BoxLayoutNow(note, sizeof(note));
+    Log(1, "[Golden] %s = %ld (%s)", key, v, note);
+    Out(o, n, "[Golden] %s = %ld (%s)", key, v, note);
+    return true;
+}
+void ValBoxAlpha(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxAlpha)); }
+bool RunBoxAlpha(const char *a, char *o, size_t n) { return RunBoxIntNow(&g_boxAlpha, "UnlockBoxImageAlpha", -1, 100, a, o, n); }
+void ValBoxLayer(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_boxLayer)); }
+bool RunBoxLayer(const char *a, char *o, size_t n) { return RunBoxIntNow(&g_boxLayer, "UnlockBoxImageLayer", -1, 1, a, o, n); }
 bool HbIsItem(const char *id) { return !_strnicmp(id, "hint.", 5); }
 bool HbItemWhy(const char *, char *why, size_t n) {
     if (g_ustChecked >= 0) return false;
@@ -2645,6 +2928,14 @@ void UstReadOptions(const char *ini) {
     DWORD rgb = 0;
     OptString(ini, "Golden", "UnlockBoxColour", colour, sizeof(colour));
     strncpy_s(g_boxColour, sizeof(g_boxColour), EscColourParse(colour, &rgb) ? colour : "gold", _TRUNCATE);
+    // 0.23.34 (GSU1d): the picture's layout and fine values
+    const LONG layout = OptInt(ini, "Golden", "UnlockBoxLayout");
+    const LONG alpha = OptInt(ini, "Golden", "UnlockBoxImageAlpha"), layer = OptInt(ini, "Golden", "UnlockBoxImageLayer");
+    InterlockedExchange(&g_boxLayout, layout < 1 || layout > kBoxLayoutCount ? kBoxLayoutDefault : layout);
+    InterlockedExchange(&g_boxAlpha, alpha < -1 || alpha > 100 ? -1 : alpha);
+    InterlockedExchange(&g_boxLayer, layer < -1 || layer > 1 ? -1 : layer);
+    OptString(ini, "Golden", "UnlockBoxImagePos", g_boxPos, sizeof(g_boxPos));
+    OptString(ini, "Golden", "UnlockBoxImageSize", g_boxSize, sizeof(g_boxSize));
     UstHookWant();
     InterlockedExchange(&g_ustHintSec, sec < 2 || sec > 60 ? 8 : sec);
     InterlockedExchange(&g_ustTitleY10, OptInt(ini, "Golden", "UnlockTitleY10"));
@@ -2939,6 +3230,18 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
                                            "symbol's texture, live 2026-12-09 hint.image 7036; taken only while it is in "
                                            "the\ntexture hash); 0 = the HUD symbol's own texture (8:37 +0x3ac, read while "
                                            "the weapon is in a slot), else no picture"},
+    // 0.23.34 (GSU1d): the picture's place in the style-5 box
+    {"Golden", "UnlockBoxLayout", "3", "0.23.34 (GSU1d, golden.box.layout): style 5 - where the picture goes: 1 left, 2 "
+                                       "right, 3 above, 4 below (under the\nbutton line), 5 behind (big, 35 %), 6 slightly "
+                                       "behind (free left, then behind the text, 60 %); at once on an open box"},
+    {"Golden", "UnlockBoxImagePos", "", "0.23.34 (GSU1d, golden.box.pos): style 5 - 'dx dy' offset of the picture from its "
+                                        "own place (UI units); empty = the layout's"},
+    {"Golden", "UnlockBoxImageSize", "", "0.23.34 (GSU1d, golden.box.size): style 5 - 'w h' size of the picture (UI units, "
+                                         "0 .. 20); empty = the layout's (3.2 x 1.5 = the HUD symbol's)"},
+    {"Golden", "UnlockBoxImageAlpha", "-1", "0.23.34 (GSU1d, golden.box.alpha): style 5 - opacity of the picture in "
+                                            "percent 0 .. 100; -1 = the layout's"},
+    {"Golden", "UnlockBoxImageLayer", "-1", "0.23.34 (GSU1d, golden.box.layer): style 5 - 0 = picture in front of the "
+                                            "text, 1 = behind it; -1 = the layout's"},
 };
 const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.enabled", "bool", "0.22.97 [Golden] Enabled: 1 = reward bit 219 (DLC 1 relic) set and no golden shotgun in "
@@ -3010,6 +3313,18 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
                                      "(only an id in the texture hash now; default 7036); off / 0 = the HUD symbol's own",
                                      false,
      ValBoxImageId, RunBoxImageId},
+    // 0.23.34 (GSU1d)
+    {"golden.box.layout", "action", "0.23.34 [Golden] UnlockBoxLayout <1 .. 6>: style 5 picture place - 1 left, 2 right, 3 "
+                                    "above (default), 4 below, 5 behind 35 %, 6 slightly behind 60 %; at once on an open "
+                                    "box", false, ValBoxLayout, RunBoxLayout},
+    {"golden.box.pos", "action", "0.23.34 [Golden] UnlockBoxImagePos <dx dy | off>: picture offset from its own place (UI "
+                                 "units); off = the layout's", false, ValBoxPos, RunBoxPos},
+    {"golden.box.size", "action", "0.23.34 [Golden] UnlockBoxImageSize <w h | off>: picture size (UI units); off = the "
+                                  "layout's", false, ValBoxSize, RunBoxSize},
+    {"golden.box.alpha", "action", "0.23.34 [Golden] UnlockBoxImageAlpha <-1 .. 100>: picture opacity in percent; -1 = the "
+                                   "layout's", false, ValBoxAlpha, RunBoxAlpha},
+    {"golden.box.layer", "action", "0.23.34 [Golden] UnlockBoxImageLayer <-1 | 0 | 1>: 0 picture in front of the text, 1 "
+                                   "behind; -1 = the layout's", false, ValBoxLayer, RunBoxLayer},
     {"hud.weaponicon", "action", "0.23.30: read the HUD weapon symbols (generalbank 8:37 +0x37c .. +0x3d0, bitmap +0x218), "
                                  "the golden one (+0x3ac) first; read only, a reason when no HUD is up", true,
      ValHudWeaponIcon, RunHudWeaponIcon, kTmSession},
@@ -3096,6 +3411,9 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      kQcNone, 0, kQbWhite, 0},
     {"Freischalt-Kasten: Bild-Id (leer = HUD)", "Unlock box: picture id (empty = HUD)", "golden.box.imageid", "", kQbAction,
      -1, kQcNone, 0, kQbWhite, kQfLine},
+    // 0.23.34 (GSU1d)
+    {"Freischalt-Kasten: Lage des Bildes (1 - 6)", "Unlock box: picture layout (1 - 6)", "golden.box.layout", "",
+     kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
     {"HUD-Waffensymbole lesen (Test)", "Read the HUD weapon symbols (test)", "hud.weaponicon", "", kQbAction, -1, kQcNone,
      0, kQbWhite, 0},
     {"Goldene: Freischalt-Meldung h\303\244lt das Spiel an",
@@ -3156,6 +3474,8 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     {"golden.box.sec", "", "0 = bleibt bis Best\303\244tigen, sonst Sekunden|0 = stays until accept, else seconds"},
     {"golden.box.hold", "", "An: Welt steht bis Best\303\244tigen (Stil 4 / 5)|On: the world stops until accept (4 / 5)"},
     {"golden.box.imageid", "", "Textur-Id des Bildes; leer = HUD-Symbol|Texture id of the picture; empty = HUD symbol"},
+    {"golden.box.layout", "", "1 li., 2 re., 3 dar\303\274ber, 4 drunter, 5/6 dahinter|1 left, 2 right, 3 above, 4 below, "
+                              "5/6 behind"},
     {"hud.weaponicon", "", "Nur lesen: Textur-Ids der HUD-Waffensymbole|Read only: texture ids of the HUD weapon symbols"},
     // 0.23.4 (GR2)
     {"golden.hold", "", "An: Meldung h\303\244lt an bis Best\303\244tigen; Stil 2 nie|On: message holds until accept; "
