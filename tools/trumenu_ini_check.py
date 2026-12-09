@@ -5396,6 +5396,7 @@ KOPTS_CHANGES = (
     ('0.23.18', ('Lamp:PresetNearRange', 'Lamp:PresetNearPower', 'Lamp:PresetRoomRange', 'Lamp:PresetRoomPower',
                  'Lamp:PresetHallRange', 'Lamp:PresetHallPower', 'Lamp:PresetWideRange', 'Lamp:PresetWidePower'), ()),
     ('0.23.22', ('Frame:SlowMs', 'Frame:SpikeLog', 'Frame:SpikeMaxPerSecond'), ()),
+    ('0.23.24', ('Hints:AutoHideZero', 'Hints:Countdown', 'Hints:CountdownStyle'), ()),
 )
 
 
@@ -10362,15 +10363,20 @@ def check_02300():
     # 0.23.1 (MOD1): later builds keep 0.23.0 as a part ("; 0.23.0 GI1 ")
     if ('"TruMenu 0.23.0 (build GI1' not in ver and '; 0.23.0 GI1 ' not in ver) or '; 0.22.99 GS7 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.0 GI1 part and keep "; 0.22.99 GS7 "')
-    for need in ('{"Hints", "NoFreeze", "1"', '{"Hints", "AutoHideMs", "6000"', '{"Hints", "UnlockScreen", "0"',
+    for need in ('{"Hints", "NoFreeze", "1"', '{"Hints", "AutoHideMs", "6000"',
                  '{"Golden", "ScreenSentence", "1"', '{"hints.autohide", "int"', '{"hints.unlockscreen", "bool"',
                  '{"golden.sentence", "bool"', '{"weapon.values", "action"', '"hints.autohide", "", kQbValue',
                  '"hints.unlockscreen", "", kQbBool', '"golden.sentence", "",', '{"hints.autohide", "", "',
-                 '{"hints.unlockscreen", "", "', '{"golden.sentence", "", "',
-                 'const int kHaSteps[7] = {0, 3000, 4000, 6000, 8000, 10000, 15000};', '"rc_wpgive", kQbGroup',
+                 '{"hints.unlockscreen", "", "', '{"golden.sentence", "", "', '"rc_wpgive", kQbGroup',
                  '"rc_geargive", kQbGroup', '"rc_wpgive", "rc_geargive", "fig_wpvals"'):
         if need not in src:
             problems.append('TruMenu.cpp: %r missing' % need)
+    # 0.23.24 (HN2 F1 A / F2 A): UnlockScreen default 1 and the steps without 0 (check_02324)
+    if '{"Hints", "UnlockScreen", "0"' not in src and '{"Hints", "UnlockScreen", "1"' not in src:
+        problems.append('TruMenu.cpp: [Hints] UnlockScreen missing in kOpts')
+    if 'const int kHaSteps[7] = {0, 3000, 4000, 6000, 8000, 10000, 15000};' not in src and \
+            'const int kHaSteps[7] = {3000, 4000, 6000, 8000, 10000, 15000, 30000};' not in src:
+        problems.append('TruMenu.cpp: kHaSteps (the hints.autohide steps) missing')
     hn = fn_body(src, 'void HnTick(')
     # 0.23.4 (GR2): "|| g_hnUnlockWant != 0" may follow (golden.hold 0 needs the hook too)
     if 'HaPopupTick();' not in hn or 'const bool want = g_hnWant != 0 || g_hnUsWant != 0' not in hn:
@@ -12113,6 +12119,78 @@ def check_02323():
     return problems, 'TRB5 (M16 custom checkpoints: ccp.save / ccp.list / ccp.go, TruMenu.checkpoints.txt, backup + ' \
                      'unit.go + wait.unit + pos.go as one shortcut, page Checkpoints "Own checkpoints", right twice; ' \
                      'no game writes)'
+
+
+def check_02324():
+    """0.23.24 (HN2 + HN4, workspace docs/Befund-HN2-0912.md): kVersion starts with 0.23.24 HN2 and keeps 0.23.23 TRB5.
+    HN2 1 (E10 A): HnScreenClass(screen, popup) compares ScreenScriptType with S5ScriptObject(popup) / (kUsScript), no
+    WORD read at root +0x14 any more; HnPauseQuery takes the class once, asks HnSkipScreen, else HnNoteStop (one line per
+    screen) before "return true"; the hook line names the ScriptTypes. HN2 2: g_hnUsWant = NoFreeze and UnlockScreen
+    (HnUsApply in ReadOptions, RunHintsNoFreeze, RunHintsUnlockScreen); HaClampMs (0 -> 6000 unless AutoHideZero, 1000 ..
+    60000) in ReadOptions and RunHintsAutoHide; kHaSteps without 0; INI keys AutoHideZero 0, UnlockScreen 1; HintsRowWhy
+    in RadialWhy (needs hints.nofreeze, refused hook). HN4 3: HcNote in HaPopupTick (first node with a time, only with
+    NoFreeze), HcWantsDraw in the render gate, DrawHintCountdown drawn after the cutscene badge, no game writes in the new
+    functions; INI Countdown 1 / CountdownStyle 0; item / bar row / help row hints.countdown. README section."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.24 (build HN2' not in ver and '0.23.24 HN2 ' not in ver or '0.23.23 TRB5 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with the 0.23.24 HN2 part and keep the 0.23.23 TRB5 part')
+    cls = fn_body(src, 'DWORD HnScreenClass(')
+    for need in ('ScreenScriptType(screen)', 'type == S5ScriptObject(popup)', 'type == S5ScriptObject(kUsScript)'):
+        if need not in cls: problems.append('TruMenu.cpp: HnScreenClass must hold %r' % need)
+    if 'ReadWord(' in cls or '0x14' in cls:
+        problems.append('TruMenu.cpp: HnScreenClass must not read the WORD at root +0x14 (the ScriptType ctor overwrites it)')
+    pq = fn_body(src, 'bool __cdecl HnPauseQuery(')
+    i_cls, i_skip, i_stop, i_ret = (pq.find('const DWORD cls = HnScreenClass(scr, popup);'),
+                                    pq.find('if (HnSkipScreen(scr, cls, popup)) continue;'),
+                                    pq.find('HnNoteStop(scr, cls, popup);'), pq.find('return true;'))
+    if not (0 <= i_cls < i_skip < i_stop < i_ret):
+        problems.append('TruMenu.cpp: HnPauseQuery must take the class, ask HnSkipScreen, then HnNoteStop before return true')
+    if 'if (screen == g_hnLastStop) return;' not in fn_body(src, 'void HnNoteStop('):
+        problems.append('TruMenu.cpp: HnNoteStop must write one line per screen')
+    if 'ScriptType 0x%08lx, 23339 by 0x%08lx' not in fn_body(src, 'void HnTick('):
+        problems.append('TruMenu.cpp: the hook line must name the ScriptType of the popup class and of 23339')
+    if 'g_hnWant && g_hnUsRaw ? 1 : 0' not in src:
+        problems.append('TruMenu.cpp: HnUsApply must set g_hnUsWant = NoFreeze and UnlockScreen')
+    for name in ('bool RunHintsNoFreeze(', 'bool RunHintsUnlockScreen('):
+        if 'HnUsApply();' not in fn_body(src, name): problems.append('TruMenu.cpp: %s must call HnUsApply' % name.split()[1])
+    if 'InterlockedExchange(&g_hnUsWant, on' in fn_body(src, 'bool RunHintsUnlockScreen('):
+        problems.append('TruMenu.cpp: RunHintsUnlockScreen must write g_hnUsRaw, not g_hnUsWant')
+    clamp = fn_body(src, 'LONG HaClampMs(')
+    if 'if (ms <= 0) return g_haZeroOk ? 0 : kHaDefaultMs;' not in clamp or 'ms > 60000 ? 60000 : ms' not in clamp:
+        problems.append('TruMenu.cpp: HaClampMs must map 0 to 6000 (unless AutoHideZero) and clamp 1000 .. 60000')
+    if 'const LONG ms = HaClampMs(atol(arg));' not in fn_body(src, 'bool RunHintsAutoHide('):
+        problems.append('TruMenu.cpp: RunHintsAutoHide must use HaClampMs')
+    for need in ('InterlockedExchange(&g_hnUsRaw, OptInt(ini, "Hints", "UnlockScreen") != 0 ? 1 : 0);',
+                 'InterlockedExchange(&g_haMs, HaClampMs(ms));', 'InterlockedExchange(&g_hcOn, OptInt(ini, "Hints", "Countdown")',
+                 'const int kHaSteps[7] = {3000, 4000, 6000, 8000, 10000, 15000, 30000};',
+                 '{"Hints", "AutoHideZero", "0", ', '{"Hints", "UnlockScreen", "1", ', '{"Hints", "Countdown", "1", ',
+                 '{"Hints", "CountdownStyle", "0", ', '{"hints.countdown", "bool", ', 'ValHintsCountdown, RunHintsCountdown}',
+                 '"hints.countdown", "", kQbBool', '{"hints.countdown", "", "Restzeit'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing' % need)
+    why = fn_body(src, 'const char *HintsRowWhy(')
+    if 'g_hnRefused' not in why or 'needs hints.nofreeze 1' not in why:
+        problems.append('TruMenu.cpp: HintsRowWhy must name the refused hook and "needs hints.nofreeze 1"')
+    if 'const char *hnWhy = HintsRowWhy(id);' not in fn_body(src, 'const char *RadialWhy('):
+        problems.append('TruMenu.cpp: RadialWhy must ask HintsRowWhy for hints.* rows')
+    tick = fn_body(src, 'void HaPopupTick(')
+    if '!g_hnOn || !g_hnWant || ms <= 0' not in tick or 'counted = now && HcNote(node, now, time);' not in tick:
+        problems.append('TruMenu.cpp: HaPopupTick must feed HcNote only with NoFreeze and a time')
+    if '!hintCd && !atDraw && !cnBadge && !ntDraw)' not in src or 'if (hintCd) DrawHintCountdown();' not in src:
+        problems.append('TruMenu.cpp: the render gate must know hintCd and draw DrawHintCountdown')
+    for name in ('DWORD HnScreenClass(', 'void HnNoteStop(', 'bool HcNote(', 'bool HcWantsDraw(', 'void DrawHintCountdown(',
+                 'void ValHintsCountdown(', 'bool RunHintsCountdown(', 'const char *HintsRowWhy(', 'LONG HaClampMs('):
+        body = fn_body(src, name)
+        if not body: problems.append('TruMenu.cpp: %s missing' % name.split()[-1])
+        for bad in ('WriteBytes(', 'WriteDword(', 'VirtualProtect(', 'reinterpret_cast<volatile float *>'):
+            if bad in body: problems.append('TruMenu.cpp: %s must not hold %s' % (name.split()[-1], bad))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.24 - HN2' not in readme or '\n### TO TEST 0.23.24' not in readme:
+        problems.append('README.md: section "## 0.23.24 - HN2 ..." with "### TO TEST 0.23.24" missing')
+    return problems, 'HN2 + HN4 (hint popups / 23339 by their ScriptType, one line per stopping screen; time bound to ' \
+                     'hints.nofreeze, AutoHideZero, 23339 follows it; grey rows; hints.countdown overlay; no new game ' \
+                     'writes)'
 
 
 def check_02283():
@@ -14190,6 +14268,10 @@ def main(argv):
     for p in cproblems323: print('Q02323 %s' % p)
     if not cproblems323: print('ok: 0.23.23 %s' % csummary323)
     problems += cproblems323
+    cproblems324, csummary324 = check_02324()   # 0.23.24 (HN2 + HN4)
+    for p in cproblems324: print('Q02324 %s' % p)
+    if not cproblems324: print('ok: 0.23.24 %s' % csummary324)
+    problems += cproblems324
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

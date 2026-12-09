@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.23 (build TRB5 2026-12-09, M16 custom checkpoints: ccp.save [name] = pos.save "
+const char *const kVersion = "TruMenu 0.23.24 (build HN2 2026-12-09, hints: HnScreenClass by the ScriptType - the hint "
+    "popups and 23339 are found, hints.nofreeze lets the world run; one [Hints] line per screen that still stops; the time "
+    "is bound to hints.nofreeze (AutoHideMs 1000 .. 60000, [Hints] AutoHideZero), 23339 follows it (UnlockScreen default "
+    "1), grey rows with the reason; HN4 hints.countdown: the time left of a hint at the top centre; before: 0.23.23 TRB5 "
+    "2026-12-09, M16 custom checkpoints: ccp.save [name] = pos.save "
     "ccp_<name> + Lara's unit + the active checkpoint into TruMenu.checkpoints.txt, ccp.go <name> [cp] = backup, unit.go / "
     "wait.unit, pos.go as one shortcut, ccp.list; page Checkpoints group 'Own checkpoints' (Save here, one row per name, "
     "right twice = go); before: 0.23.22 FRM1 2026-12-09, frame time: [Frame] SlowMs (default 50, was the "
@@ -82257,7 +82261,7 @@ void Render(IDirect3DDevice9 *device) {
     const bool hintCd = HcWantsDraw();           // 0.23.24 (HN4): the time left of a hint that hides itself
     if (!toastDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
-        !flightHint && !atDraw && !cnBadge && !ntDraw && !hintCd)                              // shader, navmesh labels
+        !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4): hintCd
         return;
     if (g_imguiFailed) return;
     if (!g_imguiReady) {

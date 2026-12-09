@@ -2973,6 +2973,76 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.24 - HN2: hints without stopping really work, time bound to the switch, HN4 countdown (2026-12-09)
+
+Built on 0.23.23 into the workspace folder `local_results/hn2_0912/build` (not installed; md5 and size in the workspace
+`docs\Befund-HN2-0912.md`; 0 warnings in the TruMenu sources). Offline work: nothing of this build has been played.
+Why: the DLC 2 training texts stopped the game although `hints.nofreeze` was on (owner tests 2026-12-06 20:32 and
+2026-12-08 14:33: `AutoHideMs` closed the hint after 6 s, but the world stood; never a `[Hints] NoFreeze (hint popup
+...)` line). Cause (workspace `docs\Befund-HN2-0612.md` / `Befund-HN3-0812.md`): `HnScreenClass` read the script id as
+a WORD at root +0x14, where the ScriptType ctor writes its own pointer (0x57850f `mov [eax+0x14], esi`); class 9 and
+23339 never matched. The open decisions E10 and HN2 F1 - F4 are built as start values (variants A / A / B / A), each
+with its INI key where there is one; none is decided.
+
+Changes (core, section "[Hints] NoFreeze"; the module move to `UiScreens` / Hints is still a plan, see below):
+
+- **Part 1 (E10 A)**: `HnScreenClass(screen, popup)` compares the screen's ScriptType (`ScreenScriptType`, GR3) with the
+  resident ScriptType of the popup manager's class (9) and of 23339 (`S5ScriptObject`). `HnNoteSkip` now writes
+  `script 9` / `script 23339`. New `HnNoteStop`: one line per screen that still stops the game while the hook is in -
+  `[Hints] pausing screen 0x... (script type 0x..., class ...; popup class 9 = type 0x..., 23339 = type 0x...) stops the
+  game as the original` (pause menu, PDA, a screen we do not know). The hook line names both ScriptTypes. Module
+  Golden's `UstOwner` now gets `cls == 23339` for 23339 (its branch "by the core's class id", same answer).
+- **Part 2 ("either press or wait")**: `hints.nofreeze` 1 = the world runs and the hint hides after `hints.autohide`
+  (accept closes it earlier); 0 = stop and accept as the original, no time. `[Hints] AutoHideMs` 1000 .. 60000; 0 (or 0
+  in an old INI, one log line) counts as 6000; `[Hints] AutoHideZero=1` (default 0) allows 0 = until accept again
+  (variant F1 B). Bar steps 3000 / 4000 / 6000 / 8000 / 10000 / 15000 / 30000. `[Hints] UnlockScreen` default **1**
+  (was 0) and in effect only together with NoFreeze (F2 A; `UnlockScreen=0` = 23339 always stops); with module Golden
+  built in, `golden.hold` still decides for 23339. Rows "Hide hints after (ms)", "Unlock screen: keep the game running"
+  and "Hints: show the time left" are grey with `needs hints.nofreeze 1 (off: accept as the original)`; every `hints.*`
+  row is grey when the hook bytes were refused.
+- **Part 3 (HN4 countdown)**: `hints.countdown` / `[Hints] Countdown` (default 1), `[Hints] CountdownStyle` (0 bar +
+  seconds, 1 seconds, 2 bar). While a hint has a time (only with NoFreeze), the game thread notes the first popup node
+  with a time (left = node time - (now - start) x 0.001, the sum of the popup tick 0x4ccf20); the overlay draws `Hint:
+  4.2 s left` (German `Hinweis: noch 4.2 s`) and a bar at the **top centre, 48 px down** (a fixed place: where the popup
+  sits on screen is not known yet). Nothing is drawn when the note is older than 300 ms (no tick, e.g. pause menu). The
+  game's own timed hint (`hint_05`, 10 s in `dlc_level2_start`) gets the countdown too while NoFreeze is on.
+- Checker `check_02324`.
+
+Module / plugin missing: no other plugin is needed. Module Golden off = the core decides 23339 alone (`UnlockScreen`).
+Hook bytes refused = one `[Hints]` line at the switch, all `hints.*` rows grey with the reason, the game stops as the
+original. AutoHideMs byte checks failed = no time and no countdown (one line, as 0.23.0). ImGui not ready = no
+countdown. No new game write (the countdown only reads the popup nodes).
+
+Module move (`UiScreens` / Hints, HN2 F3 B / F4 A): not done in this build; the plan with the core lines to move is in
+the workspace `docs\Befund-HN2-0912.md`. The draft `work/hn2_0612/TruMenu_Hints.cpp` is not built (only the core writes
+0x78bb0a).
+
+### TO TEST 0.23.24
+
+(Claude over TruLink and the log, workspace `docs\Befund-HN2-0912.md` section "Testanleitung" HN2 T1 - T8, HN4 T1 - T3;
+the pause walk tool of HN3 reads the screens while a hint is up)
+
+- [ ] HN2 T1 start: `TruMenu.log` `[Hints] NoFreeze 1 / UnlockScreen 1 / golden.hold 0 ...: 0x0078bb0a call
+      HnPauseQuery (popup class 9 by its ScriptType 0x........, 23339 by 0x........ ...)` (23339 0 outside DLC 1).
+- [ ] HN2 T2 DLC 2 `dlc_level2_start`, `hint_20` after the start sequence: Lara moves while the hint is up; log
+      `[Hints] NoFreeze (hint popup, the popup manager's class): screen 0x... (script 9)` and `[Hints] AutoHideMs 6000:
+      popup 'hint_20' ...`; no `[Hints] pausing screen` line for it; after ~6 s it is gone.
+- [ ] HN2 T3 the pause walk tool while the hint is up: `HN3 fix False`, `GameTracker 0xe7f143` not 06, game clock moves.
+- [ ] HN2 T4 accept (A) while the hint is up: it closes earlier; note whether Lara also reacts (jump).
+- [ ] HN2 T5 `menu hints.autohide 3000` -> next hint gone after ~3 s; `menu hints.autohide 0` -> answer 6000.
+- [ ] HN2 T6 `menu hints.nofreeze 0`: rows "Hide hints after (ms)", "Unlock screen: keep the game running", "Hints: show
+      the time left" grey with the reason; next hint stops the game until accept, no countdown. The hook is out, unless
+      module Golden's `golden.hold 0` keeps it in - then one `[Hints] pausing screen ... (class 9 ...)` line for the
+      hint. `menu hints.nofreeze 1` afterwards.
+- [ ] HN2 T7 pause menu during a hint: stops as always, the world runs on after closing it; one `[Hints] pausing screen`
+      line for the pause menu's screen.
+- [ ] HN2 T8 (DLC 1, module Golden off or `golden.hold 0`): 23339 runs and hides after the time with NoFreeze 1, stops
+      with NoFreeze 0.
+- [ ] HN4 T1 a hint with NoFreeze 1: `Hinweis: noch 5.9 s` + bar at the top centre counting down to 0, gone with the
+      hint; screenshot (region) of the place against the popup.
+- [ ] HN4 T2 `[Hints] CountdownStyle` 1 / 2 (INI, restart): seconds only / bar only; `menu hints.countdown 0` -> none.
+- [ ] HN4 T3 NoFreeze 0: no countdown; pause menu during a hint: countdown hidden while the menu is open.
+
 ## 0.23.23 - TRB5: custom checkpoints `ccp.save` / `ccp.go`, page Checkpoints "Own checkpoints" (2026-12-09)
 
 Built on 0.23.22 into the workspace folder `local_results/trb5_0912/build` (not installed; md5 and size in the
