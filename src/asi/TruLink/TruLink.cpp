@@ -23,6 +23,11 @@
 // the physics body in obj.info, object-check conditions and all-node transitions in uber.events, the motor velocity
 // in its real unit (per physics tick = 1/30 s) and joint.drive hold-until-off / joint.hold off.
 //
+// 0.5.5 (TRB4, M35) makes test writes reversible and repeatable: a journal for write / write32 / writef with
+// write.undo (byte-checked), hold (a data value rewritten at every pad poll until hold off / unit change), pointer chains
+// in every address ([[0xad75e4]+0x15a]) with addr, and named patches from a text file (patch.load, patch.on / off with
+// all-or-nothing byte checks on the game thread, patch.list, patch.drop).
+//
 // Every game address is checked against the expected bytes at load; on a mismatch the affected command answers
 // "err" and the reason is logged. Loaded by the Ultimate ASI Loader (binkw32.dll of the installed game).
 
@@ -46,7 +51,9 @@
 
 namespace {
 
-const char kVersion[] = "0.5.4";           // 0.5.4: obj.near uses the live place of spawned instances (bones);
+const char kVersion[] = "0.5.5";           // 0.5.5 (TRB4, M35): write.journal / write.undo, hold, pointer chains
+                                           // in addresses + addr, named patches (patch.load / on / off / list / drop);
+                                           // 0.5.4: obj.near uses the live place of spawned instances (bones);
                                            // 0.5.3: obj.msg (forwarded to TruMenu 0.22.61's obj.msg, the game's send 0x5b3750);
                                            // 0.5.2: puzzle.list, hinge 180 wrap in joint.drive, uber.events time text;
                                            // 0.5.1: mark.* (TruMenu notes), TruLinkAct.h shared with TruMenu; 0.5:
@@ -566,22 +573,6 @@ bool ParseAddress(const char *s, DWORD *value, char *err, size_t errSize) {
     return true;
 }
 
-// addr <expr>: the address an expression gives, with every pointer step
-void CmdAddr(char **tok, int count) {
-    if (count < 2) { g_out.Add("err usage: addr <addr>   e.g. addr [[0xad75e4]+0x15a]\n"); return; }
-    char err[160];
-    DWORD address = 0;
-    if (!ParseAddress(tok[1], &address, err, sizeof(err))) {
-        g_out.Add("err %s", err);
-        for (int i = 0; i < g_chainN; ++i) g_out.Add("%s[0x%08lx]=0x%08lx", i ? " " : " (steps: ", g_chain[i].at, g_chain[i].value);
-        g_out.Add("%s\n", g_chainN ? ")" : "");
-        return;
-    }
-    g_out.Add("ok 0x%08lx %s", address, tok[1]);
-    for (int i = 0; i < g_chainN; ++i) g_out.Add(" [0x%08lx]=0x%08lx", g_chain[i].at, g_chain[i].value);
-    g_out.Add("\n");
-}
-
 // ---- answers ----
 
 struct Out {
@@ -713,6 +704,22 @@ void CmdRead(char **tok, int count, bool force) {
     if (!ReadBytes(address, data, length)) { g_out.Add("err 0x%08lx: access fault (caught)\n", address); return; }
     g_out.Add("ok 0x%08lx %lu ", address, length);
     AddHex(data, length);
+    g_out.Add("\n");
+}
+
+// 0.5.5 (TRB4 3) addr <expr>: the address an expression gives, with every pointer step
+void CmdAddr(char **tok, int count) {
+    if (count < 2) { g_out.Add("err usage: addr <addr>   e.g. addr [[0xad75e4]+0x15a]\n"); return; }
+    char err[160];
+    DWORD address = 0;
+    if (!ParseAddress(tok[1], &address, err, sizeof(err))) {
+        g_out.Add("err %s", err);
+        for (int i = 0; i < g_chainN; ++i) g_out.Add("%s[0x%08lx]=0x%08lx", i ? " " : " (steps: ", g_chain[i].at, g_chain[i].value);
+        g_out.Add("%s\n", g_chainN ? ")" : "");
+        return;
+    }
+    g_out.Add("ok 0x%08lx %s", address, tok[1]);
+    for (int i = 0; i < g_chainN; ++i) g_out.Add(" [0x%08lx]=0x%08lx", g_chain[i].at, g_chain[i].value);
     g_out.Add("\n");
 }
 
@@ -3804,5 +3811,5 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so TruLink's own "modules" command and other tools can identify the plugin
 extern "C" __declspec(dllexport) const char *TruLinkVersion() {
-    return "TruLink 0.5 (127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off)";
+    return "TruLink 0.5.5 (127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop)";
 }

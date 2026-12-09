@@ -10,6 +10,76 @@ Version 0.3 - built and checked with `dumpbin` only, not yet tried in the game (
 `diff`) to find unknown values (health, ammo, walking speed) live without a debugger - see
 [Memory search](#memory-search-03).
 
+## 0.5.5: write journal, hold, pointer chains, named patches (2026-12-09)
+
+Built 2026-12-09 into the workspace (`/W4`, 0 warnings; MD5 `a8d677e174247be665b43ce29d7ac558`, 302 080 bytes;
+`TruLink.ini` unchanged), **not installed, not tried in the game**. Test writes become reversible and repeatable
+(workspace M35); all of it is memory only and gone with the game.
+
+| Command | Answer / effect | Thread |
+|---|---|---|
+| `write` / `write32` / `writef` | as before, the answer adds `journal #n`; a full journal (128 rows) refuses writes until `write.undo all` / `write.journal clear` | server |
+| `write.journal [clear]` | block `#n cmd address length old -> new [force] [UNDONE] (age)`; `clear` forgets the rows (nothing written back) | server |
+| `write.undo [n \| all \| #<row>] [force]` | block, one line per row, newest first: `back to <old>`, `already the old bytes`, or **skipped** - `changed since (now .., wrote ..)` when memory no longer holds the written bytes, `newer row #k over the same bytes is not undone`; `force` writes the old bytes anyway | server |
+| `hold <addr> <type> <value> [ms] [force]` | `ok hold #i 0x.. u32 = 5 (was 3): written at every pad poll until hold off / unit change (unit <id> <name>)`; types `u8 s8 u16 s16 u32 s32 float`; 16 holds, one per address (a new hold replaces the value); writable data pages only | server, writes: game |
+| `hold list` | block `#i address type value before-hold unit polls writes age left`, then `last end: ...`; `writes` = how often memory did not hold the value (first write included) | server |
+| `hold off <addr\|#i\|all> [restore]` | block, one line per hold; `restore` writes the value from before the hold back where memory still holds the held value | server |
+| `addr <addr>` | `ok <address> <expr> [at]=value ...` - the address and every pointer step | server |
+| `patch.load <file>` | block `name parts bytes file:line [replaced]`; `err <file>:<line>: <reason> - nothing loaded` | server |
+| `patch.on <name> [server] [force]` / `patch.off ...` | `ok patch.on <name>: n of m part(s) written (game thread, pad poll)` / `already on`; `err ... refused: k part(s) hold neither the old nor the new bytes - nothing written; part 0 0x.. has ....` | game (`server`: server) |
+| `patch.list` | block: `name on\|off\|mixed\|other set-on\|set-off parts file:line`, then `  part k address length old\|new\|OTHER bytes expr` | server |
+| `patch.drop <name\|all> [force]` | forgets patches set off (`force`: also those set on); nothing is written back | server |
+
+- **Write journal** (part 1): every write keeps address, old and new bytes and its `force`. `write.undo` checks the
+  bytes before writing back - only where memory still holds what the write put there; anything else (the game wrote
+  there since, a unit change reused the heap) is skipped and named. Overlapping rows come back newest first; an older
+  row waits while a newer one over the same bytes is open. `obj.journal` / `obj.undo` (0.4) stay separate.
+- **hold** (part 2): the value is written again inside TruLink's pad-poll hook on the game thread (once per poll, after
+  the game's `XInputGetState`) whenever memory no longer holds it. A hold ends by itself on a unit change (GameTracker
+  +0xc0 = the current stream unit id 0xe7f148, byte-checked at load against the game's `mov ecx, [0xe7f148]` at
+  0x5de379 - without that check `hold` answers `err`), after its `ms`, when the page is no longer writable, on a read /
+  write fault, and with the game. Needs the hook and a loaded unit. Code / read-only pages are refused (`write`,
+  `patch.on`). The server thread changes the list under a lock; the game thread only tries it (never waits).
+- **Pointer chains** (part 3): every address argument (read, read32, readf, write*, watch add, snapshot, scan ... at,
+  post, hold, patch files) takes `[x]` = the dword at x, nested up to 8 levels, and any number of `+hex` / `-hex`
+  offsets after every term: `read [[0xad75e4]+0x15a] 1`, `read32 [player+0x2d0]+0x10`. No blanks inside. Each `[..]` is
+  a guarded dword read of the tru.exe image or private memory (as `read32` without `force`); an unreadable or 0 pointer
+  answers `chain step n: [0x..] not readable / = 0 (null pointer)`. LogLevel 2 logs every chained address.
+- **Named patches** (part 4): a text file, one part per line, `#` comments:
+
+  ```text
+  # <name> <address> <old bytes> <new bytes> [force]
+  cheat_on cheat 00 01
+  ret0 0x5d5930 8b442404 33c0c390 force
+  ```
+
+  Lines with the same name are the parts of one patch (8 parts of 1..256 bytes, 32 patches). The path is absolute or
+  relative to the game folder (where `TruLink.asi` lies). `patch.on` checks every part before it writes any - memory
+  must hold the old bytes (or already the new ones); one part with other bytes refuses the whole patch (the workspace's
+  live-patch rule: compare the old bytes, only then write). `patch.off` is the same the other way round, at the
+  addresses `patch.on` wrote. The writes run as a job on the game thread inside the pad poll; in the front end / a
+  loading screen the game polls no pad (timeout, nothing written) - add `server` to write from the server thread.
+- `status` adds `write.journal`, `hold` (with the unit id check) and `patches` lines; the load line names the unit id
+  check.
+
+### TO TEST 0.5.5
+
+In a level (e.g. `l1_kraken_entrance`), game running, TruLink 0.5.5 installed; commands through `Invoke-TruLink.ps1`.
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | `ping`, `status` | `pong TruLink 0.5.5`; status lines `write.journal 0 rows`, `hold 0 in use, unit id check 1`, `patches 0 loaded` |
+| 2 | `read cheat 1`, `write cheat 01`, `write.journal`, `write.undo`, `read cheat 1` | `journal #0`; one row `#0 write 0x00e7f144 1 00 -> 01`; `#0 ... back to 00`; the old byte |
+| 3 | `write cheat 01`, `write cheat 00` (rows #1, #2), `write.undo #1` | skipped: `newer row #2 over the same bytes is not undone` |
+| 4 | `write.undo all` | `#2 ... back to 01`, then `#1 ... back to 00` (newest first; #0 is already undone) |
+| 5 | `addr player`, `addr [0xe7f094]`, `addr [0xe7f094]+0x20`, `read [0xe7f094]+0x20 12` | the same instance address twice (step `[0x00e7f094]=...`); `+0x20` = `player` + 0x20; the read = Lara's position bytes (`player`) |
+| 6 | `addr [0]` | `err chain step 1: [0x00000000] not readable ...` |
+| 7 | `hold cheat u8 1 3000`, `hold list` (twice, 1 s apart), wait 4 s, `hold list`, `read cheat 1` | `ok hold #0 ...`; polls grow; after 3 s `last end: #0 ... ended: time up`; the byte stays 01 (no restore) |
+| 8 | `hold cheat u8 1`, `hold off cheat restore`, `read cheat 1` | `... 00 written back`; byte 00 |
+| 9 | `hold cheat u8 1`, then walk / load into another unit, `hold list` | `last end: ... unit change (unit id a -> b)`; TruLink.log line `hold #0 ... ended: unit change` |
+| 10 | patch file with `cheat_on cheat 00 01`: `patch.load <file>`, `patch.list`, `patch.on cheat_on`, `patch.list`, `patch.off cheat_on` | list `cheat_on off set-off 1`; `1 of 1 part(s) written (game thread, pad poll)`; list `on set-on`; off writes 00 back |
+| 11 | `write cheat 05`, `patch.on cheat_on` | `err patch.on cheat_on refused: 1 part(s) hold neither ...; part 0 0x00e7f144 has 05..`; `write.undo` afterwards |
+
 ## 0.5.4: obj.near at the live place of spawned instances (2026-12-02)
 
 - **`obj.near`** (shared code `TruLinkObj.h`, also in TruMenu 0.22.76): a runtime-born instance (intro >= 0x40000000)
@@ -213,6 +283,8 @@ Answers:
 Addresses: hex with or without `0x`, or a name - `player` (the player instance `[0xe7f094]` = GameTracker+0xc),
 `gametracker` (0xe7f088), `cheat` (GameTracker.cheatMode byte 0xe7f144), `camera` (current camera `[0xe80534]`),
 `cameramgr` (0xe804f0), `playerstate` (`[0xfadb58]`) - optionally followed by `+hexoffset`, e.g. `player+0x20`.
+Since 0.5.5 also `-hexoffset`, several offsets and pointer chains `[x]` (the dword at x), e.g. `[[0xad75e4]+0x15a]`
+(see [0.5.5](#055-write-journal-hold-pointer-chains-named-patches-2026-12-09); `addr <addr>` shows the steps).
 Numbers (`len`, `value`, `msg`, `data`, `mode`): `0x...` hex, otherwise decimal (negative allowed).
 
 | Command | Answer | Thread |
@@ -223,7 +295,7 @@ Numbers (`len`, `value`, `msg`, `data`, `mode`): `0x...` hex, otherwise decimal 
 | `read <addr> <len> [force]` | `ok 0x00e7f144 4 01000000` (len 1..4096, bytes as hex) | server |
 | `read32 <addr> [force]` | `ok 0x00e7f144 0x00000001 1` (hex, signed decimal) | server |
 | `readf <addr> [force]` | `ok 0x... 1 0x3f800000` (float, raw dword) | server |
-| `write <addr> <hexbytes> [force]` | `ok wrote 1 at 0x00e7f144 was 00` (bytes may be split over several tokens, up to 1024) | server |
+| `write <addr> <hexbytes> [force]` | `ok wrote 1 at 0x00e7f144 was 00 journal #0` (bytes may be split over several tokens, up to 1024; `journal #n` since 0.5.5, `write.undo`) | server |
 | `write32 <addr> <value> [force]` / `writef <addr> <float> [force]` | as `write` | server |
 | `player` | `ok instance 0x... pos x y z` (instance +0x20) or `ok none (GameTracker +0xc is 0)` | server |
 | `camera` | `ok current 0x... mode m` (mode = index of the slot `[mgr+4+4*m]` holding the current camera, -1 = none) | server |
@@ -247,6 +319,7 @@ Numbers (`len`, `value`, `msg`, `data`, `mode`): `0x...` hex, otherwise decimal 
 | `obj.near`, `obj.info`, `obj.set`, `obj.journal`, `obj.undo`, `uber.events`, `uber.send`, `sticky.get`, `sticky.set`, `joint.get`, `joint.drive` | 0.4, see [Objects (0.4)](#objects-04) | game |
 | `obj.place`, `obj.refs`, `uber.events <id> all`, `joint.drive ... hold-until-off`, `joint.hold off` | 0.5, see [0.5 additions](#05-additions) | game |
 | `mark.note`, `mark.clear`, `mark.list` / `mark.refs` | 0.5.1, notes under TruMenu's labels (needs TruMenu 0.22.56), see [0.5.1](#051-mark-notes-under-trumenus-labels-shared-action-code-2026-11-16) | server / game |
+| `write.journal`, `write.undo`, `hold`, `addr`, `patch.load`, `patch.on`, `patch.off`, `patch.list`, `patch.drop` | 0.5.5, see [0.5.5](#055-write-journal-hold-pointer-chains-named-patches-2026-12-09) | server / game |
 | `log <0-3>` | `ok log level n` (TruLink.log; not saved) | server |
 | `quit` / `exit` / `bye` | `ok bye`, connection closed | server |
 
