@@ -27442,14 +27442,45 @@ int W8HearArgNow(const char *arg) {          // the bar's value rows (kQvHear, a
     return arg && W8HearTarget(arg, &isSub, &idx) ? W8HearNow(isSub, idx) : 0;
 }
 const char *const kW8HearWord[3] = {"normal", "stumm", "solo"};
+// 0.23.17 (TRB2 4, live 2026-12-09 11:21:17: "snd.hear mu_menu normal" answered "muted (kind)" while the menu music
+// played): W8HearNow counts the kind music as stumm as soon as "Musik aus" (media.mutemusic, [Media] MuteMusic=1) is
+// set, but that switch mutes the music channel groups only from PadHook's frame block (SndMuteTick) - in the front end
+// the game polls no pad, nothing is muted (TruMenu.log of that start: no "media.mutemusic: music group .. muted" line,
+// in a level 10:35:19 groups 1 and 10). The answer now asks FMOD: is a music channel group ([cats+0] / [cats+0xc],
+// SmMusicGroups) muted right now (anyone's mute, the parents included; reads only)
+bool W8MusicGroupsMuted() {
+    int groups[2] = {0, 0};
+    const int n = SmMusicGroups(groups);
+    for (int k = 0; k < n; ++k) {
+        const DWORD cg = SmGroupCg(groups[k]);
+        bool muted = false, paused = false;
+        if (cg) SnCgState(cg, &muted, &paused);
+        if (muted) return true;
+    }
+    return false;
+}
+// "Musik aus" is set but mutes nothing now (front end, or the groups rebuilt) and no snd.mute cat:music rule is set
+bool W8MusicOffIdle() {
+    if (!g_sndMuteMusic) return false;
+    W6Rule r = {};
+    r.kind = kW6Cat;
+    r.value = static_cast<DWORD>(kW8Music);
+    if (W6Find(r) >= 0) return false;
+    return g_smOk ? !W8MusicGroupsMuted() : !g_sndMusicMuted;
+}
 void W8HearText(const char *arg, bool de, char *o, size_t n) {
     bool isSub = false;
     int idx = -1;
     if (!arg || !W8HearTarget(arg, &isSub, &idx)) { Out(o, n, "?"); return; }
     const int st = W8HearNow(isSub, idx);
     const char *const de3[3] = {"h\303\266rbar", "stumm", "solo"}, *const en3[3] = {"audible", "muted", "solo"};
+    const bool music = isSub ? kW8Sub[idx].cat == kW8Music : idx == kW8Music;
     if (st == 0 && g_w6SoloOn) Out(o, n, "%s", de ? "still (anderes Solo)" : "silent (other solo)");
+    else if (st == 0 && isSub && W8HearNow(false, kW8Sub[idx].cat) == 1 && music && W8MusicOffIdle())
+        Out(o, n, "%s", de ? "h\303\266rbar (Musik aus wirkt hier nicht)" : "audible (music off not applied here)");
     else if (st == 0 && isSub && W8HearNow(false, kW8Sub[idx].cat) == 1) Out(o, n, "%s", de ? "stumm (ganze Art)" : "muted (kind)");
+    else if (st == 1 && !isSub && music && W8MusicOffIdle())
+        Out(o, n, "%s", de ? "Musik aus gesetzt, wirkt hier nicht" : "music off set, not applied here");
     else Out(o, n, "%s", de ? de3[st] : en3[st]);
 }
 bool RunW8Hear(const char *arg, char *o, size_t n) {
