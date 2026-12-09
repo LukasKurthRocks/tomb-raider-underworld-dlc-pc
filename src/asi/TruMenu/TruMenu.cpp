@@ -18490,8 +18490,11 @@ bool RunMusicStop(const char *arg, char *o, size_t n) {
     Log(1, "media.music.stop %s: %s", all ? "all" : arg && arg[0] ? arg : "0", o);
     return true;
 }
+void MusicMenuStream(char *o, size_t n);     // 0.23.17 (TRB2 5): the g1 stream (section "0.20.1 sound list")
 void ValMusicNow(char *o, size_t n) {
-    if (!g_musicOk) { Out(o, n, "music code not verified (%s)", g_musicCheck); return; }
+    char menu[120];
+    MusicMenuStream(menu, sizeof(menu));
+    if (!g_musicOk) { Out(o, n, "music code not verified (%s);%s", g_musicCheck, menu); return; }
     size_t used = 0;
     o[0] = 0;
     char unit[64] = "";
@@ -18512,7 +18515,11 @@ void ValMusicNow(char *o, size_t n) {
         used += static_cast<size_t>(w);
         ++shown;
     }
-    if (!shown && used < n) _snprintf_s(o + used, n - used, _TRUNCATE, " all 8 slots empty");
+    if (!shown && used < n) {
+        w = _snprintf_s(o + used, n - used, _TRUNCATE, " all 8 srmusic slots empty;");
+        if (w > 0) used += static_cast<size_t>(w);
+    }
+    if (used < n) _snprintf_s(o + used, n - used, _TRUNCATE, "%s", menu);
 }
 // dev.musicvars / dev.monstermusicvars: the bits the original developer table names (rows found at runtime)
 const DevRow *DevRowFor(DWORD target, DWORD mask) {
@@ -19648,6 +19655,55 @@ int SnBuild(int *audible) {
     strncpy_s(g_snSnapMusic, sizeof(g_snSnapMusic), music, _TRUNCATE);
     LeaveCriticalSection(&g_snLock);
     return all;
+}
+// 0.23.17 (TRB2 5, workspace docs/Befund-CR1-0912.md section 6): the main menu music is no srmusic slot but the stream of
+// sound group 1 (sub-group mu_menu, "g1"), so media.music.now said "all 8 slots empty" while it played (live 09.12.
+// 11:20:39: snd.now 2 voices g1 Stream). Its voices from the pool, any thread, reads only (no FMOD call, no wave map):
+// group = the first group node above the voice's params (as SnClassify), playing = voice +0x24 neither pending nor ending
+void MusicMenuStream(char *o, size_t n) {
+    const int kMenuGroup = 1;                // kW8Sub "mu_menu" = "g1"
+    if (!g_snOk) { Out(o, n, " menu music (g1): ? (sound checks failed)"); return; }
+    DWORD table = 0, count = 0, node = 0, end = 0;
+    if (!ReadDword(kSndGroups, &table) || !table || !ReadDword(kSndGroups + 4, &count) || count <= static_cast<DWORD>(kMenuGroup)) {
+        Out(o, n, " menu music (g1): no sound groups");
+        return;
+    }
+    const int groups = count > static_cast<DWORD>(kSnGroupMax) ? kSnGroupMax : static_cast<int>(count);
+    DWORD nodes[kSnGroupMax];
+    for (int i = 0; i < groups; ++i) {
+        DWORD r = 0;
+        nodes[i] = ReadDword(table + static_cast<DWORD>(i) * 0x84 + 0x64, &r) && r ? r + 0x50 : 0;
+    }
+    int voices = 0, playing = 0;
+    float vol = -1.0f;
+    if (ReadDword(kSnPool + 8, &node) && ReadDword(kSnPoolEnd, &end)) {
+        for (int steps = 0; node && node != end && steps < 1024; ++steps) {
+            DWORD voice = 0, next = 0, params = 0, flags = 0;
+            if (!ReadDword(node + 4, &voice) || !ReadDword(node, &next)) break;
+            node = next;
+            if (!voice || !ReadDword(voice + 0x1c, &params) || !params || !ReadDword(voice + 0x24, &flags)) continue;
+            int group = -1;
+            DWORD up = params + 0x50;
+            for (int depth = 0; up && depth < 24 && group < 0; ++depth) {
+                for (int g = 1; g < groups; ++g)
+                    if (nodes[g] && nodes[g] == up) { group = g; break; }
+                DWORD parent = 0;
+                if (!ReadDword(up + 0x18, &parent) || parent == up) break;
+                up = parent;
+            }
+            if (group != kMenuGroup) continue;
+            ++voices;
+            if ((flags & 0xff) || (flags & 0xff0000)) continue;
+            ++playing;
+            float v = 0.0f;
+            if (ReadFloats(voice + 0x18, &v, 1) && v > vol) vol = v;
+        }
+    }
+    if (!voices) { Out(o, n, " menu music (g1, mu_menu): no voice"); return; }
+    if (vol >= 0.0f)
+        Out(o, n, " menu music (g1, mu_menu): %d voice(s), %d playing, volume %.2f", voices, playing, static_cast<double>(vol));
+    else
+        Out(o, n, " menu music (g1, mu_menu): %d voice(s), %d playing", voices, playing);
 }
 // one voice as text (overlay and dump share it; de = German words)
 void SnVoiceText(const SnVoice &v, bool de, bool full, const char *music, char *o, size_t n) {
@@ -49065,7 +49121,8 @@ const Item kItems[] = {
     {"media.music.stop", "action", "[slot 0-7 | all]: SRMUSIC_LoadMusic(slot, NULL, fade, 0) as the stop native 0x4aa490",
      true, ValMusicNow, RunMusicStop},
     {"media.music.now", "info", "the 8 srmusic slots 0xcc5260 (+0 current, +0x100 requested, +0x51c object) and the unit "
-                                "music name 0xd98f64", false, ValMusicNow, nullptr},
+                                "music name 0xd98f64; 0.23.17: + the main menu music = the voices of sound group 1 "
+                                "(mu_menu, no srmusic slot)", false, ValMusicNow, nullptr},
     {"media.music.inlevels", "bool", "0.22.18 1|0: media.music.play also in a level ([Media] MusicInLevels, written at "
                                      "once; experimental)", false, ValMusicInLevels, RunMusicInLevels},
     {"voice.lang", "value", "0.22.18 game|en|fr|de|it|es|nl|ja|ru: speech language only (MultiFS mask 0x472d80 while "
