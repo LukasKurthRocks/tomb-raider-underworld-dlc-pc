@@ -2975,8 +2975,8 @@ The module plan (topics, sub-modules, today's sections and lines) is in the work
 
 ## 0.23.26 - GS8: golden.hud recognises the HUD name of kind 5 in the exe (2026-12-09)
 
-Built on 0.23.25 into the workspace folder `local_results/gs8_0912/build` (not installed; md5 and size in the workspace
-`docs\Befund-GS8-0912.md`). Offline work: nothing of this build has been played.
+Built on 0.23.25 into the workspace folder `local_results/gs8_0912/build_b4` (final state; not installed; md5 and size
+in the workspace `docs\Befund-GS8-0912.md`). Offline work: nothing of this build has been played.
 Why: the exe built from our catalogue plus entry `ours.tu77bd80` (golden shotgun HUD icon, PR-G, in game 2026-12-07)
 carries the TU's sixth case itself; `golden.hud` then refused its memory patch ("bytes ... are neither the original nor
 ours") and greyed the row - true, but misleading (MENU_TO_EXE "Open").
@@ -3002,14 +3002,18 @@ ours") and greyed the row - true, but misleading (MENU_TO_EXE "Open").
   walk 0x4ca22c / 0x4ca240), the context words of the section and the original list are checked before any write; a
   foreign state = one line, nothing written. `golden.loadstate` (info) and one `[Golden] loading screen 8:6: instance
   handle ...` line per instance (read only) with `[0xe7f204]`. A loading screen that is open keeps its list.
-- Checker `check_02326`; `check_02325` takes the 0.23.25 part as "before"; `KOPTS_CHANGES` row 0.23.26 (+2 keys).
+- **B4 PDA ammo of entry 6** (owner decision E24 open; start value "on, switchable"): `golden.pdaammo` / `[Golden]
+  PdaAmmo` (default 1) - the PDA weapon page (g_pda 3360 f13) asks ammo type 5 for entry 6 (+0x1474 / +0x14cc; the
+  author continued the row, type 5 shows 10000); TruMenu writes type 1 (the golden shotgun's shells) while the PDA is
+  closed, after four context words. An original error (the Xbox data has 5 too), not a port error.
+- Checker `check_02326`; `check_02325` takes the 0.23.25 part as "before"; `KOPTS_CHANGES` row 0.23.26 (+3 keys).
 
 Module / plugin missing: no other plugin is needed. Module Golden off = no row, no check, no write. A half-patched exe
 (compare 5 without the sixth case, or the reverse) stays "refused" as before. Loading-screen byte checks failed = one
 line, both loading-screen rows grey with the reason.
 
-Not built (plan in the workspace finding, decisions open): RegiveMode (E19), SaveAfterUnlock (E20), PDA page 2 / ammo
-(E24 / E25), SnapId (E26); the description of the golden entry in the loading screen (f13 / f14 have no golden case).
+Not built (plan in the workspace finding, decisions open): RegiveMode (E19), SaveAfterUnlock (E20), PDA page 2 (B5,
+E25), SnapId (E26); the description of the golden entry in the loading screen (f13 / f14 have no golden case).
 
 ### TO TEST 0.23.26
 
@@ -3033,6 +3037,8 @@ Not built (plan in the workspace finding, decisions open): RegiveMode (E19), Sav
       with unlock: back to five at the next new loading screen (`back to 5 entries`).
 - [ ] GS8 T9 `menu golden.loadrows 0`: `rows 6 -> 5 (the file's value)`; scroll / layout of the menu with 5 and with 6
       rows compared (screenshots) - open point from Phase 1 (whether 5 rows scroll with 6 entries).
+- [ ] GS8 T10 PDA closed in a level: `[Golden] PDA ammo of entry 6: ammo type 1`; PDA -> weapon page -> golden shotgun:
+      the shell count (not 10000; screenshot); `menu golden.pdaammo 0` and reopen: 10000 again.
 
 ## 0.23.25 - CL2: Continue colours per DLC, ring glow tint; SND3 A/B rows as game guides (2026-12-09)
 

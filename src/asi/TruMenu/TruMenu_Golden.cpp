@@ -307,6 +307,7 @@ void GoldenNoteTaken(const char *name) {     // weapon.take (game thread)
 void UsAnnounce(const char *why, bool force);
 void UsTick();
 void Wp6Tick();
+void PaTick();                               // 0.23.26 (GS8 B4): PDA ammo of entry 6
 void LmTick();                               // 0.23.26 (GS8 B6): loading-screen weapon menu 8:6
 void LsWatchTick();                          // 0.23.26 (GS8 B6): loading-screen instance watch (read only)
 void GrNotePause();                          // 0.23.2 (GR1), section "golden.reset" below
@@ -359,6 +360,7 @@ void GoldenTick() {
     UsTick();                                // 0.22.99 (GS7): unlock screen 23339 (request, open, release)
     UstTick();                               // 0.23.3 (UX2): styles 1 / 2 - our hint popup (form word, auto-hide)
     Wp6Tick();                               // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
+    PaTick();                                // 0.23.26 (GS8 B4): [Golden] PdaAmmo, once a second, PDA closed
     LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
     LsWatchTick();                           // 0.23.26 (GS8 B6): one line per loading-screen instance
     if (!g_goldenOn || !g_weaponOk || !g_slotsOk || !g_p5Ok) return;
@@ -873,6 +875,61 @@ bool RunGoldenPda(const char *arg, char *o, size_t n) {
     InterlockedExchange(&g_wp6Want, on ? 1 : 0);
     Out(o, n, "golden.pda %d (1 = the PDA weapon page lists the golden shotgun as entry 6 once it is unlocked; written "
         "while the PDA is closed; [Golden] PdaEntry keeps it)", on ? 1 : 0);
+    return true;
+}
+
+// ---- 0.23.26 (GS8 B4; owner decision E24 open, start value "on, switchable"): PDA weapon page ammo of entry 6 ----
+// 3360 f13 asks larabase f11 (reserve) / f12 (MaxAmmo 0x6eeae0) per entry with ammo type = entry - 1 (uzi 0, shotgun 1,
+// assault rifle 2, tranq 3, speargun 4), and entry 6 with 5 (+0x1474 / +0x14cc): the author continued the row; the
+// golden shotgun uses type 1 (tuning T+0xa, GS2). Type 5 has one MaxAmmo value only ([settings+0x886], 0x6eec56) - live
+// entry 6 showed 10000 (owner table 2026-12-07). The Xbox data has 5 as well: an ORIGINAL error, not a port error.
+// [Golden] PdaAmmo=1 writes both words 03000005 -> 03000001 in memory (PDA closed, context words checked; draft GS8-A).
+const S5Word kPaContext[] = {{0x1470, 0x09000080}, {0x1478, 0x0900007c}, {0x14c8, 0x09000088}, {0x14d0, 0x09000084}};
+const DWORD kPaAt[2] = {0x1474, 0x14cc}, kPaGame = 0x03000005, kPaOurs = 0x03000001;
+volatile LONG g_paWant = 1, g_paOn = 0;
+DWORD g_paTick = 0, g_paData = 0;
+int g_paRefused = 0;
+// 0 = the game's type 5, 1 = ours (type 1), -1 = other words (refused)
+int PaState(DWORD data) {
+    for (const S5Word &w : kPaContext) {
+        DWORD v = 0;
+        if (!ReadDword(data + w.off, &v) || v != w.value) return -1;
+    }
+    DWORD a = 0, b = 0;
+    if (!ReadDword(data + kPaAt[0], &a) || !ReadDword(data + kPaAt[1], &b) || a != b) return -1;
+    return a == kPaOurs ? 1 : (a == kPaGame ? 0 : -1);
+}
+// game thread, once a second, only while the PDA cannot be open (as Wp6Tick)
+void PaTick() {
+    const DWORD now = GetTickCount();
+    if (g_paTick && now - g_paTick < 1000) return;
+    g_paTick = now ? now : 1;
+    char why[64];
+    if (!S5PdaSafe(why, sizeof(why))) return;
+    const DWORD obj = S5ScriptObject(kWp6Script);
+    DWORD data = 0;
+    if (!obj || !ReadDword(obj + 8, &data) || !data) { g_paData = 0; return; }
+    if (data != g_paData) { g_paData = data; g_paRefused = 0; }
+    const int st = PaState(data);
+    if (st < 0) {
+        if (!g_paRefused++) Log(0, "[Golden] PDA ammo (g_pda 3360 f13 +0x1474 / +0x14cc): words not as expected - nothing "
+                                   "written");
+        return;
+    }
+    InterlockedExchange(&g_paOn, st);
+    const bool want = g_paWant != 0;
+    if ((st == 1) == want) return;
+    const DWORD w = want ? kPaOurs : kPaGame;
+    if (!WriteBytes(data + kPaAt[0], &w, 4) || !WriteBytes(data + kPaAt[1], &w, 4)) return;
+    InterlockedExchange(&g_paOn, want ? 1 : 0);
+    Log(1, "[Golden] PDA ammo of entry 6: ammo type %d (g_pda 3360 f13 +0x1474 / +0x14cc)", want ? 1 : 5);
+}
+void ValGoldenPdaAmmo(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_paWant)); }
+bool RunGoldenPdaAmmo(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_paWant != 0);
+    InterlockedExchange(&g_paWant, on ? 1 : 0);
+    Out(o, n, "golden.pdaammo %d (1 = the PDA weapon page shows the golden shotgun's shells, ammo type 1; 0 = type 5 as "
+        "the original; written while the PDA is closed; [Golden] PdaAmmo keeps it)", on ? 1 : 0);
     return true;
 }
 
@@ -1854,6 +1911,7 @@ void GoldenReadOptions(const char *ini) {
     InterlockedExchange(&g_wp6Want, OptInt(ini, "Golden", "PdaEntry") != 0 ? 1 : 0);          // 0.22.99 (GS7, B3)
     InterlockedExchange(&g_lmWant, OptInt(ini, "Golden", "LoadMenu") != 0 ? 1 : 0);           // 0.23.26 (GS8 B6, E18)
     InterlockedExchange(&g_lrWant, OptInt(ini, "Golden", "LoadMenuRows6") != 0 ? 1 : 0);      // 0.23.26 (GS8 B6, E23)
+    InterlockedExchange(&g_paWant, OptInt(ini, "Golden", "PdaAmmo") != 0 ? 1 : 0);            // 0.23.26 (GS8 B4, E24)
     UstReadOptions(ini);                                                                       // 0.23.3 (UX2)
     g_unlockOwner = UstOwner;                // the core's [Hints] pause / auto-hide walk asks the sub-module
     g_qbRowNote = GoldenRowNote;             // 0.23.4 (GR2): the state beside the switch rows, the status row
@@ -1938,6 +1996,9 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
                                 "new loading screen shows it); 0 = five entries as the original"},
     {"Golden", "LoadMenuRows6", "1", "0.23.26 (GS8, golden.loadrows): 1 = the rows word of that menu (8:6 +0xed20) is 6 as "
                                      "in the title update (port fix; the PC\nfile has 5); 0 = the file's value"},
+    {"Golden", "PdaAmmo", "1", "0.23.26 (GS8, golden.pdaammo): 1 = the PDA weapon page shows the golden shotgun's shells "
+                               "(ammo type 1; the original asks type 5,\nwhich shows 10000); memory only, words checked, "
+                               "written while the PDA is closed; 0 = as the original"},
     // 0.23.3 (UX2): sub-module UnlockStyle
     {"Golden", "UnlockStyle", "0", "0.23.3 (UX2, golden.style): the look of the unlock message - 0 = screen 23339 corrected "
                                    "(weapon name above the sentence, both\ncentred), 1 = like the DLC 2 hint (the game's "
@@ -1991,6 +2052,9 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.loadrows", "bool", "0.23.26 [Golden] LoadMenuRows6: 1 = rows word 8:6 +0xed20 = 6 as in the title update "
                                 "(port fix, PC file 5); 0 = the file's value", false, ValGoldenLoadRows, RunGoldenLoadRows,
      kTmSet, "Golden:LoadMenuRows6"},
+    {"golden.pdaammo", "bool", "0.23.26 [Golden] PdaAmmo: 1 = the PDA weapon page (g_pda 3360 f13) asks ammo type 1 for "
+                               "entry 6 (the golden shotgun's shells) instead of type 5 (an original error; memory only, "
+                               "words checked)", false, ValGoldenPdaAmmo, RunGoldenPdaAmmo, kTmSet, "Golden:PdaAmmo"},
     {"golden.loadstate", "info", "0.23.26: loading-screen menu 8:6 - byte checks, section, entries, rows, label binding, "
                                  "manager handle, instances built, [0xe7f204] (884 = golden shotgun chosen)", false,
      ValGoldenLoadState, nullptr},
@@ -2071,7 +2135,9 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     {"Freischalt-Meldung: Stand", "Unlock message: state", "golden.style.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"PDA-Waffenseite: Goldene als 6. Eintrag", "PDA weapon page: golden shotgun as entry 6", "golden.pda", "", kQbBool, -1,
      kQcNone, 0, kQbWhite, 0},
-    // 0.23.26 (GS8 B6): the loading screen's weapon menu
+    // 0.23.26 (GS8 B4 / B6): the PDA ammo of entry 6, the loading screen's weapon menu
+    {"PDA-Waffenseite: Munition der Goldenen", "PDA weapon page: golden shotgun ammo", "golden.pdaammo", "", kQbBool, -1,
+     kQcNone, 0, kQbWhite, 0},
     {"Ladebildschirm: Goldene als 6. Eintrag", "Loading screen: golden shotgun as entry 6", "golden.loadmenu", "", kQbBool,
      -1, kQcNone, 0, kQbWhite, 0},
     {"Ladebildschirm: 6 Zeilen wie TU (Port)", "Loading screen: 6 rows as the TU (port)", "golden.loadrows", "", kQbBool,
@@ -2111,7 +2177,9 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
                                 "minus = up"},
     {"golden.style.sentencey", "", "Nur Stil 0: Oberkante des Satzes|Style 0 only: top of the sentence"},
     {"golden.style.hintsec", "", "Nur Stil 2: Anzeigedauer oben rechts|Style 2 only: display time top right"},
-    // 0.23.26 (GS8 B6)
+    // 0.23.26 (GS8 B4 / B6)
+    {"golden.pdaammo", "", "PDA zeigt die Patronen der Goldenen statt 10000|PDA shows the golden shotgun's shells, not "
+                           "10000"},
     {"golden.loadmenu", "", "Nach dem Freischalten 6. Eintrag beim Ladebildschirm|After the unlock entry 6 at the "
                             "loading screen"},
     {"golden.loadrows", "", "Zeilen-Wort 6 wie die TU (Port-Fix); aus = Datei|Rows word 6 as the TU (port fix); off = "

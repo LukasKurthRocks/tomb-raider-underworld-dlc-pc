@@ -5399,7 +5399,7 @@ KOPTS_CHANGES = (
     ('0.23.24', ('Hints:AutoHideZero', 'Hints:Countdown', 'Hints:CountdownStyle'), ()),
     ('0.23.25', ('Saves:ContinueColorDlc1', 'Saves:ContinueColorDlc2', 'Saves:ContinueRingTint',
                  'Saves:ContinueRingCentreOnly', 'Saves:ContinueRingDlc1', 'Saves:ContinueRingDlc2'), ()),
-    ('0.23.26', ('Golden:LoadMenu', 'Golden:LoadMenuRows6'), ()),
+    ('0.23.26', ('Golden:LoadMenu', 'Golden:LoadMenuRows6', 'Golden:PdaAmmo'), ()),
 )
 
 
@@ -12339,9 +12339,20 @@ def check_02326():
         problems.append('TruMenu_Golden.cpp: GoldenTick must run LmTick before the relic part returns')
     import trumenu_sources
     report = '\n'.join(trumenu_sources.report(CPP))
-    for kind, rows in (('OPTS', 16), ('ITEMS', 22), ('ROWS', 23), ('HELP', 17)):   # GR3 + 2 keys / 3 items / 3 rows / 2
+    for kind, rows in (('OPTS', 17), ('ITEMS', 23), ('ROWS', 24), ('HELP', 18)):   # GR3 + 3 keys / 4 items / 4 rows / 3
         if '  %s Golden: %d rows' % (kind, rows) not in report:
             problems.append('module Golden: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
+    # B4 (E24 start value): PDA ammo of entry 6, words checked, PDA closed
+    for need in ('const S5Word kPaContext[] = {{0x1470, 0x09000080}, {0x1478, 0x0900007c}, {0x14c8, 0x09000088}, '
+                 '{0x14d0, 0x09000084}};', 'kPaGame = 0x03000005, kPaOurs = 0x03000001;', '{"Golden", "PdaAmmo", "1", ',
+                 'InterlockedExchange(&g_paWant, OptInt(ini, "Golden", "PdaAmmo") != 0 ? 1 : 0);',
+                 '{"golden.pdaammo", "bool", ', '"golden.pdaammo", "", kQbBool', '{"golden.pdaammo", "", '):
+        if need not in golden: problems.append('TruMenu_Golden.cpp: %r missing (B4)' % need)
+    pa = fn_body(golden, 'void PaTick(')
+    if not 0 <= pa.find('S5PdaSafe(') < pa.find('PaState(data)') < pa.find('WriteBytes('):
+        problems.append('TruMenu_Golden.cpp: PaTick must wait for a closed PDA and check the words before it writes')
+    if not 0 <= tick.find('PaTick();') < tick.find('if (!g_goldenOn'):
+        problems.append('TruMenu_Golden.cpp: GoldenTick must run PaTick before the relic part returns')
     why = fn_body(golden, 'bool GoldenItemWhy(')
     if 'GoldenIsLoadMenu(id) && g_lmOk == 0' not in why:
         problems.append('TruMenu_Golden.cpp: GoldenItemWhy must grey the loading-screen rows when the checks failed')
