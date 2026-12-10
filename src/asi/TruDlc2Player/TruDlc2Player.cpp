@@ -188,6 +188,18 @@
 //     plugin's detour goes in front of it and continues into the cave, so the 0.3 / 0.9 resets run on that exe too and
 //     the substitution is done once (by the exe);
 //   * every start line says "added / active", "in the exe (<evidence>)" or "MISSING - <what> - <why>".
+//
+// 0.11 (2026-12-10, DIF2, workspace docs\Befund-DIF2-1012.md): the owner's rule "default is always the TU" -
+// [Mission] DialogDifficulty defaults to 1 (the TU resets the player tailoring to Medium in case 8 every time; 0 =
+// as 0.10, the PC / retail keeps it). The switch still needs DialogStart=1 (default 1), whose detour it extends.
+// The exe stage 42 `difmedium` (fork branch lukas/stage-dif-medium, on stage 41 combat2) does the same reset in the
+// exe: site 0x77e8c0 (the first instruction of the inlined UILoadLevel, `mov byte [0xfae8d9],1`, 7 bytes) -> jmp
+// 0x1243380 (.tucmb): bit 7 of the mask 0x1243000 set -> push eax, the five setters with 1, pop eax; then the moved
+// instruction and jmp 0x77e8c7. 0.11 recognises it by its bytes (site jump, the whole 73-byte cave, marker CMB1, the
+// untouched rest of the site): DialogStart then writes its detour behind the stage jump (0x77e8c7, 28 bytes) so both
+// run, and the plugin's reset steps back while the exe's mask bit 7 is set (read at every start, so a live mask change
+// counts); with bit 7 clear the plugin resets as on any other exe. The render-hold store after the case (0.7 part b)
+// is not in the stage and stays with the plugin.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -332,6 +344,17 @@ typedef void(__cdecl *SetterFn)(int);
 typedef void(__cdecl *VoidFn)();
 typedef void(__cdecl *HoldSetFn)(BYTE);
 
+// ---- 0.11: exe stage 42 `difmedium` (patch_difmedium.py): the TU's case-8 tailoring reset in the exe ----
+const char *const kCase8SiteRestHex = "899890000000 8b0d6492c500 53 55 899990000000 e84012e6ff 83c408";  // 0x77e8c7, 28 B
+const DWORD kCase8SiteRest = 0x0077e8c7;    // behind the stage jump: the plugin's detour goes here on that exe
+const char *const kStageSiteHex = "e9bb4aac00 cccc";                       // jmp 0x1243380; int3 x2
+const DWORD kStageCave = 0x01243380;        // .tucmb code of stage 42 (73 bytes, two checks of 40 + 33)
+const char *const kStageCaveHexA = "f6050030240180 7434 50 6a01e80f424aff83c404 6a01e845424aff83c404 6a01e87b424aff83c404";
+const char *const kStageCaveHexB = "6a01e8b1424aff83c404 6a01e8e7424aff83c404 58 c605d9e8fa0001 e9feb453ff";
+const DWORD kStageMask = 0x01243000;        // .tucmb mask dword; +4 marker "CMB1"
+const BYTE kStageBit = 0x80;                // bit 7: case 8 resets the tailoring (stage default 0xfc)
+bool g_stageDif = false;                    // 0.11: stage 42 recognised (bytes)
+
 // ---- 0.8: the TU's render-hold store after cases 4 and 6 (TU 0x8247f1dc / 0x8247f2b4), [Mission] DialogHoldClear ----
 const DWORD kCase4 = 0x0077e7eb;           // table entry 3: call 0x483810; [0xfae8dc] = 1; [0xfae8da] = 3; call 0x77e460
 const char *const kCase4Hex = "e82050d0ff c605dce8fa0001 c605dae8fa0003";
@@ -358,7 +381,8 @@ int g_tuMapping = 0;                       // 0.5: [Costume] TuMapping - the TU'
 volatile LONG g_mapCount = 0;              // 0.5: mappings done (each one logged)
 int g_dialogStart = 1;                     // 0.6: [Mission] DialogStart - dialog accept case 8 as the TU
 volatile LONG g_dialogStarts = 0;          // 0.6: case-8 starts done (each one logged)
-int g_dialogDifficulty = 0;                // 0.7: [Mission] DialogDifficulty - tailoring reset + hold store of case 8
+int g_dialogDifficulty = 1;                // 0.7: [Mission] DialogDifficulty - tailoring reset + hold store of case 8
+                                           // (0.11: default 1 = as the TU)
 bool g_difficultyOk = false;               // 0.7: setters checked and the tail call redirected
 int g_dialogHoldClear = 0;                 // 0.8: [Mission] DialogHoldClear - the TU's hold store after cases 4 / 6
 volatile LONG g_caseHolds = 0;             // 0.8: hold clears done in cases 4 / 6 (each one logged)
@@ -1115,9 +1139,23 @@ bool PatchTuMapping() {
 // ---------------------------------------------------------------------------------------------------------------
 // 0.7: TU 0x8247f2d8..0x8247f3a0 "Resetting player tailoring to Medium difficulty." - the five PC tailoring setters
 // with 1 in the TU's order (each = the TU's metric call (a PC `ret`) + store); old / new values logged
+// 0.11: stage 42's mask bit 7, read now (a live mask change counts); false when the stage is not in the exe
+bool StageBitOn() {
+    BYTE mask = 0;
+    return g_stageDif && ReadByteAt(kStageMask, &mask) && (mask & kStageBit);
+}
+
 void TailoringReset(LONG n) {
     DWORD game = 0, before[kTailorCount], after[kTailorCount];
     bool readOk = ReadDword(kGameData, &game) && game;
+    if (StageBitOn()) {                    // the exe's cave ran just before this detour (site 0x77e8c0 -> 0x1243380)
+        DWORD enemy = 0xffffffff;
+        if (readOk) ReadDword(game + kTailor[0].pcOff, &enemy);
+        Log(1, "dialog difficulty %ld: player tailoring reset in the exe (stage 42 difmedium, mask 0x%08lx bit 7 on, "
+               "cave 0x%08lx) - this plugin steps back; EnemyHP +0x%lx now %ld", n, kStageMask, kStageCave,
+            kTailor[0].pcOff, static_cast<long>(enemy));
+        return;
+    }
     for (int i = 0; i < kTailorCount; ++i) {
         before[i] = 0xffffffff;
         if (readOk) ReadDword(game + kTailor[i].pcOff, &before[i]);
@@ -1191,26 +1229,39 @@ __declspec(naked) void AcceptCase8Detour() {
     }
 }
 
+// 0.11: exe stage 42 `difmedium` at the case-8 site: its jump, the whole cave, the marker and the untouched rest
+bool StageDifMedium() {
+    return HexBytesAt(kCase8Site, kStageSiteHex) && HexBytesAt(kStageCave, kStageCaveHexA) &&
+           HexBytesAt(kStageCave + 40, kStageCaveHexB) && HexBytesAt(kStageMask + 4, "434d4231") &&
+           HexBytesAt(kCase8SiteRest, kCase8SiteRestHex);
+}
+
 bool PatchDialogStart() {
     DWORD entry = 0;
+    // 0.11: on stage 42 the first 7 bytes of the site are the stage's jump; the detour then covers only the rest
+    DWORD site = g_stageDif ? kCase8SiteRest : kCase8Site;
+    bool siteOk = g_stageDif ? true : HexBytesAt(kCase8Site, kCase8SiteHex);
     if (!HexBytesAt(kAcceptFn, kAcceptFnHex) || !HexBytesAt(kAcceptSwitch, kAcceptSwitchHex) ||
-        !ReadDword(kAcceptTable + 7 * 4, &entry) || entry != kCase8 || !HexBytesAt(kCase8, kCase8Hex) ||
-        !HexBytesAt(kCase8Site, kCase8SiteHex) || !HexBytesAt(kCase8Back, kCase8BackHex) ||
-        !HexBytesAt(kUiLoadLevel, kUiLoadLevelHex) || !HexBytesAt(kUiLoadTail, kUiLoadTailHex)) {
+        !ReadDword(kAcceptTable + 7 * 4, &entry) || entry != kCase8 || !HexBytesAt(kCase8, kCase8Hex) || !siteOk ||
+        !HexBytesAt(kCase8Back, kCase8BackHex) || !HexBytesAt(kUiLoadLevel, kUiLoadLevelHex) ||
+        !HexBytesAt(kUiLoadTail, kUiLoadTailHex)) {
         Log(0, "dialog start: RegisterAcceptChanges 0x%08lx / case 8 0x%08lx (table entry 0x%08lx) / site 0x%08lx / f27 "
                "0x%08lx does not match - not patched (DLC 2 from the game keeps the outfit selection)", kAcceptFn, kCase8,
             entry, kCase8Site, kUiLoadLevel);
         return false;
     }
     BYTE code[35];
-    memset(code, 0x90, sizeof(code));
+    size_t len = kCase8Back - site;        // 35, or 28 behind the stage jump
+    if (len > sizeof(code)) return false;
+    memset(code, 0x90, len);
     code[0] = 0xe9;
-    DWORD rel = reinterpret_cast<DWORD>(&AcceptCase8Detour) - (kCase8Site + 5);
+    DWORD rel = reinterpret_cast<DWORD>(&AcceptCase8Detour) - (site + 5);
     memcpy(code + 1, &rel, 4);
-    if (kCase8Back - kCase8Site != sizeof(code) || !WriteCode(kCase8Site, code, sizeof(code))) return false;
+    if (!WriteCode(site, code, len)) return false;
     Log(1, "dialog start: RegisterAcceptChanges case 8 (a level started from the game, e.g. pause menu -> DLC) calls f27 "
            "UILoadLevel(name, 0 for dlc_level2..6_start else 1, 0, 1) as the TU 0x8247f2c8..0x8247f510 (detour at "
-           "0x%08lx, 35 bytes); DLC 2 starts without the outfit selection", kCase8Site);
+           "0x%08lx, %u bytes%s); DLC 2 starts without the outfit selection", site, static_cast<unsigned>(len),
+        g_stageDif ? ", behind the jump of exe stage 42 at 0x0077e8c0" : "");
     return true;
 }
 
@@ -1344,7 +1395,7 @@ void ReadOptions(const char *dir) {
     g_costumeResetDlc2 = GetPrivateProfileIntA("Dlc2Player", "CostumeResetIntoDlc2", 1, ini);   // 0.9, 0 = as 0.8.1
     g_tuMapping = GetPrivateProfileIntA("Costume", "TuMapping", 0, ini);      // 0.5, default 0 = as 0.4
     g_dialogStart = GetPrivateProfileIntA("Mission", "DialogStart", 1, ini);  // 0.6, 0 = as 0.5
-    g_dialogDifficulty = GetPrivateProfileIntA("Mission", "DialogDifficulty", 0, ini);  // 0.7, 0 = as 0.6
+    g_dialogDifficulty = GetPrivateProfileIntA("Mission", "DialogDifficulty", 1, ini);  // 0.7 (0.11: default 1 = TU)
     g_dialogHoldClear = GetPrivateProfileIntA("Mission", "DialogHoldClear", 0, ini);    // 0.8, 0 = as 0.7
 }
 
@@ -1355,7 +1406,7 @@ void Start(HMODULE self) {
     dir[len] = 0;
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruDlc2Player.log", dir);
     ReadOptions(dir);
-    Log(1, "TruDlc2Player 0.10 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
+    Log(1, "TruDlc2Player 0.11 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
            "reset %d, costume reset into DLC 2 %d, tracker flag %d, [Costume] TU mapping %d, [Mission] dialog start %d, "
            "dialog difficulty %d, dialog hold clear %d)",
         g_enabled, g_logLevel, g_costume, g_typeRecord, g_flagReset, g_costumeReset, g_costumeResetDlc2, g_trackerFlag,
@@ -1384,6 +1435,18 @@ void Start(HMODULE self) {
     }
     if (g_flagReset) PatchFlagReset();
     else Log(1, "flag reset: off ([Dlc2Player] FlagReset=0) - the flag stays set after DLC 2 for the whole session");
+    // 0.11: exe stage 42 (case-8 tailoring reset in the exe) - before DialogStart, which places its detour behind it
+    g_stageDif = StageDifMedium();
+    if (g_stageDif) {
+        BYTE mask = 0;
+        ReadByteAt(kStageMask, &mask);
+        Log(1, "dialog difficulty: case-8 tailoring reset in the exe (stage 42 difmedium: site 0x%08lx -> cave 0x%08lx, "
+               "mask 0x%08lx = 0x%02x, bit 7 %s) - %s", kCase8Site, kStageCave, kStageMask, mask,
+            (mask & kStageBit) ? "on" : "off",
+            (mask & kStageBit) ? "this plugin steps back from the reset while bit 7 is set (its own reset only with bit 7 "
+                                 "clear and DialogDifficulty=1)"
+                               : "the exe skips it; this plugin resets with DialogDifficulty=1");
+    }
     // 0.6: independent of the costume patches (the TU rule decides only the selection and the new-game reset)
     bool started = false;
     if (g_dialogStart) started = PatchDialogStart();
@@ -1395,8 +1458,10 @@ void Start(HMODULE self) {
         else Log(0, "dialog difficulty: [Mission] DialogDifficulty=1 but the DialogStart detour is not in place "
                     "(DialogStart=0 or its check failed) - not patched");
     } else {
-        Log(1, "dialog difficulty: off ([Mission] DialogDifficulty=0) - a level started from the game keeps the player "
-               "tailoring (the TU resets it to Medium)");
+        Log(1, "dialog difficulty: off ([Mission] DialogDifficulty=0) - %s", g_stageDif
+               ? "the plugin adds nothing (no render-hold store after case 8); the exe's own reset (stage 42) is not "
+                 "affected by this key, only by its mask bit 7"
+               : "a level started from the game keeps the player tailoring (the TU resets it to Medium)");
     }
     // 0.8: the TU's hold store after cases 4 and 6 - own sites, independent of the case-8 patches
     if (g_dialogHoldClear) PatchDialogHoldClear();
@@ -1417,13 +1482,14 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported: plugin identification, and the TU's gameTracker+0x1244 for other plugins (1 after DoppelgangerInit)
 extern "C" __declspec(dllexport) const char *TruDlc2PlayerVersion() {
-    return "TruDlc2Player 0.10 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
+    return "TruDlc2Player 0.11 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
            "reset outside DLC 2, game tracker +0x1244 as the TU, [Costume] TuMapping 857 <-> 11 in save / load / "
            "spawns, [Mission] DialogStart: DLC 2 from the game without the outfit selection as the TU, [Mission] "
            "DialogDifficulty: that start also resets the player tailoring to Medium as the TU, [Mission] "
            "DialogHoldClear: dialog cases 4 / 6 clear the render hold as the TU; 0.8.1: dated log lines; 0.9: "
            "CostumeResetIntoDlc2 - a DLC 1 / base-game outfit left in the session is reset in a DLC 2 unit; 0.10: the "
-           "upstream chain exe's own record / substitution recognised and wrapped, export also reads +0x1244)";
+           "upstream chain exe's own record / substitution recognised and wrapped, export also reads +0x1244; 0.11: "
+           "DialogDifficulty default 1 (TU), exe stage 42 difmedium recognised - its case-8 reset in the exe)";
 }
 
 // 0.10: the plugin flag OR the game tracker byte (an exe stage that stores +0x1244 itself counts as well)
