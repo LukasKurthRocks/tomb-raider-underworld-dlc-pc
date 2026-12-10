@@ -116,6 +116,15 @@
 //    back. One start line per part: "0.6.20 part <id> <name>: active | in the exe (stage 41, bit n, on / off) | MISSING".
 //    Not changed (risk): 1013 / Vaulted / 1007 need this plugin's target list numbering (PLG1 F1); condition 538 alone
 //    would read TruShadowPower's meter where upstream's own doppelganger meter runs (PLG1 F2).
+// 27. 0.6.21 (CHB): the target list on the upstream chain exe is recognised, not skipped. When all 10 sites of
+//    upstream's up.s4.tm10 hold the patched bytes, the 4 pushes of up.s4.slot7 are 7 and up.fin's parameter call
+//    0x71dc5d leads into the exe's own parameter function, the exe owns a 10-targeter list in TU numbering: this
+//    plugin writes nothing there (no ParamHook), its SlotOf becomes the identity (TU n = slot n) and every part that
+//    needs the list (states 1017 / 244 / 1007, 1019 / 1020, 1013, Vaulted chain + clock, diag of targeter 9,
+//    conditions 2005 / 2006 / 2013) uses the exe's list. Condition 2011: when its handler pushes up.fin's predicate
+//    0x1242254 the exe owns 2011 (the doppelganger branch) and this plugin leaves 2011 alone; 538 stays the PC's on such
+//    an exe (PLG1 F2 variant (a), the meter question is open). Any other byte difference still switches the part off
+//    with a "MISSING" line.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -133,7 +142,9 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.20 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
+const char kVersion[] = "TruShadowCombat 0.6.21 (CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
+                        "+ up.s4.slot7 + up.fin recognised byte for byte, TU numbering, the list parts run on it; "
+                        "condition 2011 stays the exe's (up.fin); 0.6.20: TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
                         "finisher 1013 probe + doppelganger translation (Translate1013); 0.4.1: both switches read "
                         "again at run time; 0.5: states 1019 / 1020 (Translate1019 / Translate1020, log only by default); 0.5.1: states 231 / 1004 slots 0 / 1 "
@@ -415,9 +426,11 @@ const BYTE *Tuning() {
 // ---------------------------------------------------------------- 1. target list
 const int kRetailTargeters = 7, kTuTargeters = 10;
 bool g_listOk = false;       // patches applied: [0xfadfac] arrays are built with 10 entries
+bool g_listExe = false;      // 0.6.21 (CHB): the exe owns the 10-targeter list in TU numbering (upstream chain)
 
-// TU index -> PC slot (slots 0..6 keep the PC / retail meaning)
+// TU index -> PC slot (slots 0..6 keep the PC / retail meaning); on an exe with the TU numbering the identity
 int SlotOf(int tu) {
+    if (g_listExe) return tu;
     if (tu == 6) return 7;
     if (tu == 7) return 6;
     return tu;
@@ -496,11 +509,61 @@ DWORD __cdecl ParamHook(int arg) {
     return param;
 }
 
+// 0.6.21 (CHB): does the exe already own the TU list? Positive only: every kListPatches site holds exactly the PC bytes
+// with this plugin's own write in place (= upstream up.s4.tm10), the 4 pushes of up.s4.slot7 are `push 7`, and the
+// list ctor's parameter call 0x71dc5d leads into up.fin's parameter function 0x124221f (its first bytes checked: the
+// exe's lookup 0x123e421, then index 9 from 0x1242040). Docs Befund-CHB-1012.md section 1.
+const DWORD kExeSlot7Push[4] = {0x0071d8c1, 0x00765a0c, 0x00765a28, 0x0076d9b5};
+const char *const kExeParamCallerHex = "56 e8bd45b200 83c404 50 56 8bcf e892fcffff";   // up.fin 0x71dc5e
+const DWORD kExeParamFn = 0x0124221f;
+const char *const kExeParamFnHex = "ff742404 e8f9c1ffff 83c404 85c0 7524 807c240409 751d";
+
+bool ListSiteHasExeForm(const Patch &p) {
+    BYTE expect[32], with[8];
+    const size_t n = ParseHex(p.expect, expect, sizeof(expect));
+    const size_t w = ParseHex(p.with, with, sizeof(with));
+    const size_t off = p.write - p.at;
+    if (!n || !w || off + w > n) return false;
+    memcpy(expect + off, with, w);
+    __try {
+        return memcmp(reinterpret_cast<const void *>(p.at), expect, n) == 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool ExeOwnsTargetList(char *why, size_t size) {
+    int sites = 0;
+    for (const Patch &p : kListPatches)
+        if (ListSiteHasExeForm(p)) ++sites;
+    int sevens = 0;
+    __try {
+        for (DWORD at : kExeSlot7Push)
+            if (*reinterpret_cast<const BYTE *>(at) == 0x6a && *reinterpret_cast<const BYTE *>(at + 1) == 7) ++sevens;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        sevens = -1;
+    }
+    const bool caller = HexAt(kParamFnCaller, kExeParamCallerHex);
+    const bool fn = caller && HexAt(kExeParamFn, kExeParamFnHex);
+    const int total = static_cast<int>(sizeof(kListPatches) / sizeof(kListPatches[0]));
+    _snprintf_s(why, size, _TRUNCATE, "up.s4.tm10 %d of %d sites, up.s4.slot7 %d of 4 pushes = 7, up.fin parameter call "
+                "0x71dc5d -> 0x124221f %s", sites, total, sevens, fn ? "ok" : caller ? "call ok, function differs" : "no");
+    return sites == total && sevens == 4 && fn;
+}
+
 bool SetupTargetList() {
     if (!g_targetList) { Log(1, "target list: off ([TargetList] Enabled=0) - conditions 2005 / 2006 / 2011 (doppelganger) / 2013 answer 0"); return false; }
+    char exeWhy[200];
+    if (ExeOwnsTargetList(exeWhy, sizeof(exeWhy))) {
+        g_listExe = true;
+        Log(1, "target list: in the exe (%s) - TU numbering, %d targeters; this plugin writes nothing there, its parts use "
+               "the exe's list with TU n = slot n (0.6.21 CHB)", exeWhy, kTuTargeters);
+        return true;
+    }
     for (const Patch &p : kListPatches)
         if (!HexAt(p.at, p.expect)) {
-            Log(0, "target list: bytes at 0x%08lx do not match (%s) - nothing patched", p.at, p.what);
+            Log(0, "target list: MISSING - bytes at 0x%08lx do not match (%s) and the exe's own list is not recognised (%s) - "
+                   "nothing patched, the list parts stay off", p.at, p.what, exeWhy);
             return false;
         }
     if (!HexAt(kParamFn, kParamFnHex) || !HexAt(kParamFnCaller, kParamFnCallerHex) ||
@@ -572,6 +635,12 @@ const char *const kTargetCheckPcHex =
 const DWORD kCond2011Pc = 0x007659e0, kPred2011Pc = 0x00765970;
 const char *const kCond2011PcHex = "8b44240c 8b4c2408 8b542404 6870597600";
 const char *const kPred2011PcHex = "51 a158dbfa00 8b8804050000 8b91fc010000 c1ea0a f6c201 7504 32c0 59 c3 56 6a05 e85a71fbff";
+// 0.6.21 (CHB): upstream up.fin's form of the 2011 handler and the head of its predicate (gameTracker+0x1244, flag
+// byte [0x1242020] bit 0, then the exe's list [0xfadfac] slot 9)
+const char *const kCond2011ExeHex = "8b44240c 8b4c2408 8b542404 6854222401";
+const DWORD kPred2011Exe = 0x01242254;
+const char *const kPred2011ExeHex = "a158dbfa00 85c0 0f8485000000 80b84412000000 747c f6052020240101 7473";
+bool g_cond2011Exe = false;
 const DWORD kCond538Pc = 0x00765fb0, kPred538Pc = 0x00765fa0;
 const char *const kCond538PcHex = "8b44240c 8b4c2408 8b542404 68a05f7600";
 const char *const kPred538PcHex = "a158dbfa00 8b8804050000 e91007f8ff";
@@ -673,11 +742,19 @@ bool CheckBlocks() {
         {kCond538Pc, kCond538PcHex, "condition 538 tru+0x365fb0"},
         {kPred538Pc, kPred538PcHex, "predicate 538 tru+0x365fa0"},
     };
-    for (const auto &c : checks)
-        if (!HexAt(c.at, c.hex)) {
-            Log(0, "conditions: %s at 0x%08lx does not match - conditions not translated", c.what, c.at);
-            return false;
+    for (const auto &c : checks) {
+        if (HexAt(c.at, c.hex)) continue;
+        // 0.6.21 (CHB): upstream up.fin points the 2011 handler at its own predicate 0x1242254 (doppelganger + the exe's
+        // targeter 9, Befund-CHB-1012.md 1.2) - the exe owns 2011, this plugin leaves it alone and keeps the others
+        if (c.at == kCond2011Pc && HexAt(kCond2011Pc, kCond2011ExeHex) && HexAt(kPred2011Exe, kPred2011ExeHex)) {
+            g_cond2011Exe = true;
+            Log(1, "conditions: condition 2011 in the exe (up.fin: handler 0x7659e0 pushes the exe's predicate 0x1242254) - "
+                   "not replaced by this plugin");
+            continue;
         }
+        Log(0, "conditions: MISSING - %s at 0x%08lx does not match - conditions not translated", c.what, c.at);
+        return false;
+    }
     return true;
 }
 
@@ -3229,6 +3306,17 @@ bool ExtendStates() {
     return true;
 }
 
+// 0.6.21 (CHB): the conditions this plugin registers on this exe (see RegHook)
+int PickConds(const CondAdd *all, int count, CondAdd *out) {
+    int n = 0;
+    for (int k = 0; k < count; ++k) {
+        if (all[k].id == 2011 && g_cond2011Exe) continue;
+        if (all[k].id == 538 && g_listExe) continue;
+        out[n++] = all[k];
+    }
+    return n;
+}
+
 volatile LONG g_regCalls = 0;
 void __fastcall RegHook(void *self, void *edx, DWORD a, DWORD b) {
     LONG call = InterlockedIncrement(&g_regCalls);
@@ -3241,8 +3329,13 @@ void __fastcall RegHook(void *self, void *edx, DWORD a, DWORD b) {
             const CondAdd m2[] = {{2005, &Cond2005, 0}, {2013, &Cond2013, 0},
                                   {2011, &Cond2011, kCond2011Pc}, {538, &Cond538, kCond538Pc},
                                   {150, &Cond150, kCond150Pc}};
-            ExtendConds(kM1CondPush, g_m1Cond, sizeof(g_m1Cond) / 12, m1, g_cond150Ok ? 6 : 5, 1);
-            ExtendConds(kM2CondPush, g_m2Cond, sizeof(g_m2Cond) / 12, m2, g_cond150Ok ? 5 : 4, 2);
+            // 0.6.21 (CHB): 2011 owned by the exe (up.fin) is left out; 538 stays the PC's on the exe's own list (PLG1
+            // F2 variant (a): upstream's doppelganger meter runs there, the decision is open)
+            CondAdd a1[6], a2[5];
+            const int n1 = PickConds(m1, g_cond150Ok ? 6 : 5, a1);
+            const int n2 = PickConds(m2, g_cond150Ok ? 5 : 4, a2);
+            ExtendConds(kM1CondPush, g_m1Cond, sizeof(g_m1Cond) / 12, a1, n1, 1);
+            ExtendConds(kM2CondPush, g_m2Cond, sizeof(g_m2Cond) / 12, a2, n2, 2);
         }
         if (g_strikeGate || g_strikeTranslate || g_statesOn) ExtendStates();
     } __except (EXCEPTION_EXECUTE_HANDLER) {
@@ -3554,11 +3647,20 @@ void SetupDamage() {
         {0x006376e0, "8b542404 8b82d0020000 85c0 7504 33c9 eb08 8b00 8b88ec020000 51 8bc4 c70003000000 d981642c0000",
          "kill tru+0x2376e0: same brain path, LP = brain +0x2c64"},
     };
-    for (const auto &f : facts)
-        if (!HexAt(f.at, f.hex)) {
-            Log(0, "0.6 damage: %s at 0x%08lx does not match - damage probe and switch off", f.what, f.at);
+    for (const auto &f : facts) {
+        if (HexAt(f.at, f.hex)) continue;
+        // 0.6.21 (CHB): upstream up.dmg = the TU switch in the exe itself (bound 0x1b at 0x63761b, byte table grown in
+        // place at 0x6376d5: 17 -> case 2 nothing, 18..27 -> case 0 damage + death check, as TU 0x822f61e4)
+        if (f.at == 0x00637614 && HexAt(0x00637614, "56 8b742420 83fe1b 0f878f000000 0fb696c4766300 ff2495b8766300") &&
+            HexAt(0x006376d5, "02 00 00 00 00 00 00 00 00 00 00")) {
+            Log(1, "0.6 damage: switch in the exe (upstream up.dmg: bound 0x1b, table 0x6376c4 grown to 28 entries, 17 "
+                   "nothing, 18..27 damage + death check = the TU) - this plugin's switch steps back; the damage probe "
+                   "(log) is not placed on this exe (MISSING: [Damage] log lines only)");
             return;
         }
+        Log(0, "0.6 damage: MISSING - %s at 0x%08lx does not match - damage probe and switch off", f.what, f.at);
+        return;
+    }
     if (!BytesAt(kDamagePcTable, kTuDamageCase, 17)) {
         Log(0, "0.6 damage: PC byte table differs from the TU table 0..16 - damage probe and switch off");
         return;
@@ -3800,6 +3902,15 @@ __declspec(naked) void ChunkStub() {
     }
 }
 
+// 0.6.21 (CHB): tru+0x224c60 with upstream's up.chunk (0x624d0b: e9 cedfc100 cc cc instead of 83c404 84c0 74bb)
+const char *const kImpulseFnExeHex =
+    "55 8bec 83e4f0 83ec78 8b450c 56 8b7508 89442408 8b86d0020000 85c0 57 7504 33ff eb08 8b08 8bb9ec020000 85c0 7408 "
+    "8b10 8b82ec020000 d980642c0000 dc1db8148400 dfe0 f6c441 7a23 8b8768010000 85c0 750c e8e70a0200 85c0 7410 8d4900 "
+    "83786400 7531 8b401c 85c0 75f3 8b8768010000 85c0 750d e8c40a0200 85c0 0f8455010000 83785000 754f 8b401c 85c0 "
+    "75f3 5f 5e 8be5 5d c3 8b4064 85c0 74cf 6683784600 74c8 56 e885220700 e9cedfc100 cccc d905ac3c8400 51 8d4620 "
+    "d91c24 50 56 e8aa230700 56 e8e4750400 83c410 834e1420 5f 5e 8be5 5d c3";
+bool g_chunkExeGuard = false;
+
 void SetupChunk() {
     if (!g_chunkTranslate && !g_chunkLog) {
         Log(1, "0.6.1 chunk: [Chunk] Translate=0 and Log=0 - tru+0x224c60 untouched (a later Translate=1 needs a restart)");
@@ -3838,11 +3949,24 @@ void SetupChunk() {
         {0x004963ba, "a3f437a000", "physics system pointer [0xa037f4] (log only)"},
         {0x004f0ab4, "c786f820000003000000", "Step tru+0xf0ab0: lock [phys+0x20f8] = 3 (log only)"},
     };
-    for (const auto &f : facts)
-        if (!HexAt(f.at, f.hex)) {
-            Log(0, "0.6.1 chunk: %s at 0x%08lx does not match - lethal impulse left to the game (PC branch)", f.what, f.at);
-            return;
+    for (const auto &f : facts) {
+        if (HexAt(f.at, f.hex)) continue;
+        // 0.6.21 (CHB): upstream up.chunk replaces the 7 bytes after the chunkdoll call of the lethal branch (0x624d0b,
+        // `add esp, 4; test al, al; je` -> jump to a guard: no chunkdoll while the physics world is locked). That is a
+        // crash guard, not the TU's way (death switch kind 7, the chunkdoll from the Death state outside the physics
+        // step): the rest of the function is byte for byte the PC's, so this plugin's jump at 0x624caa is placed; with
+        // [Chunk] Translate=0 the PC branch runs on and reaches upstream's guard.
+        if (f.at == kImpulseFn && HexAt(kImpulseFn, kImpulseFnExeHex) && HexAt(0x00624d0b, "e9cedfc100 cccc")) {
+            g_chunkExeGuard = true;
+            continue;
         }
+        Log(0, "0.6.1 chunk: MISSING - %s at 0x%08lx does not match - lethal impulse left to the game (PC branch)", f.what,
+            f.at);
+        return;
+    }
+    if (g_chunkExeGuard)
+        Log(1, "0.6.1 chunk: tru+0x224c60 holds upstream's up.chunk guard at 0x624d0b (recognised; a crash guard, not the "
+               "TU's kind-7 death) - this plugin's lethal branch is placed in front of it (0.6.21 CHB)");
     if (HexAt(0x005bcff9, "8b0dd094db00 52 8b14c1")) g_namesOk = true;
     InitializeCriticalSection(&g_chunkLock);
     BYTE j[6] = {0xe9, 0, 0, 0, 0, 0x90};
@@ -7756,14 +7880,17 @@ void LogExeNumbering() {
     const char *verdict = "mixed / unknown - see the byte-check lines of the parts";
     if (sixes == 4 && limit == 7) verdict = "retail numbering (PC slot 6 = TU 7, as this plugin's SlotOf) - nothing steps back for it";
     if (sevens == 4 && limit == 0x0a)
-        verdict = "upstream up.s4.slot7 + 10 targeters (TU numbering): this plugin's TU 7 -> PC slot 6 does not fit, its "
-                  "parts that use the targeters step back by their byte checks";
+        verdict = g_listExe ? "upstream up.s4.slot7 + 10 targeters (TU numbering): the exe's list, this plugin's SlotOf "
+                              "is the identity (0.6.21 CHB) - the list parts run on it"
+                            : "upstream up.s4.slot7 + 10 targeters (TU numbering) but the exe's list is NOT recognised "
+                              "(see the target list line) - the list parts stay off";
     Log(1, "0.6.16 exe targeter numbering (FIN61): push %d / %d / %d / %d at 0x71d8c1 (1015 slot 0 helper) / 0x765a0c / "
            "0x765a28 (condition tru+0x365a00) / 0x76d9b5 (1008 slot 4), list ctor limit 0x71dc7a = %d -> %s",
         push[0], push[1], push[2], push[3], limit, verdict);
     Log(1, "0.6.16 parts by numbering: target list 7 -> 10 %s; state 1008 %s; state 1015 exit %s; SlotOf users (states "
            "1017 / 244 / 1007, 1019 / 1020, 1013 doppelganger, conditions 2005 / 2006 / 2013 + 2011 doppelganger, diag / "
-           "snapshot of targeter 9) %s", g_listOk ? "patched" : "NOT patched (switched off or byte check failed)",
+           "snapshot of targeter 9) %s", g_listExe ? "in the exe (up.s4.tm10)" : g_listOk ? "patched"
+                                                                                   : "NOT patched (switched off or byte check failed)",
         g_s1008Ok ? "checked (wrapped at Lara's registration)"
                   : g_stageFin1008.found ? "stepped back (exe stage fin1008)" : "stepped back (PC handler)",
         g_s1015Ok ? "checked (wrapped at Lara's registration)"
@@ -7803,11 +7930,17 @@ void LogPlg1Parts() {
             !g_strikeOk ? "TU strike building blocks not verified - the PC strike runs in doppelganger mode (no gate)"
                         : "own building blocks verified (targets, query, channel, strike list); the TU strike also needs "
                           "TruShadowPowerMeterApi at run time, else the PC strike runs");
-    LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", g_conditions ? "active" : "MISSING",
-            g_conditions ? "with the condition set"
-                         : "condition set off (foreign target list / condition 2011 or [Conditions] Enabled=0); not "
-                           "registered alone on purpose - on an upstream exe the doppelganger meter is upstream's, not "
-                           "TruShadowPower's (PLG1 F2): the PC condition (adrenaline full) decides the strike entry");
+    if (g_conditions && g_listExe) {
+        LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", "MISSING",
+                "the exe's 538 is the PC's (0x765fa0 = adrenaline full, bytes equal), not registered on the exe's own "
+                "list: PLG1 F2 open (which meter decides on the chain) - conditions 2005 / 2006 / 2013 are registered");
+    } else {
+        LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", g_conditions ? "active" : "MISSING",
+                g_conditions ? "with the condition set"
+                             : "condition set off (target list not recognised / condition 2011 or [Conditions] Enabled=0); "
+                               "not registered alone on purpose - on an upstream exe the doppelganger meter is upstream's, "
+                               "not TruShadowPower's (PLG1 F2): the PC condition (adrenaline full) decides the strike entry");
+    }
     LogPart("L4", "Vaulted chain + clock", g_vaultChain ? "active" : "MISSING",
             g_vaultChain ? "all six links placed" : "needs the 1013 finisher site E (target list) - PLG1 F1");
     LogPart("L5", "state 1013 (doppelganger finisher target)", g_t1013Patched ? "active" : "MISSING",

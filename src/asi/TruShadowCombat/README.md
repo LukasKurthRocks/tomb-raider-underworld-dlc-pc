@@ -1,4 +1,37 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.20)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.21)
+
+0.6.21 (2026-12-10, CHB, offline build, not installed, not played). Origin: the owner's test of the chain exe
+`58129c14` (2026-12-10 15:52): "the shadow power is not even filled ... not single values, ALL of them". Rule: a part
+steps back only when the exe **positively** has it; a byte difference alone is never a reason. On the chain the plugin
+stepped back from the whole target list (`target list: bytes at 0x00722630 do not match - nothing patched`) and with it
+from states 1017 / 244 / 1007, 1019 / 1020, 1013, the Vaulted chain + clock, the conditions and the targeter-9 diag.
+* **Target list = the exe's** when it is recognised byte for byte: all 10 sites of upstream's `up.s4.tm10` hold the
+  patched bytes inside the unchanged PC instructions, the 4 pushes of `up.s4.slot7` are `push 7`, and the list ctor's
+  parameter call 0x71dc5d leads into `up.fin`'s own parameter function 0x124221f (head checked). Then the plugin writes
+  nothing there (no ParamHook), `SlotOf` is the identity (TU n = slot n, the exe's numbering) and every list part runs
+  on the exe's list. Start line `target list: in the exe (up.s4.tm10 10 of 10 sites, up.s4.slot7 4 of 4 pushes = 7,
+  up.fin parameter call 0x71dc5d -> 0x124221f ok) - TU numbering, 10 targeters ...`. Anything else: `target list:
+  MISSING - ...` with the counts.
+* **Condition 2011 = the exe's** when its handler 0x7659e0 pushes `up.fin`'s predicate 0x1242254 (head checked:
+  gameTracker+0x1244, flag byte 0x1242020 bit 0, the exe's slot 9): not replaced; 2005 / 2006 / 2013 (and 150 with
+  `StrikeWithoutButton`) are registered as on our exe. **538** stays the PC's on such an exe (part L3 `MISSING - ...
+  PLG1 F2 open`): which meter decides there is the open owner question PLG1 F2.
+* **Damage switch**: upstream's `up.dmg` (bound 0x1b at 0x63761b, table grown at 0x6376d5: 17 nothing, 18..27 damage +
+  death check) is the TU switch in the exe - recognised, the plugin's switch steps back; the damage probe (log only) is
+  not placed there (line says so).
+* **Chunk (lethal impulse)**: upstream's `up.chunk` at 0x624d0b is a crash guard (no chunkdoll while the physics world is
+  locked), not the TU's kind-7 death; the rest of tru+0x224c60 is the PC's byte for byte, so the plugin's jump at
+  0x624caa is placed in front of the guard (`[Chunk] Translate=0` runs the PC branch and reaches the guard).
+* Our exe `ba0568fb`: nothing changes (all new forms are only accepted when recognised; offline check of the four exes
+  ours / 58129c14 / db5b55ed (40) / 1148411a (41): every new form yes on the three chain exes, no on ours).
+
+| # | TO TEST CHB (TruShadowCombat 0.6.21; our exe / chain `58129c14` / stage 40 `db5b55ed` / stage 41 `1148411a`) | expected log line |
+|---|---|---|
+| T1 | start to hall02, no fight | chain: `target list: in the exe (up.s4.tm10 10 of 10 sites ...)`, `conditions: condition 2011 in the exe (up.fin ...)`, `0.6.16 parts by numbering: target list 7 -> 10 in the exe (up.s4.tm10) ... active`, `0.6.20 part L4 Vaulted chain + clock: active`, `L5 ...: active`, `L8 ...: active`, `L3 ...: MISSING - ... PLG1 F2 open`; our exe: as 0.6.20 |
+| T2 | punch combo X X X X on a thrall (chain) | `0.6.9 hit list: ... 755 / 754 / 753 ... -> added`; `machine 1 conditions: 2005 (added) 2013 (added) 2006 (added)` without 2011 / 538 |
+| T3 | finisher Y on a downed thrall in doppelganger mode (chain) | `state 1013 translation: message 0xf4 to ...` and the Vaulted lines (`0.6.6 P1c ...`); 2011 decided by the exe (no `condition 2011 (TU 0x8246f140 ...)` probe lines of this plugin) |
+| T4 | a lethal punch (chain) | `0.6.1 chunk: tru+0x224c60 holds upstream's up.chunk guard ... placed in front of it` at the start, then the plugin's kind-7 death lines on a lethal impulse; no crash |
+| T5 | damage of DLC 2 punches (chain) | start line `0.6 damage: switch in the exe (upstream up.dmg ...)`; thrall LP drops by 20 / 40 / 60 / 80 (TruMenu `ai.why` / labels) |
 
 0.6.20 (2026-12-10, PLG1, offline build, not installed, not played). Origin: on the upstream chain exe several parts
 stepped back without a replacement, because they waited for checks of bytes the chain changes on purpose (target list
