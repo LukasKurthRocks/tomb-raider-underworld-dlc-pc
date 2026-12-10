@@ -1,4 +1,36 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.15)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.16)
+
+0.6.16 (2026-12-10, FIN61, offline build, not installed, not played; log lines only, nothing in the game changes).
+Origin: upstream issue #60 / draft PR #61 (an outside contributor) report the finisher Y translation on the upstream B289
+exe with "enter gap -> last reading" (175..363 -> 99..148 units, 5 / 5) and the state-1015 exit kill never reached.
+* **`[States] Log1008Gap`** (new, default **1**, start only): one line per state 1008 run at its end (slot 2): the gap
+  Lara instance +0x20 -> target +0x20, 3D and horizontal, at the enter, the smallest (with its tick), the last reading
+  of the ticks and at the end - the same size as #61, so the numbers compare. Earlier lines measured other things
+  (distance from the enter point, distance to the steering point). No reading when the target handle is not valid.
+* **Exe numbering line** at the start: the targeter number the exe pushes at the four sites of upstream's exe step
+  `up.s4.slot7` (`push 6` retail -> `push 7`: 0x71d8c1 state 1015 slot 0 helper, 0x765a0c / 0x765a28 condition
+  tru+0x365a00 = TU 0x8246f280, 0x76d9b5 state 1008 slot 4) and the list ctor limit 0x71dc7a (07 retail, 0a upstream's
+  10 targeters), then a second line which parts are active: target list, state 1008, state 1015 exit, the SlotOf users.
+  Offline (read with a local read-only helper): the PC exe used here, md5 `ba0568fb` = 6 6 6 6 / 07
+  (retail numbering, nothing steps back for it); upstream B289 md5 `746e02d9` = 7 7 7 7 / 0a (the target list, 1008 and
+  1015 byte checks fail there, so those parts and every SlotOf user step back - this line only reports it).
+* **State 1015 exit line** without a valid target now says **EMPTY** (CM+0x48 = 0: slot 0 stored nothing or it was
+  cleared) or **STALE** (stored, but the object's id changed: the target is gone) with the raw CM+0x48 / +0x4c.
+* Finding (logs 2026-11-13 / -28 / -30, three finisher Y runs): the finisher hit (type 16 subtype 2, Lara record 743,
+  ~4 ms after the 1008 enter) kills the downed thrall at once through the RegenerateDeath finisher block (`[Death]
+  TranslateNotify38`, 0.6.5 H7: death kind 7, chunkdoll), so the 1015 exit 1.4 s later finds no target. The TU's exit
+  kill ("Enemy Didn't Chunk from Fatality, Chunking them explicitly on exit") is the fallback when that hit did not
+  kill - to see it, the hit must not kill (T4 below).
+
+| # | TO TEST FIN61 (hall02 tutorial thrall, then DLC 2 viking / yeti thralls; TruFight trace on) | expected |
+|---|---|---|
+| T1 | game start | `TruShadowCombat 0.6.16 ... loaded`; `0.6.16 exe targeter numbering (FIN61): push 6 / 6 / 6 / 6 ... list ctor limit ... = 7 -> retail numbering ...`; `0.6.16 parts by numbering: target list 7 -> 10 patched; state 1008 checked ...; state 1015 exit checked ...; SlotOf users ... active` |
+| T2 | `Translate1008=1` (TruMenu "Finisher Y 1008 as TU"), defaults otherwise; knock the tutorial thrall down, finisher Y, 3 runs | per run `state 1008 gap (FIN61, as upstream #61 ...): enter a / b -> smallest c / d (tick k) -> last reading e / f (tick m); n readings in N ticks; end no valid target; Translate1008 1`; expected the readings stop after the kill (handle stale, TB2 W3: 63..1375 ms); note enter / last for the comparison with #61 (175..363 -> 99..148) |
+| T3 | as T2 with `Translate1008=0` (PC root motion) | the same line with `Translate1008 0`; compare smallest / last with T2 |
+| T4 | **1015 exit reachable**: TruMenu "Finisher block + notify 38 as TU" off (`[Death] TranslateNotify38=0`, live) and "Finisher Y kill 1015 as TU" on (`Translate1015Exit=1`); finisher Y on the downed tutorial thrall | no `0.6.5 death: ... hit type 16 subtype 2 ... kind 7` line; `state 1015 slot 2 (...) ON: target ... death switch kind 0 ... LP a -> 0.0, state RegenerateDeath -> Death; Lara record k` and `0.6.9 death switch: ... kind 0 ... from TruShadowCombat`; the thrall dies and stays dead. If instead `no valid target in CM+0x48: EMPTY` -> slot 0 (tru+0x31d8c0) stored nothing for this enemy (flag 0x400000) - note it |
+| T5 | as T4 with `Translate1015Exit=0` | `off (would): target ..., LP a, state ... - the TU would switch it to Death kind 0 now`; the thrall gets up again (as 2026-11-10) |
+| T6 | T4 on a `viking_thrall_dlc2_` and a `yeti_thrall_dlc2_` (DLC 2) | as T4 (the hit list and the gap line of each run in the log) |
+| T7 | TruMenu "Finisher block + notify 38 as TU" back on; one more finisher Y | `0.6.5 death: ... type 16 subtype 2 ... kind 7` again; 1015 line `STALE handle (target gone before the attack ended)` |
 
 2026-11-14 evening: the owner tested `ModeWithoutTarget`, `StrikeWithoutButton` and `AssistPointer` live - all three
 work as expected, so they are **options** now (TruMenu 0.22.49 labels "Modus ohne Ziel", "Absprung-Schlag ohne X",
@@ -902,6 +934,7 @@ instead of 6 in records #764 / #765 / #770 (#773: 5 -> 0).
 | `[Hit] TranslateHitSpeed` | 1 | 0.6.10 (K-8b): Lara's contact hit gives msg+0x44 / +0x48 = (int) A+0x10 / A+0x14 as the TU 0x823e169c (tru+0x319169) - the knockback speed; 0 = 0 / 0 (PC); live |
 | `[States] Translate1008` | 0 | 0.6.11 (Q19): state 1008 (finisher Y move) as the TU 0x8245f7b0 / 0x8245fa40 - steer Lara onto the target of targeter TU 7 every tick, PC slot 4 tru+0x36d9a0 not run; 0 = PC + "off (would)" lines; every level; live |
 | `[Probe] State1008` | 1 | 0.6.11: wrap record 1008 (slots 0 / 2 / 3 / 4) at all; 0 = PC record untouched (start only) |
+| `[States] Log1008Gap` | 1 | 0.6.16 (FIN61): one line per state 1008 run - gap Lara +0x20 -> target +0x20 (3D / horizontal) at the enter, smallest, last reading, end (the measure of upstream #61); log only; start only |
 | `[States] Translate1015Exit` | 0 | 0.6.12 (Q37): exit of state 1015 as the TU 0x8245fe58 - death switch kind 0 on the finisher Y's target (CM+0x48) before the PC clear; 0 = PC + "off (would)" lines; every level; live. Slot 2 is wrapped whenever `[States] Enabled=1` and the 10 byte checks pass (no own probe key) |
 | `[Adrenaline] Log` | 1 | 0.6.13 (Q108): read-only `0.6.13 Q108` lines - poll every 10 ms (meter full, adrenaline mode, headshot window, circle, pointer zone, every world / player slow motion with its factor) + Vaulted Enter / 1014 enter / 0xbe record / strike shot; start only |
 | `[Adrenaline] AssistPointer` | 0 | 0.6.13 (Q109, PC option): the strike pointer is kept within half the radius before the zone test (call 0x70d863 -> 0x6f2f20), so every shot hits the zone; live |
