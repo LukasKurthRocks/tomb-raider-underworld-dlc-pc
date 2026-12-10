@@ -2973,6 +2973,57 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.40 - MEM1b: module Mem, a [Mem] line at every big request of the main heap (2026-12-10)
+
+Built into the workspace folder `local_results/mem1b_1012/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-MEM1b-1012.md`). Module Mem, new sub-module BigAlloc; the core only got the version.
+
+Why: the live measurement of 0.23.38 (2026-12-10 04:50 - 05:06) showed no leak, only gaps that grow area by area, and
+two predicted crashes did not come (ceremony room at a largest possible block of 6.27 MB, `trigger.go 10516` with a
+loading screen at 9.95 MB). Both crash dumps name the piece (ENGINE 4.2a "Which load asks the ~17.5 MB (MEM1b)"): the
+whole terrain section of a DLC 2 stream group - section 26684 = `dlc2_machine_room` `machine_room_all` (17.72 MB) and
+section 25113 = `dlc2_goo_room` `goo_room_all` (17.39 MB); `ceremony_room_all` is 11.45 MB, the halls' end groups
+7.93 / 7.01 MB. When the game loads such a group is not known - this sub-module logs it at the request itself.
+
+| Part | What it does |
+|---|---|
+| Hook | `[Mem] BigAllocLog` (default 1) puts a pass-through into the main heap's vtable slot 0x851a6c (aligned allocation 0x5997b0; thiscall (alignment, size, flags), no direct caller in tru.exe). It calls 0x5997b0 with the same arguments and returns its result; requests below `[Mem] BigAllocMB` (default 8) only count. The slot is the module's only write; it goes back with `mem.bigalloclog 0` and at the unload; a slot that holds neither 0x5997b0 nor ours is left alone (one line) |
+| Line before | `[Mem] big alloc #n: 17.39 MB (18239056 bytes, align 16, flags 0) - PCRenderTerrain section 25113 type 24 = dlc2_goo_room stream group goo_room_all (...); callers 0x0050747b < 0x005112a0 < 0x0050735a < 0x00551f98 < 0x0054fedc; unit <u>, checkpoint <id>, main state <s>, <game.status word>, loading screen shown / off / ?, pause ..; largest possible block before .. MB (largest gap .. MB, top / uncommitted .. MB, in use .. MB, walk ok) -> fits` - or `DOES NOT FIT - expect 'Out of memory requesting' (predicted)` (log level 0). Written **before** the call: the main heap's failure ends in the box inside 0x5997b0 |
+| Line after | `[Mem] big alloc #n -> 0x........ (given, .. ms in the game's allocator)` |
+| `mem.bigallocs` | The last 16 as `[Mem] mem.bigallocs i/n: #n .. s ago: .. MB, <section>; unit, checkpoint, status; before .. MB (fits) -> address` (newest last); the answer: counts, hook in / out, the newest |
+| Bar | Page Time / Test, group "Game memory (heap)": "Big requests (last 16)", "Line per big request" |
+
+Byte checks: 4 rows for the hook (slot 0x851a6c = 0x5997b0, the head of 0x5997b0, its `ret 0xc`, the box call
+0x5998a3) and 4 for naming the terrain section (device vf+0x8c 0x507460, the terrain ctor 0x511293, the resolver's type
+switch 0x551f58, the section loader 0x54fec5). The terrain section is read only when the five return addresses sit at
+the dumps' places (R, R+0x10, R+0x2c, R+0x3c, R+0x58) and R+0x68 equals the size; else "not the terrain chain".
+
+Not proven (live test): the pass-through in a running game (every load goes through it), the time of the walk inside a
+load, which unit change loads a `_all` group.
+
+### TO TEST 0.23.40
+
+- [ ] MEM1b T1 start: `[Mem] BigAlloc byte checks ok (...); terrain chain 4 of 4 rows ok`, `[Mem] slot 0x851a6c written:
+      our pass-through -> 0x5997b0`, `0.23.38 module Mem: ... 0.23.40 BigAlloc ready, hook in`; `menu mem.bigallocs`:
+      calls > 0 and growing on the next call (the game allocates through it)
+- [ ] MEM1b T2 Continue DLC 2 (or `level.load dlc2_hall_ceremony_goo`): during the load `[Mem] big alloc #n` lines with
+      `-> fits` and `-> 0x........ (given ...)`; note which sections (goo_room_all 25113 when goo_room is a neighbour?)
+- [ ] MEM1b T3 the ring forward over the ceremony (hall_ceremony_goo -> goo_room -> hall_goo_machine -> machine_room ->
+      hall_machine_ceremony -> ceremony_room) with `menu mem.heap` after each: one line per `_all` group when it is
+      requested (25113, 26684, 25795); note the unit, the loading screen word and whether it came at the portal or
+      earlier (neighbour). Expectation: no line while the group stays loaded
+- [ ] MEM1b T4 back and forth twice through the same rooms: a new line for a group only after it was unloaded (unit two
+      steps away); the largest possible block before goes down step by step (0.23.38 T2 ratchet)
+- [ ] MEM1b T5 flight / `trigger.go` until the box: the last `[Mem] big alloc #n` line before it says `DOES NOT FIT`
+      with the section, unit, checkpoint and loading screen = the cause; keep TruMenu.log and the dump
+- [ ] MEM1b T6 `menu mem.bigalloclog 0` -> `slot 0x851a6c written: the game's 0x5997b0 again`, no more lines on the next
+      load; `menu mem.bigalloclog 1` -> the hook again
+- [ ] MEM1b T7 (data for "reload instead of crash") after the ratchet (largest possible block < 18 MB): `player.die`,
+      after the respawn `menu mem.heap` - expectation (static, 0x5de480): no recovery, the units stay loaded; then
+      `level.load <the unit>` -> recovery as in 0.23.38 T2 (~35 MB at the top)
+- [ ] MEM1b T8 optional `[Mem] BigAllocMB=4` in TruMenu.ini + restart: the halls' end groups (22735 7.93 MB, 22769
+      7.01 MB) get lines too; back to 8
+
 ## 0.23.39 - HN5c: accept without a jump through the real readers of the jump press (2026-12-10)
 
 Built into the workspace folder `local_results/hn5c_1012/build` (not installed, not played; md5 and size in the

@@ -13356,8 +13356,10 @@ def check_02339():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.39 (build HN5c' not in ver or '0.23.38 MEM1 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.39 (build HN5c" and keep the 0.23.38 MEM1 part')
+    if ('TruMenu 0.23.39 (build HN5c' not in ver and '0.23.39 HN5c ' not in ver) or '0.23.38 MEM1 ' not in ver:
+        # 0.23.40 (MEM1b): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.39 (build HN5c" or keep its part, and keep the '
+                        '0.23.38 MEM1 part')
     got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.39' for k in add}
     if got != {'Hints:AcceptNoJumpMode', 'Hints:JumpTrace'}:
         problems.append('KOPTS_CHANGES: 0.23.39 must add Hints:AcceptNoJumpMode / JumpTrace (has %s)' % sorted(got))
@@ -13369,6 +13371,59 @@ def check_02339():
         for need in ('HN5c T1', 'HN5c T2', 'HN5c T3', 'HN5c T4', 'HN5c T5', 'HN5c T6', 'HN5c T7'):
             if need not in test: problems.append('README.md: TO TEST 0.23.39 must name %s' % need)
     return problems, 'HN5c (version, KOPTS_CHANGES, README TO TEST)'
+
+
+def check_02340():
+    """0.23.40 (MEM1b, workspace docs/Befund-MEM1b-1012.md): module Mem sub-module BigAlloc.
+    1 kVersion starts with 0.23.40 MEM1b and keeps the 0.23.39 HN5c part.
+    2 TruMenu_Mem.cpp: the 8 BigAlloc byte checks (the slot 0x851a6c first, 4 for the hook), the hook calls 0x5997b0 with
+      the same four arguments and returns its result, the line before the call, the only WriteBytes in BaSlot, the slot
+      back at the unload (MmShutdown in the module struct), the terrain chain at R / +0x10 / +0x2c / +0x3c / +0x58.
+    3 KOPTS_CHANGES 0.23.40 (Mem:BigAllocLog / BigAllocMB); README section with TO TEST MEM1b T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.40 (build MEM1b' not in ver or '0.23.39 HN5c ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.40 (build MEM1b" and keep the 0.23.39 HN5c part')
+    path = os.path.join(os.path.dirname(CPP), 'TruMenu_Mem.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Mem.cpp missing'], 'MEM1b'
+    mem = open(path, encoding='utf-8').read()
+    for need in ('{0x00851a6c, "b0975900"}', '{0x005997b0, "8b442404 53 8b5c240c 56 57 8bf1 8b4e24 53 50 e829feffff"}',
+                 '{0x005997eb, "c20c00"}', '{0x005998a3, "53 68f0168500 e802d4ffff"}',
+                 '{0x00507460, "a1ac9ccd00 8b484c 8b442404 8b11 8b5260 6a00 50 8b442410 50 ffd2"}',
+                 '{0x00511293, "6a10 50 8b828c000000 8bcf ffd0 89461c"}',
+                 '{0x00551f58, "8b44241c 83e805 8b0d7c40a100 8b5c2424 7422 83e813 7413"}',
+                 '{0x0054fec5, "8b5708 8b4f0c 8b4500 d1ea 83e27f 52 8b5008 51 8bcd ffd2"}', 'const int kBaHookRows = 4;'):
+        if need not in mem: problems.append('TruMenu_Mem.cpp: BigAlloc byte check %s missing' % need)
+    hook = fn_body(mem, 'void *__fastcall BaHook(')
+    for need in ('return alloc(heap, align, size, flags);', 'BaLogBefore(e);', 'void *p = alloc(heap, align, size, flags);',
+                 'return p;'):
+        if need not in hook: problems.append('TruMenu_Mem.cpp: BaHook must hold %r' % need)
+    if hook.find('BaLogBefore(e);') > hook.find('void *p = alloc('):
+        problems.append('TruMenu_Mem.cpp: BaHook must write the line before the call (the box ends inside 0x5997b0)')
+    slot = fn_body(mem, 'bool BaSlot(')
+    if slot.count('WriteBytes(kBaSlot, &want, 4)') != 1 or mem.count('WriteBytes') != 1:
+        problems.append('TruMenu_Mem.cpp: WriteBytes only once, in BaSlot (the slot 0x851a6c)')
+    if 'if (now != other) {' not in slot:
+        problems.append('TruMenu_Mem.cpp: BaSlot must leave a slot alone that holds neither 0x5997b0 nor ours')
+    if 'MmReadOptions, MmStart, MmTick, MmShutdown,' not in mem or 'if (g_baIn) BaSlot(false);' not in fn_body(mem, 'void MmShutdown('):
+        problems.append('TruMenu_Mem.cpp: the slot must go back at the unload (MmShutdown)')
+    terr = fn_body(mem, 'void BaTerrain(')
+    for need in ('BaAt(r, 0x0050747b)', 'BaAt(r + 0x10, 0x005112a0)', 'BaAt(r + 0x2c, 0x0050735a)', 'BaAt(r + 0x3c, 0x00551f98)',
+                 'BaAt(r + 0x58, 0x0054fedc)', 'BaAt(r + 0x68, e->size)', 'ReadDword(r + 0x5c, &id)', 'ReadDword(r + 0x60, &type)'):
+        if need not in terr: problems.append('TruMenu_Mem.cpp: BaTerrain must hold %r' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.40' for k in add}
+    if got != {'Mem:BigAllocLog', 'Mem:BigAllocMB'}:
+        problems.append('KOPTS_CHANGES: 0.23.40 must add Mem:BigAllocLog / BigAllocMB (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.40 - MEM1b' not in readme or '\n### TO TEST 0.23.40' not in readme:
+        problems.append('README.md: section "## 0.23.40 - MEM1b ..." with "### TO TEST 0.23.40" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.40', '\n## ')
+        for need in ('MEM1b T1', 'MEM1b T2', 'MEM1b T3', 'MEM1b T4', 'MEM1b T5', 'MEM1b T6', 'MEM1b T7'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.40 must name %s' % need)
+    return problems, 'MEM1b (module Mem sub-module BigAlloc: a [Mem] line at every big request, the slot 0x851a6c)'
 
 
 def check_02283():
@@ -15518,6 +15573,10 @@ def main(argv):
     for p in cproblems339: print('Q02339 %s' % p)
     if not cproblems339: print('ok: 0.23.39 %s' % csummary339)
     problems += cproblems339
+    cproblems340, csummary340 = check_02340()   # 0.23.40 (MEM1b)
+    for p in cproblems340: print('Q02340 %s' % p)
+    if not cproblems340: print('ok: 0.23.40 %s' % csummary340)
+    problems += cproblems340
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

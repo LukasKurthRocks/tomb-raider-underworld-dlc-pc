@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.39 (build HN5c 2026-12-10, accept without a jump: conditions 101 / 152 and "
+const char *const kVersion = "TruMenu 0.23.40 (build MEM1b 2026-12-10, module Mem sub-module BigAlloc: a [Mem] line "
+    "before / after every main-heap request >= [Mem] BigAllocMB (pass-through in slot 0x851a6c: terrain section, unit, "
+    "checkpoint, loading screen, largest block before), mem.bigallocs; before: "
+    "0.23.39 HN5c 2026-12-10, accept without a jump: conditions 101 / 152 and "
     "the jump message poster wrapped, [Hints] AcceptNoJumpMode 1 reader / 2 source, [Hints] JumpTrace; before: "
     "0.23.38 MEM1 2026-12-10, module Mem: mem.heap walks the game's main heap "
     "read-only - in use, free, largest free block, room at the top; a [Mem] line per unit change ([Mem] Log / DelayMs / "
