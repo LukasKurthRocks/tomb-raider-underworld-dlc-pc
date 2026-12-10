@@ -1,4 +1,38 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.19)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.20)
+
+0.6.20 (2026-12-10, PLG1, offline build, not installed, not played). Origin: on the upstream chain exe several parts
+stepped back without a replacement, because they waited for checks of bytes the chain changes on purpose (target list
+0x722630 / 0x71dc78, condition 2011 at 0x7659ed) or because upstream wraps the same site (project doc Befund-KET1, L2 -
+L9). Worst case **L2**: in doppelganger mode the plugin wrapped state 1014 (shadow strike) and then, with the strike
+translation off for that reason, returned with `[Strike] Gate=1` before the PC handler - no strike at all.
+* **Shadow strike 1014 on its own building blocks**: the targets / query / input the strike calls (0x71caf0, 0x71c9a0,
+  0x71cac4, 0x5b3720, 0x718c39), the channel / facing / parameter helpers and the strike's own list - not the target
+  list, conditions 2011 / 538 or the template. Byte compare our exe `ba0568fb` against the chain `58129c14`
+  (`tools/exe_cmp.py`): none of these bytes differ, so the TU strike is ready on both.
+* **Gate**: in doppelganger mode the PC strike is kept out only while the TU strike could run and is switched off
+  (`[Strike] Translate=0` with verified building blocks). Without building blocks or meter interface the **PC strike
+  runs** (line `0.6.20 state 1014 slot n PC fallback ...`), never nothing.
+* **Splash (a)** next to upstream's `up.splash`: the type load 0x6e68dc may be upstream's jump into its section (remap (b)
+  in the exe, back to 0x6e68e2); the plugin then adds only (a), the main target without a second splash hit, and never
+  remaps a second time.
+* **Notification 38 (H7 / H8)**: RegenerateDeath / Regenerate slot 10 may hold upstream's wrapper (`call <kind 7 block>;
+  test al, al; jne; jmp <PC function>`); the plugin's block (kind 7 + 38) runs first, the wrapper after it.
+* **Exe stage 41 `combat2`** recognised by the branch at the site (call / jump into `.tucmb` at 0x6e692d / 0x7192da /
+  0x719169): splash (a), impulse gate (3b) and hit speed (3c) step back, the line names stage 41, the bit and its state.
+* **One start line per part** (for regression readers): `0.6.20 part <id> <name>: active | in the exe (stage 41, bit n,
+  on / off) | MISSING - <why>` for L2 - L9, 3b, 3c.
+* Not changed (risk, project doc Befund-PLG1 F1 / F2): 1013, the Vaulted chain and 1007 slots 4 / 5 need this plugin's
+  target list numbering (TU 7 = PC slot 6), which an upstream exe replaces with its own; condition 538 alone would read
+  TruShadowPower's meter where upstream's own doppelganger meter runs.
+
+| # | TO TEST PLG1 (our exe `ba0568fb` / chain `58129c14` / chain + stage `db5b55ed` (40) or stage 41) | expected log line |
+|---|---|---|
+| T1 | start to hall02, no fight | `0.6.20 part L2 shadow strike 1014 (doppelganger): active` on all three; chain: `L6 splash (a) main target: active - ... remap (b) in the exe`, `L7 ...: active - slot 10 wrapped in front of upstream's kind-7 wrapper`; stage 41: `L6` / `3b` / `3c` `in the exe (stage 41, bit 3 / 4 / 5, on)` |
+| T2 | punch combo X X X X on a thrall | `0.6.9 hit list: ... at Lara record 755 / 754 / 753 ... -> added` (0.6.19 / stage 40 unchanged) |
+| T3 | finisher Y on a downed thrall | chain: `0.6.5 death: ... -> death switch kind 7 and notification 38 as the TU` (new on the chain), hall02 hint closes |
+| T4 | **shadow strike in doppelganger mode** (hall02, meter full, LT on a thrall, hold X) | `state 1014 slot 0 (TU 0x823d8978 shadow strike start): first call -> 1 - doppelganger mode: TU strike translation` and `shadow strike start: target ...`; never `strike not run`; with no TruShadowPower meter: `0.6.20 state 1014 slot 0 PC fallback ...` and the retail strike plays |
+| T5 | **impulse gate**: punch a thrall at an edge, several times | our / chain: `0.6.8 impulse gate: ... impulse 0x91 not sent`, the thrall does not fall on every punch; stage 41: no 0.6.8 lines, same picture (the exe skips it) |
+| T6 | Vaulted / 1013 (finisher on a downed thrall in doppelganger mode) | our exe: `0.6.6 P1c` / 1013 lines as before; chain: `0.6.20 part L4 / L5: MISSING` at the start (PLG1 F1), behaviour = upstream's |
 
 0.6.19 (2026-12-10, K1004, offline build, not installed, not played; only the start checks of states 231 / 1004 change).
 Origin: on the upstream chain exe (from B289 on) the punch combo landed only its first hit - Lara's hit list (player

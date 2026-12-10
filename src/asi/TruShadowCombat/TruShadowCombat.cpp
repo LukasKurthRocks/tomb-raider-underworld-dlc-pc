@@ -105,6 +105,17 @@
 //    punch combo chains) works on our exe and on the chain exe alike. With the proposed exe stage 40 `state1004` (record
 //    1004 slots 0 / 1 start with `test byte ptr [.tucmb mask], 0x40`, mask bit 6) the 1004 part steps back with one line;
 //    every other failure says "PUNCH COMBO WILL NOT CHAIN" in the first lines.
+// 26. 0.6.20 (PLG1, KET1 L2 - L9): the parts that stepped back on the upstream chain exe without a replacement hang on
+//    their own building blocks: the shadow strike 1014 (targets / query / input it calls + channel / strike lists, not
+//    the target list or condition 2011); in doppelganger mode the gate keeps the PC strike out only while the TU strike
+//    could run and is switched off - without building blocks or meter interface the PC strike runs (0.6.19 and older
+//    ran nothing there on the chain exe); splash (a) next to
+//    upstream's up.splash jump at tru+0x2e68dc (remap (b) then left to the exe); H7 / H8 (notification 38) in front of
+//    an upstream wrapper in RegenerateDeath / Regenerate slot 10. Exe stage 41 `combat2` (calls / jumps into .tucmb at
+//    tru+0x2e692d / +0x3192da / +0x319169, mask bits 3 / 4 / 5) is recognised: splash (a), impulse gate, hit speed step
+//    back. One start line per part: "0.6.20 part <id> <name>: active | in the exe (stage 41, bit n, on / off) | MISSING".
+//    Not changed (risk): 1013 / Vaulted / 1007 need this plugin's target list numbering (PLG1 F1); condition 538 alone
+//    would read TruShadowPower's meter where upstream's own doppelganger meter runs (PLG1 F2).
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -122,7 +133,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.19 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
+const char kVersion[] = "TruShadowCombat 0.6.20 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
                         "finisher 1013 probe + doppelganger translation (Translate1013); 0.4.1: both switches read "
                         "again at run time; 0.5: states 1019 / 1020 (Translate1019 / Translate1020, log only by default); 0.5.1: states 231 / 1004 slots 0 / 1 "
@@ -182,7 +193,10 @@ const char kVersion[] = "TruShadowCombat 0.6.19 (TU target list 7 -> 10, conditi
                         "covers target-of / targeter handle; 0.6.18: chunkdoll limit set by the exe (stage combat "
                         "bit 2, stage tu696f90 fin bit 6, compare with 8) recognised - [Chunk] Limit8 steps back; 0.6.19: states "
                         "231 / 1004 on their own building blocks (combo chains on the chain exe too), exe stage 40 "
-                        "state1004 (mask bit 6) recognised - 1004 steps back)";
+                        "state1004 (mask bit 6) recognised - 1004 steps back; 0.6.20: shadow strike 1014 on its own "
+                        "building blocks, the PC strike instead of nothing when the TU strike cannot "
+                        "run, splash (a) next to upstream's remap, H7 / H8 in front of upstream's slot wrapper, exe "
+                        "stage 41 combat2 (bits 3 / 4 / 5) recognised, one start line per part)";
 const DWORD kImageBase = 0x00400000;
 
 // ---------------------------------------------------------------- options / log
@@ -940,7 +954,6 @@ const DWORD kCond150Pc = 0x00760b50;
 volatile LONG g_strikeNoButton = 0;
 bool g_cond150Ok = false;
 char __cdecl Cond150(void *agent, void *cache, const BYTE *record);
-
 char __cdecl Pred538(const BYTE *record) {
     const int dg = Doppelganger();
     if (!dg) {
@@ -989,6 +1002,9 @@ StateFn g_orig1014[3] = {nullptr, nullptr, nullptr};
 Probe g_p1014[3] = {{"state 1014 slot 0 (TU 0x823d8978 shadow strike start)"},
                     {"state 1014 slot 2 (TU 0x823d9210 shadow strike end)"},
                     {"state 1014 slot 3 (TU 0x823d8d18 shadow strike tick)"}};
+Probe g_p1014Pc[3] = {{"0.6.20 state 1014 slot 0 PC fallback (doppelganger mode, TU strike not available)"},
+                      {"0.6.20 state 1014 slot 2 PC fallback (doppelganger mode, TU strike not available)"},
+                      {"0.6.20 state 1014 slot 3 PC fallback (doppelganger mode, TU strike not available)"}};
 
 // ---------------------------------------------------------------- 0.2: PC building blocks of the states / strike
 const float kZero = 0.0f, kOne = 1.0f, kMinusOne = -1.0f, kHundred = 100.0f, kShortMove = 200.0f;   // TU 0x8207d538,
@@ -1051,6 +1067,23 @@ bool CheckStrikeBlocks() {
         {0x00718e23, "c605aee8fa0001", "HUD strike byte [0xfae8ae] (retail strike tick tru+0x318d00)"},
         {kHit, "55 8bec 83e4f0 83ec24 8a550c 53 668b5d18 56 8bf1 8b4e40 57 8b7d08 8b8718020000 89464c", "hit tru+0x1b4de0 (TU 0x8226f5c8)"},
         {0x005b4efd, "c21400", "hit: ret 0x14"},
+    };
+    for (const auto &c : s)
+        if (!HexAt(c.at, c.hex)) { Log(0, "shadow strike: %s at 0x%08lx does not match - not translated", c.what, c.at); return false; }
+    return true;
+}
+
+// 0.6.20 (PLG1, KET1 L2): the parts of CheckBlocks the strike itself calls - target of targeter TU 5 (tru+0x31caf0 /
+// +0x31c9a0 / list[index]; TU 5 = PC slot 5 in both numberings), query 0x165..0x167 (tru+0x1b3720) and the input chain
+// of the second strike (tru+0x318c39). Not the target list, condition 2011 / 538 or the template: an upstream chain
+// exe changes those on purpose (2011 at tru+0x3659ed), the strike never calls them.
+bool CheckStrikeOwnBlocks() {
+    struct { DWORD at; const char *hex; const char *what; } const s[] = {
+        {kTargetOf, kTargetOfHex, "tru+0x31caf0 (TU 0x823dd260)"},
+        {kTargetOfInner, kTargetOfInnerHex, "tru+0x31c9a0 (TU 0x823dd138)"},
+        {kTargetOfIndex, kTargetOfIndexHex, "tru+0x31cac4 list[index]"},
+        {kQueryArg, kQueryArgHex, "tru+0x1b3720 (query with argument)"},
+        {0x00718c39, "8b0d682ba000 8b5118 8b0a 8b91f0060000 80e210", "input chain [[0xa02b68]+0x18]->[0]"},
     };
     for (const auto &c : s)
         if (!HexAt(c.at, c.hex)) { Log(0, "shadow strike: %s at 0x%08lx does not match - not translated", c.what, c.at); return false; }
@@ -2576,11 +2609,16 @@ void State1014(int k, void *agent) {
             }
             return;
         }
-        if (g_strikeGate) {
-            Hit(g_p1014[k], 0, g_strikeTranslate ? "doppelganger mode: no meter interface / blocks - strike not run"
-                                                 : "doppelganger mode: [Strike] Translate=0 - strike not run");
+        // 0.6.20 (PLG1, KET1 L2): the gate keeps the PC strike out only while the TU strike could run and is switched
+        // off ([Strike] Translate=0 with verified building blocks). Without building blocks or meter interface the PC
+        // strike runs - never "nothing" (0.6.19 and older returned here on the chain exe: no strike at all).
+        if (g_strikeGate && !g_strikeTranslate && g_strikeOk) {
+            Hit(g_p1014[k], 0, "doppelganger mode: [Strike] Translate=0 - strike not run");
             return;
         }
+        if (g_strikeGate || g_strikeTranslate)
+            Hit(g_p1014Pc[k], 0, !g_strikeOk ? "doppelganger mode: TU strike building blocks not verified - the PC strike runs"
+                                             : "doppelganger mode: no meter interface (TruShadowPowerMeterApi) - the PC strike runs");
     }
     Q108Run1014(k, agent, g_orig1014[k]);   // 0.6.13: the PC handler, with the Q108 log lines around slots 0 / 3
 }
@@ -3874,6 +3912,36 @@ int g_splashLog = 1;               // [Splash] Log
 int g_splashMax = 2000;            // [Splash] MaxLines
 bool g_splashHooked = false;
 bool g_splashFlusher = false;
+// 0.6.20 (PLG1, KET1 L6): upstream's up.splash replaces the type load tru+0x2e68dc (`mov ecx, [eax+0xc]; sub esp, 0xc`)
+// with a jump into its section (remap 0x1a -> 0x10 / 0x10 -> 0x16 in doppelganger mode, back to tru+0x2e68e2). Then
+// remap (b) is the exe's and this plugin only adds (a), the main target without a second splash hit.
+const DWORD kSplashTypeLoad = 0x006e68dc;
+bool g_splashExeRemap = false;
+int ByteAt(DWORD at);   // section "0.6.16" below
+
+// e8 / e9 rel32 at `at` to an address outside .text (>= 0x900000) and back: true = an exe stage replaced the site
+DWORD JumpTargetAt(DWORD at) {
+    __try {
+        const BYTE *p = reinterpret_cast<const BYTE *>(at);
+        if (p[0] != 0xe8 && p[0] != 0xe9) return 0;
+        return at + 5 + *reinterpret_cast<const LONG *>(p + 1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+bool SplashTypeLoadIsUpstream() {
+    const DWORD to = JumpTargetAt(kSplashTypeLoad);
+    return to >= 0x00900000 && ByteAt(kSplashTypeLoad) == 0xe9;
+}
+
+// 0.6.20: the site jumps / calls into the exe stage section .tucmb (stage 41 `combat2`: 0x6e692d bit 3, 0x7192da bit 4,
+// 0x719169 bit 5, README_combat2.md) - recognised by the branch, not by an address inside the section
+bool ExeStageJumpAt(DWORD at) {
+    if (!g_stageFin1008.found) return false;
+    const DWORD to = JumpTargetAt(at);
+    return to >= g_stageFin1008.va && to < g_stageFin1008.va + 0x1000;
+}
 DWORD g_splashSwitchTick = 0;
 volatile DWORD g_splashTarget = 0; // main target of the running splash call (0 = none); read by AreaLoopStub
 volatile LONG g_splashSkips = 0;   // area hits held back from the main target (AreaLoopStub)
@@ -4051,7 +4119,7 @@ void __cdecl SplashPrepare(BYTE *cm, DWORD *args) {
         g_splashTarget = reinterpret_cast<DWORD>(target);
         const BYTE *gt = GameTracker();
         const bool dg = gt && (Rd(gt + 0x1244) & 0xff) != 0;                   // TU 0x823e1270 lbz 0x1244
-        if (!dg) {
+        if (!dg || g_splashExeRemap) {                                         // 0.6.20: remap (b) in the exe
             how = kSNotDg;
         } else {
             const LONG *pairs = nullptr;
@@ -4118,12 +4186,14 @@ void SetupSplash() {
     // everything the two patches rely on (read only); a mismatch leaves the game untouched
     struct { DWORD at; const char *hex; const char *what; } const facts[] = {
         {kSplashFn,
-         "53 57 8bf9 8b87c4000000 33db 395820 0f8683000000 55 56 33ed 8da42400000000 8b87c4000000 8b7024 d9042e 8b480c "
-         "83ec0c d95c2408 03f5 d94610 d95c2404 d94608 d91c24 51 d94618 6a00 6a00 6a00 e81ce41200 d94614 50 e813e41200 "
+         "53 57 8bf9 8b87c4000000 33db 395820 0f8683000000 55 56 33ed 8da42400000000 8b87c4000000 8b7024 d9042e",
+         "MeleeSplashDamage tru+0x2e68b0 head: CM in edi, records [CM+0xc4]+0x24 (0x1c each)"},
+        {0x006e68e2,
+         "d95c2408 03f5 d94610 d95c2404 d94608 d91c24 51 d94618 6a00 6a00 6a00 e81ce41200 d94614 50 e813e41200 "
          "d94604 8b1594f0e700 50 6a00 6a00 6a00 51 d91c24 6a00 d9460c 6a00 51 d91c24 52 e8ae88fbff 8b87c4000000 83c301 "
          "83c444 83c51c 3b5820 728a 5e 5d 5f 5b c3",
-         "MeleeSplashDamage tru+0x2e68b0: CM in edi, records [CM+0xc4]+0x24 (0x1c each), type +0x0c = argument 13, call "
-         "tru+0x29f1e0 at tru+0x2e692d (17 arguments, add esp 0x44)"},
+         "MeleeSplashDamage tru+0x2e68e2..: type = argument 13, call tru+0x29f1e0 at tru+0x2e692d (17 arguments, add esp "
+         "0x44)"},
         {0x00716fb5, "8b8904050000 e8f0f8fcff", "event dispatcher case 75: tru+0x2e68b0 on [gameTracker+0x504]"},
         {kAreaFn,
          "55 8bec 83e4f0 d9ee 81ec84000000 d85d0c 53 56 8b7508 33db 57 dfe0 f6c405 0f8af4050000 d94518 8b3d548dd900 3bfb "
@@ -4140,9 +4210,19 @@ void SetupSplash() {
         {0x006e6843, "8d4648 57 50 e883d1ecff", "main target = handle CM+0x48 (tru+0x2e6840 resolves it the same way)"},
         {0x00777dc0, "a158dbfa00 8a8044120000 c3", "doppelganger byte [[0xfadb58]+0x1244] (larabase f36 tru+0x377dc0)"},
     };
+    // 0.6.20 (PLG1, KET1 L6): the type load tru+0x2e68dc is the PC's `mov ecx, [eax+0xc]; sub esp, 0xc` or upstream's
+    // up.splash jump (the doppelganger remap (b) in the exe, back to tru+0x2e68e2) - then only part (a) is ours
+    g_splashExeRemap = SplashTypeLoadIsUpstream();
+    if (!g_splashExeRemap && !HexAt(kSplashTypeLoad, "8b480c 83ec0c")) {
+        Log(0, "0.6.2 splash: type load tru+0x2e68dc is neither the PC's nor upstream's up.splash jump - splash left to the game");
+        return;
+    }
     for (const auto &f : facts)
         if (!HexAt(f.at, f.hex)) {
-            Log(0, "0.6.2 splash: %s at 0x%08lx does not match - splash left to the game", f.what, f.at);
+            const bool stage = ExeStageJumpAt(kSplashCall);
+            Log(stage ? 1 : 0, "0.6.2 splash: %s at 0x%08lx does not match - splash left to the game%s", f.what, f.at,
+                stage ? " (0.6.20: the call tru+0x2e692d goes into the exe section .tucmb - part (a) in the exe, stage 41 "
+                        "bit 3)" : "");
             return;
         }
     if (!g_tableOk)
@@ -4177,6 +4257,9 @@ void SetupSplash() {
         g_splashTranslate ? "TU 0x823e1220 / 0x8237ae88: main target excluded; doppelganger remap 0x1a -> 0x10, 0x10 -> "
                             "0x16 while [Damage] Translate=1" : "PC splash",
         g_splashFallback, g_splashLog, g_splashMax, g_splashFlusher ? "" : ", no flush thread - lines only at the cap");
+    if (g_splashExeRemap)
+        Log(1, "0.6.20 splash (PLG1, KET1 L6): type load tru+0x2e68dc jumps to 0x%08lx (upstream up.splash) - remap (b) "
+               "in the exe, this plugin adds only (a) (main target without a second splash hit)", JumpTargetAt(kSplashTypeLoad));
 }
 
 // ---------------------------------------------------------------- 0.6.3: P1a - notification 33 of the TU's lethal-hit
@@ -4518,6 +4601,29 @@ const DWORD kStateVaulted = 0x008ae8bc;        // Vaulted (vtable 0x858e14)
 const DWORD kRdExitSlot = 0x0085b104, kRdExitFn = 0x0067eeb0;        // RegenerateDeath slot 12 (Exit)
 const DWORD kRdMsgSlot = 0x0085b0fc, kRdMsgFn = 0x00682490;          // RegenerateDeath slot 10 (messages)
 const DWORD kRgMsgSlot = 0x0085b15c, kRgMsgFn = 0x00682680;          // Regenerate slot 10 (messages)
+// 0.6.20 (PLG1, KET1 L7): what the H7 / H8 hooks call after their own block - the PC function, or an upstream exe's
+// wrapper that the slot held before (chain exe: .tufin 0x12422eb / 0x1242301 = `call <kind 7 block>; test al, al;
+// jne +5; jmp <PC function>; mov eax, 1; ret 0x10`, kind 7 only, no notification 38). Our block runs first; when it
+// does not take the hit, the wrapper (its kind 7 in doppelganger mode, then the PC function) runs unchanged.
+DWORD g_rdMsgNext = kRdMsgFn, g_rgMsgNext = kRgMsgFn;
+bool g_h7Up = false, g_h8Up = false;
+
+// slot value = pcFn, or a wrapper `e8 xx xx xx xx 84c0 7505 e9 <rel32 -> pcFn>` in a section other than .text
+DWORD SlotNextFn(DWORD slot, DWORD pcFn, bool *upstream) {
+    *upstream = false;
+    __try {
+        const DWORD v = *reinterpret_cast<const DWORD *>(slot);
+        if (v == pcFn) return v;
+        if (v < 0x00900000) return 0;                                     // inside .text: another plugin / unknown
+        const BYTE *p = reinterpret_cast<const BYTE *>(v);
+        if (p[0] != 0xe8 || p[5] != 0x84 || p[6] != 0xc0 || p[7] != 0x75 || p[8] != 0x05 || p[9] != 0xe9) return 0;
+        if (v + 14 + *reinterpret_cast<const LONG *>(p + 10) != pcFn) return 0;
+        *upstream = true;
+        return v;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
 const DWORD kLandIntSlot = 0x00858c90, kLandIntFn = 0x00641d30;      // Land slot 13 (interruption)
 const DWORD kMeleeIntSlot = 0x00859160, kMeleeIntFn = 0x00642f40;    // MeleeAttack slot 13 (interruption)
 const DWORD kShouldRegen = 0x0067f040;         // cdecl (inst, type, subtype, flag byte) -> al
@@ -4796,13 +4902,13 @@ bool Finisher38(BYTE *inst, DWORD message, const BYTE *data, const char *state, 
 DWORD __fastcall RdMsgHook(void *self, void *, BYTE *inst, DWORD layer, DWORD message, DWORD data) {
     if (Finisher38(inst, message, reinterpret_cast<const BYTE *>(data), "RegenerateDeath", "0x8235e3ec..0x8235e468"))
         return 1;
-    return reinterpret_cast<StateSlotFn>(kRdMsgFn)(self, inst, layer, message, data);
+    return reinterpret_cast<StateSlotFn>(g_rdMsgNext)(self, inst, layer, message, data);
 }
 
 DWORD __fastcall RgMsgHook(void *self, void *, BYTE *inst, DWORD layer, DWORD message, DWORD data) {
     if (Finisher38(inst, message, reinterpret_cast<const BYTE *>(data), "Regenerate", "0x8235e9b8..0x8235ea34"))
         return 1;
-    return reinterpret_cast<StateSlotFn>(kRgMsgFn)(self, inst, layer, message, data);
+    return reinterpret_cast<StateSlotFn>(g_rgMsgNext)(self, inst, layer, message, data);
 }
 
 // ---- H1: TU 0x8235ed04..0x8235ede0 - the companion's regeneration list; 1 = an entry matches (index in *entry)
@@ -5033,8 +5139,17 @@ void SetupCompanion() {
         g_h6 = true;
 
     // H7 / H8
+    // 0.6.20 (PLG1, KET1 L7): the slots 0x85b0fc / 0x85b15c (PC 90246800 / 80266800) may hold an upstream wrapper of
+    // the PC function (SlotNextFn); the PC functions themselves are checked below as before
+    g_rdMsgNext = SlotNextFn(kRdMsgSlot, kRdMsgFn, &g_h7Up);
+    g_rgMsgNext = SlotNextFn(kRgMsgSlot, kRgMsgFn, &g_h8Up);
+    if (!g_rdMsgNext)
+        Log(0, "0.6.5 H7: RegenerateDeath vtable slot 10 0x%08lx holds neither tru+0x282490 nor an upstream wrapper of it - "
+               "not placed (PC)", kRdMsgSlot);
+    if (!g_rgMsgNext)
+        Log(0, "0.6.5 H8: Regenerate vtable slot 10 0x%08lx holds neither tru+0x282680 nor an upstream wrapper of it - not "
+               "placed (PC)", kRgMsgSlot);
     const Fact h7[] = {
-        {0x0085b0fc, "90246800", "RegenerateDeath vtable slot 10 0x85b0fc = tru+0x282490"},
         {kRdMsgFn,
          "817c240c1c010000 56 57 756c 8b742418 85f6 7464 807e6e00 8b4e64 8b5650 8b7c240c 0f95c0 50 51 52 57 e882cbffff "
          "83c410 84c0 7443 56 e81517f9ff 83c404 84c0 742f 8b87d0020000 85c0 7512 8d88804b0000 e8f929f9ff 5f b001 5e c21000 "
@@ -5042,7 +5157,6 @@ void SetupCompanion() {
          "RegenerateDeath slot 10 tru+0x282490 (inst, layer, message, data; ret 0x10)"},
     };
     const Fact h8[] = {
-        {kRgMsgSlot, "80266800", "Regenerate vtable slot 10 0x85b15c = tru+0x282680"},
         {kRgMsgFn,
          "8b44240c 83f815 56 0f848b000000 3d1c010000 757e 8b742414 85f6 7476 53 57 8b7c2410 8b87d0020000 85c0 7504 33db "
          "eb08 8b00 8b98ec020000 80bbe80f000000 743d 807e6e00 8b5664 8b4650 0f95c1 51 52 50 57 e868c9ffff 83c410 84c0 "
@@ -5050,12 +5164,17 @@ void SetupCompanion() {
          "5f 5b b001 5e c21000 32c0 5e c21000",
          "Regenerate slot 10 tru+0x282680 (inst, layer, message, data; ret 0x10)"},
     };
-    if (notifyOk && deathOk && statesOk && FactsOk(h7, sizeof(h7) / sizeof(h7[0]), "H7") &&
+    if (notifyOk && deathOk && statesOk && g_rdMsgNext && FactsOk(h7, sizeof(h7) / sizeof(h7[0]), "H7") &&
         WriteSlot(kRdMsgSlot, reinterpret_cast<const void *>(&RdMsgHook)))
         g_h7 = true;
-    if (notifyOk && deathOk && statesOk && FactsOk(h8, sizeof(h8) / sizeof(h8[0]), "H8") &&
+    if (notifyOk && deathOk && statesOk && g_rgMsgNext && FactsOk(h8, sizeof(h8) / sizeof(h8[0]), "H8") &&
         WriteSlot(kRgMsgSlot, reinterpret_cast<const void *>(&RgMsgHook)))
         g_h8 = true;
+    if (g_h7Up || g_h8Up)
+        Log(1, "0.6.20 H7 / H8 (PLG1, KET1 L7): slot 10 held an upstream wrapper (RegenerateDeath 0x%08lx%s, Regenerate "
+               "0x%08lx%s) - the plugin's block (kind 7 + notification 38) runs first, the wrapper (its kind 7, then the PC "
+               "function) after it", g_h7Up ? g_rdMsgNext : 0, g_h7 ? " wrapped" : " NOT wrapped", g_h8Up ? g_rgMsgNext : 0,
+            g_h8 ? " wrapped" : " NOT wrapped");
 
     // H1 (the function head as TruMenu checks it; the three calls with their argument pushes)
     const Fact h1[] = {
@@ -7652,6 +7771,62 @@ void LogExeNumbering() {
         g_listOk ? "active" : "off (they need the target list)");
 }
 
+// ---------------------------------------------------------------- 0.6.20 (PLG1): one start line per part of KET1
+// The parts that stepped back on the upstream chain exe without a replacement (docs Befund-KET1-1012.md 1.1, L2 - L9)
+// plus the stage-41 parts 3a / 3b / 3c. Each line: "0.6.20 part <id> <name>: active | in the exe (stage n, bit m, on /
+// off) | MISSING - <why>", so a regression reader can take the verdict from the line alone.
+const char *ExeBitText(DWORD bit) {
+    return (ExeStageMask() & bit) ? "on" : "off";
+}
+
+void LogPart(const char *id, const char *name, const char *verdict, const char *why) {
+    Log(1, "0.6.20 part %s %s: %s - %s", id, name, verdict, why);
+}
+
+void LogStagePart(const char *id, const char *name, bool active, DWORD site, DWORD bit, int bitNo, const char *why) {
+    char verdict[96];
+    if (active) {
+        LogPart(id, name, "active", why);
+        return;
+    }
+    if (ExeStageJumpAt(site)) {
+        _snprintf_s(verdict, sizeof(verdict), _TRUNCATE, "in the exe (stage 41, bit %d, %s)", bitNo, ExeBitText(bit));
+        LogPart(id, name, verdict, "site jumps into .tucmb - this plugin steps back");
+        return;
+    }
+    LogPart(id, name, "MISSING", "byte check failed and no exe stage at the site (see the lines of that part above)");
+}
+
+void LogPlg1Parts() {
+    LogPart("L2", "shadow strike 1014 (doppelganger)",
+            !g_strikeOk ? "MISSING" : g_strikeTranslate ? "active" : g_strikeGate ? "off ([Strike] Translate=0, gate 1)" : "off",
+            !g_strikeOk ? "TU strike building blocks not verified - the PC strike runs in doppelganger mode (no gate)"
+                        : "own building blocks verified (targets, query, channel, strike list); the TU strike also needs "
+                          "TruShadowPowerMeterApi at run time, else the PC strike runs");
+    LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", g_conditions ? "active" : "MISSING",
+            g_conditions ? "with the condition set"
+                         : "condition set off (foreign target list / condition 2011 or [Conditions] Enabled=0); not "
+                           "registered alone on purpose - on an upstream exe the doppelganger meter is upstream's, not "
+                           "TruShadowPower's (PLG1 F2): the PC condition (adrenaline full) decides the strike entry");
+    LogPart("L4", "Vaulted chain + clock", g_vaultChain ? "active" : "MISSING",
+            g_vaultChain ? "all six links placed" : "needs the 1013 finisher site E (target list) - PLG1 F1");
+    LogPart("L5", "state 1013 (doppelganger finisher target)", g_t1013Patched ? "active" : "MISSING",
+            g_t1013Patched ? "three sites patched" : "needs this plugin's target list (TU numbering on an upstream exe) - PLG1 F1");
+    LogStagePart("L6", "splash (a) main target", g_splashHooked, kSplashCall, 0x08, 3,
+                 g_splashExeRemap ? "call / loop test patched; remap (b) in the exe (upstream up.splash)"
+                                  : "call / loop test patched; remap (b) by this plugin");
+    LogPart("L7", "notification 38 (H7 / H8)", (g_h7 && g_h8) ? "active" : (g_h7 || g_h8) ? "active (one of two)" : "MISSING",
+            (g_h7Up || g_h8Up) ? "slot 10 wrapped in front of upstream's kind-7 wrapper"
+                               : (g_h7 || g_h8) ? "slot 10 wrapped (PC functions)" : "see the 0.6.5 H7 / H8 lines");
+    LogPart("L8", "state 1007 slots 4 / 5", (g_statesOn && g_statesOk && g_listOk) ? "active" : "MISSING",
+            (g_statesOn && g_statesOk && g_listOk) ? "registered at Lara's registration"
+                                                   : "needs this plugin's target list - PLG1 F1 (never reached in play, KET1 L8)");
+    LogPart("L9", "state 231 slots 0 / 1", g_s231Ok ? "active" : "MISSING",
+            g_s231Ok ? "own building blocks verified (0.6.19)" : "building blocks of 231 / move helpers not verified");
+    LogStagePart("3b", "impulse gate", g_impulsePlaced, 0x007192da, 0x10, 4, "tru+0x3192da patched");
+    LogStagePart("3c", "hit speed", g_hitSpeedPlaced, 0x00719169, 0x20, 5, "tru+0x319169 patched");
+}
+
 void Start(HMODULE self) {
     char dir[MAX_PATH];
     DWORD len = GetModuleFileNameA(self, dir, MAX_PATH);
@@ -7668,11 +7843,13 @@ void Start(HMODULE self) {
     if (base != kImageBase) { Log(0, "image base 0x%08lx, expected 0x%08lx - nothing patched", base, kImageBase); return; }
     g_tableOk = HexAt(kFindObject, kFindObjectHex) && HexAt(kFindObjectLoop, kFindObjectLoopHex);
     g_listOk = SetupTargetList();
-    g_blocksOk = CheckBlocks();       // also the building blocks of the states / strike (list, targets, template)
+    g_blocksOk = CheckBlocks();       // also the building blocks of the states (list, targets, template)
     if (g_conditions && !g_blocksOk) g_conditions = 0;
     g_statesOk = g_blocksOk && CheckStateBlocks();
     if (g_statesOn && !g_statesOk) Log(0, "states 1017 / 244 / 1007: building blocks not verified - not registered");
-    g_strikeOk = g_statesOk && CheckStrikeBlocks();
+    // 0.6.20 (PLG1, KET1 L2): the strike on its own building blocks (targets / query / input it calls, channel /
+    // facing / parameter helpers of CheckStateBlocks, the strike's own list) - no longer on the target list or 2011
+    g_strikeOk = CheckStrikeOwnBlocks() && CheckStateBlocks() && CheckStrikeBlocks();
     g_s1019Ok = g_statesOk && CheckState1019Blocks();
     if (g_statesOn && g_probe1019)
         Log(1, "states 1019 / 1020 (TU 0x8245f420 / 0x8245f540 / 0x8245f398): %s - Translate1019 %d, Translate1020 %d "
@@ -7717,7 +7894,7 @@ void Start(HMODULE self) {
     LogExeNumbering();                // 0.6.16 (FIN61): after the checks of the target list, 1008 and 1015
     if (g_strikeTranslate)
         Log(1, "shadow strike translation %s ([Strike] Translate=1; also needs TruShadowPowerMeterApi at run time)",
-            g_strikeOk ? "ready" : "OFF: building blocks not verified");
+            g_strikeOk ? "ready" : "OFF: building blocks not verified - the PC strike runs in doppelganger mode (0.6.20)");
     if (g_conditions && !g_listOk)
         Log(1, "conditions: target list not active - 2005 / 2006 / 2013 and the doppelganger branch of 2011 answer 0 "
                "(the TU's targeters 6 / 9 do not exist)");
@@ -7738,6 +7915,7 @@ void Start(HMODULE self) {
     SetupQ108();                      // 0.6.13: group C - Q108 log, Q109 assist, Q68 lock input, Q99 option A
     SetupL14();                       // 0.6.14: group L - F6 fill / drain percent, strike without a full meter
     SetupM15();                       // 0.6.15: test switches ModeWithoutTarget / StrikeWithoutButton
+    LogPlg1Parts();                   // 0.6.20 (PLG1): one line per KET1 part, last (after every setup)
 }
 
 }  // namespace
