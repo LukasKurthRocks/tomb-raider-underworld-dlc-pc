@@ -13786,8 +13786,10 @@ def check_02346():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.46 (build MEMO1' not in ver or '0.23.45 TRV1e ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.46 (build MEMO1" and keep the 0.23.45 TRV1e part')
+    if ('TruMenu 0.23.46 (build MEMO1' not in ver and '0.23.46 MEMO1 ' not in ver) or '0.23.45 TRV1e ' not in ver:
+        # 0.23.47 (CAM2b): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.46 (build MEMO1" or keep its part, and keep the '
+                        '0.23.45 TRV1e part')
     folder = os.path.dirname(CPP)
     header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
     for need in ('extern bool (*g_memViewWant)();', 'extern void (*g_memViewDraw)(void *device);',
@@ -13851,6 +13853,78 @@ def check_02346():
         for k in range(1, 9):
             if 'MEMO1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.46 must name MEMO1 T%d' % k)
     return problems, 'MEMO1 (module Mem sub-module View: the window Memory / graphics, read only)'
+
+
+def check_02347():
+    """0.23.47 (CAM2b, workspace docs/Befund-CAM2-1012.md): module Camera sub-module SceneEnd - the camera after a scene.
+    1 kVersion starts with 0.23.47 CAM2b and keeps the 0.23.46 MEMO1 part.
+    2 TruMenu_Module.h declares TmCamText, the core defines it (FcCameraText); kTmKnown row Camera / cam.scene.; the four
+      marker rows.
+    3 TruMenu_Camera.cpp: the 11 byte check rows read on the PC exe; the hook keeps the original 5 bytes of 0x7980a0 in a
+      trampoline and is placed only from CeTick (game thread) after CeStart's checks; the repair passes a COPY (no
+      WriteBytes outside CeInstall / CeShutdown); CeShutdown writes the original bytes back only while the jmp is ours;
+      the three yaw words of the symbol map.
+    4 [CamScene] Log / Repair (defaults 1 / 0, read in CeReadOptions), items cam.scene.log / .repair / .state, bar group +
+      3 rows, 3 help rows, sub-module SceneEnd; KOPTS_CHANGES 0.23.47; README section with TO TEST CAM2b T1 - T9."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.47 (build CAM2b' not in ver or '0.23.46 MEMO1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.47 (build CAM2b" and keep the 0.23.46 MEMO1 part')
+    folder = os.path.dirname(CPP)
+    header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'void TmCamText(char *o, size_t n);' not in header:
+        problems.append('TruMenu_Module.h: void TmCamText(char *o, size_t n); missing')
+    if 'void TmCamText(char *o, size_t n) { FcCameraText(o, n); }' not in src:
+        problems.append('TruMenu.cpp: TmCamText must be the 0.22.83 camera line (FcCameraText)')
+    raw = open(CPP, encoding='utf-8').read()     # the core as written (read_cpp splices the module tables in)
+    for need in ('{"Camera", "cam.scene.", "TruMenu_Camera.cpp"}', 'TRUMENU_MODULE_OPTS("Camera")',
+                 'TRUMENU_MODULE_ITEMS("Camera")', 'TRUMENU_MODULE_ROWS("Camera")', 'TRUMENU_MODULE_HELP("Camera")'):
+        if need not in raw: problems.append('TruMenu.cpp: %s missing' % need)
+    cam = open(os.path.join(folder, 'TruMenu_Camera.cpp'), encoding='utf-8').read()
+    for need in ('{0x007980a0, "8b44240c 56 8b30 85f6 57 7418 83ec1c 8bfc b907000000 f3a5"}',
+                 '{0x007980bf, "e81ce7fdff 5f 5e c3"}', '{0x007767e0, "56 6a00 e8880fe7ff 8a4c2425"}',
+                 '{0x00776803, "8a4c2424"}', '{0x00776813, "c21c00"}', '{0x005e7770, "b8f004e800 c3"}',
+                 '{0x005e82f0, "8b91800b0000 8b4144 3bc2 7414 56 8db170060000 3bc6 5e 7511 3991b0070000 7509"}',
+                 '{0x005fe9f0, "8b442404 85c0 56 8bf1 740c 50 8d8e48120000"}', '{0x005fea10, "8d8e78120000"}',
+                 '{0x00609f7c, "d902 dc05a0148400"}', '{0x00609f96, "d918 d84a04 d95804"}',
+                 'const BYTE kCeOrig[5] = {0x8b, 0x44, 0x24, 0x0c, 0x56};',
+                 '{0x000043ec, 0x420c0000}', '{0x0000c3ec, 0xc20c0000}', '{0x0000c50a, 0xc32a0000}'):
+        if need not in cam: problems.append('TruMenu_Camera.cpp: %s missing' % need[:40])
+    if cam.count('WriteBytes(') != 2 or 'WriteBytes(' not in fn_body(cam, 'void CeInstall(') \
+            or 'WriteBytes(' not in fn_body(cam, 'void CeShutdown('):
+        problems.append('TruMenu_Camera.cpp: WriteBytes only in CeInstall (the jmp) and CeShutdown (the bytes back)')
+    if 'memcmp(now, g_ceJmp, 5) == 0' not in fn_body(cam, 'void CeShutdown('):
+        problems.append('TruMenu_Camera.cpp: CeShutdown must put the bytes back only while the jmp is ours')
+    if 'memcmp(now, kCeOrig, 5) != 0' not in fn_body(cam, 'void CeInstall('):
+        problems.append('TruMenu_Camera.cpp: CeInstall must refuse a changed 0x7980a0')
+    if 'CeInstall();' not in fn_body(cam, 'void CeTick(') or 'CeInstall' in fn_body(cam, 'void CeStart('):
+        problems.append('TruMenu_Camera.cpp: the hook is placed only from CeTick (game thread)')
+    if 'g_ceOk = true;' not in fn_body(cam, 'void CeStart(') or 'HexBytesAt(c.at, c.hex)' not in fn_body(cam, 'void CeStart('):
+        problems.append('TruMenu_Camera.cpp: CeStart must run the byte checks before the hook is allowed')
+    if 'DWORD fake[1] = {reinterpret_cast<DWORD>(copy)};' not in fn_body(cam, 'DWORD CeCallOriginal('):
+        problems.append('TruMenu_Camera.cpp: the repair must pass a copy (args[0] = the copy)')
+    opts = fn_body(cam, 'void CeReadOptions(')
+    for key in ('Log', 'Repair'):
+        if 'OptInt(ini, "CamScene", "%s")' % key not in opts:
+            problems.append('TruMenu_Camera.cpp: CeReadOptions must read [CamScene] %s' % key)
+    for need in ('{"CamScene", "Log", "1", ', '{"CamScene", "Repair", "0", ', '{"cam.scene.log", "bool"',
+                 '{"cam.scene.repair", "bool"', '{"cam.scene.state", "info"', '"cam_scene", kQbGroup',
+                 '"cam.scene.log", "", kQbBool', '"cam.scene.repair", "", kQbBool', '"cam.scene.state", "", kQbInfo',
+                 '{"cam.scene.log", "", ', '{"cam.scene.repair", "", ', '{"cam.scene.state", "", ',
+                 '{"SceneEnd", "Kamera nach Zwischensequenz', 'TmRegistrar g_cameraRegistrar(kCameraModule);'):
+        if need not in cam: problems.append('TruMenu_Camera.cpp: %s missing (option / item / row / help / sub-module)' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.47' for k in add}
+    if got != {'CamScene:Log', 'CamScene:Repair'}:
+        problems.append('KOPTS_CHANGES: 0.23.47 must add [CamScene] Log / Repair (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.47 - CAM2b' not in readme or '\n### TO TEST 0.23.47' not in readme:
+        problems.append('README.md: section "## 0.23.47 - CAM2b ..." with "### TO TEST 0.23.47" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.47', '\n## ')
+        for k in range(1, 10):
+            if 'CAM2b T%d' % k not in test: problems.append('README.md: TO TEST 0.23.47 must name CAM2b T%d' % k)
+    return problems, 'CAM2b (module Camera sub-module SceneEnd: a [CamScene] line per gamebase f54, repaired copy)'
 
 
 def check_02283():
@@ -16028,6 +16102,10 @@ def main(argv):
     for p in cproblems346: print('Q02346 %s' % p)
     if not cproblems346: print('ok: 0.23.46 %s' % csummary346)
     problems += cproblems346
+    cproblems347, csummary347 = check_02347()   # 0.23.47 (CAM2b)
+    for p in cproblems347: print('Q02347 %s' % p)
+    if not cproblems347: print('ok: 0.23.47 %s' % csummary347)
+    problems += cproblems347
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

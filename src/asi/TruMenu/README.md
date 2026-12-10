@@ -2973,6 +2973,70 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.47 - CAM2b: module Camera - the camera after a scene (gamebase f54), log line and repaired copy (2026-12-10)
+
+Built into the workspace folder `local_results/cam2b_1012/build` (not installed, not played; md5 in the workspace
+`docs\Befund-CAM2-1012.md`, section "CAM2b").
+
+Why (the owner, 2026-12-09): "why is the camera ABOVE Lara at the start of DLC 1" - after the DLC 1 intro and after the
+DLC 2 ceremony flashback the camera looks down on her at about -60 deg until she walks; after continuing at the
+checkpoint it is normal. Cause (static, ENGINE §22 "Camera orientation after a scene"): the scene's script warps Lara and
+then calls gamebase f54 (`rotationtarget`: target yaw / pitch for the gameplay camera); the native applies the yaw only
+when byte +0x18 of the record is set and the pitch only when byte +0x19 is set, and the converter wrote that word as an
+s32 (Xbox `01 01 00 00` -> PC `00 00 01 01`) in 49 of 49 DLC records - the PC applies nothing.
+
+What changed (new module **Camera**, `TruMenu_Camera.cpp`, sub-module **SceneEnd**; bar group "Camera after a scene" on
+page Time / Test):
+- A jmp at the f54 native 0x7980a0 (the original 5 bytes in a trampoline), placed on the game thread at the first game
+  frame after 11 byte checks (f54 copy and call, 0x7767e0 flag reads, the manager 0xe804f0, its current-camera test, the
+  gameplay camera's two trackers, the tracker setter); put back at the unload while it is still ours. A failed check:
+  rows greyed with the reason, one log line, nothing written.
+- **`cam.scene.log`** / `[CamScene] Log` (default 1): one line per f54 call -
+  `[CamScene] f54 #n: unit <unit>, instance 0x.., record 0x.. = <which of the 11 known DLC records, by content>; raw
+  +0x18..+0x1b 00 00 01 01 (converter order - the game applies nothing (Repair 0)); target yaw 0 (rate 2000, on 1), pitch
+  10 (rate 2000, on 1); gameplay camera current | NOT current (the game drops the call); Lara x y z; before: camera x y z
+  (...), facing .. deg, pitch .. deg; trackers before: yaw target .. rate .., pitch target .. rate ..; after: ...` and
+  `[CamScene] f54 #n, 30 frames later: Lara ..; camera ..., pitch .. deg; trackers: ...`. The camera part is the same
+  text as the position overlay's "Cam" line (pitch = the overlay's pitch); the trackers' targets are shown as the
+  record's degrees (the game stores value + 90 deg in radians).
+- **`cam.scene.repair`** / `[CamScene] Repair` (default 0): a record in converter order goes to the native as a copy in
+  Xbox order (+0x18 = old +0x1b, +0x19 = old +0x1a, padding 0; the three known yaw words 0x000043ec / 0x0000c3ec /
+  0x0000c50a back to 35.0 / -35.0 / -170.0). The script memory is never written; a record already in Xbox order (after
+  the data fix) passes unchanged. Expected: the camera turns behind Lara after the scene as on the Xbox.
+- **`cam.scene.state`**: byte checks, hook, f54 calls, how many in converter order / repaired / with the gameplay camera
+  not current, the last record.
+- Core: `TmCamText` (TruMenu_Module.h) = the 0.22.83 camera line.
+
+### TO TEST 0.23.47
+
+Before: `menu overlay.position 1`, `menu overlay.facing 1` (the "Cam ... pitch" line), `menu cam.scene.log 1`. Each test
+once with `menu cam.scene.repair 0` and once with `menu cam.scene.repair 1`; read the `[CamScene]` lines in TruMenu.log
+after the session's "loaded" line.
+
+- [ ] CAM2b T1 DLC 1 start with intro, Repair 0: new DLC 1 from the main menu, let the intro run, do not move -> today's
+      picture (camera above Lara, overlay pitch about -60 deg); log `[CamScene] f54 #1 ... = script 23175
+      dlc_level1_start (DLC 1 intro end); raw ... 00 00 01 01 (converter order - the game applies nothing (Repair 0))`,
+      "gameplay camera current" expected; the 30-frames line keeps the steep pitch
+- [ ] CAM2b T2 DLC 1 start with intro, Repair 1: as T1 -> the same line with "repaired copy used (Repair 1)"; the camera
+      turns behind Lara and flattens (record: yaw 0, pitch 10 at rate 2000; the overlay pitch to expect is not known - note
+      it; expected clearly flatter than -60 deg, close to the -2 deg of a checkpoint start); the trackers "after" show yaw
+      target 0 / pitch target 10
+- [ ] CAM2b T3 DLC 2 ceremony V2 -> flashback -> back, Repair 0: today's picture (pitch about -60 deg after the return);
+      log line(s) of script 25757 (ceremony dispatcher; two calls are possible) and maybe 26417 / 25724
+- [ ] CAM2b T4 DLC 2 ceremony V2 -> flashback -> back, Repair 1: camera behind Lara, not from above; the same lines with
+      "repaired copy used"
+- [ ] CAM2b T5 continue at the checkpoint (DLC 1 dlc_caverns), Repair 0 and 1: normal camera as today (pitch about -2
+      deg); no `[CamScene]` line needed (no scene end); if a line comes, note its script
+- [ ] CAM2b T6 "NOT current": if any line says "gameplay camera NOT current (the game drops the call)" - note the case;
+      then the repair cannot help there and the order camera switch / f54 has to be measured on the Xbox (Xenia)
+- [ ] CAM2b T7 DLC 2 start (dlc_level2_start, script 24707), Repair 1: the camera turns to yaw about -170 (Xenia showed
+      -171.5 after the same scene); with Repair 0 no turn
+- [ ] CAM2b T8 `menu cam.scene.state` -> "SceneEnd hooked (f54 calls n, ...)", n equal to the number of `[CamScene] f54`
+      lines; TruMenu.log has "module Camera: SceneEnd 11 byte checks ok" and "gamebase f54 0x7980a0 hooked"; `menu
+      menu.modules` lists Camera / SceneEnd
+- [ ] CAM2b T9 module off: `[Modules] Camera=0` in TruMenu.ini, restart -> rows "Camera after a scene" greyed, `menu
+      cam.scene.repair 1` answers `err module Camera off: ...`, no `[CamScene]` line, the camera as today
+
 ## 0.23.46 - MEMO1: window "Memory / graphics" - loaded units, heap, stream groups, texture memory (2026-12-10)
 
 Built into the workspace folder `local_results/memo1_1012/build` (not installed, not played; md5 in the workspace

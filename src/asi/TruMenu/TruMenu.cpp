@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.46 (build MEMO1 2026-12-10, module Mem: sub-module View - the window Memory / "
+const char *const kVersion = "TruMenu 0.23.47 (build CAM2b 2026-12-10, module Camera: sub-module SceneEnd - a [CamScene] "
+    "line per gamebase f54 call (camera after a scene: record, flag bytes, gameplay camera current, camera and trackers "
+    "before / after, 30 frames later) and cam.scene.repair (a copy of the record in Xbox order; default 0); core "
+    "TmCamText; before: "
+    "0.23.46 MEMO1 2026-12-10, module Mem: sub-module View - the window Memory / "
     "graphics (mem.view, read only): stream units (main, Lara here, neighbours, not entered yet), game heap and the "
     "largest possible block, outside blocks, big requests, process memory, Lara's cell, loaded stream groups, D3D9 "
     "texture memory, the load state, the last unit changes; core g_memViewWant / g_memViewDraw, TmUnitHere; before: "
