@@ -5429,6 +5429,7 @@ KOPTS_CHANGES = (
     ('0.23.49', ('Golden:GiveAmmo', 'Golden:PdaOwned', 'Golden:PdaPage2'), ()),   # (GS8b) golden: ammo, PDA owned, B5
     ('0.23.50', ('Golden:LoadoutImage',), ()),   # (GS8c) golden: picture of loading-screen entry 6
     ('0.23.51', ('Cine:HoldBSkip', 'Cine:HoldBMs'), ()),   # (CSK1) module Pad HoldSkip: hold B in a cutscene
+    ('0.23.53', ('Costume:IntroGuard', 'Costume:HoldRef'), ()),   # (CS2) module Costume: fix 4.1 guard, costume reference
 )
 
 
@@ -14148,6 +14149,62 @@ def check_02351():
     return problems, 'CSK1 (module Pad HoldSkip: hold B in a cutscene, circle, A on the pad path)'
 
 
+def check_02353():
+    """0.23.53 (CS2, workspace docs/Befund-CS2-1012.md): module Costume - fix 4.1 (player intro reset) and A17 way (a)
+    (costume switch without reload).
+    1 kVersion starts with 0.23.53 CS2 and keeps the 0.23.51 CSK1 part.
+    2 TmModule has beforeRestart / liveRepair at its end; TruMenu_Module.h declares B5StaleScan / B5CosWrite.
+    3 Core: RunCpReload calls ModulesBeforeRestart before the 0x80000 write; B5AfterSwitch calls ModulesLiveRepair before
+      B5CosWrite; kTmKnown row Costume; the four marker rows.
+    4 TruMenu_Costume.cpp: never 0x4a4640, the byte check tables, [Costume] IntroGuard / HoldRef (default 1), costume.repair
+      a session item, both hooks in kCostumeModule.
+    5 KOPTS_CHANGES 0.23.53; README TO TEST CS2 T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.53 (build CS2' not in ver and '0.23.53 CS2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.53 (build CS2" or keep its part')
+    if '0.23.51 CSK1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.51 CSK1 part')
+    head = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('void (*beforeRestart)(const char *what);', 'bool (*liveRepair)(const char *what, DWORD oldPlayer,',
+                 'int B5StaleScan(DWORD oldPlayer, DWORD oldSo, DWORD oldSo2, char *list, size_t ln);',
+                 'bool B5CosWrite(int id, char *why, size_t wn);'):
+        if need not in head: problems.append('TruMenu_Module.h: %r missing (CS2)' % need[:60])
+    if head.find('void (*beforeRestart)') < head.find('void (*state)(char *o, size_t n);'):
+        problems.append('TruMenu_Module.h: beforeRestart / liveRepair must stand after TmModule::state (end of the struct)')
+    core = open(CPP, encoding='utf-8').read()
+    for need in ('{"Costume", "costume.fix", "TruMenu_Costume.cpp"}', 'TRUMENU_MODULE_OPTS("Costume")',
+                 'TRUMENU_MODULE_ITEMS("Costume")', 'TRUMENU_MODULE_ROWS("Costume")', 'TRUMENU_MODULE_HELP("Costume")',
+                 'void ModulesBeforeRestart(const char *what) {', 'bool ModulesLiveRepair(const char *what,'):
+        if need not in core: problems.append('TruMenu.cpp: %r missing (CS2)' % need[:60])
+    cr = fn_body(core, 'bool RunCpReload(')
+    if not 0 <= cr.find('ModulesBeforeRestart("cp.reload");') < cr.find('_InterlockedOr('):
+        problems.append('TruMenu.cpp: RunCpReload must call ModulesBeforeRestart before the 0x80000 write')
+    after = fn_body(core, 'void B5AfterSwitch(')
+    if not 0 <= after.find('ModulesLiveRepair(what, oldPlayer, oldSo, player, so, note, nn)') < after.find('B5CosWrite('):
+        problems.append('TruMenu.cpp: B5AfterSwitch must call ModulesLiveRepair before B5CosWrite')
+    cos = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Costume.cpp'), encoding='utf-8').read()
+    if '0x004a4640' in cos.lower():
+        problems.append('TruMenu_Costume.cpp: 0x4a4640 must not be used (script vtable slot 0 = deleting destructor)')
+    for need in ('const ChCheck kIntroChecks[] = {', 'const ChCheck kRefChecks[] = {', 'const ChCheck kRepairChecks[] = {',
+                 '{"Costume", "IntroGuard", "1", ', '{"Costume", "HoldRef", "1", ', 'RunRepair, kTmSession}',
+                 'BeforeRestart, LiveRepairHook,', 'TmRegistrar g_costumeRegistrar(kCostumeModule);',
+                 'if (!g_holdRef || !g_cf.switches || !RefOk()) return;'):
+        if need not in cos: problems.append('TruMenu_Costume.cpp: %r missing (CS2)' % need[:60])
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.53' for k in add}
+    if got != {'Costume:IntroGuard', 'Costume:HoldRef'}:
+        problems.append('KOPTS_CHANGES: 0.23.53 must add Costume:IntroGuard / HoldRef (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.53 - CS2' not in readme or '\n### TO TEST 0.23.53' not in readme:
+        problems.append('README.md: section "## 0.23.53 - CS2 ..." with "### TO TEST 0.23.53" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.53', '\n## ')
+        for k in range(1, 8):
+            if 'CS2 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.53 must name CS2 T%d' % k)
+    return problems, 'CS2 (module Costume: fix 4.1 player intro reset + guard, live repair without reload)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -16343,6 +16400,10 @@ def main(argv):
     for p in cproblems351: print('Q02351 %s' % p)
     if not cproblems351: print('ok: 0.23.51 %s' % csummary351)
     problems += cproblems351
+    cproblems353, csummary353 = check_02353()   # 0.23.53 (CS2)
+    for p in cproblems353: print('Q02353 %s' % p)
+    if not cproblems353: print('ok: 0.23.53 %s' % csummary353)
+    problems += cproblems353
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

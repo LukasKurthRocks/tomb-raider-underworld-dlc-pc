@@ -2973,6 +2973,58 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.53 - CS2: module Costume - no fatal box after a costume switch + reload, switch without reload (2026-12-10)
+
+Built on 0.23.51 (0.23.52 is a parallel build on another branch) into the workspace folder `local_results/cs2_1012/build`
+(not installed, not played; md5 in the workspace `docs\Befund-CS2-1012.md`). New module Costume (`TruMenu_Costume.cpp`,
+from the static draft `work/cs2a_0612/TruMenu_Costume.cpp`), sub-modules IntroReset and Repair.
+
+Why: a costume switch with the reload (the default since 0.22.70) ended in "Couldn't find a player object." in every
+unit where Lara had been placed before in the session (crashes 2026-12-06 16:52 / 18:10, `dlc_dungeon`, bikini). The
+player placement 0x5d40c0 rewrites the unit's player intro to the costume of that placement (+0x50 := [0xe7f1c8], +0x58 :=
+-1); the in-place restore keeps the unit, so after the switch it finds neither 36 nor the new costume (ENGINE "Costume
+switch + in-place reload ends in ..."). And the owner asked for the switch without a reload (A17).
+
+What changed:
+- **IntroReset (fix 4.1)**: right before TruMenu's restart request (`RunCpReload`: `cp.reload`, `chapter.cp`, the reload
+  after a costume switch) every loaded unit's intro with id -1 and a player-list object goes back to [0xe7f1c4] (36);
+  the placement then takes its first way and writes the current costume itself. The unit load 0x5c1820 and the dump
+  0x5c1900 skip 36 and every player-list id alike, so no object reference changes. **`[Costume] IntroGuard`**
+  (`costume.introguard`, default 1): the same once a second for intros whose costume Lara no longer wears (a death after
+  `costume.live 1`). **`[Costume] HoldRef`** (default 1): after a costume switch of the session one object reference on
+  the worn costume (0x5c1760), the previous one released (never the last one of a worn / checkpoint costume).
+  `costume.introreset` runs it by hand. 8 + 4 byte checks; failed = sub-module off, rows greyed.
+- **Repair (A17 way a)**: `costume.repair` (session, start value 0 until test V2): right after the live switch 0x6f0a90
+  every script slot (handle table [0xcc4f70], all script objects, whole class chain, base types 0xb / 8 / 7) that holds
+  the old Lara script object gets the new one by compare-and-swap - a plain store as VM op2f; script references have no
+  count. **Not** the game's 0x4a4640 (the CS1 plan): on a script object its vtable slot 0 is the deleting destructor.
+  Then a second count (handle table + the 0.22.70 instance scan): 0 left = `+0x20c` := new costume, intro guard, no
+  reload; else the reload as before (now with IntroReset). `costume.stalescan` counts only.
+- Core: `TmModule::beforeRestart` / `liveRepair` (two optional fields at the end), `ModulesBeforeRestart` in
+  `RunCpReload`, `ModulesLiveRepair` in `B5AfterSwitch`; `B5StaleScan` / `B5CosWrite` declared in TruMenu_Module.h.
+- Not covered: the doppelganger (DLC 2; TruDlc2Player 0.9 `CostumeResetIntoDlc2` handles the DLC 2 entry, TruMenu 0.23.48
+  `CrossDlcStart` the cross-DLC jump); locals of running script threads and C++ lists (counted as "threads not
+  examined", untested).
+
+### TO TEST 0.23.53
+
+Read TruMenu.log after the session's "loaded" line.
+
+- [ ] CS2 T1 start lines `[Costume] intro reset (fix 4.1): 8 byte checks ok`, `[Costume] costume reference: 4 byte checks
+      ok`, `[Costume] live repair: 6 byte checks ok`; `menu menu.modules` names Costume
+- [ ] CS2 T2 DLC 1 `dlc_dungeon`: die once (or Reload last checkpoint), then Character -> Costume -> `lara_bikini`
+      (`menu costume.set 9`), `costume.repair` 0: `[Costume] player intro reset (cp.reload): dlc_dungeon index 30 object
+      10 -> 36`, `[Costume] after the reload (...): ... costume 9 kept`; **no** fatal box; Lara in the bikini
+- [ ] CS2 T3 after T2 die: restart in the bikini, no fatal box, no guard line (the intro holds 9 = worn)
+- [ ] CS2 T4 `costume.live 1`, `costume.set 10`, wait 1 s (guard line `player intro reset (guard): ... object 9 -> 36`),
+      then die: restart without fatal box (costume = the checkpoint's +0x20c)
+- [ ] CS2 T5 (V2) Croft Manor `l3_main_bedroom`: `costume.live 0`, Live costume repair (no reload, exp.) = 1, switch
+      the costume: `[Costume] live repair (...): n slot(s) rewritten ..., stale after 0 ... - no reload`; walk 5 min,
+      enter trigger 4544; then die / reload
+- [ ] CS2 T6 as T5 in DLC 1 `dlc_dungeon` (93 stale refs in 0.22.70): `stale after 0` or the fallback reload with its
+      reason in the log, never a fatal box
+- [ ] CS2 T7 DLC 2 (doppelganger): `cp.reload` logs `doppelganger plays - no intro reset`; no repair, no guard line
+
 ## 0.23.51 - CSK1: hold B in a cutscene to skip it (filling circle) (2026-12-10)
 
 Built on 0.23.50 into the workspace folder `local_results/csk1_1012/build` (not installed, not played; md5 in the

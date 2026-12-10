@@ -131,6 +131,12 @@ struct TmModule {
     void (*weaponNote)(const char *name, bool given);   // weapon.give / weapon.take (game thread, module on)
     bool (*itemWhy)(const char *id, char *why, size_t n);   // true + reason = the item's sub-module has no state now
     void (*state)(char *o, size_t n);         // one line of menu.modules (sub-modules and their state)
+    // 0.23.53 (CS2): two optional fields at the end (left out = nullptr, older modules stay valid)
+    void (*beforeRestart)(const char *what);  // core RunCpReload, right before [0xe7f0b8] |= 0x80000 (game thread; covers
+                                              // cp.reload, chapter.cp and the reload after a costume switch)
+    bool (*liveRepair)(const char *what, DWORD oldPlayer, DWORD oldSo, DWORD newPlayer, DWORD newSo, char *note,
+                       size_t nn);            // core B5AfterSwitch, before the reload is armed (game thread); true = the
+                                              // module repaired the switch, no reload
 };
 bool ModuleRegister(const TmModule *module);   // TruMenu.cpp; false = registry full (logged at the start)
 struct TmRegistrar {
@@ -176,6 +182,9 @@ int InstanceCountOf(int objectId);            // instances of an object id in th
 extern const DWORD kGiveWeapon, kMaxAmmo;     // WM::GiveWeaponByName 0x7161f0, MaxAmmo 0x6eeae0
 extern bool g_weaponOk, g_ammoOk, g_slotsOk, g_maxAmmoOk, g_p5Ok;   // the core's byte checks (Start)
 bool CosDoppelFlag();                         // the doppelganger plays (DLC 2)
+// 0.23.53 (CS2): module Costume - the 0.22.70 (B5 P1) costume switch parts of the core it uses
+int B5StaleScan(DWORD oldPlayer, DWORD oldSo, DWORD oldSo2, char *list, size_t ln);   // instance scripts holding the old Lara
+bool B5CosWrite(int id, char *why, size_t wn);   // (s16) +0x20c of the live and the snapshot game block := id
 bool GoldenCostumeBusy(char *why, size_t n);  // a costume switch until the new Lara after its reload
 extern volatile LONG g_dpad;                  // [DLC2] DPad (also: the golden shotgun for the doppelganger)
 int RewardBit(int index);                     // the game's reward table bit (0 / 1, -1 = not readable)

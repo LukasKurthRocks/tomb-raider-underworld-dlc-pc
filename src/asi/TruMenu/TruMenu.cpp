@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.51 (build CSK1 2026-12-10, module Pad: sub-module HoldSkip - hold B in a "
+const char *const kVersion = "TruMenu 0.23.53 (build CS2 2026-12-10, module Costume: IntroReset = fix 4.1, the player "
+    "intro back to [0xe7f1c4] before TruMenu's reloads + a guard ([Costume] IntroGuard 1, HoldRef 1); Repair = costume "
+    "switch without reload, stale script slots re-pointed (costume.repair, session, start value 0); before: "
+    "0.23.51 CSK1 2026-12-10, module Pad: sub-module HoldSkip - hold B in a "
     "cutscene, a filling circle, then A on the pad path ([Cine] HoldBSkip default 0, HoldBMs 1000); the game's B then A "
     "unchanged; before: "
     "0.23.50 GS8c 2026-12-10, golden shotgun: a picture for entry 6 of the "
@@ -610,6 +613,7 @@ const OptDef kOpts[] = {
                                    "its clone dlc_doppel_costume_a\n(no shadow power); 1 = experimental: the real 857, game "
                                    "data +0x390 = 0 before message 35, slot 0 checked\ntwo frames later (empty = back to "
                                    "the previous costume)"},
+    TRUMENU_MODULE_OPTS("Costume"),          // 0.23.53 (CS2): [Costume] IntroGuard / HoldRef - TruMenu_Costume.cpp kCostumeOpts
     // 0.22.62 (S1 b, live 18.11.: level 1 hid the action rows, the owner looked for them): two switches instead of the
     // 0.22.59 level [Puzzle] Help (still read when neither key is in the file: 0 = both off, 1 = hints, 2 = both on)
     {"Puzzle", "Hints", "1", "0.22.62 (puzzle.hints): the puzzle hints of page Kapitel 'Raetsel in der Naehe' - 1 = a line "
@@ -35104,6 +35108,7 @@ void ValCpReload(char *o, size_t n) {
     Out(o, n, "%s (checkpoint unit %s)", !CrOk() ? "byte checks FAILED" : inPlace ? "in place" : "full reload",
         unit[0] ? unit : "-");
 }
+void ModulesBeforeRestart(const char *what);   // 0.23.53 (CS2), section "0.23.1 (MOD1): modules"
 bool RunCpReload(const char *, char *o, size_t n) {   // game thread
     if (!CrOk() || !g_experimental) { Out(o, n, "refused: cp.reload byte checks failed / experimental off (TruMenu.log)"); return false; }
     DWORD state = 0, flags = 0;
@@ -35130,6 +35135,7 @@ bool RunCpReload(const char *, char *o, size_t n) {   // game thread
     const bool inPlace = CrPredict(unit, sizeof(unit), &flag, &found);
     FlightOffForLoad("cp.reload");           // as every TruMenu load
     ChArm("cp.reload");                      // a full reload passes main state 2: the stale camera hints are cleared
+    ModulesBeforeRestart("cp.reload");       // 0.23.53 (CS2): module Costume - fix 4.1 player intro reset
     DWORD player = 0;
     ReadDword(kPlayerPtr, &player);
     bool ok = false;
@@ -50849,6 +50855,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Loading"),
     // 0.23.47 (CAM2b): cam.scene.log / .repair / .state - TruMenu_Camera.cpp kCameraItems
     TRUMENU_MODULE_ITEMS("Camera"),
+    // 0.23.53 (CS2): costume.introreset / .introguard / .repair / .stalescan / .fixstate - TruMenu_Costume.cpp
+    TRUMENU_MODULE_ITEMS("Costume"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -57249,6 +57257,7 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.22.70 (B5 P1): a switch reloads the last checkpoint by default; this row = the old live switch alone
     {"Kost\303\274m nur live (ohne Neuladen, exp.)", "Live costume only (no reload, exp.)", "costume.live", "", kQbBool, -1,
      kQcNone, 0, kQbRed, 0},
+    TRUMENU_MODULE_ROWS("Costume"),          // 0.23.53 (CS2): fix 4.1 / live repair - TruMenu_Costume.cpp kCostumeRows
     {"Objekte spawnen (Rad-Stufe R2)", "Spawn objects (ring stage R2)", "-", "obj_spawn", kQbGroup, -1, kQcNone, 0,
      kQbPlayer, 0},
     // 0.22.70 (B5 P6, live 20.11. 00:29): g_healthpack is the gear object (no pick-up, no texture) - given, not spawned
@@ -59018,6 +59027,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Mem"),              // 0.23.38 (MEM1): mem.heap, mem.log - TruMenu_Mem.cpp kMemHelp
     TRUMENU_MODULE_HELP("Loading"),          // 0.23.41 (LDB1): loading.* - TruMenu_Loading.cpp kLoadingHelp
     TRUMENU_MODULE_HELP("Camera"),           // 0.23.47 (CAM2b): cam.scene.* - TruMenu_Camera.cpp kCameraHelp
+    TRUMENU_MODULE_HELP("Costume"),          // 0.23.53 (CS2): costume.introreset / ... - TruMenu_Costume.cpp kCostumeHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -59053,6 +59063,8 @@ const TmKnown kTmKnown[] = {
     {"Loading", "loading.", "TruMenu_Loading.cpp"},   // 0.23.41 (LDB1): sub-module Bar (loading bar, a line per load)
     {"Camera", "cam.scene.", "TruMenu_Camera.cpp"},   // 0.23.47 (CAM2b): sub-module SceneEnd (gamebase f54 line /
                                                       // repaired copy); the other cam.* items are still core items
+    {"Costume", "costume.fix", "TruMenu_Costume.cpp"},   // 0.23.53 (CS2): sub-modules IntroReset (fix 4.1), Repair (A17
+                                                         // way a); costume.set / live / next ... are still core items
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)
@@ -59574,6 +59586,17 @@ void ModulesStart() {
 void ModulesGameTick() {
     for (int k = 0; k < g_tmN; ++k)
         if (g_tm[k].on && g_tm[k].def->gameTick) g_tm[k].def->gameTick();
+}
+// 0.23.53 (CS2): TmModule::beforeRestart / liveRepair (module Costume) - RunCpReload / B5AfterSwitch
+void ModulesBeforeRestart(const char *what) {
+    for (int k = 0; k < g_tmN; ++k)
+        if (g_tm[k].on && g_tm[k].def->beforeRestart) g_tm[k].def->beforeRestart(what);
+}
+bool ModulesLiveRepair(const char *what, DWORD oldPlayer, DWORD oldSo, DWORD newPlayer, DWORD newSo, char *note, size_t nn) {
+    for (int k = 0; k < g_tmN; ++k)
+        if (g_tm[k].on && g_tm[k].def->liveRepair &&
+            g_tm[k].def->liveRepair(what, oldPlayer, oldSo, newPlayer, newSo, note, nn)) return true;
+    return false;
 }
 void ModulesWeaponNote(const char *name, bool given) {
     for (int k = 0; k < g_tmN; ++k)
@@ -73547,6 +73570,7 @@ void B5Check() {
 // not in the player list). Diagnosis after every switch: [Costume] stale Lara refs = the members of every instance's
 // script object (whole class chain, data block [so+0xc]) that hold the old Lara script object or the old Lara instance.
 volatile LONG g_b5CosLive = 0;               // costume.live (session, default 0 = switch + reload)
+bool ModulesLiveRepair(const char *what, DWORD oldPlayer, DWORD oldSo, DWORD newPlayer, DWORD newSo, char *note, size_t nn);
 struct B5Cos { int phase, id, tries; DWORD at, next, player, oldPlayer, oldSo, swSo, frame0; char what[24], why[160]; };
 B5Cos g_b5cos = {};
 // 0.22.98 (GS6, crash 2026-12-06 16:52, workspace docs\Uebergabe-Opus-0612.md 5.1b A16): a costume switch is under way
@@ -73652,6 +73676,8 @@ void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReloa
         if (note) Out(note, nn, "; live only (%s)", why);
         return;
     }
+    // 0.23.53 (CS2, A17 way a): module Costume re-points the stale script slots (costume.repair 1); true = no reload
+    if (ModulesLiveRepair(what, oldPlayer, oldSo, player, so, note, nn)) return;
     char why[160];
     if (!B5CosWrite(static_cast<int>(cur), why, sizeof(why))) {
         Log(0, "[Costume] %s: reload not armed - %s; the live switch stays", what, why);
