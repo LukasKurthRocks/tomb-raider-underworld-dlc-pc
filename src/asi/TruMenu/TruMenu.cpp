@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.56 (build KOB1 2026-12-10, uber.cmdlog lines carry the delivery verdict "
+const char *const kVersion = "TruMenu 0.23.57 (build CHB 2026-12-10, upstream chain exe: camera shake (up.cs), ai.remove "
+    "(up.s4.tm10), physics bodies (exe stage combat .tucmb) and the [Fall] type test (up.s8n) accept the exe's own code "
+    "when it is recognised byte for byte (start line 'in the exe (...)'), so ai.kill / fix.hall02 / thrall.scriptval / "
+    "cam.shake work on the chain; any other difference stays a failed check; before: 0.23.56 KOB1 2026-12-10, "
+    "uber.cmdlog lines carry the delivery verdict "
     "(accepted / DROPPED while a transition runs or +0x90 & 9 / ignored), uber.cobrawatch: read-only watch of the "
     "corkscrews (object 968) - node, transition and script-flag changes, uber.cmdlog kept on for 968; before: "
     "0.23.55 RS3 2026-12-10, module Restart: restart.now - pressed twice, the "
@@ -11598,6 +11602,29 @@ void DvTrim(char *s) {                       // leading / trailing blanks off (i
 bool DvChecks(const DvCheck *c, size_t count, DWORD *failedAt) {
     for (size_t i = 0; i < count; ++i)
         if (!HexBytesAt(c[i].at, c[i].hex)) { *failedAt = c[i].at; return false; }
+    return true;
+}
+
+// 0.23.57 (CHB): a row of a check table may hold the upstream chain exe's own code instead of the PC bytes. Such a row
+// counts only when that code is recognised byte for byte - the changed site AND, for a jump into a code cave, the cave
+// (docs/data/exe_patches.json entry or exe stage section); a mere difference is never accepted. `exe` names what the
+// exe has, for the start line ("in the exe (<exe>)").
+struct DvExeForm { DWORD at; const char *hex; DWORD caveAt; const char *caveHex; const char *exe; };
+bool DvChecksExe(const DvCheck *c, size_t count, const DvExeForm *forms, size_t formCount, DWORD *failedAt,
+                 const char **exeHas) {
+    *exeHas = nullptr;
+    for (size_t i = 0; i < count; ++i) {
+        if (HexBytesAt(c[i].at, c[i].hex)) continue;
+        const DvExeForm *hit = nullptr;
+        for (size_t k = 0; k < formCount && !hit; ++k) {
+            const DvExeForm &f = forms[k];
+            if (f.at != c[i].at || !HexBytesAt(f.at, f.hex)) continue;
+            if (f.caveAt && !HexBytesAt(f.caveAt, f.caveHex)) continue;
+            hit = &f;
+        }
+        if (!hit) { *failedAt = c[i].at; return false; }
+        *exeHas = hit->exe;
+    }
     return true;
 }
 char g_dvTrgWhyBuf[96], g_dvPortalWhyBuf[96], g_dvCpWhyBuf[96];
@@ -30575,6 +30602,18 @@ const DvCheck kAdChecks[] = {
     {0x00616f50, "8b01 85c0 750a e845e80200 85c0 7411 90 83b81c01000000 750a 8b401c 85c0 75f0 33c0 c3"},   // record
     {0x005b3750, "56 8b742408 8d8610010000 85c0 7422 57 8bbe20010000 85ff 7416"},   // INSTANCE_Post
 };
+// 0.23.57 (CHB): the upstream chain exe's own forms of one row each (exes 58129c14 / db5b55ed / 1148411a, tool
+// local tmp_chb_dvchecks.py: every other row of the 96 tables is equal). up.cs: start-by-key 0x5ee940 jumps to a null
+// guard of the shake list at 0x83df90 and comes back (same function, an empty list counts 0 entries); up.s4.tm10: the
+// remove loop 0x71dcb0 walks 10 targeters instead of 7 (the exe's list has 10).
+const DvExeForm kCsExeForms[] = {
+    {0x005ee940, "51 6aff 681c5a8500 e8832efdff e93ef62400 90 8b0a 83c408 33c0 85c9 764a", 0x0083df90,
+     "8b4008 85c0 7507 31c9 e9b709dbff 8b505c e9ad09dbff", "up.cs camerashakes guard at 0x83df90"},
+};
+const DvExeForm kAdExeForms[] = {
+    {0x0071dcb0, "53 56 57 8b7c2410 8bd9 33f6 eb03 8d4900 8b0cb3 6aff 57 e8c5feffff 83c601 83fe0a 7ced 5f 5e 5b c20400", 0,
+     nullptr, "up.s4.tm10 remove loop over 10 targeters"},
+};
 // [Arachno] / [Camera] (ArReadOptions); the switches may change on any thread (items), the hooks read them
 volatile LONG g_arOn = 0, g_arHide = 1, g_arPic = 1, g_arMute = 1;   // arachno.on / .hide / .picture / .mute
 char g_arMatch[128] = "spider,tarantula", g_arExclude[128] = "_generator", g_arImage[MAX_PATH] = "TruMenu.arachno.png";
@@ -34047,9 +34086,11 @@ void M21Check() {
     if (g_arSndOk) Out(g_arSndWhy, sizeof(g_arSndWhy), "ok");
     else Out(g_arSndWhy, sizeof(g_arSndWhy), !g_instOk ? "instance list check failed" : "sound code differs at 0x%08lx", at);
     at = 0;
-    g_csOk = DvChecks(kCsChecks, sizeof(kCsChecks) / sizeof(kCsChecks[0]), &at);
-    if (g_csOk) Out(g_csWhy, sizeof(g_csWhy), "ok");
-    else Out(g_csWhy, sizeof(g_csWhy), "camera shake code differs at 0x%08lx", at);
+    const char *exeHas = nullptr;
+    g_csOk = DvChecksExe(kCsChecks, sizeof(kCsChecks) / sizeof(kCsChecks[0]), kCsExeForms,
+                         sizeof(kCsExeForms) / sizeof(kCsExeForms[0]), &at, &exeHas);   // 0.23.57 (CHB)
+    if (g_csOk) Out(g_csWhy, sizeof(g_csWhy), exeHas ? "ok, in the exe (%s)" : "ok", exeHas);
+    else Out(g_csWhy, sizeof(g_csWhy), "MISSING - camera shake code differs at 0x%08lx", at);
     at = 0;
     g_rbOk = DvChecks(kRbChecks, sizeof(kRbChecks) / sizeof(kRbChecks[0]), &at);
     if (g_rbOk) Out(g_rbWhy, sizeof(g_rbWhy), "ok");
@@ -34067,9 +34108,11 @@ void M21Check() {
         static_cast<int>(sizeof(kLfChecks) / sizeof(kLfChecks[0])), g_lgWhy,
         static_cast<int>(sizeof(kLgChecks) / sizeof(kLgChecks[0])), g_lblCollected, g_lblGear);
     at = 0;
-    g_adOk = g_aiOk && DvChecks(kAdChecks, sizeof(kAdChecks) / sizeof(kAdChecks[0]), &at);
-    if (g_adOk) Out(g_adWhy, sizeof(g_adWhy), "ok");
-    else Out(g_adWhy, sizeof(g_adWhy), !g_aiOk ? "needs the 0.19 brain checks" : "removal code differs at 0x%08lx", at);
+    g_adOk = g_aiOk && DvChecksExe(kAdChecks, sizeof(kAdChecks) / sizeof(kAdChecks[0]), kAdExeForms,
+                                   sizeof(kAdExeForms) / sizeof(kAdExeForms[0]), &at, &exeHas);   // 0.23.57 (CHB)
+    if (g_adOk) Out(g_adWhy, sizeof(g_adWhy), exeHas ? "ok, in the exe (%s)" : "ok", exeHas);
+    else Out(g_adWhy, sizeof(g_adWhy), !g_aiOk ? "MISSING - needs the 0.19 brain checks"
+                                               : "MISSING - removal code differs at 0x%08lx", at);
     const DWORD gates[7] = {reinterpret_cast<DWORD>(&ArSndGate7), reinterpret_cast<DWORD>(&ArSndGate7),
                             reinterpret_cast<DWORD>(&ArSndGate7), reinterpret_cast<DWORD>(&ArSndGate4),
                             reinterpret_cast<DWORD>(&ArSndGate4), reinterpret_cast<DWORD>(&ArSndGate4),
@@ -34235,6 +34278,13 @@ const DvCheck kPhChecks[] = {
     {0x0049731a, "89be74020000"},                                // instance body [inst+0x274]
     {0x00696cbc, "684ccf8500"},                                  // "ChunkDoll: failed to create geom"
     {0x00696fa8, "833d70fcec0004"},                              // at most 4 chunkdolls [0xecfc70]
+};
+// 0.23.57 (CHB): exe stage combat (section .tucmb at 0x1243000, TruShadowCombat 0.6.18 reads its mask): the chunkdoll
+// limit compare jumps into the section - mask bit 2 (0x04) set -> `cmp [0xecfc70], 8`, else `cmp [0xecfc70], 4`, back to
+// 0x696faf. Only the limit differs; the count [0xecfc70] this check guards is the same field.
+const DvExeForm kPhExeForms[] = {
+    {0x00696fa8, "e953c2ba00", 0x01243200, "f6050030240104 740c 833d70fcec0008 e99a3d45ff 833d70fcec0004 e98e3d45ff",
+     "stage combat .tucmb: chunkdoll limit 4 / 8 by mask bit 2"},
 };
 bool g_akOk = false, g_stOk = false, g_rkOk = false, g_phOk = false;
 char g_akWhy[96] = "not checked", g_stWhy[96] = "not checked", g_rkWhy[96] = "not checked", g_phWhy[96] = "not checked";
@@ -40548,9 +40598,11 @@ void M211Check() {
     if (g_hpOk) Out(g_hpWhy, sizeof(g_hpWhy), "ok");
     else Out(g_hpWhy, sizeof(g_hpWhy), "max health code differs at 0x%08lx", at);
     at = 0;
-    g_phOk = DvChecks(kPhChecks, sizeof(kPhChecks) / sizeof(kPhChecks[0]), &at);
-    if (g_phOk) Out(g_phWhy, sizeof(g_phWhy), "ok");
-    else Out(g_phWhy, sizeof(g_phWhy), "physics body code differs at 0x%08lx", at);
+    const char *exeHas = nullptr;
+    g_phOk = DvChecksExe(kPhChecks, sizeof(kPhChecks) / sizeof(kPhChecks[0]), kPhExeForms,
+                         sizeof(kPhExeForms) / sizeof(kPhExeForms[0]), &at, &exeHas);   // 0.23.57 (CHB)
+    if (g_phOk) Out(g_phWhy, sizeof(g_phWhy), exeHas ? "ok, in the exe (%s)" : "ok", exeHas);
+    else Out(g_phWhy, sizeof(g_phWhy), "MISSING - physics body code differs at 0x%08lx", at);
     Log(g_akOk && g_stOk && g_rkOk && g_phOk && g_spOk ? 1 : 0, "0.21.1: ai.kill %s (%d checks), sticky %s (%d checks), "
         "room check %s (%d checks), physics bodies %s (%d checks), enemy spawn %s (%d check), health bar %s (%d checks); "
         "[Debug] EnemyHpBar %ld, [Menu] HideCursor %ld, [Quick] RecentMax %d, Closed '%s'", g_akWhy,
@@ -73590,6 +73642,7 @@ bool g_b5Checked = false;
 // holds the TU value 0a 13 1a c4 at row 0 - "in exe": the check passes, ledge.tu shows it and writes nothing. Only row 0
 // of kB5Checks / kB6Checks / kB7Checks overlaps a site of that profile (work/m1a_0112/check_sites.py).
 bool g_b5LimInExe = false;
+bool g_b5FallInExe = false;                  // 0.23.57 (CHB): row 8 holds upstream's up.s8n guard
 const char kB5LimTuHex[] = "0a131ac4";
 void B5Check() {
     if (g_b5Checked) return;
@@ -73604,6 +73657,15 @@ void B5Check() {
                 "nothing", kB5Checks[i].at);
             continue;
         }
+        // 0.23.57 (CHB): upstream up.s8n puts a null-key guard in front of 0x723330 (jump to 0x123f800: E < 0x10000 -> 1,
+        // else back to 0x723335 = the PC body from its second instruction) - the same answer for every real E
+        if (i == 8 && HexBytesAt(0x00723330, "e9cbc4b100 f6461410 7504 b001") &&
+            HexBytesAt(0x0123f800, "56 8b74240c 81fe00000100 7304 b001 5e c3 e91f3b4eff")) {
+            g_b5FallInExe = true;
+            Log(1, "0.23.57 B5: row 8 0x723330 in the exe (upstream up.s8n null-key guard at 0x123f800, then the PC body) - "
+                "[Fall] type test accepted");
+            continue;
+        }
         ++bad[kGroup[i]];
         if (i == 6) ++bad[1];
         Log(0, "0.22.70 B5: 0x%08lx does not match the PC exe (row %d)", kB5Checks[i].at, i);
@@ -73612,7 +73674,8 @@ void B5Check() {
     Log(bad[0] + bad[1] + bad[2] ? 0 : 1, "0.22.70 B5 byte checks: B274 ledge floor limit %s (0x85e4ac 21 3c 1d c4 = -628.94, "
         "readers 0x726354 / 0x7263eb), [Ledge] sites %s (0x726346 / 0x726395 / 0x7263dd), [Fall] type test %s (call 0x7295a9 -> "
         "0x723330, box type 0x5be340)", bad[0] ? "FAILED - ledge.tu off" : g_b5LimInExe ? "in exe (0a 13 1a c4 = -616.30)" : "ok",
-        bad[1] ? "FAILED - no [Ledge] lines" : "ok", bad[2] ? "FAILED - no [Fall] lines" : "ok");
+        bad[1] ? "FAILED - no [Ledge] lines" : "ok",
+        bad[2] ? "MISSING - no [Fall] type lines" : g_b5FallInExe ? "ok, in the exe (up.s8n guard)" : "ok");
 }
 
 // ---- P1 (Rest point 1, crash tru+0xa465d 21.11. 00:40): a live costume switch leaves scripts with the old Lara ----

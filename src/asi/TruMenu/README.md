@@ -2974,6 +2974,35 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.57 - CHB: ai.kill / fix.hall02 / cam.shake / physics bodies / [Fall] on the upstream chain exe (2026-12-10)
+
+Built on 0.23.56 into the workspace folder `local_results/chb_1012/build` (not installed, not played). Origin: on the
+chain exe `58129c14` the start lines said `camera shake code differs at 0x005ee940`, `ai.remove removal code differs at
+0x0071dcb0`, `physics bodies physics body code differs at 0x00696fa8`, hence `ai.kill needs the 0.19 brain / 0.21
+ai.remove checks` and `hall02 counter needs the 0.21.1 ai.kill ...` (fix.hall02, thrall.scriptval off), and `[Fall]
+type test FAILED`. A static check of all 96 `DvCheck` tables against our exe `ba0568fb` and the chain exes `58129c14` /
+`db5b55ed` (40) / `1148411a` (41) found exactly these three tables with one row each on the chain exes (every other
+table equal); plus row 8 of the B5 table.
+
+* `DvChecksExe`: a row may hold the exe's own code - accepted only when recognised byte for byte (site and the cave it
+  jumps to). `up.cs` (0x5ee940 jumps to the null guard 0x83df90 of the shake list and back), `up.s4.tm10` (the remove
+  loop 0x71dcb0 walks 10 targeters), exe stage combat (0x696fa8 jumps into `.tucmb` 0x1243200: limit 8 with mask bit 2,
+  else 4), `up.s8n` (0x723330 jumps to the null-key guard 0x123f800, then the PC body). The start lines then read `ok, in
+  the exe (<what>)`; any other difference reads `MISSING - ... differs at <address>`.
+* Not changed: `[Hints] AcceptNoJump` on the chain (0x7820e0 is upstream's `up.btnmap` jump into 0x1242452 -> 0x1240ec0;
+  the way back to the condition reader is not followed yet) - its start line stays `bytes differ at 0x007820e0 - not all
+  readers wrapped`.
+
+### TO TEST 0.23.57
+
+| # | Test (our exe / chain `58129c14` / stage 40 / stage 41) | expected log line |
+|---|---|---|
+| T1 | start to hall02 | chain: `0.21: ... camera shake ok, in the exe (up.cs camerashakes guard at 0x83df90) ... ai.remove ok, in the exe (up.s4.tm10 remove loop over 10 targeters)`, `0.21.1: ai.kill ok ... physics bodies ok, in the exe (stage combat .tucmb: ...)`, `0.21.4: hall02 counter ok`, `0.23.57 B5: row 8 0x723330 in the exe (upstream up.s8n ...)`; our exe: `ok` everywhere as 0.23.56 |
+| T2 | `ai.kill` on a thrall in hall02 (chain) | `item ai.kill: ...` kills it (no "refused: needs ...") |
+| T3 | `fix.hall02` / `thrall.scriptval` (chain) | answers instead of `needs the 0.21.1 ai.kill ...` |
+| T4 | `cam.shake 1` (chain) | a shake starts, no fault line |
+| T5 | jump down a ledge (chain) | `[Fall] land ...` lines and with `log.ledge 1` `[Fall] type test hook on at 0x7295a9 ...: written` |
+
 ## 0.23.56 - KOB1: the shadow-hold corkscrew - delivery verdict and uber.cobrawatch (2026-12-10)
 
 Built on 0.23.55 into the workspace folder `local_results/kob1_1012/build` (not installed, not played; md5 in the
