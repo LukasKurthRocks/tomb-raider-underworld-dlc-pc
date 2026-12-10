@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.38 (build MEM1 2026-12-10, module Mem: mem.heap walks the game's main heap "
+const char *const kVersion = "TruMenu 0.23.39 (build HN5c 2026-12-10, accept without a jump: conditions 101 / 152 and "
+    "the jump message poster wrapped, [Hints] AcceptNoJumpMode 1 reader / 2 source, [Hints] JumpTrace; before: "
+    "0.23.38 MEM1 2026-12-10, module Mem: mem.heap walks the game's main heap "
     "read-only - in use, free, largest free block, room at the top; a [Mem] line per unit change ([Mem] Log / DelayMs / "
     "WarnMB); before: 0.23.37 TRV1c 2026-12-10, module Story: portal.go / trigger.go walk Lara "
     "through with the left stick (module Pad, aimed by the camera every frame, flight off; [Story] Walk*), the 0.23.36 way "

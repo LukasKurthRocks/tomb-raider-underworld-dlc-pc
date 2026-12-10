@@ -13304,8 +13304,10 @@ def check_02338():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.38 (build MEM1' not in ver or '0.23.37 TRV1c ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.38 (build MEM1" and keep the 0.23.37 TRV1c part')
+    if ('TruMenu 0.23.38 (build MEM1' not in ver and '0.23.38 MEM1 ' not in ver) or '0.23.37 TRV1c ' not in ver:
+        # 0.23.39 (HN5c): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.38 (build MEM1" or keep its part, and keep the '
+                        '0.23.37 TRV1c part')
     path = os.path.join(os.path.dirname(CPP), 'TruMenu_Mem.cpp')
     if not os.path.isfile(path):
         return problems + ['TruMenu_Mem.cpp missing'], 'MEM1'
@@ -13342,6 +13344,29 @@ def check_02338():
         for need in ('MEM1 T1', 'MEM1 T2', 'MEM1 T3'):
             if need not in test: problems.append('README.md: TO TEST 0.23.38 must name %s' % need)
     return problems, 'MEM1 (module Mem: mem.heap, a [Mem] line per unit change, read-only)'
+
+
+def check_02339():
+    """0.23.39 (HN5c, workspace docs/Befund-HN5c-1012.md): accept without a jump through the three readers of action 52.
+    1 kVersion starts with 0.23.39 HN5c and keeps the 0.23.38 MEM1 part.
+    2 KOPTS_CHANGES 0.23.39 (Hints:AcceptNoJumpMode / JumpTrace); the code itself: check_hn5c.
+    3 README section with TO TEST HN5c T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.39 (build HN5c' not in ver or '0.23.38 MEM1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.39 (build HN5c" and keep the 0.23.38 MEM1 part')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.39' for k in add}
+    if got != {'Hints:AcceptNoJumpMode', 'Hints:JumpTrace'}:
+        problems.append('KOPTS_CHANGES: 0.23.39 must add Hints:AcceptNoJumpMode / JumpTrace (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.39 - HN5c' not in readme or '\n### TO TEST 0.23.39' not in readme:
+        problems.append('README.md: section "## 0.23.39 - HN5c ..." with "### TO TEST 0.23.39" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.39', '\n## ')
+        for need in ('HN5c T1', 'HN5c T2', 'HN5c T3', 'HN5c T4', 'HN5c T5', 'HN5c T6', 'HN5c T7'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.39 must name %s' % need)
+    return problems, 'HN5c (version, KOPTS_CHANGES, README TO TEST)'
 
 
 def check_02283():
@@ -15487,6 +15512,10 @@ def main(argv):
     for p in cproblems338: print('Q02338 %s' % p)
     if not cproblems338: print('ok: 0.23.38 %s' % csummary338)
     problems += cproblems338
+    cproblems339, csummary339 = check_02339()   # 0.23.39 (HN5c)
+    for p in cproblems339: print('Q02339 %s' % p)
+    if not cproblems339: print('ok: 0.23.39 %s' % csummary339)
+    problems += cproblems339
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

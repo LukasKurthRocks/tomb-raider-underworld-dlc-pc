@@ -2973,6 +2973,49 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.39 - HN5c: accept without a jump through the real readers of the jump press (2026-12-10)
+
+Built into the workspace folder `local_results/hn5c_1012/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-HN5c-1012.md`).
+
+Why: with `[Hints] NoFreeze` 1 the A that accepts a hint also made Lara jump, and 0.23.32's `[Hints] AcceptNoJump`
+(HN5b) did not stop it (live 2026-12-09 23:21:54 on the bench box, 23:22:59 on the golden box style 5:
+`[Press] jump pressed in 248`, `AcceptNoJump ... condition 152 never asked`). Two static causes (ENGINE 12 "Readers of
+the jump press, action 52"):
+
+- The jump from standing or running is chart condition **101** (0x760a30 -> 0x7607c0(.., action 52), "pressed this
+  frame"), e.g. stand #38 -> #246 -> #248 (straight up, the record in the live line), run #64 -> #280 / #281.
+  Condition 152 with value 52 is used only while hanging, on walls, swings and poles.
+- 0x760c40 (152) gets the machine as its first argument; the action is the condition's value. HN5b compared the
+  machine pointer with 52, so its hook never masked anything.
+
+| Part | What it does |
+|---|---|
+| Readers | 8 byte checks, then three detours once (NoFreeze + AcceptNoJump, or JumpTrace): condition 101 0x760a30, condition 152 0x760c40 (value 52 only), the action -> message poster 0x6ee3a0 (`0x02000034` to Lara) |
+| `[Hints] AcceptNoJumpMode` 1 (default), `hints.acceptnojumpmode 1\|2` | 1 = reader: while the pad A on a hint prompt is held, each reader's call sees action 52 without bit 0x10, the record word is put back at once; the hint's own accept is untouched. 2 = source: A is taken out of the pad state PadHook hands the game from the press poll until A is released; the game sees no press at all, TruMenu closes the hint through its time (as `hint.close`); module Golden's box goes by its own pad A count |
+| `[Hints] JumpTrace` (default 0), `hints.jumptrace`, bar row "Hints: jump trace (diagnosis)" | One line per pad A press in a level, 700 ms after the press: `[Hints] JumpTrace: pad 0 A (edge in the poll of frame F) hint '<name>' prompt 1, armed, mode 1 \| record bit 0x10 F+n +ms \| cond 101 (0x760a30) F+n +ms xN (M masked) \| cond 152 (0x760c40) ... \| poster 0x6ee3a0 ... \| prompt 1 -> 0 F+n +ms \| Lara record F+n +ms 40 -> 248, air state; <verdict>`. F counts TruMenu's frame ticks (HnTick) |
+
+Why mode 1 is the default: it changes nothing the hint reads and touches the record only for the call of the three
+known readers; mode 2 replaces the game's accept (8:9 func 9) by TruMenu's close and blocks every other use of that A.
+Mode 1's risk: a fourth reader of action 52 that the static pass missed - the trace line shows it (a reader with
+"0 masked" or Lara's record changing to a jump record while no listed reader saw the press).
+
+### TO TEST 0.23.39
+
+- [ ] HN5c T0 start: `[Hints] AcceptNoJump: 8 byte checks ok, condition 152 0x00760c40 (value 52), condition 101
+      0x00760a30 and the poster 0x006ee3a0 wrapped`
+- [ ] HN5c T1 `menu hints.jumptrace 1`, DLC 1 bench box (`hint.show HN5c T1 1 0`), Lara standing, pad A: box gone, Lara
+      does **not** jump; `AcceptNoJump: A on hint 'trumenu_hint' ... kept from Lara - cond 101 (0x760a30) asked`;
+      JumpTrace line: cond 101 masked, Lara record unchanged (no 248)
+- [ ] HN5c T2 golden box style 5 (golden shotgun unlock), pad A: box gone, no jump, JumpTrace line as T1
+- [ ] HN5c T3 DLC 2 hint with a time (e.g. `hint_05` in `dlc_level2_start`), pad A while it runs: box closes
+      (AcceptClosesTimed 1), no jump
+- [ ] HN5c T4 base game hint top right (no A line): unchanged; pad A = normal jump, JumpTrace "not armed", cond 101 seen
+- [ ] HN5c T5 after each of T1 - T3: A again without a hint = a normal jump (JumpTrace "not armed", Lara 40 -> 248)
+- [ ] HN5c T6 `menu hints.acceptnojumpmode 2`, repeat T1 and T2: box gone, no jump, JumpTrace: no reader saw the press,
+      `[Hints] accept on a timed hint ... closed now` for the bench box; back with `menu hints.acceptnojumpmode 1`
+- [ ] HN5c T7 `menu hints.acceptnojump 0`, T1 again: Lara jumps (counter-check), JumpTrace "not armed"; back to 1
+
 ## 0.23.38 - MEM1: module Mem, a read-only meter of the game's main heap (2026-12-10)
 
 Built into the workspace folder `local_results/mem1_1012/build` (not installed, not played; md5 and size in the
