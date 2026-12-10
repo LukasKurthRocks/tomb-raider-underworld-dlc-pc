@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.43 (build LDB1b 2026-12-10, module Loading: a load is told by main state 2, "
+const char *const kVersion = "TruMenu 0.23.44 (build TRV1d 2026-12-10, module Story: D2 19 = trigger 10026 (scene 9611), "
+    "new D2 30 = trigger 10516 (counter 6 for ceremony visit 2); [Story] Fast skips a checkpoint followed by another of "
+    "the same unit and the Yggdrasil front, story.to <dlc> <n> across triggers / portals; waits only for loading (module "
+    "Loading's g_loadState), stops on a death reload; [Story] memory line / warning in the DLC 2 ring without [Mem] "
+    "BigOutside; before: "
+    "0.23.43 LDB1b 2026-12-10, module Loading: a load is told by main state 2, "
     "module Pad's loading screen (new core pointer g_loadScreen) and the wait-loop passes, found through the resolver "
     "0x552ed0 between the loops and the MultiFS (0.23.41 saw none); a begin and an end line per load, the bar while the "
     "game loads, the time only without files; before: "

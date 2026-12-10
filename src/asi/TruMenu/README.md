@@ -2973,6 +2973,72 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.44 - TRV1d: story chain DLC 2 set right (10026, counter 6), faster, waits only for loading (2026-12-10)
+
+Built into the workspace folder `local_results/trv1d_1012/build` (not installed, not played; md5 in the workspace
+`docs\Befund-TRV1d-1012.md`).
+
+Why: live 2026-12-10 `trigger.go 10026` started the Yggdrasil scene 9611, `trigger.go 11448` (story point D2 19) did
+not. Data (`tools/manor_gate_scan.py` on a DRM snapshot): 10026's script 21420 calls cinematic 9611; 11448 is a giant
+volume (half extents 26 913 / 24 698 / 3394) with an empty 120-byte script. Ceremony visit 2 ("prep visit 2") needs
+counter 6 - trigger 10516 in `dlc2_hall_ceremony_goo` (script 26026 "Broadcasting new dlc obj count of 6"), about 10 m
+from CP 11320; the ring without it gave no "prep visit 2" live. And the owner's rule for jumping: "CP CP CP, then the
+loading area or the nearest trigger", "within an area straight to its last point", "Yggdrasil straight to the end (one
+visit only)", "not faster than the game can load".
+
+What changed (module Story; module Loading one export; core one pointer):
+- **Points:** D2 19 = trigger 10026; new D2 30 = trigger 10516 (after CP 11320); the DLC 2 points from 30 on move up by
+  one (D2 has 57 points, 83 in all; bar rows renumbered: the portal into ceremony visit 2 is now D2 37, CP 11849 D2 38,
+  trigger 10426 D2 57). `trigger.list` names 10516 as "counter 6", 11448 as "giant volume ... not the scene trigger".
+- **`[Story] Fast`** (default 1, `story.fast`, bar row "Fast (last CP per area only)"): `story.next` / `.step` / `.to`
+  skip a checkpoint followed by another checkpoint of the same unit, and the Yggdrasil front D2 1 - 17 (the chain goes to
+  CP 9608 - `unit.go` loads `dlc_yggdrasil_end` when it is not loaded - then trigger 10026); one line `[Story] fast:
+  skips D2 n ... (reason)` per skipped point. `story.go <dlc> <n>` stays one exact point.
+- **`story.to <dlc> <n>`**: from the next point on across triggers and portals until point n is done (n always runs);
+  bar row "Up to ceremony V2 (D2 37)" = `story.to 2 37`. Done line per point `[Story] point done: ... (x s; run y s)`,
+  end `chain stopped: at ... - story.to reached (run y s)`.
+- **Waits only for loading:** before a point (and between its steps) the chain waits while module Loading reports a
+  load (new core pointer `g_loadState`, the same session as the bar and the `[Loading]` lines) or a cinematic plays,
+  then `[Story] SettleMs` (300); the 60 s watchdog waits with it. With module Loading: Lara's own unit change is waited
+  for 1 s (was 2.5 s), after a checkpoint 2 frames + unit streamed (was 10). Without module Loading the old waits stay.
+- **Death reload:** a load of kind "death reload" (module Loading) during a point stops the chain: `chain stopped: D2 n
+  ...: module Loading saw a death reload (load #n) during this point - Lara died?`.
+- **`trigger.go`** with `[Story] Fast`: an objective / visit script line 1 s after the step in ends the watch when no
+  cinematic came (was always `[Story] WatchMs`; needs `log.script 1`).
+- **Memory (DLC 2 ring):** with `[Mem] BigOutside` off, before every portal point of a `dlc2_` unit `mem.heap` runs and a
+  line `[Story] memory before portal <unit>: largest possible heap block x MB, [Mem] BigOutside off - ... menu
+  mem.bigoutside 1 recommended`; below `[Story] MemWarnMB` (20) as `[Story] WARNING: ...`; the chain's first answer adds
+  ` - NOTE: [Mem] BigOutside off (largest heap block x MB), mem.bigoutside 1 recommended`. The chain does not need it.
+- New keys `[Story] Fast=1`, `SettleMs=300`, `MemWarnMB=20`.
+
+Not proven (live test): the fast chain end to end, "prep visit 2" after 10516 + the ring, that the death reload is
+reported (module Loading tells it by the L5 passes / the loading screen), the time per stage.
+
+### TO TEST 0.23.44
+
+Before: `menu save.backup trv1d`, `menu log.script 1`, a pad connected (the stick walk). Times from the `[Story] point
+done ... (x s; run y s)` lines.
+
+- [ ] TRV1d T1 Yggdrasil end -> scene 9611: Continue DLC 2 (any front unit), `menu story.next` -> `[Story] fast: skips
+      D2 1 ... D2 17`, D2 18 CP 9608 (`unit.go dlc_yggdrasil_end` / level load when needed), stops after it; `menu
+      story.next` -> D2 19 `trigger.go 10026` -> `[Story] trigger.go 10026: ... story: scene 9611 ...`, `cinematic
+      started`, scene 9611, then the level change to `dlc2_ceremony_room` (scene 030_pod)
+- [ ] TRV1d T2 ceremony 1 -> goo hall: after 030_pod `menu story.next` -> skips D2 20 - 22, CP 11848 (D2 23), portal D2
+      24 into `dlc2_hall_ceremony_goo`; `[Story] memory before portal ...` line (BigOutside off)
+- [ ] TRV1d T3 counter 6: `menu story.next` -> skips D2 25 - 28, CP 11320 (D2 29), `trigger.go 10516` (D2 30) ->
+      `[Story] script: ... count of 6`, `done trigger.go 10516: Lara in: yes; cinematic: no; objective ... line: yes`,
+      no loading screen, no `death reload` (else note where Lara stood: `trigger.go` outside point in the log)
+- [ ] TRV1d T4 ring to ceremony visit 2 in one go: `menu story.to 2 37` -> portal D2 31, skips D2 32, CP 11433 (D2
+      33), portals D2 34 - 37; `chain stopped: at D2 37 ... - story.to reached (run y s)`; then "prep visit 2" in the
+      script lines and scene 11869 (`040_podon`); time per stage from the done lines
+- [ ] TRV1d T5 the whole chain from the DLC 2 start with `menu story.to 2 37` only after T1 (the scene trigger ends the
+      first `story.to` stage while the scene plays: the next point waits for the cinematic and the level load, then
+      goes on) - note where it waits and how long
+- [ ] TRV1d T6 switches: `menu story.fast 0` -> `story.next` runs every checkpoint again (no `fast: skips` line);
+      `menu mem.bigoutside 1` -> no `[Story] memory` line; `[Story] SettleMs=0` -> the next point right after the load
+- [ ] TRV1d T7 death stop: in the goo hall `menu story.go 2 30`, then `menu player.die` while `trigger.go` still watches
+      (within 6 s) -> `chain stopped: D2 30 ...: module Loading saw a death reload ...` (only with module Loading)
+
 ## 0.23.43 - LDB1b: module Loading tells a load by main state 2, the loading screen and the passes (2026-12-10)
 
 Built into the workspace folder `local_results/ldb1b_1012/build` (not installed, not played; md5 in the workspace

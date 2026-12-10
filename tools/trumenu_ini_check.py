@@ -5421,6 +5421,7 @@ KOPTS_CHANGES = (
     ('0.23.40', ('Mem:BigAllocLog', 'Mem:BigAllocMB'), ()),   # (MEM1b) module Mem: big requests of the main heap
     ('0.23.41', ('Loading:Bar', 'Loading:Style', 'Loading:Files', 'Loading:FileLog', 'Loading:History'), ()),   # (LDB1)
     ('0.23.42', ('Mem:BigOutside',), ()),   # (MEM1c) module Mem: terrain pieces outside the game heap
+    ('0.23.44', ('Story:Fast', 'Story:SettleMs', 'Story:MemWarnMB'), ()),   # (TRV1d) story chain fast / loading / memory
 )
 
 
@@ -13136,8 +13137,9 @@ def check_02335():
         problems.append('TruMenu_Story.cpp: %d story.go rows for %d story points' % (len(rows), len(points)))
     for d, n in rows:
         if (int(d), int(n)) not in points: problems.append('TruMenu_Story.cpp: row story.go %s %s names no story point' % (d, n))
-    if '{2, 19, \'t\', "dlc_yggdrasil_end", 11448, ' not in story:
-        problems.append('TruMenu_Story.cpp: D2 19 must be trigger 11448 (live 2026-12-10, not 10026)')
+    if '{2, 19, \'t\', "dlc_yggdrasil_end", 11448, ' not in story and \
+            '{2, 19, \'t\', "dlc_yggdrasil_end", 10026, ' not in story:   # 0.23.44 (TRV1d): 10026 (check_02344)
+        problems.append('TruMenu_Story.cpp: D2 19 must be the Yggdrasil scene trigger (11448 until 0.23.43, 10026 from 0.23.44)')
     if '"story_d%d_%d"' not in story:
         problems.append('TruMenu_Story.cpp: the backup label story_d<dlc>_<n> missing')
     copy = fn_body(src, 'bool SaveCopyIn(')
@@ -13572,8 +13574,10 @@ def check_02343():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.43 (build LDB1b' not in ver or '0.23.42 MEM1c ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.43 (build LDB1b" and keep the 0.23.42 MEM1c part')
+    if ('TruMenu 0.23.43 (build LDB1b' not in ver and '0.23.43 LDB1b ' not in ver) or '0.23.42 MEM1c ' not in ver:
+        # 0.23.44 (TRV1d): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.43 (build LDB1b" or keep its part, and keep the '
+                        '0.23.42 MEM1c part')
     folder = os.path.dirname(CPP)
     path = os.path.join(folder, 'TruMenu_Loading.cpp')
     if not os.path.isfile(path):
@@ -13625,6 +13629,81 @@ def check_02343():
         for k in range(1, 8):
             if 'LDB1b T%d' % k not in test: problems.append('README.md: TO TEST 0.23.43 must name LDB1b T%d' % k)
     return problems, 'LDB1b (module Loading: a load by main state 2 / the loading screen / the passes through the resolver)'
+
+
+def check_02344():
+    """0.23.44 (TRV1d, workspace docs/Befund-TRV1d-1012.md): story chain DLC 2 set right, faster, waits only for loading.
+    1 kVersion starts with 0.23.44 TRV1d and keeps the 0.23.43 LDB1b part.
+    2 kStPoints: D2 19 = trigger 10026 (script 21420 calls cinematic 9611), D2 30 = trigger 10516 (counter 6) right after
+      CP 11320 (D2 29), D2 37 = the portal into ceremony visit 2, D2 57 = trigger 10426; 57 DLC 2 points; one story.go
+      row per point; kStFastJumps holds D2 1 - 17.
+    3 [Story] Fast: StKeepFast skips a checkpoint followed by a checkpoint of the same unit; StNextIndex / the chain go
+      through StFastFrom; story.to and story.fast items, bar rows story.to "2 37" and story.fast.
+    4 waits only for loading: core g_loadState defined / declared, set in LdStartModule and cleared in LdShutdown (LdState
+      reads g_ldSes under the lock); StChainTick waits through StChainWaits and stops on StDeathSince.
+    5 StMemCheck reads mem.bigoutside (ItemValueText, declared in TruMenu_Module.h) and runs mem.heap.
+    6 KOPTS_CHANGES 0.23.44 (Story:Fast / SettleMs / MemWarnMB); README section with TO TEST TRV1d T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.44 (build TRV1d' not in ver or '0.23.43 LDB1b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.44 (build TRV1d" and keep the 0.23.43 LDB1b part')
+    folder = os.path.dirname(CPP)
+    story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
+    for need in ('{2, 19, \'t\', "dlc_yggdrasil_end", 10026, ', '{2, 29, \'c\', "dlc2_hall_ceremony_goo", 11320, ',
+                 '{2, 30, \'t\', "dlc2_hall_ceremony_goo", 10516, ',
+                 '{2, 37, \'p\', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", ',
+                 '{2, 57, \'t\', "dlc2_ceremony_room", 10426, ', '{2, 1, 17, "Yggdrasil'):
+        if need not in story: problems.append('TruMenu_Story.cpp: %s missing (TRV1d points)' % need)
+    d2 = re.findall(r'\n    \{2, (\d+), \'[ctp]\', ', story)
+    if len(d2) != 57 or [int(n) for n in d2] != list(range(1, 58)):
+        problems.append('TruMenu_Story.cpp: DLC 2 must have the points 1 .. 57 in order (has %d)' % len(d2))
+    rows = re.findall(r'"story\.go", "2 (\d+)", kQbAction', story)
+    if sorted(int(n) for n in rows) != list(range(1, 58)):
+        problems.append('TruMenu_Story.cpp: one story.go row per DLC 2 point 1 .. 57')
+    keep = fn_body(story, 'bool StKeepFast(')
+    for need in ('if (!g_stFast) return true;', 'kStFastJumps', 'q.kind != \'c\'', '_stricmp(q.unit, p.unit)'):
+        if need not in keep: problems.append('TruMenu_Story.cpp: StKeepFast must hold %r' % need)
+    if 'StFastFrom(raw, stop)' not in fn_body(story, 'int StNextIndex(') or \
+            'StFastFrom(g_ch.idx + 1, g_ch.target)' not in fn_body(story, 'void StChainPointDone('):
+        problems.append('TruMenu_Story.cpp: StNextIndex / StChainPointDone must go through StFastFrom')
+    for need in ('{"story.to", "action"', '{"story.fast", "bool"', '"story.to", "2 37", kQbAction',
+                 '"story.fast", "", kQbBool'):
+        if need not in story: problems.append('TruMenu_Story.cpp: %s missing (items / rows)' % need)
+    tick = fn_body(story, 'void StChainTick(')
+    if 'if (StChainWaits(now)) return;' not in tick or 'StDeathSince(o, sizeof(o))' not in tick:
+        problems.append('TruMenu_Story.cpp: StChainTick must wait through StChainWaits and stop on StDeathSince')
+    if 'g_loadState(&loads, &endAt, nullptr, 0)' not in fn_body(story, 'bool StLoadBusy('):
+        problems.append('TruMenu_Story.cpp: StLoadBusy must ask module Loading (g_loadState)')
+    mem = fn_body(story, 'void StMemCheck(')
+    if 'ItemValueText("mem.bigoutside"' not in mem or 'ItemRunNow("mem.heap"' not in mem:
+        problems.append('TruMenu_Story.cpp: StMemCheck must read mem.bigoutside and run mem.heap')
+    raw = open(CPP, encoding='utf-8').read()
+    if 'int (*g_loadState)(LONG *, DWORD *, char *, size_t) = nullptr;' not in raw:
+        problems.append('TruMenu.cpp: g_loadState missing')
+    hdr = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('extern int (*g_loadState)(LONG *loads, DWORD *endAt, char *kind, size_t kn);',
+                 'bool ItemValueText(const char *id, char *o, size_t n);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %s missing' % need)
+    ld = open(os.path.join(folder, 'TruMenu_Loading.cpp'), encoding='utf-8').read()
+    if 'g_loadState = LdState;' not in fn_body(ld, 'void LdStartModule(') or \
+            'g_loadState = nullptr;' not in fn_body(ld, 'void LdShutdown('):
+        problems.append('TruMenu_Loading.cpp: LdStartModule must set g_loadState, LdShutdown clear it')
+    state = fn_body(ld, 'int LdState(')
+    if 'AcquireSRWLockShared(&g_ldLock);' not in state or 'g_ldSes.on' not in state:
+        problems.append('TruMenu_Loading.cpp: LdState must read g_ldSes under the lock')
+    want = {'Story:Fast', 'Story:SettleMs', 'Story:MemWarnMB'}
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.44' for k in add}
+    if got != want:
+        problems.append('KOPTS_CHANGES: 0.23.44 must add %s (has %s)' % (sorted(want), sorted(got)))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.44 - TRV1d' not in readme or '\n### TO TEST 0.23.44' not in readme:
+        problems.append('README.md: section "## 0.23.44 - TRV1d ..." with "### TO TEST 0.23.44" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.44', '\n## ')
+        for k in range(1, 8):
+            if 'TRV1d T%d' % k not in test: problems.append('README.md: TO TEST 0.23.44 must name TRV1d T%d' % k)
+    return problems, 'TRV1d (story chain DLC 2: D2 19 = 10026, D2 30 = 10516, fast skips, story.to, waits for loading)'
 
 
 def check_02283():
@@ -15790,6 +15869,10 @@ def main(argv):
     for p in cproblems343: print('Q02343 %s' % p)
     if not cproblems343: print('ok: 0.23.43 %s' % csummary343)
     problems += cproblems343
+    cproblems344, csummary344 = check_02344()   # 0.23.44 (TRV1d)
+    for p in cproblems344: print('Q02344 %s' % p)
+    if not cproblems344: print('ok: 0.23.44 %s' % csummary344)
+    problems += cproblems344
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
