@@ -2973,6 +2973,41 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.38 - MEM1: module Mem, a read-only meter of the game's main heap (2026-12-10)
+
+Built into the workspace folder `local_results/mem1_1012/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-MEM1-1012.md`). New module Mem (`TruMenu_Mem.cpp`, sub-module Heap); the core only got the four
+marker rows and the `kTmKnown` row. Nothing of the game is written.
+
+Why: two "ERROR: Out of memory requesting ~17.5 MB" boxes in DLC 2 after many unit changes in one session (2026-12-09
+22:59 `dlc2_hall_machine_ceremony`, 2026-12-10 04:12 `dlc2_hall_ceremony_goo`). Both full dumps: a PCRenderTerrain buffer
+did not fit into the game's main heap - one fixed region of 256 MB reserved at the start - although 47.5 / 59.5 MB were
+"free"; the largest free block was 11.9 MB (fragmentation, ENGINE 4.2a "Main game heap"). Whether the heap also grows
+per unit change (a leak) needs a measurement per unit change - this module.
+
+| Part | What it does |
+|---|---|
+| `mem.heap` | Walks the boundary-tag chunks of the main heap (`[[0xcd9cac]+0x4c]`, state `[heap+0x24]`, segment +0x418 .. top +0x0c) on the game thread and logs `[Mem] mem.heap: unit <u>; reserve 256.0 MB, in use .. MB in n blocks (+.. MB since the last line); free .. MB in n blocks (largest .. MB, >= 1 MB: n) + top / uncommitted .. MB; largest possible block .. MB; walk ok (n chunks, .. ms)`. A head that does not chain (another thread allocated meanwhile) ends the walk: `walk stopped` + one line with the address |
+| `[Mem] Log` (default 1), `mem.log` | The same line `[Mem] DelayMs` (default 3000) after every unit change, as `[Mem] unit <old> -> <new>: ...` |
+| `[Mem] WarnMB` (default 20) | Below it one `[Mem] WARNING: the largest block the game heap can still give is .. MB ... - save and restart the game` (0 = never) |
+| Bar | Page Time / Test, group "Game memory (heap)": "Measure the heap now", "Heap line per unit change" |
+
+Byte checks (8 rows, `[Mem] byte checks ok`): the 256 MB reserve 0x59a08d, the state pointer 0x59a1ae, the manager's
++0x4c heap 0x59a27a, contains 0x5973b0, the chunk head 0x597411, bytes in use 0x55db30, total 0x5972c0, the box only for
+the +0x4c heap 0x599810. One failed row -> `mem.heap` answers "module Mem off: byte checks ...", the rows are greyed.
+
+Not proven (live test): the numbers in a running game (the dumps were read with `tools/heap_walk.py`'s layout), the
+walk's time, that no other thread changes the heap during the walk often enough to matter.
+
+### TO TEST 0.23.38
+
+- [ ] MEM1 T1 any level: `menu mem.heap` -> `[Mem] byte checks ok` at the start, one `[Mem] mem.heap: ...` line with
+      `walk ok`, reserve 256.0 MB, largest free block below the free sum, ms under 5
+- [ ] MEM1 T2 DLC 2 from the start, area after area (portals or `portal.go`): one `[Mem] unit <old> -> <new>: ...` line
+      3 s after every change; note in use, free, largest free block, largest possible block per area; the same area twice
+      (there and back) shows whether in use grows (leak) or only the largest block shrinks (fragmentation)
+- [ ] MEM1 T3 `[Mem] WarnMB=200` (TruMenu.ini, then a restart): `[Mem] WARNING ...` after the next unit change; back to 20
+
 ## 0.23.37 - TRV1c: portal.go / trigger.go walk Lara through with the left stick (2026-12-10)
 
 Built into the workspace folder `local_results/trv1c_1012/build` (not installed, not played; md5 and size in the

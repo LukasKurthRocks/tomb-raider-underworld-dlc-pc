@@ -5416,6 +5416,7 @@ KOPTS_CHANGES = (
     ('0.23.35', ('Story:OutsideGap', 'Story:StepFrames', 'Story:WatchMs', 'Story:Backup', 'Story:PortalDepth'), ()),   # (TRV1)
     ('0.23.36', ('Story:PortalSwitch',), ()),   # (TRV1b) portal.go: the game's own switch after the walk
     ('0.23.37', ('Story:Walk', 'Story:WalkStart', 'Story:WalkMs', 'Story:WalkPct'), ()),   # (TRV1c) the stick walk
+    ('0.23.38', ('Mem:Log', 'Mem:DelayMs', 'Mem:WarnMB'), ()),   # (MEM1) module Mem: the heap meter
 )
 
 
@@ -13181,8 +13182,10 @@ def check_02337():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.37 (build TRV1c' not in ver or '0.23.36 TRV1b ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.37 (build TRV1c" and keep the 0.23.36 TRV1b part')
+    if ('TruMenu 0.23.37 (build TRV1c' not in ver and '0.23.37 TRV1c ' not in ver) or '0.23.36 TRV1b ' not in ver:
+        # 0.23.38 (MEM1): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.37 (build TRV1c" or keep its part, and keep the '
+                        '0.23.36 TRV1b part')
     base = os.path.dirname(CPP)
     paths = {k: os.path.join(base, k) for k in ('TruMenu_Story.cpp', 'TruMenu_Pad.cpp', 'TruMenu_Module.h')}
     missing = [k for k, p in paths.items() if not os.path.isfile(p)]
@@ -13240,6 +13243,57 @@ def check_02337():
         for need in ('TRV1c T1', 'TRV1c T2', 'TRV1c T3'):
             if need not in test: problems.append('README.md: TO TEST 0.23.37 must name %s' % need)
     return problems, 'TRV1c (portal.go / trigger.go: the stick walk, the 0.23.36 way as fallback)'
+
+
+def check_02338():
+    """0.23.38 (MEM1, workspace docs/Befund-MEM1-1012.md): module Mem, a read-only meter of the game's main heap.
+    1 kVersion starts with 0.23.38 MEM1 and keeps the 0.23.37 TRV1c part.
+    2 TruMenu_Mem.cpp: the 8 byte checks (the 256 MB reserve 0x59a08d first), MmHeader takes [[0xcd9cac]+0x4c] and the
+      state [heap+0x24] with both vtables, MmWalk stops on a head that does not chain, the module writes no game memory
+      (no WriteBytes), the tick measures only g_mmDelay after a unit change and only with [Mem] Log.
+    3 core: the four marker rows and the kTmKnown row "Mem".
+    4 KOPTS_CHANGES 0.23.38 (Mem:Log / DelayMs / WarnMB); README section with TO TEST MEM1 T1 - T3."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.38 (build MEM1' not in ver or '0.23.37 TRV1c ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.38 (build MEM1" and keep the 0.23.37 TRV1c part')
+    path = os.path.join(os.path.dirname(CPP), 'TruMenu_Mem.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Mem.cpp missing'], 'MEM1'
+    mem = open(path, encoding='utf-8').read()
+    for need in ('{0x0059a08d, "6800200000 6800000010 6a00 c7068c198500 c78638040000 00000010"}',
+                 '{0x0059a1ae, "e89dfeffff 897e24"}', '{0x0059a27a, "8b15ac9ccd00 89724c"}',
+                 '{0x005973b0, "8b4124 8b4c2404 3b8818040000 720d 3b480c"}', '{0x00597411, "8b42fc 56 8bf0 83e6fc f64416fc01"}',
+                 '{0x0055db30, "8b4120 c3"}', '{0x005972c0, "8b8138040000 c3"}', '{0x00599810, "a1ac9ccd00 3b704c"}'):
+        if need not in mem: problems.append('TruMenu_Mem.cpp: byte check %s missing' % need)
+    if 'WriteBytes' in mem:
+        problems.append('TruMenu_Mem.cpp: the module must not write game memory (WriteBytes found)')
+    hdr = fn_body(mem, 'bool MmHeader(')
+    for need in ('ReadDword(mgr + 0x4c, &s->heap)', 'vt != kMmHeapVt', 'ReadDword(s->heap + 0x24, &s->state)',
+                 'vt != kMmStateVt', 's->top >= s->resEnd'):
+        if need not in hdr: problems.append('TruMenu_Mem.cpp: MmHeader must hold %r' % need)
+    walk = fn_body(mem, 'void MmWalk(')
+    if 'if (size < 16 || size % 8 || c + size > s->top) { s->walkOk = false;' not in walk:
+        problems.append('TruMenu_Mem.cpp: MmWalk must stop on a head that does not chain')
+    tick = fn_body(mem, 'void MmTick(')
+    for need in ('if (g_mmLog && InLevel()) MmMeasure(g_mmPendWhy, o, sizeof(o));', 'g_mmPendAt = (now + static_cast<DWORD>(g_mmDelay)) | 1;'):
+        if need not in tick: problems.append('TruMenu_Mem.cpp: MmTick must hold %r' % need)
+    raw = open(CPP, encoding='utf-8').read()   # read_cpp() splices the module tables in place of the marker rows
+    for need in ('TRUMENU_MODULE_OPTS("Mem")', 'TRUMENU_MODULE_ITEMS("Mem")', 'TRUMENU_MODULE_ROWS("Mem")',
+                 'TRUMENU_MODULE_HELP("Mem")', '{"Mem", "mem.", "TruMenu_Mem.cpp"}'):
+        if need not in raw: problems.append('TruMenu.cpp: %s missing' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.38' for k in add}
+    if got != {'Mem:Log', 'Mem:DelayMs', 'Mem:WarnMB'}:
+        problems.append('KOPTS_CHANGES: 0.23.38 must add Mem:Log / DelayMs / WarnMB (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.38 - MEM1' not in readme or '\n### TO TEST 0.23.38' not in readme:
+        problems.append('README.md: section "## 0.23.38 - MEM1 ..." with "### TO TEST 0.23.38" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.38', '\n## ')
+        for need in ('MEM1 T1', 'MEM1 T2', 'MEM1 T3'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.38 must name %s' % need)
+    return problems, 'MEM1 (module Mem: mem.heap, a [Mem] line per unit change, read-only)'
 
 
 def check_02283():
@@ -15377,6 +15431,10 @@ def main(argv):
     for p in cproblems337: print('Q02337 %s' % p)
     if not cproblems337: print('ok: 0.23.37 %s' % csummary337)
     problems += cproblems337
+    cproblems338, csummary338 = check_02338()   # 0.23.38 (MEM1)
+    for p in cproblems338: print('Q02338 %s' % p)
+    if not cproblems338: print('ok: 0.23.38 %s' % csummary338)
+    problems += cproblems338
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
