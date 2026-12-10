@@ -143,6 +143,11 @@
 // else [ShadowPower] Buttons (default LB / RB as the TU's records 141 / 145) under the TU / PR #47 gates (input enabled,
 // own window in front) plus world not paused. Upstream PR #47 padshadow in the exe = steps back; neither = MISSING.
 // [ShadowPower] ExePad=0 = off. Our exe unchanged (own meter). Section "0.27.7" below.
+// 0.27.8 (2026-12-10, project doc Befund-CHF1-1012.md): the pad path has no window gate any more (live B3 17:57: LB / RB
+// held without focus reached S' as 0 while combo and finisher worked from the pad; the game reads XInput without a focus
+// test, its window procedure handles no activation message). Shift keeps sh_held's own window test. New export
+// TruShadowPowerExeMeter() = 1 while this plugin mirrors the exe's S' (TruShadowCombat 0.6.23: condition 538 on the
+// chain exe reads meter flag 8 only then, else the PC test).
 //
 // 0.27.4 (2026-12-10, project doc Befund-PLG1-1012.md, KET1 L11): [Camera] DoppelgangerSettings and the camera trace
 // accept an upstream exe's jump at the section lookup tru+0x14df80 (chain B289 and later: bound test id < 0x8000, then
@@ -253,7 +258,7 @@
 #include <float.h>
 #include <errno.h>
 #include <share.h>
-#pragma comment(lib, "user32.lib")      // 0.27.7: GetForegroundWindow / GetWindowThreadProcessId (exe pad gate)
+#pragma comment(lib, "user32.lib")      // 0.27.7: user32 (the 0.27.8 pad path no longer asks the foreground window)
 #include "../TruLog.h"                      // Q107: date + time in every log line, session header
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion(); // Q107 session header (defined at the end)
 
@@ -2723,8 +2728,8 @@ void ExeMeterTick() {
 // 0.27.7: with S' recognised and the call still going to sh_held (bytes of sh_held checked), the call goes to
 // ExePadHeld: sh_held first (Shift unchanged, all its checks), else this plugin's buttons ([ShadowPower] Buttons, the pad
 // as the game gets it - TruMenu's withheld buttons excluded; GameInput=1: records 141 / 145 & 4) under the gates of the
-// TU / #47 (input enabled, own window in front) plus world not paused (streamFlags 0xe7f0b8 bit 0x1000) and the tick
-// gate (player in a level). sh_held itself stays (stage loge ORs it into record 141 at 0x1240f25). Positive proof: the
+// TU (input enabled) plus world not paused (streamFlags 0xe7f0b8 bit 0x1000) and the tick gate (player in a level);
+// 0.27.7 also asked for the own window in front (#47's gate) - dropped in 0.27.8, see ExePadGate. sh_held itself stays (stage loge ORs it into record 141 at 0x1240f25). Positive proof: the
 // call going to #47's ps_held (call sh_held + its 106 bytes, or call sh_held + the record reads +0x420 / +0x3f0) = "in
 // the exe (#47 padshadow)", this plugin steps back; neither = MISSING, nothing written. [ShadowPower] ExePad=0: off.
 const DWORD kShUpdateCall = 0x0123df5c;          // shadow_update: call sh_held (e8 rel32) ; movzx ebx, al (0f b6 d8)
@@ -2753,7 +2758,13 @@ volatile LONG g_exePadCalls = 0, g_exePadEdges = 0, g_exePadShift = 0, g_exePadB
 const LONG kExePadLog = 32;                      // edges / blocks logged at LogLevel 1, later ones at 2
 bool WriteCall5(DWORD at, const void *to);       // GlobalParams[7] section below
 
-// 0 = the pad may hold the power, else 1 input disabled, 2 window not in front, 3 world paused, 4 no player / level
+// 0 = the pad may hold the power, else 1 input disabled, 3 world paused, 4 no player / level (2 = window not in front:
+// up to 0.27.7 only). 0.27.8 (CHF1, project doc Befund-CHF1-1012.md): no window gate for the pad. The game reads the pad
+// through XInputGetState (loaded at 0x48250b) without any focus test, its window procedure 0x478bc0 handles no
+// WM_ACTIVATE / WM_ACTIVATEAPP / WM_SETFOCUS / WM_KILLFOCUS (DefWindowProcW) and pauses nothing on focus loss; only the
+// DirectInput mouse / keyboard are DISCL_FOREGROUND (SetCooperativeLevel 6 at 0x485bb8 / 0x485eba). Live B3 10.12.
+// 17:57: combo and finisher worked from the pad without focus while this gate held S' back. Only sh_held's Shift read
+// (GetAsyncKeyState, system wide) needs the window test - it keeps it (called first, unchanged).
 int ExePadGate() {
     __try {
         if (!*reinterpret_cast<const volatile BYTE *>(kInputEnabledVar)) return 1;
@@ -2761,11 +2772,6 @@ int ExePadGate() {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 1;
     }
-    HWND front = GetForegroundWindow();
-    if (!front) return 2;
-    DWORD pid = 0;
-    GetWindowThreadProcessId(front, &pid);
-    if (pid != GetCurrentProcessId()) return 2;
     if (TickSkipReason()) return 4;
     return 0;
 }
@@ -2802,7 +2808,7 @@ void ExePadLogChange(bool on, WORD buttons, int gate) {
     if (!gate) return;
     const LONG n = ++g_exePadBlocks;
     if (n <= kExePadLog || g_logLevel >= 2)
-        Log(n <= kExePadLog ? 1 : 2, "0.27.7 exe pad: buttons 0x%04x held but %s - shadow_update gets 0 (TU / #47 gate; "
+        Log(n <= kExePadLog ? 1 : 2, "0.27.8 exe pad: buttons 0x%04x held but %s - shadow_update gets 0 (TU gate; "
             "block %ld)", buttons, ExePadGateText(gate), n);
 }
 
@@ -2873,9 +2879,10 @@ void CheckExePad() {
         Log(0, "0.27.7 exe pad: MISSING - VirtualProtect at 0x0123df5c failed (%lu)", GetLastError());
         return;
     }
-    Log(1, "0.27.7 exe pad (SHP1): shadow_update 0x0123df5c call sh_held 0x0123dc2d (Shift only) -> plugin: Shift as "
-           "before, else buttons 0x%04x (%s) under the TU / #47 gates (input [0x8ab4e6], own window in front) + world "
-           "not paused + player in a level; sh_held and stage loge unchanged", g_buttons,
+    Log(1, "0.27.8 exe pad (SHP1 / CHF1): shadow_update 0x0123df5c call sh_held 0x0123dc2d (Shift only) -> plugin: "
+           "Shift as before (sh_held keeps its window test), else buttons 0x%04x (%s) under the TU gates (input "
+           "[0x8ab4e6]) + world not paused + player in a level - no window gate (the game reads the pad without focus); "
+           "sh_held and stage loge unchanged", g_buttons,
         g_gameInput ? "game records 141 / 145 & 4" : g_menuInputOk ? "pad as the game gets it, TruMenu's withheld excluded"
                                                                   : "pad poll");
 }
@@ -5898,7 +5905,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.7 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.8 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
@@ -6057,7 +6064,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.7 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.8 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "
@@ -6073,7 +6080,15 @@ extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
            "TU time step 0x8240cf88 / 0x8240e3a0 / 0x82411850 / 0x82411c30 / 0x82419c98, infinite meter [Meter] Infinite (live, not a TU feature), camera trace TruCam.log "
            "(read only); 0.27.1: dated log lines; 0.27.2: HUD store of the meter init 0x823d7700; 0.27.5: the upstream "
            "chain exe's meter S' recognised, mirrored and held full by [Meter] Infinite; 0.27.7: its shadow_update gets the "
-           "pad (Buttons) besides Shift, steps back for upstream #47 padshadow)";
+           "pad (Buttons) besides Shift, steps back for upstream #47 padshadow; 0.27.8: that pad path without a window "
+           "gate, export TruShadowPowerExeMeter)";
+}
+
+// 0.27.8 (CHF1): 1 while this plugin recognised the exe's own meter S' (upstream chain exe) and mirrors it into the
+// meter interface, else 0 (our exe: own meter). TruShadowCombat 0.6.23 reads condition 538's meter flag 8 on the chain
+// exe only with 1. Any thread (a flag set once at start).
+extern "C" __declspec(dllexport) int __cdecl TruShadowPowerExeMeter() {
+    return g_exeMeter ? 1 : 0;
 }
 
 // 0.11: the TU meter object for other plugins (TruShadowCombat: condition 538, the shadow strike) - interface version

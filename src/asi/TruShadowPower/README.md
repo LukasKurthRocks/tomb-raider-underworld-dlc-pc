@@ -43,6 +43,33 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.8: the pad path without the window gate, export TruShadowPowerExeMeter (CHF1, 2026-12-10)
+
+Offline build `local_results\chf1_1012\build` in the workspace, not installed, not played. Why (proof run B3, chain
+`58129c14`, 17:57:43 - 17:57:54): 11 lines `0.27.7 exe pad: buttons 0x0200 held but game window not in front -
+shadow_update gets 0` while combo and finisher worked from the pad without focus; with focus the pad reached S' (18:11:08
+`gets 1`). The window gate came from #47's `ps_held` (which copies `sh_held`'s gates); the TU has none. In the exe
+(the same bytes on our `ba0568fb`, the chain and stage 41): the pad is read through `XInputGetState` (GetProcAddress at
+0x48250b) with no focus test; the window procedure 0x478bc0 (registered at 0x4790cf) handles WM_PAINT, WM_CLOSE,
+Escape WM_KEYUP, WM_CHAR, WM_SYSKEYDOWN (Alt), WM_SYSCOMMAND, the mouse messages (ClipCursor / ShowCursor / SetCursorPos
+around 0x478dc0) - **no** WM_ACTIVATE / WM_ACTIVATEAPP / WM_SETFOCUS / WM_KILLFOCUS (they go to DefWindowProcW
+0x478f35), no pause on focus loss; DirectInput mouse (c_dfDIMouse2, 0x485bb8) and keyboard (c_dfDIKeyboard, 0x485eba) are
+`SetCooperativeLevel(hwnd, 6)` = non-exclusive + foreground, so the keyboard gives nothing without focus. Only `sh_held`'s
+`GetAsyncKeyState(VK_SHIFT)` is system wide and keeps its own window test (called first, unchanged).
+
+0.27.8: `ExePadGate` = input enabled `[0x8ab4e6]`, world not paused, player in a level (no window test). The start line
+reads `0.27.8 exe pad (SHP1 / CHF1): ... under the TU gates (input [0x8ab4e6]) + world not paused + player in a level -
+no window gate ...`. New export `int TruShadowPowerExeMeter()` = 1 while the exe's S' is recognised and mirrored (0.27.5),
+else 0 - TruShadowCombat 0.6.23 reads condition 538's meter flag 8 on the chain exe only with 1. Our exe unchanged.
+
+| # | TO TEST CHF1 (TruShadowPower 0.27.8) | expected log line |
+|---|---|---|
+| T1 | chain / stage 41: click another window (game loses focus), then hold LB+RB on the pad | power on; `exe pad: buttons 0x0300 held - ... gets 1`; no `not in front` line |
+| T2 | the same with focus | as T1 |
+| T3 | Left Shift with focus | `exe pad: Shift held (sh_held 1) - passed on unchanged`, power on |
+| T4 | Left Shift without focus | nothing (sh_held's own window test) |
+| T5 | our exe: LB+RB, Shift | as 0.27.7 (own meter), `0.27.7 exe pad: no exe meter S' ...` |
+
 ## 0.27.7: the chain exe's S' holds with the pad (SHP1, 2026-12-10)
 
 Offline build, not installed, not played. Why (live run B2, 2026-12-10 16:40 - 16:49, chain exe `58129c14`): LB+RB held six
