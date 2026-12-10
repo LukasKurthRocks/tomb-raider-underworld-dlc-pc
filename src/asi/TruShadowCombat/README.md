@@ -1,4 +1,24 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.17)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.18)
+
+0.6.18 (2026-12-10, STG1, offline build, not installed, not played; only the start check of the chunkdoll limit changes).
+Origin: the proposed exe chain stage `combat` (`work/ws/stage_combat/patch_combat.py` on a branch for upstream, built on
+the B289 exe) puts state 1008 / 1015 exit and the chunkdoll limit 4 -> 8 into one section `.tucmb` (mask bit 2 = limit
+8, default on); the earlier proposal `tu696f90` jumps into `.tufin` (fin mask bit 6). Before 0.6.18 `[Chunk] Limit8`
+only knew the PC compare with 4 and logged "limit stays 4" on both stage exes (wrong: the exe makes 8).
+* **`[Chunk] Limit8` reads the compare at tru+0x296fa8 first**: PC compare with 4 -> writes 8 as before; an exe compare
+  with 8, stage `combat` (`jmp` into `.tucmb`, `test byte ptr [mask], 4`) or stage `tu696f90` (`jmp 0x1242fd0`,
+  `test byte ptr [0x1242020], 0x40`, marker `FIN1`) -> writes nothing and logs `0.6.18 chunk: limit in the exe - <form>,
+  now 8 (bit on)` (the exe's mask is the switch); anything else -> nothing written, one line. The 0.6.7 summary and the
+  0.6.9 chunk-build line give the limit in use now (the mask can change at run time).
+* **0.6.9 chunk-build log point** also accepts the stage forms of the compare (before, its byte check failed on a
+  stage exe and the log point was not placed).
+* The 0.6.17 stage line also names mask bit 2.
+
+| # | TO TEST STG1 (slot 2; plan only, nothing installed) | expected |
+|---|---|---|
+| T1 | our exe (md5 `ba0568fb`), game start | no `0.6.18 chunk` line; 0.6.7 line `chunkdoll limit 8 (TU 0x82376700)` as before |
+| T2 | B289 exe + stage combat (md5 `66a03244`), game start | `0.6.17 exe stage fin1008 / combat` line with mask 0x05; `0.6.18 chunk: limit in the exe - exe stage combat (.tucmb mask bit 2), now 8 (bit on)` |
+| T3 | as T2, hall02, 5+ thralls shattered within 7.5 s | 0.6.9 chunk-build lines with `limit 8`, count up to 8 |
 
 0.6.17 (2026-12-10, EXE2, offline build, not installed, not played; only the start check changes).
 Origin: the finisher Y translation (state 1008 enter / tick, state 1015 exit) is proposed to upstream as an exe chain

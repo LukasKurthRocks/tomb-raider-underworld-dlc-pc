@@ -2973,6 +2973,63 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.51 - CSK1: hold B in a cutscene to skip it (filling circle) (2026-12-10)
+
+Built on 0.23.50 into the workspace folder `local_results/csk1_1012/build` (not installed, not played; md5 in the
+workspace `docs\Befund-CSK1-1012.md`). Module Pad, new sub-module HoldSkip.
+
+Why (the owner, 2026-12-08): "instead of B and A for the cineskip, holding B (with a filling circle) might make more
+sense. Or both." and "b->a is the main game" - B then A is the game's own skip and stays; holding B is TruMenu's addition.
+
+How the game skips (static, generalbank; workspace `docs\Befund-IDEA1-0912.md` section 1.1): cinematic_object 3523 f6
+reads input action 13 (B) every frame; with the scene running (+0x3d), its 1.0 s clock done (+0x94), the scene not
+locked (+0x98 == 0) and no pause, B opens the dialog script 3581 ("(A) YES - skip cutscene? - (B) NO"). In the dialog
+(3581 f3) action 14 (A) sets the scene's +0x96 = 1 and calls `cinematic` f5 on it (the skip itself); B closes the
+dialog and the clock starts again with 0.4 s. The game reads actions, not XInput, so a press on the pad.press path is
+the same as the owner's.
+
+What changed:
+- **`[Cine] HoldBSkip`** (`cine.holdbskip`, default 0; bar page of module Pad, row "Cutscene: hold B = skip") and
+  **`[Cine] HoldBMs`** (`cine.holdbms`, 300 .. 3000, default 1000 = the game's own lock after the scene start, so a
+  hold from the first frame ends about when the game accepts the dialog). The keys are core keys of `[Cine]`, read by
+  module Pad.
+- HoldSkip leaves B alone: the real B opens the game's dialog as before. While B stays down a circle fills (bottom
+  right, the game's blue 0x63d1f7, "B halten: Szene ueberspringen" / "Hold B: skip the cutscene"); when it is full
+  TruMenu presses A once for 100 ms on the pad.press path (PadPublish) = the dialog's yes. Released earlier: nothing
+  pressed, the dialog stays as the game opened it (A = skip, B = no).
+- A B edge starts no circle while TruMenu's bar / menu / ring is open, on the loading screen (main state 2) or while
+  another pausing screen is up (pause menu, PDA: `HaOtherPauses`). Only while the game's cinematic test (tru+0x53f00,
+  `CinematicNow`) is true.
+- A B within 1.0 s of the cinematic's start, or 0.5 s after a "no", comes before the game's clock is done (no dialog):
+  the circle turns grey ("Zu frueh - B erneut druecken" / "Too early - press B again"), nothing is pressed.
+- HoldSkip keeps a model of the dialog (opened by a counted B; closed by the next B = the game's "no", by a real A, by
+  its own A or by the end of the cinematic) so that B on an open dialog is never a new circle. One line
+  `[Cine] HoldBSkip: ...` per decision, with a diagnosis whether a screen of script 3581 is on the UI stack / the
+  visible list (unproven which list the dialog uses).
+- Core: `g_cineHoldWant` / `g_cineHoldDraw` (TruMenu_Module.h) draw the circle after the hint countdown.
+- Not covered: scenes locked by the data (+0x98 = 1: `001_pro_corridor`, `052_med_shipapproach`) - the circle runs,
+  A does nothing (CSK2 is a separate item); Bink films; the keyboard.
+
+### TO TEST 0.23.51
+
+Read TruMenu.log after the session's "loaded" line. Any skippable in-game cutscene (e.g. the DLC 1 intro after
+`level.start dlc1 0`); `menu cine.holdbskip 1` first.
+
+- [ ] CSK1 T1 start line `0.23.51 module Pad, sub-module HoldSkip: [Cine] HoldBSkip 1, HoldBMs 1000`
+- [ ] CSK1 T2 in a cutscene (more than 2 s in) press B and hold it: the game's dialog appears, the blue circle fills in
+      about 1 s, then the scene is skipped; log `B on index 0, <ms> ms into the cinematic: circle runs ...` and
+      `B held 10xx ms - A pressed on pad index 0 (the dialog's yes; ...)`; note the 3581 diagnosis in both lines
+- [ ] CSK1 T3 B tap (short) in a cutscene: dialog as before, no circle left; A skips as before (B then A unchanged);
+      log `B released after <ms> ms - nothing pressed`
+- [ ] CSK1 T4 B tap, then B again (the game's "no"): the dialog closes, no circle; log `... = the game's "no" - no circle`
+- [ ] CSK1 T5 hold B in the first second of a cutscene: grey circle "Too early", no skip; release, press and hold again
+      after 1 s: skip
+- [ ] CSK1 T6 hold B and release at about half the circle: circle gone, dialog stays, nothing skipped
+- [ ] CSK1 T7 pause menu (Start) during a cutscene, B there: no circle (log `another pausing screen is up`), the pause
+      menu reacts to B as before
+- [ ] CSK1 T8 `menu cine.holdbskip 0`: no circle, B then A as in 0.23.50
+- [ ] CSK1 T9 `menu cine.holdbms 2000`: the circle takes 2 s; `menu cine.holdbms 1000` back
+
 ## 0.23.50 - GS8c: golden shotgun - a picture for entry 6 of the loading screen's weapon menu (2026-12-10)
 
 Built on 0.23.49 into the workspace folder `local_results/gs8c_1012/build` (not installed, not played; md5 in the

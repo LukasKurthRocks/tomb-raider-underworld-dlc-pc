@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.50 (build GS8c 2026-12-10, golden shotgun: a picture for entry 6 of the "
+const char *const kVersion = "TruMenu 0.23.51 (build CSK1 2026-12-10, module Pad: sub-module HoldSkip - hold B in a "
+    "cutscene, a filling circle, then A on the pad path ([Cine] HoldBSkip default 0, HoldBMs 1000); the game's B then A "
+    "unchanged; before: "
+    "0.23.50 GS8c 2026-12-10, golden shotgun: a picture for entry 6 of the "
     "loading screen's weapon menu ([Golden] LoadoutImage 1 = texture 7036 when loaded, else the shotgun's picture; the "
     "unused item m59's focus blocks of 8:6 f13 / f14 serve the golden item); before: "
     "0.23.49 GS8b 2026-12-10, golden shotgun: a give brings shells along "
@@ -1400,6 +1403,12 @@ const OptDef kOpts[] = {
                                   "0 = off"},
     {"Cine", "ShotPad", "0x0320", "0.22.7: XInput buttons together = claude.mark now (mark line + clean shot; 0x0320 =\n"
                                   "View + LB + RB); 0 = off"},
+    // 0.23.51 (CSK1): read by module Pad (sub-module HoldSkip, TruMenu_Pad.cpp); core keys so they stay in [Cine]
+    {"Cine", "HoldBSkip", "0", "0.23.51 (CSK1, cine.holdbskip, module Pad): 1 = hold B in a cutscene: a filling circle "
+                               "(bottom right), when\nfull TruMenu presses A on the pad path (the game's own skip dialog, "
+                               "B then A, stays as it is); 0 = off"},
+    {"Cine", "HoldBMs", "1000", "0.23.51 (CSK1, cine.holdbms): how long B is held for the skip, 300 .. 3000 ms (1000 = "
+                                "the game's own lock\nafter the cutscene start)"},
     // 0.22.16 game settings page: TruMenu's own subtitle look (the bar / sub.* items write these keys; applied at the start)
     {"Settings", "SubShow", "1", "0.22.16 (sub.show): 1 = subtitles drawn; 0 = TruMenu hides them (line call 0x583eb6)"},
     {"Settings", "SubSize", "0.6", "0.22.16 (sub.size): subtitle text scale 0.3 .. 1.5, the game's is 0.6 (line step\n"
@@ -84892,6 +84901,8 @@ int (*g_loadScreen)() = nullptr;             // 0.23.43 (LDB1b): TruMenu_Module.
 int (*g_loadState)(LONG *, DWORD *, char *, size_t) = nullptr;   // 0.23.44 (TRV1d): set by Loading, read by Story
 bool (*g_memViewWant)() = nullptr;           // 0.23.46 (MEMO1): TruMenu_Module.h; set by module Mem (sub-module View)
 void (*g_memViewDraw)(void *) = nullptr;
+bool (*g_cineHoldWant)() = nullptr;          // 0.23.51 (CSK1): TruMenu_Module.h; set by module Pad (sub-module HoldSkip)
+void (*g_cineHoldDraw)() = nullptr;
 struct FtSpikeWin { LONG frames, slow, logged, skipped, pauses; double sumMs, slowSumMs, maxMs, ownMs; };
 FtSpikeWin g_ftSp = {};                      // the running 10 s window (render thread only)
 DWORD g_ftSpWinTick = 0, g_ftSpSecTick = 0;
@@ -85178,7 +85189,10 @@ void Render(IDirect3DDevice9 *device) {
     bool (*const mvWant)() = g_memViewWant;      // 0.23.46 (MEMO1): module Mem's window "Memory / graphics"
     void (*const mvDrawFn)(void *) = g_memViewDraw;
     const bool mvDraw = mvWant && mvDrawFn && mvWant();
-    if (!loadDraw && !toastDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
+    bool (*const chWant)() = g_cineHoldWant;     // 0.23.51 (CSK1): module Pad's hold-B circle in a cutscene
+    void (*const chDrawFn)() = g_cineHoldDraw;
+    const bool chDraw = chWant && chDrawFn && chWant();
+    if (!loadDraw && !toastDraw && !chDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
         !mvDraw && !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4):
         return;                                    // hintCd; 0.23.41 (LDB1): + loadDraw (first); 0.23.46 (MEMO1): + mvDraw
@@ -85247,6 +85261,7 @@ void Render(IDirect3DDevice9 *device) {
     if (flightHint) DrawFlightHint();            // 0.21.6: after the sound list / flow line (it keeps above them)
     if (cnBadge) DrawCnBadge();                  // 0.22.1: "|| Szene angehalten" top centre
     if (hintCd) DrawHintCountdown();             // 0.23.24 (HN4): "Hinweis: noch 4.2 s" + bar, top centre below it
+    if (chDraw) chDrawFn();                      // 0.23.51 (CSK1): hold-B circle (bottom right)
     if (ntDraw) DrawNt();                        // 0.22.21: teaser timer line ([Menu] AttractTimerPosition corner)
     if (atDraw) DrawAt(ntDraw);                  // 0.22.39: attract icon top right (below the timer box when that is tr)
     if (loadDraw) loadDrawFn();                  // 0.23.41 (LDB1): the loading bar (module Loading), below the menu

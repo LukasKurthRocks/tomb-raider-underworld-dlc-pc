@@ -844,6 +844,8 @@ void PadScriptLine(const char *line) {
     MbEnd(1);
 }
 
+void HsPoll(DWORD index, WORD real, DWORD now);   // 0.23.51 (CSK1) sub-module HoldSkip, below the items' PadPublish
+
 // ---- the mixer (PadHook, game thread) ----
 void PadMix(DWORD index, PadState *state, DWORD result, bool byGame) {
     if (index > 3) return;
@@ -856,6 +858,7 @@ void PadMix(DWORD index, PadState *state, DWORD result, bool byGame) {
     const WORD realButtons = state->wButtons;
     const BYTE realLt = state->bLeftTrigger, realRt = state->bRightTrigger;
     if (g_logReal) RealTrack(index, realButtons, byGame, now);
+    HsPoll(index, realButtons, now);          // 0.23.51 (CSK1): before the run block - it may publish an A (own lock)
     g_pollStk = 0;
     if (g_runActive || g_stkActive || g_steerActive) {
         AcquireSRWLockExclusive(&g_padLockSim);
@@ -946,6 +949,236 @@ bool PadPublish(const PadStep *steps, int n, DWORD gap, const char *what, int *p
     ReleaseSRWLockExclusive(&g_padLockSim);
     return true;
 }
+
+// ---- sub-module HoldSkip (0.23.51, CSK1): hold B in a cutscene - a filling circle, then A on the pad path ----
+// The game's own skip is script (generalbank; workspace docs\Befund-IDEA1-0912.md section 1.1, docs\Befund-CSK1-1012.md):
+// cinematic_object 3523 f6 reads input action 13 (B) every frame - scene running (+0x3d), its 1.0 s clock done (+0x94),
+// not locked (+0x98 == 0), no pause: B opens the dialog script 3581 ("(A) JA - Zwischensequenz ueberspringen? - (B)
+// NEIN"); in it action 14 (A) skips (3581 f3: +0x96 = 1, cinematic f5 on the scene) and B closes it (the clock starts
+// again with 0.4 s). HoldSkip leaves B alone - the real B opens the dialog as before, "B then A" is unchanged - and,
+// when B is still held after [Cine] HoldBMs, presses A once on the pad.press path (PadPublish, the same A as the
+// owner's). Released earlier: nothing pressed, the dialog stays as the game opened it. A B edge does not start the
+// circle while TruMenu's bar / menu / ring is open, on the loading screen (main state 2) or while another pausing
+// screen is up (pause menu, PDA: HaOtherPauses). A B within 1.0 s of the cinematic's start or 0.5 s after a "no" comes
+// before the game's clock is done: the circle turns grey ("too early"), nothing is pressed. HoldSkip keeps its own
+// model of the dialog (opened by a counted B; closed by the next B = the game's "no", by a real A, by its own A or by
+// the end of the cinematic) - one [Cine] line per decision says what it assumed.
+const WORD kHsB = 0x2000, kHsA = 0x1000;
+const DWORD kHsLockMs = 1000;                 // 3523: the class clock +0x90 (1.0 s) after Cine_Start
+const DWORD kHsNoLockMs = 500;                // 3523 f6 after a "no": clock 0.4 s again, + 0.1 s margin
+const LONG kHsMsDefault = 1000, kHsMsMin = 300, kHsMsMax = 3000;
+const DWORD kHsDialogScript = 3581;           // the skip dialog (diagnosis only: is a screen of it on the UI lists?)
+enum HsPhase { kHsIdle = 0, kHsHold, kHsEarly, kHsDone };
+volatile LONG g_hsWant = 0, g_hsMs = kHsMsDefault;   // [Cine] HoldBSkip / HoldBMs
+volatile LONG g_hsPhase = kHsIdle, g_hsPermille = 0;   // read by the render thread (the circle)
+volatile LONG g_hsSkips = 0;                  // A pressed by HoldSkip since the start
+struct HsRun {
+    DWORD index, start, cineStart, noAt;      // the index whose B started the circle, its B edge, cinematic start, last "no"
+    bool cine, dlg;                           // a cinematic runs (last poll); the game's dialog is open (our model)
+    WORD prev[4];                             // the real buttons of the last poll per index
+};
+HsRun g_hs = {};                              // game thread only
+char g_hsLast[240] = "none yet";              // the last decision (game thread writes, value text reads)
+
+void HsSet(LONG phase, LONG permille) {
+    InterlockedExchange(&g_hsPermille, permille);
+    InterlockedExchange(&g_hsPhase, phase);
+}
+void HsNote(int level, const char *text) {
+    strncpy_s(g_hsLast, sizeof(g_hsLast), text, _TRUNCATE);
+    Log(level, "[Cine] HoldBSkip: %s", text);
+}
+// diagnosis: a screen of script 3581 on the UI stack / the visible list ("" = found nowhere)
+DWORD HsScreenIn(DWORD head) {
+    DWORD node = 0, end = 0;
+    if (!ReadDword(head, &node) || !ReadDword(kUiListEnd, &end)) return 0;
+    for (int i = 0; node && node != end && i < 256; ++i) {
+        DWORD screen = 0, next = 0;
+        if (!ReadDword(node + 4, &screen) || !ReadDword(node, &next)) return 0;
+        if (screen && ScreenIsScript(screen, kHsDialogScript)) return screen;
+        node = next;
+    }
+    return 0;
+}
+const char *HsDialogSeen() {
+    if (!S5ScriptObject(kHsDialogScript)) return "script 3581 not resident";
+    if (HsScreenIn(kUiStackHead)) return "a screen of 3581 on the UI stack";
+    if (HsScreenIn(kUiVisibleHead)) return "a screen of 3581 on the visible list";
+    return "no screen of 3581 on the UI lists";
+}
+// why a B edge starts no circle now (nullptr = it may)
+const char *HsBlocked() {
+    if (g_qbOpen || g_menuOpen || g_radOpen) return "TruMenu bar / menu / ring open";
+    DWORD state = 0;
+    if (ReadDword(kMainState, &state) && state == 2) return "loading screen (main state 2)";
+    if (HaOtherPauses()) return "another pausing screen is up (pause menu / PDA)";
+    return nullptr;
+}
+void HsIdle() { HsSet(kHsIdle, 0); }
+// the cinematic's start and end (every poll while HoldBSkip is on); false = none runs
+bool HsCineTrack(DWORD now) {
+    const bool cine = CinematicNow();
+    if (cine && !g_hs.cine) {
+        g_hs.cineStart = now;
+        g_hs.dlg = false;
+        g_hs.noAt = 0;
+    }
+    if (!cine && g_hs.cine) {
+        if (g_hsPhase == kHsHold) HsNote(1, "the cinematic ended while B was held - nothing pressed");
+        g_hs.dlg = false;
+        HsIdle();
+    }
+    g_hs.cine = cine;
+    return cine;
+}
+// B went down (any index, no circle running)
+void HsBEdge(DWORD index, DWORD now) {
+    char line[240];
+    if (g_hs.dlg) {                           // the dialog is open: this B is the game's "no"
+        g_hs.dlg = false;
+        g_hs.noAt = now;
+        Out(line, sizeof(line), "B on index %lu with the dialog open (our model) = the game's \"no\" - no circle (%s)",
+            index, HsDialogSeen());
+        HsNote(1, line);
+        return;
+    }
+    const char *blocked = HsBlocked();
+    if (blocked) {
+        Out(line, sizeof(line), "B on index %lu - no circle: %s", index, blocked);
+        HsNote(1, line);
+        return;
+    }
+    const DWORD age = now - g_hs.cineStart;
+    const bool early = age < kHsLockMs || (g_hs.noAt && now - g_hs.noAt < kHsNoLockMs);
+    g_hs.index = index;
+    g_hs.start = now;
+    g_hs.dlg = !early;
+    HsSet(early ? kHsEarly : kHsHold, 0);
+    Out(line, sizeof(line), "B on index %lu, %lu ms into the cinematic%s: %s (%s)", index, age,
+        g_hs.noAt ? " (after a no)" : "", early ? "too early for the game's clock - grey circle, nothing will be pressed" :
+                                               "circle runs, the game's dialog should open", HsDialogSeen());
+    HsNote(1, line);
+}
+// the circle is full: A once on the pad path
+void HsPressA(DWORD held) {
+    PadStep step;
+    char why[200], line[240];
+    PadParseKeys("A", &step, why, sizeof(why));
+    step.ms = kMsDefault;
+    int index = -1;
+    const char *seen = HsDialogSeen();
+    const bool ok = PadPublish(&step, 1, 0, "press", &index, why, sizeof(why));
+    g_hs.dlg = false;
+    HsSet(kHsDone, 1000);
+    if (ok) InterlockedIncrement(&g_hsSkips);
+    if (ok) Out(line, sizeof(line), "B held %lu ms - A pressed on pad index %d (the dialog's yes; %s)", held, index, seen);
+    else Out(line, sizeof(line), "B held %lu ms - A NOT pressed: %s", held, why);
+    HsNote(ok ? 1 : 0, line);
+}
+// the running circle (polls of its index)
+void HsHoldPoll(bool bDown, DWORD now) {
+    const LONG phase = g_hsPhase;
+    const DWORD held = now - g_hs.start;
+    if (phase == kHsDone) {
+        if (!bDown) HsIdle();
+        return;
+    }
+    if (!bDown) {
+        if (phase == kHsHold) {
+            char line[200];
+            Out(line, sizeof(line), "B released after %lu ms - nothing pressed (the game's dialog stays: A = skip, B = no)",
+                held);
+            HsNote(1, line);
+        }
+        HsIdle();
+        return;
+    }
+    if (g_qbOpen || g_menuOpen || g_radOpen) {
+        HsNote(1, "TruMenu bar / menu / ring opened - circle stopped, nothing pressed");
+        HsIdle();
+        return;
+    }
+    const DWORD ms = static_cast<DWORD>(g_hsMs);
+    InterlockedExchange(&g_hsPermille, held >= ms ? 1000 : static_cast<LONG>(held * 1000 / ms));
+    if (held < ms || phase == kHsEarly) return;
+    HsPressA(held);
+}
+// game thread, every successful poll (PadMix, before the simulated buttons): the real buttons of this index
+void HsPoll(DWORD index, WORD real, DWORD now) {
+    const WORD prev = g_hs.prev[index];
+    g_hs.prev[index] = real;
+    if (!g_hsWant) {
+        if (g_hsPhase != kHsIdle) HsIdle();
+        g_hs.cine = false;
+        return;
+    }
+    if (!HsCineTrack(now)) return;
+    const bool bDown = (real & kHsB) != 0, bEdge = bDown && !(prev & kHsB);
+    const bool aEdge = (real & kHsA) != 0 && !(prev & kHsA);
+    if (aEdge && g_hs.dlg && g_hsPhase != kHsHold) g_hs.dlg = false;   // a real A in the dialog = the game's yes
+    if (g_hsPhase != kHsIdle) {
+        if (index == g_hs.index) HsHoldPoll(bDown, now);
+        return;
+    }
+    if (bEdge) HsBEdge(index, now);
+}
+// render thread
+bool HsWantDraw() { return g_hsWant && g_hsPhase != kHsIdle; }
+void HsDraw() {
+    const LONG phase = g_hsPhase;
+    if (phase == kHsIdle) return;
+    const float pi = 3.14159265f;
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    const float r = ds.y / 36.0f, th = r * 0.22f;              // 30 px at 1080 lines
+    const ImVec2 c(ds.x - r * 2.4f, ds.y - r * 2.8f);
+    const ImU32 blue = IM_COL32(0x63, 0xd1, 0xf7, 255), grey = IM_COL32(150, 150, 150, 230);
+    const ImU32 col = phase == kHsEarly ? grey : blue;
+    ImDrawList *dl = ImGui::GetForegroundDrawList();
+    dl->AddCircleFilled(c, r + th, IM_COL32(0, 0, 0, 120), 48);
+    dl->AddCircle(c, r, IM_COL32(255, 255, 255, 60), 48, th);
+    const float p = static_cast<float>(g_hsPermille) / 1000.0f;
+    if (p > 0.0f) {
+        dl->PathArcTo(c, r, -pi / 2.0f, -pi / 2.0f + 2.0f * pi * p, 48);
+        dl->PathStroke(col, 0, th);
+    }
+    const ImVec2 bs = ImGui::CalcTextSize("B");
+    dl->AddText(ImVec2(c.x - bs.x / 2.0f, c.y - bs.y / 2.0f), col, "B");
+    const bool de = g_qbLang == 0;
+    const char *text = phase == kHsEarly ? (de ? "Zu fr\303\274h - B erneut dr\303\274" "cken" : "Too early - press B again") :
+                       phase == kHsDone  ? (de ? "Szene wird \303\274" "bersprungen" : "Skipping the cutscene") :
+                                           (de ? "B halten: Szene \303\274" "berspringen" : "Hold B: skip the cutscene");
+    const ImVec2 ts = ImGui::CalcTextSize(text);
+    const ImVec2 at(c.x - r - th - 10.0f - ts.x, c.y - ts.y / 2.0f);
+    dl->AddText(ImVec2(at.x + 1.0f, at.y + 1.0f), IM_COL32(0, 0, 0, 200), text);
+    dl->AddText(at, IM_COL32(255, 255, 255, 235), text);
+}
+void ValHoldBSkip(char *o, size_t n) {
+    Out(o, n, "%ld (hold %ld ms; %ld skips; last: %s)", static_cast<LONG>(g_hsWant), static_cast<LONG>(g_hsMs),
+        static_cast<LONG>(g_hsSkips), g_hsLast);
+}
+bool RunHoldBSkip(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_hsWant != 0);
+    InterlockedExchange(&g_hsWant, on ? 1 : 0);
+    IniKeepInt("Cine", "HoldBSkip", on ? 1 : 0);
+    Log(1, "[Cine] cine.holdbskip %d: [Cine] HoldBSkip=%d written (hold B %ld ms in a cutscene = A on the pad path)",
+        on ? 1 : 0, on ? 1 : 0, static_cast<LONG>(g_hsMs));
+    Out(o, n, "cine.holdbskip %d (1 = hold B %ld ms in a cutscene: filling circle, then A - the game's skip dialog; "
+        "[Cine] HoldBSkip=%d written)", on ? 1 : 0, static_cast<LONG>(g_hsMs), on ? 1 : 0);
+    return true;
+}
+void ValHoldBMs(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_hsMs)); }
+bool RunHoldBMs(const char *arg, char *o, size_t n) {
+    const long v = arg && *arg ? atol(arg) : 0;
+    if (v < kHsMsMin || v > kHsMsMax) {
+        Out(o, n, "usage: cine.holdbms <%ld .. %ld ms> (now %ld)", kHsMsMin, kHsMsMax, static_cast<LONG>(g_hsMs));
+        return false;
+    }
+    InterlockedExchange(&g_hsMs, v);
+    IniKeepInt("Cine", "HoldBMs", v);
+    Out(o, n, "cine.holdbms %ld ([Cine] HoldBMs written)", v);
+    return true;
+}
+
 bool RunPadPress(const char *arg, char *o, size_t n) {
     char buf[96] = "", keys[64] = "", ms[32] = "";
     strncpy_s(buf, sizeof(buf), arg ? arg : "", _TRUNCATE);
@@ -1492,6 +1725,10 @@ void PadReadOptions(const char *ini) {
     LONG v = OptInt(ini, "Pad", "LogReal");
     if (v < 0 || v > 2) v = 0;
     InterlockedExchange(&g_logReal, v);
+    InterlockedExchange(&g_hsWant, OptInt(ini, "Cine", "HoldBSkip") ? 1 : 0);   // 0.23.51 (CSK1)
+    LONG ms = OptInt(ini, "Cine", "HoldBMs");
+    if (ms < kHsMsMin || ms > kHsMsMax) ms = kHsMsDefault;
+    InterlockedExchange(&g_hsMs, ms);
 }
 void PadStart() {
     MmChecks();
@@ -1501,6 +1738,10 @@ void PadStart() {
     InterlockedExchange(&g_stOn, 1);          // 0.23.20 (TL1): game.status / wait.state / the status exports
     g_frameStatus = StFrameStatus;            // 0.23.22 (FRM1): the state word in the [Frame] slow frame lines
     g_loadScreen = StLoadScreen;              // 0.23.43 (LDB1b): module Loading's start / end of a load
+    g_cineHoldWant = HsWantDraw;              // 0.23.51 (CSK1): the hold-B circle
+    g_cineHoldDraw = HsDraw;
+    Log(1, "0.23.51 module Pad, sub-module HoldSkip: [Cine] HoldBSkip %ld, HoldBMs %ld (hold B in a cutscene = A on the "
+        "pad path after the circle; the game's B then A unchanged)", static_cast<LONG>(g_hsWant), static_cast<LONG>(g_hsMs));
     const int misses = RingDegMisses();
     Log(misses ? 0 : 1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; "
         "[Pad] LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld); 0.23.20 game.status / "
@@ -1517,6 +1758,9 @@ void PadShutdown() {
     InterlockedExchange(&g_stOn, 0);
     g_frameStatus = nullptr;
     g_loadScreen = nullptr;                   // 0.23.43 (LDB1b)
+    g_cineHoldWant = nullptr;                 // 0.23.51 (CSK1)
+    g_cineHoldDraw = nullptr;
+    InterlockedExchange(&g_hsPhase, kHsIdle);
     g_padMix = nullptr;
     g_padSteer = nullptr;
     g_scriptLine = nullptr;
@@ -1530,9 +1774,10 @@ bool PadItemWhy(const char *id, char *why, size_t n) {
     return true;
 }
 void PadModuleState(char *o, size_t n) {
-    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s, Status %s", g_runActive ? "runs" : "idle",
-        g_stkActive ? "runs" : "idle", static_cast<LONG>(g_logReal), g_mmOk ? "ok" : g_mmWhy,
-        g_stOn ? (g_scriptLog ? "ok" : "ok (loading screen needs log.script)") : "off");
+    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s, Status %s, HoldSkip %s (%ld ms, %ld skips)",
+        g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle", static_cast<LONG>(g_logReal), g_mmOk ? "ok" : g_mmWhy,
+        g_stOn ? (g_scriptLog ? "ok" : "ok (loading screen needs log.script)") : "off", g_hsWant ? "on" : "off",
+        static_cast<LONG>(g_hsMs), static_cast<LONG>(g_hsSkips));
 }
 
 }  // namespace
@@ -1589,6 +1834,12 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
                              "!<state> = not) or err timeout with the status; only over TruLink (blocks "
                              "the calling thread; TruLink's own wait.state keeps its other clients going)", false,
      ValGameStatus, RunWaitState, kTmReading},
+    {"cine.holdbskip", "bool", "0.23.51 (CSK1) [Cine] HoldBSkip: hold B in a cutscene - a filling circle (bottom right), "
+                               "when full A on the pad path (the game's own skip dialog: B opens it, A skips); released "
+                               "earlier = nothing; B then A unchanged; not in the pause menu / PDA / loading screen",
+     false, ValHoldBSkip, RunHoldBSkip},
+    {"cine.holdbms", "int", "0.23.51 (CSK1) [Cine] HoldBMs <300 .. 3000>: how long B is held for cine.holdbskip "
+                            "(default 1000)", false, ValHoldBMs, RunHoldBMs},
 };
 const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
     // pad.press / pad.seq have no row: the bar is open while a row runs, and an open bar refuses them (TruLink only)
@@ -1600,6 +1851,8 @@ const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
      -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Zur\303\274ck ins Hauptmen\303\274", "Back to the main menu", "game.mainmenu", "", kQbAction, -1, kQcNone, 0, kQbCheat,
      kQfConfirm},
+    {"Szene: B halten = \303\274berspringen", "Cutscene: hold B = skip", "cine.holdbskip", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
 };
 const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
     // (help rows hold at most 60 characters per language)
@@ -1611,6 +1864,7 @@ const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
                           "menu"},
     {"game.status", "", "Nur lesen: Men\303\274 / Film / Laden / Level, Ladebild, Lara|Read only: menu / film / loading / "
                         "level, loading screen"},
+    {"cine.holdbskip", "", "B halten, Kreis voll: A dr\303\274cken = Szene weg|Hold B, circle full: A = cutscene skipped"},
 };
 const TmSub kPadSubs[] = {
     {"Press", "Tastendruck simulieren (pad.press, pad.seq)", "Simulated press (pad.press, pad.seq)"},
@@ -1620,6 +1874,7 @@ const TmSub kPadSubs[] = {
     {"MainMenu", "Zur\303\274ck ins Hauptmen\303\274 (game.mainmenu)", "Back to the main menu (game.mainmenu)"},
     {"Status", "Spielzustand lesen und abwarten (game.status, wait.state)", "Game state, read and waited for (game.status, "
                                                                            "wait.state)"},
+    {"HoldSkip", "Szene \303\274berspringen mit B halten (cine.holdbskip)", "Skip a cutscene by holding B (cine.holdbskip)"},
 };
 const TmModule kPadModule = {
     "Pad", "Pad-Simulation", "Pad simulation",

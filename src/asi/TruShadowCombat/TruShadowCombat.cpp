@@ -95,6 +95,10 @@
 //    start: bit 0 state 1008, bit 1 state 1015 exit) carries both translations - the 1008 and 1015-exit parts step back
 //    with one line that names the stage and its mask; the 1015 exit check also covers target-of tru+0x31caf0 and the
 //    targeter handle tru+0x31c9a0 (the sites of upstream #61's state1008_check.py).
+// 24. 0.6.18 (STG1): the proposed stage `combat` (fin1008 + the chunkdoll limit in one section .tucmb, mask bit 2) and
+//    the stage `tu696f90` (jump into .tufin, fin mask bit 6) set the chunkdoll limit in the exe: [Chunk] Limit8 reads
+//    tru+0x296fa8 first and steps back with one line (who sets the limit, bit on / off); an exe compare with 8 counts as
+//    "in the exe" too. The 0.6.9 chunk-build log point accepts these forms of the compare.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -112,7 +116,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.17 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
+const char kVersion[] = "TruShadowCombat 0.6.18 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
                         "finisher 1013 probe + doppelganger translation (Translate1013); 0.4.1: both switches read "
                         "again at run time; 0.5: states 1019 / 1020 (Translate1019 / Translate1020, log only by default); 0.5.1: states 231 / 1004 slots 0 / 1 "
@@ -169,7 +173,8 @@ const char kVersion[] = "TruShadowCombat 0.6.17 (TU target list 7 -> 10, conditi
                         "last reading Lara -> target ([States] Log1008Gap, on by default), exe targeter numbering line "
                         "at the start, state 1015 exit line says EMPTY / STALE; 0.6.17: exe stage fin1008 (section "
                         ".tucmb, marker CMB1) recognised - states 1008 / 1015 exit step back, 1015 exit check also "
-                        "covers target-of / targeter handle)";
+                        "covers target-of / targeter handle; 0.6.18: chunkdoll limit set by the exe (stage combat "
+                        "bit 2, stage tu696f90 fin bit 6, compare with 8) recognised - [Chunk] Limit8 steps back)";
 const DWORD kImageBase = 0x00400000;
 
 // ---------------------------------------------------------------- options / log
@@ -5759,6 +5764,56 @@ const DWORD kDecideCall = 0x0063b183;
 const DWORD kKbMulSite = 0x00620940, kKbNegSite = 0x00620971;
 DWORD g_kbMulBack = 0x00620946, g_kbNegBack = 0x00620977;
 const DWORD kChunkLimitImm = 0x00696fae;
+// 0.6.18 (STG1): who sets the chunkdoll limit at tru+0x296fa8 (read once in SetupHit, before this plugin writes).
+// Stage combat: `jmp <.tucmb>` + int3 int3, there `test byte ptr [mask], 4`; stage tu696f90: `jmp 0x1242fd0`, there
+// `test byte ptr [0x1242020], 0x40`. A clear bit = the PC compare with 4 inside the exe's code.
+enum ExeChunkLimit { kLimitPc4, kLimitExe8, kLimitStageCombat, kLimitStageTufin, kLimitUnknown };
+ExeChunkLimit g_exeChunkLimit = kLimitUnknown;
+const DWORD kChunkLimitSite = 0x00696fa8, kFinMask = 0x01242020, kTufinLimitCave = 0x01242fd0;
+
+DWORD ChunkLimitJumpTarget() {
+    if (!HexAt(kChunkLimitSite, "e9") || !HexAt(kChunkLimitSite + 5, "cccc 7c14")) return 0;
+    return kChunkLimitSite + 5 + Rd(reinterpret_cast<const void *>(kChunkLimitSite + 1));
+}
+
+bool IsCombatLimitCave(DWORD target) {
+    if (!g_stageFin1008.found) return false;
+    if (target < g_stageFin1008.va || target >= g_stageFin1008.va + 0x1000) return false;
+    return HexAt(target, "f605") && Rd(reinterpret_cast<const void *>(target + 2)) == g_stageFin1008.va &&
+           HexAt(target + 6, "04");
+}
+
+ExeChunkLimit ReadExeChunkLimit() {
+    if (HexAt(kChunkLimitSite, "833d70fcec0004 7c14")) return kLimitPc4;
+    if (HexAt(kChunkLimitSite, "833d70fcec0008 7c14")) return kLimitExe8;
+    const DWORD target = ChunkLimitJumpTarget();
+    if (!target) return kLimitUnknown;
+    if (IsCombatLimitCave(target)) return kLimitStageCombat;
+    if (target == kTufinLimitCave && HexAt(target, "f6052020240140") && HexAt(kFinMask + 4, "46494e31"))
+        return kLimitStageTufin;
+    return kLimitUnknown;
+}
+
+bool ExeLimitBitOn() {
+    if (g_exeChunkLimit == kLimitStageCombat) return (Rd(reinterpret_cast<const void *>(g_stageFin1008.va)) & 4) != 0;
+    if (g_exeChunkLimit == kLimitStageTufin) return (Rd(reinterpret_cast<const void *>(kFinMask)) & 0x40) != 0;
+    return g_exeChunkLimit == kLimitExe8;
+}
+
+// the limit the game uses now (the exe's mask can change at run time)
+int ChunkLimitNow() {
+    if (g_chunk8Placed) return 8;
+    return ExeLimitBitOn() ? 8 : 4;
+}
+
+const char *ExeChunkLimitName() {
+    switch (g_exeChunkLimit) {
+    case kLimitExe8: return "exe compare with 8";
+    case kLimitStageCombat: return "exe stage combat (.tucmb mask bit 2)";
+    case kLimitStageTufin: return "exe stage tu696f90 (fin mask bit 6)";
+    default: return "PC compare with 4";
+    }
+}
 typedef DWORD(__cdecl *HitSelectFn)(BYTE **s, BYTE *msg, BYTE *d);
 typedef DWORD(__cdecl *HitRedirectFn)(BYTE *msg, BYTE *s);
 typedef DWORD(__cdecl *HitDecideFn)(BYTE *inst, BYTE *msg, BYTE *d, float amount);
@@ -5994,13 +6049,16 @@ void SetupHit() {
             Log(0, "0.6.7 hit: only %d of 6 sites written - all back to the PC code", placed);
         }
     }
-    if (g_chunkLimit8) {
-        if (HexAt(0x00696fa8, "833d70fcec0004 7c14 8b4710")) {
-            const BYTE eight = 8;
-            g_chunk8Placed = WriteCode(kChunkLimitImm, &eight, 1);
-        } else {
-            Log(0, "0.6.7 chunk: tru+0x296fa8 is not `cmp [0xecfc70], 4` - limit stays 4");
-        }
+    g_exeChunkLimit = ReadExeChunkLimit();   // 0.6.18 (STG1): before this plugin writes the byte
+    if (g_chunkLimit8 && g_exeChunkLimit == kLimitPc4 && HexAt(kChunkLimitSite, "833d70fcec0004 7c14 8b4710")) {
+        const BYTE eight = 8;
+        g_chunk8Placed = WriteCode(kChunkLimitImm, &eight, 1);
+    } else if (g_exeChunkLimit == kLimitUnknown) {
+        Log(0, "0.6.7 chunk: tru+0x296fa8 is not `cmp [0xecfc70], 4` nor a known exe stage - limit stays as the exe has it");
+    } else if (g_exeChunkLimit != kLimitPc4) {
+        Log(1, "0.6.18 chunk: limit in the exe - %s, now %d (bit %s); [Chunk] Limit8 %d steps back (the exe's mask is the "
+               "switch)", ExeChunkLimitName(), ChunkLimitNow(), ExeLimitBitOn() ? "on" : "off = PC compare with 4",
+            g_chunkLimit8);
     }
     Log(1, "0.6.7: hit structures %s (selector calls tru+0x223429 / +0x23b157 / +0x24f338 -> companion hit records as the "
            "TU 0x82301dc0, [Hit] Translate %d), decision log %s (tru+0x23b183), knockback %s (tru+0x220940 / +0x220971 "
@@ -6008,7 +6066,8 @@ void SetupHit() {
            "limit %s ([Chunk] Limit8 %d, start only). Not in 0.6.7: type-25 sideways knockback, brain+0x1254 |= 1 "
            "(0x822f788c), the instance for tru+0x24f230's callers tru+0x24f5ad / +0x25215d",
         g_hitSelPlaced ? "on" : "OFF", g_hitTranslate, g_hitDecPlaced ? "on" : "OFF", g_hitKbPlaced ? "on" : "OFF",
-        g_hitKnock, g_hitLog, g_hitMax, g_chunk8Placed ? "8 (TU 0x82376700)" : "4 (PC)", g_chunkLimit8);
+        g_hitKnock, g_hitLog, g_hitMax,
+        g_chunk8Placed ? "8 (TU 0x82376700)" : g_exeChunkLimit == kLimitPc4 ? "4 (PC)" : ExeChunkLimitName(), g_chunkLimit8);
 }
 
 // ---------------------------------------------------------------- 0.6.8: K-1b impulse gate
@@ -6211,7 +6270,7 @@ DWORD __cdecl ChunkBuildLog(BYTE *inst, const BYTE *record) {
                "+0x46 %lu, +0x48 %lu, +0x4c %.2f -> %s; chunkdoll count [0xecfc70] %ld -> %ld (limit %d), physics lock "
                "0x%lx%s, LP %.1f (#%ld, [Death] Log %d)",
             who, w44 >> 16, w48 & 0xff, RdFloat(record + 0x4c), (r & 0xff) ? "BUILT" : "not built (al 0)", before,
-            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), g_chunk8Placed ? 8 : 4, lock,
+            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), ChunkLimitNow(), lock,
             (lock != 0xffffffff && (lock & 1)) ? " (inside the physics step!)" : "",
             brain ? RdFloat(brain + 0x2c64) : 0.0f, n, g_deathLog);
     }
@@ -6392,8 +6451,11 @@ void SetupK8Log() {
                      "e892a50200 83c404 84c0 0f84ce000000",
          "Death slot 8: record tru+0x214610(brain+0x168) in edi, +0x46 != 0 -> call tru+0x296f90(inst) at tru+0x26c9f9"},
         {kChunkBuild, "51 57 8b7c240c 6880010000 57 e84fc7f1ff", "chunkdoll build tru+0x296f90 (cdecl inst)"},
-        {0x00696fa8, "833d70fcec00", "chunkdoll build: counter [0xecfc70]"},
     };
+    // 0.6.18 (STG1): the counter [0xecfc70] compare at tru+0x296fa8 as the PC has it or as an exe stage replaced it
+    const bool counterOk = g_exeChunkLimit != kLimitUnknown;
+    if (!counterOk)
+        Log(0, "0.6.9 chunk build: chunkdoll build: counter [0xecfc70] at 0x00696fa8 does not match - log point not placed");
     const Fact hit[] = {
         {0x00719061, "8bf9", "sender tru+0x319050: edi = ecx = the CombatManager"},
         {0x007190aa, "53 8bcf e8ded8fcff 84c0 0f8439030000", "sender: hit-list add tru+0x2e6990(ebx) at tru+0x3190ad"},
@@ -6402,7 +6464,7 @@ void SetupK8Log() {
          "hit-list add tru+0x2e6990 (thiscall, 8 slots +0xa4, ret 4)"},
     };
     if (!g_k8MachineOk) Log(0, "0.6.9: chart machine read at 0x768c50 does not match - hit-list lines without Lara's record");
-    if (FactsOk69(chunk, sizeof(chunk) / sizeof(chunk[0]), "chunk build"))
+    if (counterOk && FactsOk69(chunk, sizeof(chunk) / sizeof(chunk[0]), "chunk build"))
         g_chunkBuildPlaced = WriteCall(kChunkBuildCall, reinterpret_cast<const void *>(&ChunkBuildStub));
     if (FactsOk69(hit, sizeof(hit) / sizeof(hit[0]), "hit list"))
         g_hitListPlaced = WriteCall(kHitListCall, reinterpret_cast<const void *>(&HitListStub));
@@ -7562,11 +7624,12 @@ void Start(HMODULE self) {
             g_translate231s0, g_translate231s1, g_translate1004);
     const bool stage = FindExeStageFin1008();   // 0.6.17 (EXE2)
     if (stage)
-        Log(1, "0.6.17 exe stage fin1008 (EXE2): section .tucmb at 0x%08lx, marker CMB1, mask 0x%02lx (bit 0 state 1008 "
-               "%s, bit 1 state 1015 exit %s) - the exe translates both, this plugin's state 1008 / 1015 exit parts step "
-               "back (Translate1008 / Translate1015Exit / Log1008Gap unused; the exe's mask is the switch)",
+        Log(1, "0.6.17 exe stage fin1008 / combat (EXE2, STG1): section .tucmb at 0x%08lx, marker CMB1, mask 0x%02lx (bit 0 "
+               "state 1008 %s, bit 1 state 1015 exit %s, bit 2 chunkdoll limit 8 %s) - the exe translates both, this "
+               "plugin's state 1008 / 1015 exit parts step back (Translate1008 / Translate1015Exit / Log1008Gap unused; the "
+               "exe's mask is the switch; bit 2 only in stage combat, see the 0.6.18 chunk line)",
             g_stageFin1008.va, g_stageFin1008.mask, (g_stageFin1008.mask & 1) ? "on" : "off (PC slot 4)",
-            (g_stageFin1008.mask & 2) ? "on" : "off (PC clear only)");
+            (g_stageFin1008.mask & 2) ? "on" : "off (PC clear only)", (g_stageFin1008.mask & 4) ? "on" : "off");
     const char *const stageBack = "in the exe (stage fin1008) - stepped back";
     g_s1008Ok = !stage && g_blocksOk && g_s1019Ok && CheckState1008Blocks();   // 0.6.11
     if (g_statesOn && g_probe1008)

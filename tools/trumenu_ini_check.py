@@ -5428,6 +5428,7 @@ KOPTS_CHANGES = (
     ('0.23.48', ('Chapter:CrossDlcStart',), ()),   # (CPX1) cross-DLC cp.jump / ccp.go through the DLC start
     ('0.23.49', ('Golden:GiveAmmo', 'Golden:PdaOwned', 'Golden:PdaPage2'), ()),   # (GS8b) golden: ammo, PDA owned, B5
     ('0.23.50', ('Golden:LoadoutImage',), ()),   # (GS8c) golden: picture of loading-screen entry 6
+    ('0.23.51', ('Cine:HoldBSkip', 'Cine:HoldBMs'), ()),   # (CSK1) module Pad HoldSkip: hold B in a cutscene
 )
 
 
@@ -10753,8 +10754,9 @@ def check_02305():
     if ('"TruMenu 0.23.5 (build PAD1' not in ver and '; 0.23.5 PAD1 ' not in ver) or '; 0.23.4 GR2 ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.5 PAD1 part and keep "; 0.23.4 GR2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
-    # 0.23.6 (PAD2): + pad.stick; 0.23.20 (TL1): + pad.ring, game.status, wait.state, the game.status row and help
-    for kind, rows in (('OPTS', 1), ('ITEMS', 10), ('ROWS', 6), ('HELP', 5)):
+    # 0.23.6 (PAD2): + pad.stick; 0.23.20 (TL1): + pad.ring, game.status, wait.state, the game.status row and help;
+    # 0.23.51 (CSK1): + cine.holdbskip / cine.holdbms, the cine.holdbskip row and help (keys in the core's [Cine])
+    for kind, rows in (('OPTS', 1), ('ITEMS', 12), ('ROWS', 7), ('HELP', 6)):
         if '  %s Pad: %d rows' % (kind, rows) not in report:
             problems.append('module Pad: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     core = open(CPP, encoding='utf-8').read()
@@ -14097,6 +14099,55 @@ def check_02350():
     return problems, 'GS8c (golden: picture of loading-screen entry 6)'
 
 
+def check_02351():
+    """0.23.51 (CSK1, workspace docs/Befund-CSK1-1012.md): module Pad sub-module HoldSkip - hold B in a cutscene.
+    1 kVersion starts with 0.23.51 CSK1 and keeps the 0.23.50 GS8c part.
+    2 [Cine] HoldBSkip (default 0) / HoldBMs (1000) are core keys; module Pad reads them, items, bar row, help row,
+      sub-module HoldSkip.
+    3 PadMix calls HsPoll with the real buttons before the run block; HsPoll leaves the state alone (B is never cleared,
+      the A goes through PadPublish only).
+    4 Core draw hook g_cineHoldWant / g_cineHoldDraw declared in TruMenu_Module.h, defined, tested and drawn in the core.
+    5 KOPTS_CHANGES 0.23.51; README TO TEST CSK1 T1 - T9."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.51 (build CSK1' not in ver and '0.23.51 CSK1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.51 (build CSK1" or keep its part')
+    if '0.23.50 GS8c ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.50 GS8c part')
+    core = open(CPP, encoding='utf-8').read()
+    for need in ('{"Cine", "HoldBSkip", "0", ', '{"Cine", "HoldBMs", "1000", ', 'bool (*g_cineHoldWant)() = nullptr;',
+                 'const bool chDraw = chWant && chDrawFn && chWant();', 'if (chDraw) chDrawFn();'):
+        if need not in core: problems.append('TruMenu.cpp: %r missing (CSK1)' % need[:60])
+    head = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'extern bool (*g_cineHoldWant)();' not in head or 'extern void (*g_cineHoldDraw)();' not in head:
+        problems.append('TruMenu_Module.h: g_cineHoldWant / g_cineHoldDraw missing (CSK1)')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    for need in ('OptInt(ini, "Cine", "HoldBSkip")', 'OptInt(ini, "Cine", "HoldBMs")', '{"cine.holdbskip", "bool", ',
+                 '{"cine.holdbms", "int", ', '"cine.holdbskip", "", kQbBool', '{"cine.holdbskip", "", ',
+                 '{"HoldSkip", ', 'g_cineHoldWant = HsWantDraw;', 'g_cineHoldDraw = nullptr;'):
+        if need not in pad: problems.append('TruMenu_Pad.cpp: %r missing (CSK1)' % need[:60])
+    mix = fn_body(pad, 'void PadMix(')
+    if not 0 <= mix.find('HsPoll(index, realButtons, now);') < mix.find('AcquireSRWLockExclusive(&g_padLockSim);'):
+        problems.append('TruMenu_Pad.cpp: PadMix must call HsPoll with the real buttons before the run block')
+    poll = fn_body(pad, 'void HsPoll(') + fn_body(pad, 'void HsHoldPoll(') + fn_body(pad, 'void HsPressA(')
+    if 'wButtons' in poll:
+        problems.append('TruMenu_Pad.cpp: HoldSkip must not change the pad state itself (B stays, A via PadPublish)')
+    if 'PadPublish(&step, 1, 0, "press", &index, why, sizeof(why))' not in fn_body(pad, 'void HsPressA('):
+        problems.append('TruMenu_Pad.cpp: HsPressA must press A through PadPublish')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.51' for k in add}
+    if got != {'Cine:HoldBSkip', 'Cine:HoldBMs'}:
+        problems.append('KOPTS_CHANGES: 0.23.51 must add Cine:HoldBSkip / HoldBMs (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.51 - CSK1' not in readme or '\n### TO TEST 0.23.51' not in readme:
+        problems.append('README.md: section "## 0.23.51 - CSK1 ..." with "### TO TEST 0.23.51" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.51', '\n## ')
+        for k in range(1, 10):
+            if 'CSK1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.51 must name CSK1 T%d' % k)
+    return problems, 'CSK1 (module Pad HoldSkip: hold B in a cutscene, circle, A on the pad path)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -16288,6 +16339,10 @@ def main(argv):
     for p in cproblems350: print('Q02350 %s' % p)
     if not cproblems350: print('ok: 0.23.50 %s' % csummary350)
     problems += cproblems350
+    cproblems351, csummary351 = check_02351()   # 0.23.51 (CSK1)
+    for p in cproblems351: print('Q02351 %s' % p)
+    if not cproblems351: print('ok: 0.23.51 %s' % csummary351)
+    problems += cproblems351
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
