@@ -1,4 +1,26 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.23)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.24)
+
+0.6.24 (2026-12-10, RGN1, offline build `local_results\rgn1_1012\build` in the workspace, not installed, not played).
+Origin: thralls died without the finisher in the proof runs of 10.12. Result: the direct deaths are the TU's own T5
+(TU 0x823038d8, re-read): a lethal hit whose type is not on the thrall's regeneration list (25 combo kick, 26 / 27
+shadow moves, 16 their area) kills at once with kind 7; listed types (0 pistol, 18..24 punches) lay it down. They were
+frequent because the thralls had half their health (tutorial viking 250 instead of 500 = EnemyHP step easy; the TU
+resets the step to medium at every DLC start) - with 250 the combo 20 + 40 + 60 + 130 kills on the kick. Fixed here:
+the 0.6.3 death hook read the brain one pointer short (garbage LP / state in its line, T3's Land exception H3b never
+ran); it now uses the death check's `[[[inst+0x2d0]]+0x2ec]`. New log: `0.6.24 regen:` per lethal hit at the death
+check (type / subtype / flag, which list answered, LP, EnemyHP step) and the EnemyHP step in `0.6.6 T5:` and `0.6.3
+death:` (`[Death] Log`, default 1). No new switch, no new byte check, our exe unchanged.
+
+| # | TO TEST RGN1 (0.6.24), A = our exe, B = chain, C = stage 41 | expected log line / picture |
+|---|---|---|
+| 0 | TruLink `read32 [0xc59264]+0x3ef98` in DLC 2 | 0 = easy (explains LP 250), 1 = medium (TU after the DLC start) |
+| 1 | game options: enemy health to medium (or TruDlc2Player `[Mission] DialogDifficulty=1` and start DLC 2 from the pause dialog), restart hall02 | tutorial thrall LP 500 in `0.6 damage types: ... LP 500 -> 480` |
+| 2 | tutorial thrall: X X X Y once | LP 500 -> 250, Splat -> Fall -> Land -> Getup; no `0.6.6 T5` |
+| 3 | punch it down to LP <= 0 (X only) | `0.6.24 regen: ... death check type 18..21 ... tune list ... says yes`, `0.6.3 death: ... (LP <= 0, state Hit / Land, EnemyHP step 1 medium)`; label RegenerateDeath, hint_17 |
+| 4 | lying thrall: finisher Y | `0.6.5 death: ... RegenerateDeath hit type 16 subtype 2 ... kind 7 and notification 38`, chunkdoll BUILT |
+| 5 | thrall knocked into Land, punch it lethal while it lands | `0.6.3 death: ... state Land ...: no switch in Land, return 0 (0.6.5 H3b ...)`, at the landing `0.6.5 land: ... lands with LP <= 0, companion byte +0x18 = 0: ..., RegenerateDeath with data {x, 1} ...` (T2) |
+| 6 | thrall with LP <= 130: Y kick | `0.6.6 T5: ... type 25 ... EnemyHP step 1 medium ... kind 7` (TU T5 - dies, expected) |
+| 7 | C with mask bit 4 off (TruLink as on 10.12.) | lethal punch may end in `0.6.1 chunk: ... lethal impulse` (PC behaviour of K-1b, not a fault) |
 
 0.6.23 (2026-12-10, CHF1, offline build `local_results\chf1_1012\build` in the workspace, not installed, not played).
 Origin: the chain logs said `0.6.20 part L3 condition 538 (doppelganger -> meter flag 8): MISSING` - on the chain exe

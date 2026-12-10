@@ -133,6 +133,12 @@
 //    (PLG1 F2 decided as SHP1's plan): doppelganger mode answers meter flag 8 of the exe's S' when TruShadowPower
 //    0.27.8 reports its mirror (export TruShadowPowerExeMeter), else the PC test; [Conditions] Exe538=0 = as 0.6.22
 //    (docs Befund-CHF1-1012.md).
+// 30. 0.6.24 (RGN1): the 0.6.3 death hook (LethalRegen) read the brain one pointer short ([[inst+0x2d0]+0x2ec] instead
+//    of [[[inst+0x2d0]]+0x2ec] as the death check tru+0x220380 / TU 0x8230392c) - its LP / state in the log were
+//    garbage and T3's Land exception (H3b, TU 0x822f6654) never ran; now P1dBrain. New log lines: the death check's
+//    ShouldRegenerate answer with type / subtype / flag and the list that decided ("0.6.24 regen:"), and the EnemyHP
+//    tailoring step [[0xc59264]+0x3ef98] (0x6e77b0: health record +0 / +4 / +8 = easy / medium / hard; the TU resets it
+//    to 1 at the DLC start) in that line and in the T5 line (docs Befund-RGN1-1012.md).
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -150,7 +156,8 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.23 (CHF1: condition 538 on the upstream chain exe registered on the exe's "
+const char kVersion[] = "TruShadowCombat 0.6.24 (RGN1: death hook reads the brain as the game (Land exception H3b "
+                        "runs), death check regenerate answer + EnemyHP step logged; 0.6.23 CHF1: condition 538 on the upstream chain exe registered on the exe's "
                         "own list - doppelganger mode reads meter flag 8 of the exe's S' mirrored by TruShadowPower "
                         "0.27.8, else the PC test; 0.6.22 THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
                         "+ up.s4.slot7 + up.fin recognised byte for byte, TU numbering, the list parts run on it; "
@@ -4477,6 +4484,21 @@ int g_meleeInterrupt = 1;          // [Melee] TranslateInterrupt (H5)
 bool g_landHooked = false;         // H3 + H4 placed: T2 decides at the landing - only then the Land exception H3b
 void P1dReadSwitches();
 void CompanionNote(const BYTE *inst, const char *where);
+const BYTE *P1dBrain(const BYTE *inst);
+
+// 0.6.24 (RGN1): the EnemyHP tailoring step the enemy's LP came from (0x6e7710 = [[0xc59264]+0x3ef98]; 0x6e77b0 takes
+// health record +0 / +4 / +8 for 0 / 1 / 2 = easy / medium / hard; TU [[0x829be4a8]+0x3efa0], reset to 1 at the DLC
+// start, docs Befund-DLC-Schwierigkeit-1111.md). -1 = not readable. Read only, for the log.
+const DWORD kGameData = 0x00c59264, kEnemyHpStep = 0x3ef98;
+int EnemyHpStep() {
+    const BYTE *gd = reinterpret_cast<const BYTE *>(Rd(reinterpret_cast<const void *>(kGameData)));
+    if (!gd) return -1;
+    return static_cast<int>(Rd(gd + kEnemyHpStep));
+}
+
+const char *EnemyHpName(int step) {
+    return step == 0 ? "easy" : step == 1 ? "medium" : step == 2 ? "hard" : "?";
+}
 
 void DeathReadSwitch() {
     if (!g_iniPath[0]) return;
@@ -4498,16 +4520,18 @@ DWORD __cdecl LethalRegen(BYTE *inst, DWORD a1, DWORD a2) {
     P1dReadSwitches();
     CompanionNote(inst, "lethal regenerate hit");
     const bool send = g_notify33 != 0;
-    const BYTE *b = reinterpret_cast<const BYTE *>(Rd(inst + 0x2d0));
-    const BYTE *brain = b ? reinterpret_cast<const BYTE *>(Rd(b + 0x2ec)) : nullptr;
+    // 0.6.24 (RGN1): [[[inst+0x2d0]]+0x2ec] as the death check (tru+0x220385..0x22039b); up to 0.6.23 one pointer short
+    const BYTE *brain = P1dBrain(inst);
     const DWORD state = brain ? Rd(brain + 0x125c) : 0;
     const bool landStay = state == kStateLand && g_translateLand && g_landHooked;
     const LONG n = InterlockedIncrement(&g_deathLines);
     if (n <= kDeathMaxLines) {
         char who[96];
         Describe(inst, who, sizeof(who));
-        Log(1, "0.6.3 death: %s lethal hit, ShouldRegenerate yes (LP %.0f, state %s): %s; then %s", who,
-            brain ? RdFloat(brain + 0x2c64) : 0.0f, state == kStateLand ? "Land" : state ? "not Land" : "none",
+        const int hpStep = EnemyHpStep();
+        Log(1, "0.6.3 death: %s lethal hit, ShouldRegenerate yes (LP %.0f, state %s, EnemyHP step %d %s): %s; then %s",
+            who, brain ? RdFloat(brain + 0x2c64) : 0.0f, state == kStateLand ? "Land" : state ? "not Land" : "none",
+            hpStep, EnemyHpName(hpStep),
             send ? "notification 33 sent (TU 0x822f6638)" : "no notification ([Death] TranslateNotify33=0)",
             landStay ? "no switch in Land, return 0 (0.6.5 H3b, TU 0x822f6654; T2 decides at the landing)"
             : state == kStateLand ? (g_landHooked ? "RegenerateDeath tru+0x282780 (PC; [Death] TranslateLand=0)"
@@ -5360,6 +5384,21 @@ int CompanionRegen(BYTE *inst, DWORD type, DWORD sub, DWORD flag, int *entry, DW
     return 0;
 }
 
+// 0.6.24 (RGN1): one line per lethal hit at the death check (tru+0x2203e4 is reached only with LP <= 0): which hit type
+// / subtype / flag the game asked about and what the lists answered - yes = RegenerateDeath (0.6.3 line follows), no =
+// the death kind tru+0x213b40 (death switch). The tune lists of the DLC 2 thralls hold types 0 / 18..24 only (docs
+// Befund-K14-Schadensarten-0611.md, work/thrall_0611/regen_records_full.txt); [Death] Log 0 = no line.
+void RegenAnswerLine(BYTE *inst, DWORD type, DWORD sub, DWORD flag, DWORD yes, const char *list) {
+    if (!g_deathLog || !P1dLine()) return;
+    const BYTE *brain = P1dBrain(inst);
+    const int hpStep = EnemyHpStep();
+    char who[96];
+    Describe(inst, who, sizeof(who));
+    Log(1, "0.6.24 regen: %s death check type %lu subtype %lu flag %lu (LP %.1f, EnemyHP step %d %s): %s says %s -> %s",
+        who, type, sub, flag & 0xff, brain ? RdFloat(brain + 0x2c64) : 0.0f, hpStep, EnemyHpName(hpStep), list,
+        yes ? "yes" : "no", yes ? "RegenerateDeath (lies, finisher possible)" : "death kind tru+0x213b40 (dies now)");
+}
+
 DWORD __cdecl RegenListHook(BYTE *inst, DWORD type, DWORD sub, DWORD flag) {
     const DWORD ret = reinterpret_cast<DWORD>(_ReturnAddress()) - 5;
     const char *where = ret == kRegenCalls[0] ? kRegenCallWhere[0] : ret == kRegenCalls[1] ? kRegenCallWhere[1]
@@ -5386,10 +5425,13 @@ DWORD __cdecl RegenListHook(BYTE *inst, DWORD type, DWORD sub, DWORD flag) {
                        "ShouldRegenerate yes as the TU 0x8235ed5c (the PC tune list says %s)", who, where, type, sub,
                     flag & 0xff, entry, pc ? "yes too" : "no");
             }
+            if (ret == kRegenCalls[0]) RegenAnswerLine(inst, type, sub, flag, 1, "companion list");
             return 1;
         }
     }
-    return reinterpret_cast<ShouldRegenFn>(kShouldRegen)(inst, type, sub, flag);
+    const DWORD r = reinterpret_cast<ShouldRegenFn>(kShouldRegen)(inst, type, sub, flag);
+    if (ret == kRegenCalls[0]) RegenAnswerLine(inst, type, sub, flag, r & 0xff, "tune list tru+0x27f040");
+    return r;
 }
 
 // ---- H3: T2 at the landing; 1 = done (the function returns), 0 = the PC LandDeath branch
@@ -5853,9 +5895,11 @@ int __cdecl T5Lethal(BYTE *inst, const BYTE *data) {
     if (N4cLine()) {
         char who[96];
         Describe(inst, who, sizeof(who));
-        Log(1, "0.6.6 T5: %s lethal hit type %lu subtype %lu flag %lu (amount %.1f, LP %.1f) with companion, "
-               "ShouldRegenerate no -> death switch kind 7 as the TU 0x82303a74, direction (%.2f, %.2f, %.2f)%s", who,
-            type, sub, flag, amount, lp, v[0], v[1], v[2], type == kT5Type ? " (type 0x19: crossed with (0, 0, -1))" : "");
+        const int hpStep = EnemyHpStep();
+        Log(1, "0.6.6 T5: %s lethal hit type %lu subtype %lu flag %lu (amount %.1f, LP %.1f, EnemyHP step %d %s) with "
+               "companion, ShouldRegenerate no -> death switch kind 7 as the TU 0x82303a74, direction (%.2f, %.2f, %.2f)%s",
+            who, type, sub, flag, amount, lp, hpStep, EnemyHpName(hpStep), v[0], v[1], v[2],
+            type == kT5Type ? " (type 0x19: crossed with (0, 0, -1))" : "");
     }
     return 1;
 }

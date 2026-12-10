@@ -1234,6 +1234,33 @@ the death check, no switch while in Land (0x822f6654); **T4** the companion inst
 field. TruShadowCombat 0.6.6 `[Death] TranslateT5` (jmp at 0x63ad82, 7 bytes): built; ✅ live 2026-11-09 (`0.6.6 T5:` lines
 20:43:56 / 21:52:38.835 / 21:54:13.953, death switch kind 7).
 
+**Which lethal hits regenerate (RGN1, 2026-12-10)** ✅ static: TU T5 re-read (`tools/ppc_dis128.py` 0x823038d8..0x823039e0):
+amount f31 = data+0x4c, type r31 = data+0x50, LP f29 = brain+0x2c64; `fcmpu f29, f31; bgt` -> not lethal; else
+`0x8235ece8(inst, type, [data+0x64], [data+0x6e] != 0)` and `bne 0x82303a7c` = regenerates -> retail path, else kind 7.
+TU ShouldRegenerate 0x8235ece8..0x8235ee80 re-read: brain, tune record 0x822d3d38(brain+0x168), anim words +0x22 / +0x26,
+companion list (+0x40 / +0x44, 12-byte entries) and then the tune record's **inline** list (count +0x64, entries from
++0x68: type +0, subtype +4, flag +8). The DLC 2 lists (`work/thrall_0611/regen_records_full.txt`, Xbox bytes):
+tutorial viking 8 entries {0, 1}, 18, 19, 20, 21, 22, {23, 2}, {24, 2}; yeti {0, 0}, 18..24; companions {2, 0, 0}.
+So the TU kills a thrall at once (T5, kind 7, chunkdoll) when a hit of type **25** (combo kick 130), **26 / 27** (shadow
+moves 251) or **16** (their area, after the splash remap 0x1a -> 0x10) is >= its LP; types 0 / 18..24 lay it down.
+Lethal or not depends on LP: health record +0 / +4 / +8 by the EnemyHP step (0x6e77b0, step 0x6e7710 =
+`[[0xc59264]+0x3ef98]`; TU resets the step to 1 at the DLC start, Befund-DLC-Schwierigkeit-1111). PC logs: tutorial
+viking 1004 / viking 927 / yeti 931 / armoured yeti 943 = 500 / 500 / 750 / 1000 on 30.11. (`crash_3011_2235`),
+250 / 250 / 500 on 21.11., 06.12. and 10.12. -> step 0 (easy) 🔶 (TruLink `read32 [0xc59264]+0x3ef98`; 0.6.24 logs it
+in `0.6.6 T5:` / `0.6.24 regen:`). With 250 the combo 20 + 40 + 60 + 130 kills on the kick and the shadow moves from full
+LP; the Xbox reference of 10.12. 17:13 (LP 500) died from a listed punch (754, LP 50 -> -10) into RegenerateDeath.
+All 10.12. PC T5 lines are types 16 / 25 / 26 / 27 - TU-conform; a "yes" for these types is impossible by the lists
+(pairing a `0.6.3 death` line with an earlier logged type-25 hit, e.g. 17:48:43.973 <- 17:48:39 LP 190 -> 60, is wrong:
+the damage lines are burst-limited and the lethal hit itself was not logged; 0.6.24 logs the asked type at the check).
+**Bug found (0.6.3 - 0.6.23):** the death hook `LethalRegen` (tru+0x2203fb) read the brain as `[[inst+0x2d0]+0x2ec]`
+(one dereference short; the death check and the TU take `[[[inst+0x2d0]]+0x2ec]`, TU 0x8230392c / 0x82303930) - logged
+LP / state were garbage (e.g. LP 2722, 3.9e25, state "none") and T3's Land exception H3b (TU 0x822f6654) never ran, so a
+lethal hit in Land requested RegenerateDeath at once instead of waiting for T2 at the landing. Fixed in 0.6.24.
+Lethal impulse 0x91 in that window (LP <= 0, not yet a death state) kills with kind 7 (0.6.1 = TU 0x82305ba0): C4
+10.12. 19:24:45.785 - .795 (stage 41, mask 0x44 = bit 4 impulse gate off -> Lara's punch sends 0x91 = PC behaviour
+K-1b) and A3 17:47:36 (our exe, gate on; the impulse came outside the physics step after pistol hits type 0 / sub 1 -
+whether the TU's bullets send 0x91 to thralls ⬜).
+
 **Companion instance (T4)**: TU-only 0x822da800(inst, brain) from the enemy init 0x822da970 (PC twin 0x63c190, after
 `call 0x615850` at 0x63c21b) walks the object's child id list through the object table, takes the first object with data
 type **0x3d**, creates a child instance (0x82272998 = PC 0x5bd270), attaches it (0x8226f5c8) and stores the handle in
