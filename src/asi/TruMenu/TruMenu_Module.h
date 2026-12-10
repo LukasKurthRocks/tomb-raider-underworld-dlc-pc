@@ -291,5 +291,9 @@ bool TmLaraSet(const float *p, const char *why);   // Lara to p (SetPlayerPositi
 void TmLaraUnit(char *o, size_t n);           // Lara's own stream unit ("" = none)
 bool TmFlightOn();                            // flight (cheatMode) is on
 bool TmUnitLoaded(const char *unit);          // the stream unit table has it loaded (state 2)
+// 0.23.36 (TRV1b): trigger.go picks the copy of the story point, portal.go logs the engine's sweep pair
+void TmInstUnit(DWORD inst, char *o, size_t n);   // an instance's own stream unit (+0xe0, state 2; "" = not found)
+bool TmIntroPos(LONG intro, float *p, char *unit, size_t un);   // first instance with that intro: position + unit
+bool TmLaraOld(float *p);                     // Lara's old position +0xc0 (segment start of the signal sweep 0x5d2e50)
 
 }  // namespace trumenu

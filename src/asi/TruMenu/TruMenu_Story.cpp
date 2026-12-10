@@ -12,9 +12,12 @@
 //              (those need log.script 1), then flight back off when it was off; one [Story] line with the result.
 //   Portals  - portal.list: the stream portals of every loaded unit (owner -> target, world centre of the quad).
 //              portal.go <unit>: flight on, Lara [Story] PortalDepth units before the portal of her unit towards
-//              <unit>, then through it in 8 frames, and she waits behind it until her own unit is <unit> (one retry,
-//              watchdog 30 s); flight off again when it was off (unit.go only puts her INTO the portal - live 2026-12-09
-//              22:47: the unit change came only when walking through).
+//              <unit>, then through it in 8 frames, and she waits behind it until her own unit is <unit> (watchdog
+//              30 s); flight off again when it was off (unit.go only puts her INTO the portal - live 2026-12-09
+//              22:47: the unit change came only when walking through). 0.23.36 (TRV1b): the walk by position writes
+//              gave no change (live 2026-12-10 01:59) - no change 1 s after it and Lara behind the quad: the game's
+//              own switch 0x5b3a20 through the core's unit.enter, as SIGNAL_HandleStreamLevel 0x5d2aa0 does on a hit
+//              ([Story] PortalSwitch). trigger.go takes the story point's copy of an id (trigger.list id <id>).
 //   Chain    - story.list [1|2], story.go <dlc> <n>, story.step, story.next, story.stop, story.state: the story points
 //              per DLC in play order (kStPoints: checkpoint / trigger / portal, from ENGINE "DLC 1 level chain (PK.1)",
 //              "DLC 2 level chain (PK1-8)" and the live finds of 2026-12-09 / 10). story.next runs checkpoint ->
@@ -41,6 +44,7 @@ const int kStTrigMax = 1024, kStPortalMax = 256;
 TmTrig g_stTrig[kStTrigMax];                 // game thread only (every item of this module runs there)
 TmPortal g_stPortal[kStPortalMax];
 LONG g_stGap = 150, g_stStepFrames = 3, g_stWatchMs = 6000, g_stBackup = 1, g_stDepth = 300;   // [Story]
+LONG g_stSwitch = 1;                         // [Story] PortalSwitch (0.23.36): after the walk the game's own switch
 
 // ---- story roles of known triggers (sources: ENGINE "DLC 1 level chain (PK.1)", "DLC 2 level chain (PK1-8)", live) ----
 struct StRole { LONG intro; const char *role; };
@@ -120,13 +124,14 @@ void StoryScriptLine(const char *line) {
 // ---- the jobs (game thread, one at a time): trigger.go / portal.go ----
 enum StJob { kStNone = 0, kStTrigger, kStPortal };
 struct StRun {
-    int job, phase, step, retries;
+    int job, phase, step;
     LONG frames, lineSeq;
     DWORD start, phaseAt, cineAt;
-    bool flightWas, flightSet, cineSeen, inSeen, done, ok;
+    bool flightWas, flightSet, cineSeen, inSeen, done, ok, switchTried;
     float from[3], to[3];
+    float pc[3], pn[3], side, segMax;        // portal.go: quad centre, unit normal, Lara's start side; engine segment
     TmTrig trig;
-    char target[48], unitAt[48], result[240];
+    char target[48], unitAt[48], result[240], switchWhy[160];
 };
 StRun g_run = {};
 
@@ -216,6 +221,17 @@ void StTrigPoints(const TmTrig &t, const float *laraTp, float *tpIn, float *tpOu
     s += static_cast<float>(g_stGap);
     for (int k = 0; k < 3; ++k) tpOut[k] = tpIn[k] + d[k] * s;
 }
+// 0.23.36 (TRV1b): the engine's own movement of the last frame at this frame tick, |+0x20 - +0xc0|, before TruMenu
+// writes. 0x5b6dc0 (0x5dfdbe) copies +0x20 to +0xc0 at the start of every frame, the signal sweep 0x5d2e50 (0x5dfef0)
+// and the trigger test 0x5cd520 (0x47b00d) test +0xc0 -> +0x20 later in the frame. Near 0 = the engine itself did not
+// move Lara (flight, no stick); it does not tell where in the frame the write lands (Befund-TRV1b-1012.md). The largest
+// value of a walk goes into one [Story] line.
+void StSegNote() {
+    float pos[3], old[3];
+    if (!TmLaraPos(pos) || !TmLaraOld(old)) return;
+    const float d = StDist(pos, old);
+    if (d > g_run.segMax) g_run.segMax = d;
+}
 void StTrigTick(const DWORD now) {
     float lara[3], tp[3];
     const bool have = TmLaraPos(lara);
@@ -238,14 +254,16 @@ void StTrigTick(const DWORD now) {
     if (g_run.phase == 2) {                  // the step in
         const int steps = g_stStepFrames < 1 ? 1 : static_cast<int>(g_stStepFrames);
         float p[3];
+        if (g_run.step > 0) StSegNote();
         ++g_run.step;
         StLerp(g_run.from, g_run.to, static_cast<float>(g_run.step) / steps, p);
         TmLaraSet(p, "trigger.go");
         if (g_run.step < steps) return;
         g_run.phase = 3;
         g_run.phaseAt = now;
-        Log(1, "[Story] trigger.go %ld: stepped in (%d frame(s)) to %.0f %.0f %.0f", g_run.trig.intro, steps, g_run.to[0],
-            g_run.to[1], g_run.to[2]);
+        Log(1, "[Story] trigger.go %ld: stepped in (%d frame(s) of %.0f u) to %.0f %.0f %.0f; the engine's own movement "
+            "per frame (+0xc0 -> +0x20) at most %.0f u", g_run.trig.intro, steps, StDist(g_run.from, g_run.to) / steps, g_run.to[0],
+            g_run.to[1], g_run.to[2], g_run.segMax);
         return;
     }
     // phase 3: watch for a cinematic / a script line; flight off at once when a cinematic starts
@@ -295,17 +313,66 @@ void StPortalNormal(const TmPortal &p, float *nrm) {
     if (len < 1.0e-3f) { nrm[0] = 1.0f; nrm[1] = nrm[2] = 0.0f; return; }
     for (int k = 0; k < 3; ++k) nrm[k] /= len;
 }
+// 0.23.36 (TRV1b): after the walk, Lara behind the portal (her signed distance to the quad plane, units on the target's
+// side); the game's own switch is only asked for there
+float StPortalBehind() {
+    float lara[3];
+    if (!TmLaraPos(lara)) return 0.0f;
+    const float d[3] = {lara[0] - g_run.pc[0], lara[1] - g_run.pc[1], lara[2] - g_run.pc[2]};
+    return -StDot(d, g_run.pn) * g_run.side;
+}
+// 0.23.36 (TRV1b) phase 3 / 4: no unit change after the walk (live 2026-12-10 01:59, twice 8 frames through the quad of
+// dlc2_hall_machine_ceremony, "no unit change"): a position write is no movement for the engine - the unit change comes
+// only from the signal sweep 0x5d2e50 +0xc0 -> +0x20 (0x5b6dc0 sets +0xc0 = +0x20 at every frame start) or from
+// SIGNAL_HandleStreamLevel 0x5d2aa0's call INSTANCE_SetCurrentStreamUnitID 0x5b3a20(player, target) (0x5d2c31 / 0x5d2c0f).
+// [Story] PortalSwitch 1: the core's unit.enter makes that same call (its B1 byte checks 0x5b3a20 / 0x5dfc88 / 0x5d3001
+// and guards; it waits for +0xc0 = +0x20 itself), the game loop 0x5dfc88 then runs MoveInto as after a walk.
+void StPortalSwitch(const DWORD now) {
+    const float behind = StPortalBehind();
+    char unit[48], o[200];
+    TmLaraUnit(unit, sizeof(unit));
+    if (!g_stSwitch) {
+        if (now - g_run.phaseAt < 3000) return;
+        StJobEnd(false, "no unit change 3 s after the walk (Lara in %s, %.0f u behind the portal); [Story] PortalSwitch 0 - "
+                 "no game switch", unit[0] ? unit : "-", behind);
+        return;
+    }
+    if (now - g_run.phaseAt < 1000) return;   // the walk's own change would have come by now
+    if (behind < 30.0f) {
+        StJobEnd(false, "no unit change after the walk and Lara is not behind the portal (%.0f u) - no game switch", behind);
+        return;
+    }
+    g_run.switchTried = true;
+    const bool ok = ItemRunNow("unit.enter", g_run.target, o, sizeof(o));
+    strncpy_s(g_run.switchWhy, sizeof(g_run.switchWhy), o, _TRUNCATE);
+    Log(1, "[Story] portal.go %s: no unit change %lu ms after the walk (Lara in %s, %.0f u behind the portal) - the game's "
+        "own switch: unit.enter %s -> %s%.150s", g_run.target, now - g_run.phaseAt, unit[0] ? unit : "-", behind,
+        g_run.target, ok ? "" : "REFUSED: ", o);
+    if (!ok) {
+        StJobEnd(false, "walked through, no unit change; unit.enter refused: %.150s", o);
+        return;
+    }
+    g_run.phase = 4;
+    g_run.phaseAt = now;
+}
 void StPortalTick(const DWORD now) {
     const int kSteps = 8;
     char unit[48];
     TmLaraUnit(unit, sizeof(unit));
     if (unit[0] && !_stricmp(unit, g_run.target)) {
-        StJobEnd(true, "Lara's unit is %s now (%.1f s, %d retry)", unit, (now - g_run.start) / 1000.0, g_run.retries);
+        StJobEnd(true, "Lara's unit is %s now (%.1f s, %s)", unit, (now - g_run.start) / 1000.0,
+                 g_run.switchTried ? "walk + the game's own switch unit.enter" : "by the walk");
         return;
     }
     if (now - g_run.start > 30000) {
-        StJobEnd(false, "watchdog 30 s: Lara's unit is still %s (phase %d) - walk through by hand or level.load",
-                 unit[0] ? unit : "-", g_run.phase);
+        StJobEnd(false, "watchdog 30 s: Lara's unit is still %s (phase %d)%s%.120s - walk through by hand or level.load",
+                 unit[0] ? unit : "-", g_run.phase, g_run.switchWhy[0] ? "; unit.enter: " : "", g_run.switchWhy);
+        return;
+    }
+    if (g_run.phase == 4) {                  // unit.enter called / waiting: the core's [Unit] lines tell the rest
+        if (now - g_run.phaseAt < 7000) return;
+        StJobEnd(false, "unit.enter answered (%.100s), but the main unit is still %s after 7 s (see the [Unit] lines)",
+                 g_run.switchWhy, unit[0] ? unit : "-");
         return;
     }
     if (g_run.phase == 0) {
@@ -322,22 +389,19 @@ void StPortalTick(const DWORD now) {
     }
     if (g_run.phase == 2) {                  // through it
         float p[3];
+        if (g_run.step > 0) StSegNote();
         ++g_run.step;
         StLerp(g_run.from, g_run.to, static_cast<float>(g_run.step) / kSteps, p);
         TmLaraSet(p, "portal.go");
         if (g_run.step < kSteps) return;
         g_run.phase = 3;
         g_run.phaseAt = now;
-        Log(1, "[Story] portal.go %s: through the portal (%d frames), waits for the unit change", g_run.target, kSteps);
+        Log(1, "[Story] portal.go %s: through the portal (%d frames of %.0f u), waits for the unit change; the engine's own "
+            "movement per frame (+0xc0 -> +0x20) at most %.0f u", g_run.target, kSteps, StDist(g_run.from, g_run.to) / kSteps,
+            g_run.segMax);
         return;
     }
-    // phase 3: behind the portal; one retry after 3 s (back and through again)
-    if (now - g_run.phaseAt < 3000 || g_run.retries >= 1) return;
-    ++g_run.retries;
-    g_run.phase = 1;
-    g_run.step = 0;
-    Log(1, "[Story] portal.go %s: no unit change 3 s after the portal (Lara in %s) - once more", g_run.target,
-        unit[0] ? unit : "-");
+    StPortalSwitch(now);                     // phase 3: behind the portal, the game's own switch after 1 s
 }
 
 // ---- the story points per DLC (play order) ----
@@ -469,7 +533,7 @@ void StChainStop(_Printf_format_string_ const char *fmt, ...) {
     g_ch.active = false;
     Log(1, "[Story] chain stopped: %s", g_ch.why);
 }
-bool StTriggerArm(long id, char *o, size_t n);
+bool StTriggerArm(long id, int copy, char *o, size_t n);
 bool StPortalArm(const char *unit, char *o, size_t n);
 void StChainBegin(int idx, bool untilEvent) {
     g_ch.active = true;
@@ -565,7 +629,7 @@ void StChainTick(const DWORD now) {
             g_ch.frames = 0;
             return;
         }
-        ok = p.kind == 't' ? StTriggerArm(p.id, o, sizeof(o)) : StPortalArm(p.to, o, sizeof(o));
+        ok = p.kind == 't' ? StTriggerArm(p.id, 0, o, sizeof(o)) : StPortalArm(p.to, o, sizeof(o));
         Log(1, "[Story] %s: %s -> %s%.160s", t, p.kind == 't' ? "trigger.go" : "portal.go", ok ? "" : "FAILED: ", o);
         if (!ok) { StChainStop("%s: %.150s", t, o); return; }
         g_ch.phase = 4;
@@ -583,8 +647,85 @@ void StChainTick(const DWORD now) {
     StChainPointDone(p, g_run.result);
 }
 
+// ---- 0.23.36 (TRV1b): the copies of one trigger id ----
+// Several volumes can carry the same intro id (live 2026-12-10 01:53: trigger.go 11448 took the nearest copy, stepped in
+// "Lara in: yes", no cinematic - the owner's scene 9611 came from the 11448 he walked into before checkpoint 9608). The
+// story point's copy: only copies in the story point's unit (when any is there), of those the nearest to the checkpoint
+// before the point in kStPoints (where the owner came from), else the nearest to Lara. trigger.go <id> <k> takes copy k.
+const int kStCopyMax = 16;
+struct StCopy { int idx; float dLara, dCp; bool sameUnit; char unit[48]; };
+struct StCopySet {
+    int n, pick;
+    long cp;                                 // the story checkpoint before the point (0 = none)
+    bool haveCp, anySame;
+    float cpPos[3];
+    const char *storyUnit;                   // the story point's unit (nullptr = the id is no story point)
+    char cpUnit[48], how[120];
+    StCopy c[kStCopyMax];
+};
+StCopySet g_stCopies;                        // game thread only
+void StStoryCtx(long id, StCopySet *s) {
+    s->storyUnit = nullptr;
+    s->cp = 0;
+    for (int i = 0; i < kStPointN; ++i) {
+        if (kStPoints[i].kind != 't' || kStPoints[i].id != id) continue;
+        s->storyUnit = kStPoints[i].unit;
+        for (int j = i - 1; j >= 0 && kStPoints[j].dlc == kStPoints[i].dlc; --j) {
+            if (kStPoints[j].kind != 'c') continue;
+            s->cp = kStPoints[j].id;
+            return;
+        }
+        return;
+    }
+}
+int StCopyDistPick(const StCopySet &s) {
+    int best = -1;
+    for (int i = 0; i < s.n; ++i) {
+        if (s.anySame && !s.c[i].sameUnit) continue;
+        const float d = s.haveCp ? s.c[i].dCp : s.c[i].dLara, bd = best < 0 ? 0.0f : s.haveCp ? s.c[best].dCp : s.c[best].dLara;
+        if (best < 0 || d < bd) best = i;
+    }
+    return best;
+}
+// k = the entries of g_stTrig; copy 1 .. n = that copy, 0 = the story point's copy
+bool StCopiesFind(long id, int k, const float *tp, int copy, StCopySet *s) {
+    memset(s, 0, sizeof(*s));
+    s->pick = -1;
+    StStoryCtx(id, s);
+    s->haveCp = s->cp && TmIntroPos(s->cp, s->cpPos, s->cpUnit, sizeof(s->cpUnit));
+    for (int i = 0; i < k && s->n < kStCopyMax; ++i) {
+        if (g_stTrig[i].intro != id || !g_stTrig[i].known) continue;
+        StCopy &c = s->c[s->n++];
+        c.idx = i;
+        c.dLara = StDist(tp, g_stTrig[i].pos);
+        c.dCp = s->haveCp ? StDist(s->cpPos, g_stTrig[i].pos) : -1.0f;
+        TmInstUnit(g_stTrig[i].inst, c.unit, sizeof(c.unit));
+        c.sameUnit = s->storyUnit && c.unit[0] && !_stricmp(c.unit, s->storyUnit);
+        if (c.sameUnit) s->anySame = true;
+    }
+    if (!s->n) return false;
+    if (copy > 0) {
+        s->pick = copy <= s->n ? copy - 1 : -1;
+        Out(s->how, sizeof(s->how), "copy %d of %d asked", copy, s->n);
+        return s->pick >= 0;
+    }
+    s->pick = StCopyDistPick(*s);
+    Out(s->how, sizeof(s->how), "%s%s", s->anySame ? "in the story point's unit, " : "",
+        s->haveCp ? "nearest to the story checkpoint" : s->cp ? "nearest to Lara (story checkpoint not loaded)" : "nearest to Lara");
+    return s->pick >= 0;
+}
+void StCopyLog(long id, const StCopySet &s) {
+    for (int i = 0; i < s.n; ++i) {
+        const TmTrig &t = g_stTrig[s.c[i].idx];
+        Log(1, "[Story]   %ld copy %d/%d in %s: %s %s en %d pl %d centre %.0f %.0f %.0f, %.0f u from Lara, %s %.0f u%s", id, i + 1,
+            s.n, s.c[i].unit[0] ? s.c[i].unit : "?", t.name, t.plane ? "plane" : t.shape == 2 ? "sphere" : "box",
+            t.enabled ? 1 : 0, t.player ? 1 : 0, t.pos[0], t.pos[1], t.pos[2], s.c[i].dLara,
+            s.haveCp ? "from story CP" : "story CP", s.haveCp ? s.c[i].dCp : 0.0f, i == s.pick ? " <- trigger.go" : "");
+    }
+}
+
 // ---- items ----
-bool StTriggerArm(long id, char *o, size_t n) {
+bool StTriggerArm(long id, int copy, char *o, size_t n) {
     char why[160];
     const int k = TmTriggers(g_stTrig, kStTrigMax, why, sizeof(why));
     if (k < 0) { Out(o, n, "%s", why); return false; }
@@ -592,14 +733,20 @@ bool StTriggerArm(long id, char *o, size_t n) {
     if (!TmLaraPos(lara)) { Out(o, n, "no Lara position"); return false; }
     memcpy(tp, lara, sizeof(tp));
     tp[2] += kStLift;
-    int best = -1;
-    float bestD = 0.0f;
-    for (int i = 0; i < k; ++i) {
-        if (g_stTrig[i].intro != id || !g_stTrig[i].known) continue;
-        const float d = StDist(tp, g_stTrig[i].pos);
-        if (best < 0 || d < bestD) { best = i; bestD = d; }
+    StCopySet &cs = g_stCopies;
+    if (!StCopiesFind(id, k, tp, copy, &cs)) {
+        if (!cs.n) Out(o, n, "trigger %ld is not in the trigger lists of the loaded units (%d listed)", id, k);
+        else Out(o, n, "trigger %ld has %d cop%s (trigger.list id %ld), no copy %d", id, cs.n, cs.n == 1 ? "y" : "ies", id, copy);
+        return false;
     }
-    if (best < 0) { Out(o, n, "trigger %ld is not in the trigger lists of the loaded units (%d listed)", id, k); return false; }
+    const int best = cs.c[cs.pick].idx;
+    const float bestD = cs.c[cs.pick].dLara;
+    char cpText[96] = "";
+    if (cs.cp) Out(cpText, sizeof(cpText), "; story checkpoint %ld %s%s", cs.cp, cs.haveCp ? "in " : "not loaded",
+                   cs.haveCp ? (cs.cpUnit[0] ? cs.cpUnit : "?") : "");
+    Log(1, "[Story] trigger.go %ld: %d cop%s, takes copy %d in %s (%s)%s", id, cs.n, cs.n == 1 ? "y" : "ies", cs.pick + 1,
+        cs.c[cs.pick].unit[0] ? cs.c[cs.pick].unit : "?", cs.how, cpText);
+    if (cs.n > 1) StCopyLog(id, cs);
     char target[48];
     Out(target, sizeof(target), "trigger.go %ld", id);
     if (!StJobStart(kStTrigger, target, o, n)) return false;
@@ -617,7 +764,8 @@ bool StTriggerArm(long id, char *o, size_t n) {
         t.player ? 1 : 0, t.pos[0], t.pos[1], t.pos[2], t.shape == 2 ? "radius" : "half", t.shape == 2 ? t.radius : t.ext[0],
         t.ext[1], t.ext[2], lara[0], lara[1], lara[2], bestD, g_run.from[0], g_run.from[1], g_run.from[2], g_run.to[0],
         g_run.to[1], g_run.to[2], role ? "; story: " : "", role ? role : "");
-    Out(o, n, "trigger.go %ld: outside %.0f %.0f %.0f, then in over %ld frame(s); result in TruMenu.log ([Story])%s%s", id,
+    Out(o, n, "trigger.go %ld (copy %d/%d in %s, %s): outside %.0f %.0f %.0f, then in over %ld frame(s); result in "
+        "TruMenu.log ([Story])%s%s", id, cs.pick + 1, cs.n, cs.c[cs.pick].unit[0] ? cs.c[cs.pick].unit : "?", cs.how,
         g_run.from[0], g_run.from[1], g_run.from[2], g_stStepFrames, t.enabled ? "" : " - NOTE: the trigger is disabled",
         t.player ? "" : " - NOTE: not tested against the player (+0x24 bit 30)");
     return true;
@@ -637,12 +785,16 @@ bool StPortalArm(const char *unit, char *o, size_t n) {
     for (int k = 0; k < 3; ++k) {
         g_run.from[k] = p.centre[k] + nrm[k] * side * depth;
         g_run.to[k] = p.centre[k] - nrm[k] * side * depth;
+        g_run.pc[k] = p.centre[k];
+        g_run.pn[k] = nrm[k];
     }
+    g_run.side = side;
     Log(1, "[Story] portal.go %s: portal of %s, centre %.0f %.0f %.0f, normal %.2f %.2f %.2f; Lara %.0f %.0f %.0f in %s; "
         "from %.0f %.0f %.0f through to %.0f %.0f %.0f", unit, p.owner, p.centre[0], p.centre[1], p.centre[2], nrm[0],
         nrm[1], nrm[2], lara[0], lara[1], lara[2], g_run.unitAt[0] ? g_run.unitAt : "-", g_run.from[0], g_run.from[1],
         g_run.from[2], g_run.to[0], g_run.to[1], g_run.to[2]);
-    Out(o, n, "portal.go %s: through the portal of %s; waits for the unit change (TruMenu.log [Story])", unit, p.owner);
+    Out(o, n, "portal.go %s: through the portal of %s; waits for the unit change%s (TruMenu.log [Story])", unit, p.owner,
+        g_stSwitch ? ", else the game's own switch (unit.enter)" : "");
     return true;
 }
 
@@ -651,9 +803,35 @@ void ValStTrigList(char *o, size_t n) {
     const int k = TmTriggers(g_stTrig, 0, why, sizeof(why));
     Out(o, n, "%s", k < 0 ? why : "trigger.list [n] [all]: the n nearest (default 8)");
 }
+// 0.23.36 (TRV1b): trigger.list id <intro id> - every copy of one id, which one trigger.go takes and why
+bool StTrigListId(long id, char *o, size_t n) {
+    char why[160];
+    const int k = TmTriggers(g_stTrig, kStTrigMax, why, sizeof(why));
+    if (k < 0) { Out(o, n, "%s", why); return false; }
+    float lara[3], tp[3] = {0, 0, 0};
+    if (TmLaraPos(lara)) { memcpy(tp, lara, sizeof(tp)); tp[2] += kStLift; }
+    StCopySet &cs = g_stCopies;
+    StCopiesFind(id, k, tp, 0, &cs);
+    if (!cs.n) { Out(o, n, "trigger %ld is not in the trigger lists of the loaded units (%d listed)", id, k); return false; }
+    Log(1, "[Story] trigger.list id %ld: %d cop%s; trigger.go takes copy %d (%s)", id, cs.n, cs.n == 1 ? "y" : "ies",
+        cs.pick + 1, cs.how);
+    StCopyLog(id, cs);
+    size_t used = 0;
+    o[0] = 0;
+    StAppend(o, n, &used, "%ld: %d cop%s, trigger.go takes %d (%s):", id, cs.n, cs.n == 1 ? "y" : "ies", cs.pick + 1, cs.how);
+    for (int i = 0; i < cs.n; ++i)
+        StAppend(o, n, &used, " %d %s %.0fu%s;", i + 1, cs.c[i].unit[0] ? cs.c[i].unit : "?", cs.c[i].dLara,
+                 g_stTrig[cs.c[i].idx].enabled ? "" : " off");
+    return true;
+}
 bool RunStTrigList(const char *arg, char *o, size_t n) {
     int show = 8;
     bool all = false;
+    if (arg && !_strnicmp(arg, "id ", 3)) {
+        const long id = strtol(arg + 3, nullptr, 10);
+        if (id <= 0) { Out(o, n, "usage: trigger.list id <intro id>"); return false; }
+        return StTrigListId(id, o, n);
+    }
     if (arg && arg[0]) {
         show = atoi(arg);
         all = strstr(arg, "all") != nullptr;
@@ -683,14 +861,19 @@ bool RunStTrigList(const char *arg, char *o, size_t n) {
         const TmTrig &t = g_stTrig[order[r]];
         const char *role = StRoleOf(t.intro);
         const int in = have && t.known ? StInside(t, tp) : 0;
-        Log(1, "[Story]   %ld %s %s %s en %d pl %d centre %.0f %.0f %.0f %s %.0f %.0f %.0f d %.0f in %d%s%s", t.intro,
-            StKindText(t), t.name, t.plane ? "plane" : t.shape == 2 ? "sphere" : t.shape == 1 ? "box" : "?",
+        int copies = 0;                      // 0.23.36 (TRV1b): entries with the same id (trigger.list id <id>)
+        for (int j = 0; j < k; ++j)
+            if (g_stTrig[j].intro == t.intro) ++copies;
+        char tu[48];
+        TmInstUnit(t.inst, tu, sizeof(tu));
+        Log(1, "[Story]   %ld %s %s %s en %d pl %d centre %.0f %.0f %.0f %s %.0f %.0f %.0f d %.0f in %d unit %s copies %d%s%s",
+            t.intro, StKindText(t), t.name, t.plane ? "plane" : t.shape == 2 ? "sphere" : t.shape == 1 ? "box" : "?",
             t.enabled ? 1 : 0, t.player ? 1 : 0, t.pos[0], t.pos[1], t.pos[2], t.shape == 2 ? "r" : "half",
-            t.shape == 2 ? t.radius : t.ext[0], t.ext[1], t.ext[2], dist[order[r]], in, role ? " story: " : "",
-            role ? role : "");
+            t.shape == 2 ? t.radius : t.ext[0], t.ext[1], t.ext[2], dist[order[r]], in, tu[0] ? tu : "?", copies,
+            role ? " story: " : "", role ? role : "");
         if (r < show)
-            StAppend(o, n, &used, " %ld %s %.0fu%s%s;", t.intro, t.name, dist[order[r]], in ? " IN" : "",
-                     role ? " (story)" : "");
+            StAppend(o, n, &used, " %ld %s %.0fu%s%s%s;", t.intro, t.name, dist[order[r]], in ? " IN" : "",
+                     role ? " (story)" : "", copies > 1 ? " (copies)" : "");
     }
     return true;
 }
@@ -726,8 +909,9 @@ void ValStGo(char *o, size_t n) {
 bool RunStTrigGo(const char *arg, char *o, size_t n) {
     char *end = nullptr;
     const long id = arg ? strtol(arg, &end, 10) : 0;
-    if (id <= 0) { Out(o, n, "usage: trigger.go <intro id> (trigger.list)"); return false; }
-    return StTriggerArm(id, o, n);
+    if (id <= 0) { Out(o, n, "usage: trigger.go <intro id> [copy] (trigger.list, trigger.list id <intro id>)"); return false; }
+    const long copy = end ? strtol(end, nullptr, 10) : 0;
+    return StTriggerArm(id, copy > 0 && copy <= kStCopyMax ? static_cast<int>(copy) : 0, o, n);
 }
 bool RunStPortalGo(const char *arg, char *o, size_t n) {
     char unit[48];
@@ -817,6 +1001,7 @@ void StReadOptions(const char *ini) {
     g_stWatchMs = OptInt(ini, "Story", "WatchMs");
     g_stBackup = OptInt(ini, "Story", "Backup");
     g_stDepth = OptInt(ini, "Story", "PortalDepth");
+    g_stSwitch = OptInt(ini, "Story", "PortalSwitch") ? 1 : 0;
     if (g_stGap < 20) g_stGap = 20;
     if (g_stGap > 2000) g_stGap = 2000;
     if (g_stStepFrames < 1) g_stStepFrames = 1;
@@ -833,8 +1018,8 @@ void StStart() {
     const int t = TmTriggers(g_stTrig, 0, why, sizeof(why));
     const int p = TmPortals(g_stPortal, 0, why, sizeof(why));
     Log(1, "[Story] module Story: triggers %s, portals %s, %d story points, [Story] OutsideGap %ld, StepFrames %ld, WatchMs "
-        "%ld, Backup %ld, PortalDepth %ld", t < 0 ? "off" : "ok", p < 0 ? "off" : "ok", kStPointN, g_stGap, g_stStepFrames,
-        g_stWatchMs, g_stBackup, g_stDepth);
+        "%ld, Backup %ld, PortalDepth %ld, PortalSwitch %ld", t < 0 ? "off" : "ok", p < 0 ? "off" : "ok", kStPointN, g_stGap,
+        g_stStepFrames, g_stWatchMs, g_stBackup, g_stDepth, g_stSwitch);
 }
 void StoryTick() {
     const DWORD now = GetTickCount();
@@ -879,18 +1064,25 @@ const OptDef kStoryOpts[] = {   TRUMENU_MODULE_TABLE(Story, OPTS)
     {"Story", "Backup", "1", "0.23.35 (TRV1): 1 = save.backup story_d<dlc>_<n> before every story point (story.go / .next / "
                              ".step); 0 = none"},
     {"Story", "PortalDepth", "300", "0.23.35 (TRV1, portal.go): units before / behind the portal quad (50 .. 3000)"},
+    {"Story", "PortalSwitch", "1", "0.23.36 (TRV1b, portal.go): 1 = no unit change 1 s after the walk -> the game's own "
+                                   "switch (unit.enter, needs [Cheat] Experimental=1); 0 = the walk only"},
 };
 const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"trigger.list", "action", "0.23.35 [n] [all]: the trigger planes / volumes of the loaded units, nearest first - intro "
                                "id, kind, world centre and size as the debug view draws them, distance, Lara in; n in the "
-                               "answer (default 8), all in TruMenu.log ([Story])", true, ValStTrigList, RunStTrigList},
-    {"trigger.go", "action", "0.23.35 <intro id>: Lara (flight) just outside the trigger on her side, then a short step in "
-                             "([Story] StepFrames) so the enter fires; watches [Story] WatchMs for a cinematic / objective "
-                             "line; flight off again when it was off", true, ValStGo, RunStTrigGo},
+                               "answer (default 8), all in TruMenu.log ([Story]); 0.23.36: unit and copies per row, "
+                               "'id <intro id>' = every copy of that id and the one trigger.go takes", true, ValStTrigList,
+     RunStTrigList},
+    {"trigger.go", "action", "0.23.35 <intro id> [copy]: Lara (flight) just outside the trigger on her side, then a short "
+                             "step in ([Story] StepFrames) so the enter fires; watches [Story] WatchMs for a cinematic / "
+                             "objective line; flight off again when it was off. 0.23.36: of several copies the story "
+                             "point's (its unit, nearest to the checkpoint before it), else the nearest; [copy] = that one",
+     true, ValStGo, RunStTrigGo},
     {"portal.list", "action", "0.23.35: the stream portals of the loaded units (owner -> target, centre); Lara's unit's in "
                               "the answer, all in TruMenu.log", true, ValStPortalList, RunStPortalList},
     {"portal.go", "action", "0.23.35 <unit>: flight on, before the portal of Lara's unit towards <unit>, through it, waits "
-                            "until her unit is <unit> (one retry, watchdog 30 s), flight off again when it was off", true,
+                            "until her unit is <unit> (watchdog 30 s), flight off again when it was off. 0.23.36: no "
+                            "change 1 s after the walk -> the game's own switch unit.enter ([Story] PortalSwitch)", true,
      ValStGo, RunStPortalGo},
     {"story.list", "action", "0.23.35 [1|2]: the story points of a DLC in play order (checkpoint / trigger / portal)", false,
      ValStList, RunStList},

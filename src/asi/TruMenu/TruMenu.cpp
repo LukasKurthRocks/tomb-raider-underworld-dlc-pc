@@ -63794,6 +63794,37 @@ bool TmFlightOn() {
     return g_flight || (ReadByte(kCheatMode, &cheatMode) && cheatMode != 0);
 }
 bool TmUnitLoaded(const char *unit) { return PosUnitLoaded(unit); }
+// 0.23.36 (TRV1b): an instance's own stream unit (+0xe0 -> the unit table, state 2 only; "" = not found), the first
+// instance with an intro id (world position + its unit; the same lookup as player.goto) and Lara's old position +0xc0
+// (the start of the signal sweep +0xc0 -> +0x20 of 0x5d2e50; 0x5b6dc0 copies +0x20 there at the start of the frame)
+void TmInstUnit(DWORD inst, char *o, size_t n) {
+    o[0] = 0;
+    DWORD id = 0;
+    if (!g_unitOk || !inst || !ReadDword(inst + 0xe0, &id)) return;
+    for (DWORD e = kStreamUnits; e < kStreamUnitsEnd; e += kStreamUnitSize) {
+        DWORD eid = 0, state = 0;
+        if (!ReadDword(e, &eid) || eid != id || !ReadDword(e + 4, &state) || (state & 0xff) != 2) continue;
+        if (!ReadString(e + 0xc, o, n)) o[0] = 0;
+        return;
+    }
+}
+bool TmIntroPos(LONG intro, float *p, char *unit, size_t un) {
+    DWORD found = 0;
+    unit[0] = 0;
+    if (intro <= 0) return false;
+    ForInstances([&](const InstInfo &x) {
+        if (x.intro != intro) return true;
+        found = x.addr;
+        return false;
+    });
+    if (!found || !ReadFloats(found + kInstancePosition, p, 3) || !DvFinite(p, 3)) return false;
+    TmInstUnit(found, unit, un);
+    return true;
+}
+bool TmLaraOld(float *p) {
+    DWORD player = 0;
+    return ReadDword(kPlayerPtr, &player) && player && ReadFloats(player + 0xc0, p, 3) && DvFinite(p, 3);
+}
 // game thread (queued): pos.portal <unit>
 bool RunPosPortal(const char *arg, char *o, size_t n) {
     if (!g_posOk || !g_dvPortalOk) {
