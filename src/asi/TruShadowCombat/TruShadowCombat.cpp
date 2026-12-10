@@ -157,6 +157,10 @@
 //    0x85b15c), regeneration list (0x6203e4 / 0x6824b9 / 0x6826d3), Land (0x65b181 + 0x858c90), T5 (0x63ad82). With
 //    that proof the plugin's own hook of the part is not placed and the part logs "in the exe (stage 43, bit n, on /
 //    off)" (no "does not match" lines); start lines "0.6.26 stage part 43/bitN", the stage poll names bits 8..13.
+// 33. 0.6.27 (CMB3, recognition and log only): the proposed exe stage 44 `melee` (bits 14 / 15, same entry form) -
+//    T-M1 + T-M2 when the jump table entries 0 / 5 (0x66672c / 0x666740) and the jump 0x65c9ea all lead to bit-0x40
+//    entries, T-M3 when the vtable entry 0x859160 is a bit-0x80 entry: the plugin's 0.6.4 / H5 hooks are not placed
+//    then ("in the exe (stage 44, bit n, on / off)"); start lines "0.6.27 stage part 44/bit14 / 44/bit15".
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -174,7 +178,8 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.26 (CMB3: exe stage 43 death recognised per part - 33 / 34 / 38 / "
+const char kVersion[] = "TruShadowCombat 0.6.27 (CMB3: exe stage 44 melee recognised - T-M1 + T-M2 / T-M3 step back "
+                        "with proof; 0.6.26 CMB3: exe stage 43 death recognised per part - 33 / 34 / 38 / "
                         "regeneration list / Land / T5 step back with proof; 0.6.25 LOG1: every exe stage part visible - start line per stage part, "
                         "read-only poll of the stage masks / cells, damage probe on up.dmg, chain log texts fixed, "
                         "[Conditions] Exe538 removed; 0.6.24 RGN1: death hook reads the brain as the game (Land exception H3b "
@@ -4164,22 +4169,33 @@ bool Stage43Slot(DWORD slot, BYTE bit) {
     return IsStage43Entry(Rd(reinterpret_cast<const void *>(slot)), bit);
 }
 
-// "in the exe (stage 43, bit n, on / off)"; bit = the part's bit in the mask's second byte
-void Stage43Verdict(BYTE bit, char *out, size_t size) {
+// "in the exe (stage s, bit n, on / off)"; bit = the part's bit in the mask's second byte (stage 43: 0x01..0x20,
+// 0.6.27 stage 44 `melee`: 0x40 T-M1 + T-M2, 0x80 T-M3 - same entry form)
+void StageByteVerdict(int stage, BYTE bit, char *out, size_t size) {
     int n = 8;
     for (BYTE b = bit; b > 1; b >>= 1) ++n;
-    _snprintf_s(out, size, _TRUNCATE, "in the exe (stage 43, bit %d, %s)", n,
+    _snprintf_s(out, size, _TRUNCATE, "in the exe (stage %d, bit %d, %s)", stage, n,
                 (ExeStageMask() & (static_cast<DWORD>(bit) << 8)) ? "on" : "off");
 }
 
-// one line per stage 43 part that made this plugin step back
-void Stage43Line(const char *ver, BYTE bit, const char *part, const char *where) {
+void Stage43Verdict(BYTE bit, char *out, size_t size) {
+    StageByteVerdict(43, bit, out, size);
+}
+
+// one line per stage part that made this plugin step back
+void StageByteLine(int stage, const char *ver, BYTE bit, const char *part, const char *where) {
     char v[64];
-    Stage43Verdict(bit, v, sizeof(v));
+    StageByteVerdict(stage, bit, v, sizeof(v));
     Log(1, "%s %s: %s - %s goes into .tucmb, this plugin steps back (the exe's mask bit is the switch, not the .ini)", ver,
         part, v, where);
 }
+
+void Stage43Line(const char *ver, BYTE bit, const char *part, const char *where) {
+    StageByteLine(43, ver, bit, part, where);
+}
+const BYTE kS44Melee = 0x40, kS44Int = 0x80;   // 0.6.27 (CMB3): stage 44 `melee`
 bool g_s43N33 = false, g_s43N34 = false, g_s43F38 = false, g_s43Regen = false, g_s43Land = false, g_s43T5 = false;
+bool g_s44Melee = false, g_s44Int = false;
 
 const char *PartState(bool placed, bool stage43) {
     return stage43 ? "in the exe (stage 43)" : placed ? "on" : "OFF";
@@ -4760,6 +4776,16 @@ __declspec(naked) void MeleeEnterStub() {
 }
 
 void SetupMelee() {
+    // 0.6.27 (CMB3): the proposed exe stage 44 `melee` owns T-M1 (jump table entries 0 / 5) and T-M2 (jump at
+    // tru+0x25c9ea) when all three targets start with `test byte ptr [<.tucmb mask + 1>], 0x40`
+    g_s44Melee = Stage43Slot(kMeleeJumpTable, kS44Melee) && Stage43Slot(kMeleeJumpTable + 5 * 4, kS44Melee) &&
+                 Stage43Branch(kMeleeEnterSite, kS44Melee);
+    if (g_s44Melee) {
+        StageByteLine(44, "0.6.27 melee", kS44Melee, "MeleeAttack T-M1 (messages 0x15 / 0x8a / 0xbe only without data, TU "
+                      "0x82330d40) + T-M2 (Enter: brain+0xc |= 1, TU 0x8232fb48)",
+                      "the jump table entries 0 / 5 at tru+0x26672c and the jump tru+0x25c9ea");
+        return;
+    }
     if (!g_meleeTranslate) {
         Log(1, "0.6.4 melee: [Melee] Translate=0 - MeleeAttack tru+0x25c7b0 / tru+0x266350 untouched (PC = retail)");
         return;
@@ -5801,8 +5827,12 @@ void SetupCompanion() {
          "FinishAttack -> tru+0x270400, else -1)"},
         {kStateValue, "8b442404 85c0 7501 c3 8b4004 c3", "tru+0x270400: state ? [state+4] : 0"},
     };
-    if (statesOk && FactsOk(h5, sizeof(h5) / sizeof(h5[0]), "H5") &&
-        WriteSlot(kMeleeIntSlot, reinterpret_cast<const void *>(&MeleeIntHook)))
+    g_s44Int = Stage43Slot(kMeleeIntSlot, kS44Int);       // 0.6.27 (CMB3): stage 44 `melee` T-M3
+    if (g_s44Int)
+        StageByteLine(44, "0.6.27 H5", kS44Int, "MeleeAttack T-M3: Vaulted / RegenerateDeath (companion) may interrupt (TU "
+                      "0x82330830)", "the vtable entry 0x859160");
+    else if (statesOk && FactsOk(h5, sizeof(h5) / sizeof(h5[0]), "H5") &&
+             WriteSlot(kMeleeIntSlot, reinterpret_cast<const void *>(&MeleeIntHook)))
         g_h5 = true;
 
     Log(1, "0.6.5: H6 notification 34 %s, H7 / H8 finisher 38 %s / %s, H1 regeneration list %s (%d of 3 calls), "
@@ -5812,7 +5842,8 @@ void SetupCompanion() {
         PartState(g_h6, g_s43N34), PartState(g_h7, g_s43F38), PartState(g_h8, g_s43F38), PartState(g_h1 != 0, g_s43Regen),
         g_h1, PartState(g_h4, g_s43Land), PartState(g_landHooked, g_s43Land),
         g_s43Land ? "in the exe (stage 43)"
-                  : g_landHooked && g_deathHooked ? "on" : "OFF (needs T2 and the 0.6.3 death hook)", g_h5 ? "on" : "OFF",
+                  : g_landHooked && g_deathHooked ? "on" : "OFF (needs T2 and the 0.6.3 death hook)",
+        g_s44Int ? "in the exe (stage 44)" : g_h5 ? "on" : "OFF",
         g_notify34, g_notify38, g_regenList, g_translateLand, g_notify33, g_meleeInterrupt);
 }
 
@@ -8144,7 +8175,8 @@ const char *const kCmbBitName[16] = {"reserved", "reserved", "Limit8 (stage 38)"
                                      "impulse gate (stage 41)", "hit speed (stage 41)", "state1004 (stage 40)",
                                      "difmedium (stage 42, TruDlc2Player)", "notification 33 (stage 43)",
                                      "notification 34 (stage 43)", "finisher kind 7 + 38 (stage 43)",
-                                     "regeneration list (stage 43)", "Land (stage 43)", "T5 (stage 43)", "free", "free"};
+                                     "regeneration list (stage 43)", "Land (stage 43)", "T5 (stage 43)",
+                                     "MeleeAttack T-M1 + T-M2 (stage 44)", "MeleeAttack T-M3 (stage 44)"};
 const char *const kFinBitName[8] = {"fin F1 (up.fin)", "fin F2 (up.fin)", "fin F3 (up.fin)", "fin F4 (up.fin)",
                                     "fin F5 (up.fin)", "chunk guard (up.chunk)", "fin1008 + 1015 exit (#64, stage 39)", "free"};
 
@@ -8573,6 +8605,16 @@ void LogStage43Parts() {
                    g_s43Land ? "RegenerateDeath after Land in the enemy state log (no plugin line)" : "'0.6.5 land: ...'");
     LogStage43Part(kS43T5, g_s43T5, g_t5, "T5: lethal hit without regeneration -> kind 7 (TU 0x823038d8)",
                    g_s43T5 ? "'0.6.9 death switch: ... kind 7 ... from tru+0xe4383c' (caller in .tucmb)" : "'0.6.6 T5: ...'");
+    // 0.6.27 (CMB3): stage 44 `melee`
+    char who[96];
+    if (g_s44Melee) StageByteVerdict(44, kS44Melee, who, sizeof(who));
+    else _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", (g_meleeMsgHooked || g_meleeEnterHooked) ? "this plugin" : "PC");
+    Log(1, "0.6.27 stage part 44/bit14 MeleeAttack T-M1 + T-M2 (TU 0x82330d40 / 0x8232fb48): %s - events: %s", who,
+        g_s44Melee ? "none of its own (no counter); TruMenu's enemy state log" : "'0.6.4 melee: ...' lines");
+    if (g_s44Int) StageByteVerdict(44, kS44Int, who, sizeof(who));
+    else _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_h5 ? "this plugin" : "PC");
+    Log(1, "0.6.27 stage part 44/bit15 MeleeAttack T-M3 (TU 0x82330830): %s - events: %s", who,
+        g_s44Int ? "MeleeAttack -> Vaulted / RegenerateDeath in TruMenu's enemy state log" : "'0.6.5 melee: ...' lines");
 }
 
 bool FindExeStage40() {

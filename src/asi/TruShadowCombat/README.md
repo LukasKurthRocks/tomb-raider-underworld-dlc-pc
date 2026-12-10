@@ -1,4 +1,18 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.26)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.27)
+
+0.6.27 (2026-12-11, CMB3, offline build `local_results\cmb3_1012\build` in the workspace, not installed, not played).
+The MeleeAttack changes became the proposed exe stage 44 `melee` (branch `lukas/stage-melee-44`, on stage 43).
+**Recognition and log only**: T-M1 + T-M2 step back when the jump table entries 0 / 5 (0x66672c / 0x666740) and the
+jump tru+0x25c9ea all lead to entries `test byte ptr [<.tucmb mask + 1>], 0x40` (`0.6.27 melee: ... in the exe (stage
+44, bit 14, on / off)`), T-M3 (H5) when the vtable entry 0x859160 is a `..., 0x80` entry (`0.6.27 H5: ... bit 15`);
+start lines `0.6.27 stage part 44/bit14` / `44/bit15`; the stage poll names bits 14 / 15. On exes without stage 44 the
+0.6.4 / H5 parts are placed as before (offline twin `tmp_cmb3_s43probe.py`: none on `ba0568fb` / `c0730dfb` /
+`fd939dde`, both on `d951522c`).
+
+| # | TO TEST CMB3 (0.6.27), E = stage 44 `d951522c` | expected log line |
+|---|---|---|
+| 1 | start E | the six `0.6.26 ...: in the exe (stage 43, bit 8..13, on)` lines, `0.6.27 melee: ... in the exe (stage 44, bit 14, on)`, `0.6.27 H5: ... in the exe (stage 44, bit 15, on)`; no `0.6.4 melee: ... does not match` line |
+| 2 | E: TruLink `write 0x01243000 fc3f0000 force`, then back `fcff0000` | `0.6.25 stage mask .tucmb 0x1243000 0xfffc -> 0x3ffc ...: bit 14 MeleeAttack T-M1 + T-M2 (stage 44) off, bit 15 MeleeAttack T-M3 (stage 44) off`, back `... ON` |
 
 0.6.26 (2026-12-11, CMB3, offline build `local_results\cmb3_1012\build` in the workspace, not installed, not played).
 Origin: the owner asked to prepare the combat parts that run only in this plugin as exe stage PRs ("Auch als PR
