@@ -129,16 +129,28 @@
 //    event list / G4 range, damage calls D1 / D2, contact message 0x26) as "0.6.22 hitgate:" lines, one per enemy and
 //    step when its result changes ([Melee] HitGateLog, HitGateMaxLines). Every hook calls the game's function with the
 //    same arguments and returns its result; the hall02 tutorial thrall question (docs Befund-THR1-1012.md).
-// 29. 0.6.23 (CHF1): condition 538 (first condition of the strike entry) is registered on the chain exe's own list too
-//    (PLG1 F2 decided as SHP1's plan): doppelganger mode answers meter flag 8 of the exe's S' when TruShadowPower
-//    0.27.8 reports its mirror (export TruShadowPowerExeMeter), else the PC test; [Conditions] Exe538=0 = as 0.6.22
-//    (docs Befund-CHF1-1012.md).
+// 29. 0.6.23 (CHF1): condition 538 (first condition of the strike entry) was registered on the chain exe's own list
+//    too ([Conditions] Exe538). Removed again in 0.6.25: 538 is asked only by the main game's chart (lara DTP 850,
+//    records 711 / 724 / 730); the doppelganger chart DTP 20212 holds its 538 strike entry (slot 1464 -> 1014) in no
+//    record, the DLC 2 strike's meter gate is 1056 (TruShadowPower) - docs Befund-TSC24-1012.md 1.2.
 // 30. 0.6.24 (RGN1): the 0.6.3 death hook (LethalRegen) read the brain one pointer short ([[inst+0x2d0]+0x2ec] instead
 //    of [[[inst+0x2d0]]+0x2ec] as the death check tru+0x220380 / TU 0x8230392c) - its LP / state in the log were
 //    garbage and T3's Land exception (H3b, TU 0x822f6654) never ran; now P1dBrain. New log lines: the death check's
 //    ShouldRegenerate answer with type / subtype / flag and the list that decided ("0.6.24 regen:"), and the EnemyHP
 //    tailoring step [[0xc59264]+0x3ef98] (0x6e77b0: health record +0 / +4 / +8 = easy / medium / hard; the TU resets it
 //    to 1 at the DLC start) in that line and in the T5 line (docs Befund-RGN1-1012.md).
+// 31. 0.6.25 (LOG1, log texts and visibility only - nothing new is translated): every part an exe stage owns shows in
+//    the log. Start: one "0.6.25 stage part" line per stage part (38 Limit8, 39 fin1008 = upstream #64, 40 state1004,
+//    41 splash (a) / impulse gate / hit speed, upstream up.dmg / up.splash / up.chunk / up.fin / up.s4.tm10) with exe /
+//    plugin / not in this exe and where its events show. Stage 39 is recognised by its own code (1008 enter / tick and
+//    1015 exit start with `test byte ptr [0x1242020], 0x40`, marker FIN1), no longer by the section .tucmb of stage 38.
+//    Read-only poll (Q108 thread, every 100 ms, no hook, no write): .tucmb / fin mask changes per bit, the stage 41
+//    splash main target cell 0x1243008, the stage 40 hit list clear counter 0x124300c (first lines, then sums). The
+//    damage probe also runs on an exe with upstream up.dmg (entry hook only, the exe's switch decides; verdicts "in the
+//    exe (up.dmg, 0..27)"). Texts: splash "remap (b) in the exe" instead of "not in doppelganger mode" (TSC24 F1), the
+//    enemy switch verdict against the exe's bound (F2), 0.6.2 / 0.6.8 / 0.6.10 say "in the exe (stage 41, bit n)" (F3),
+//    the 0.6.7 hit line names who sets the hit speed and predicts the impulse 0x91 (F4), L3 (F5). [Conditions] Exe538
+//    and the 0.6.23 doppelganger branch on the chain exe removed (dead in DLC 2); the main-game path is unchanged.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -156,10 +168,10 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.24 (RGN1: death hook reads the brain as the game (Land exception H3b "
-                        "runs), death check regenerate answer + EnemyHP step logged; 0.6.23 CHF1: condition 538 on the upstream chain exe registered on the exe's "
-                        "own list - doppelganger mode reads meter flag 8 of the exe's S' mirrored by TruShadowPower "
-                        "0.27.8, else the PC test; 0.6.22 THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
+const char kVersion[] = "TruShadowCombat 0.6.25 (LOG1: every exe stage part visible - start line per stage part, "
+                        "read-only poll of the stage masks / cells, damage probe on up.dmg, chain log texts fixed, "
+                        "[Conditions] Exe538 removed; 0.6.24 RGN1: death hook reads the brain as the game (Land exception H3b "
+                        "runs), death check regenerate answer + EnemyHP step logged; 0.6.22 THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
                         "+ up.s4.slot7 + up.fin recognised byte for byte, TU numbering, the list parts run on it; "
                         "condition 2011 stays the exe's (up.fin); 0.6.20: TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
@@ -1049,47 +1061,12 @@ const DWORD kCond150Pc = 0x00760b50;
 volatile LONG g_strikeNoButton = 0;
 bool g_cond150Ok = false;
 char __cdecl Cond150(void *agent, void *cache, const BYTE *record);
-// 0.6.23 (CHF1, workspace docs\Befund-CHF1-1012.md, plan Befund-SHP1-1012.md 3): on the upstream chain exe 538's record
-// still holds the PC handler 0x765fb0 (predicate 0x765fa0 -> 0x6e66c0 = CM+0x1fc bit 22, adrenaline full) also in
-// doppelganger mode, while up.fx.cm skips the adrenaline tick there - the strike asked the wrong meter. 0.6.23 replaces
-// 538 on the exe's own list as well; in doppelganger mode the answer is meter flag 8 of the exe's S' only when
-// TruShadowPower (0.27.8 export TruShadowPowerExeMeter) says it mirrors S' into the meter interface; without that the
-// PC test (not 0 - else never a strike). [Conditions] Exe538=0 = the exe's own 538 as before.
-int g_exe538 = 1;                                // [Conditions] Exe538
-volatile LONG g_p538Source = -1;                 // last doppelganger source on the chain: 0 PC test, 1 S' mirror
-typedef int(__cdecl *ExeMeterFn)();
-int TspExeMeter() {                              // 1 = TruShadowPower mirrors the exe's S', 0 = no / unknown
-    static ExeMeterFn fn = nullptr;
-    static int looked = 0;
-    if (!fn && looked < 50) {
-        ++looked;
-        HMODULE m = GetModuleHandleA("TruShadowPower.asi");
-        fn = m ? reinterpret_cast<ExeMeterFn>(GetProcAddress(m, "TruShadowPowerExeMeter")) : nullptr;
-    }
-    return fn ? fn() : 0;
-}
-char Pred538ChainSource(int source, char r, DWORD flags) {
-    if (InterlockedExchange(&g_p538Source, source) != source)
-        Log(1, "0.6.23 condition 538 on the chain exe (doppelganger): %s -> %d (S' flags 0x%03lx; one line per source "
-               "change)", source ? "meter flag 8 of the exe's S' (TruShadowPower mirror)"
-                                 : "PC test 0x765fa0 (adrenaline full) - TruShadowPower does not report a mirrored S' "
-                                   "(0.27.8 export TruShadowPowerExeMeter) or no meter interface",
-            r, flags);
-    return r;
-}
+// 0.6.25 (LOG1): 0.6.23's chain branch (538 replaced on the chain exe's own list, [Conditions] Exe538) is removed -
+// 538 is asked only by the main game's chart (lara DTP 850, records 711 / 724 / 730); the doppelganger chart DTP 20212
+// holds its 538 strike entry (slot 1464 -> 1014) in no record (docs Befund-TSC24-1012.md 1.2). On the chain exe 538
+// stays the exe's (PC handler 0x765fb0) as in 0.6.22; on our exe this predicate is registered as before.
 char __cdecl Pred538(const BYTE *record) {
     const int dg = Doppelganger();
-    if (dg && g_listExe) {
-        const TruShadowPowerMeter *m = Meter();
-        if (!m || !TspExeMeter()) {
-            const char pc = reinterpret_cast<PredFn>(kPred538Pc)(record);
-            Hit(g_p538, pc, "doppelganger on the chain exe, no S' mirror - PC test (adrenaline full)");
-            return Pred538ChainSource(0, pc, 0);
-        }
-        const char r = static_cast<char>((*m->flags >> 3) & 1);
-        Hit(g_p538, r, "doppelganger on the chain exe, S' flags 0x%03lx (TruShadowPower mirror)", *m->flags);
-        return Pred538ChainSource(1, r, *m->flags);
-    }
     if (!dg) {
         const char full = reinterpret_cast<PredFn>(kPred538Pc)(record);  // player +0x1fc bit 22 (retail = PC)
         if (full || !g_strikeAnyMeter) return full;
@@ -2853,6 +2830,24 @@ DWORD ExeStageMask() {
     }
 }
 
+// 0.6.25 (LOG1): upstream #64 `fin1008` (stage 39 on our combat 38) is recognised by its own code: fin marker FIN1 at
+// 0x1242024, and its 1008 enter / 1008 tick / 1015 exit entries 0x1242d71 / 0x1242dcb / 0x1242f09 each start with
+// `test byte ptr [0x1242020], 0x40` (fin mask bit 6, the stage's switch). Up to 0.6.24 any section .tucmb (also stage
+// 38 alone, which has no 1008 / 1015) made the 1008 / 1015-exit parts step back. The STG1 draft (1008 / 1015 in
+// .tucmb, bits 0 / 1) is superseded and no longer recognised.
+const DWORD kFinMaskCell = 0x01242020, kStage64Enter = 0x01242d71, kStage64Tick = 0x01242dcb, kStage64Exit = 0x01242f09;
+const char *const kStage64Head = "f6052020240140";
+bool g_stage64 = false;
+
+bool FindExeStage64() {
+    return HexAt(kFinMaskCell + 4, "46494e31") && HexAt(kStage64Enter, kStage64Head) &&
+           HexAt(kStage64Tick, kStage64Head) && HexAt(kStage64Exit, kStage64Head);
+}
+
+DWORD FinMask() {
+    return Rd(reinterpret_cast<const void *>(kFinMaskCell));
+}
+
 bool CheckState1008Blocks() {
     struct { DWORD at; const char *hex; const char *what; } const s[] = {
         {kState1008Entry, "f0030000 00000000 00000000 00000000 00000000 a0d97600 00000000",
@@ -3335,7 +3330,7 @@ bool ExtendStates() {
             Log(0, "machine 1 state 1008 is not {0, 0, 0, 0, 0x%08lx, 0} (%s) - not wrapped", kState1008PcSlot4,
                 r ? "other handlers - another plugin?" : "missing");
         }
-    } else if (g_statesOn && g_probe1008 && !g_stageFin1008.found) {
+    } else if (g_statesOn && g_probe1008 && !g_stage64) {
         Log(0, "machine 1 state 1008: not wrapped (building blocks 1008 %d, 1019 %d, states %d)", g_s1008Ok ? 1 : 0,
             g_s1019Ok ? 1 : 0, g_statesOk ? 1 : 0);
     }
@@ -3353,7 +3348,7 @@ bool ExtendStates() {
             Log(0, "machine 1 state 1015 is not {0x%08lx, 0, 0x%08lx, 0, 0, 0} (%s) - not wrapped", kState1015Pc,
                 kState1015PcSlot2, r ? "other handlers - another plugin?" : "missing");
         }
-    } else if (g_statesOn && !g_stageFin1008.found) {
+    } else if (g_statesOn && !g_stage64) {
         Log(0, "machine 1 state 1015: not wrapped (building blocks 1015 exit %d)", g_s1015Ok ? 1 : 0);
     }
     if (!done[0]) return false;
@@ -3368,7 +3363,7 @@ int PickConds(const CondAdd *all, int count, CondAdd *out) {
     int n = 0;
     for (int k = 0; k < count; ++k) {
         if (all[k].id == 2011 && g_cond2011Exe) continue;
-        if (all[k].id == 538 && g_listExe && !g_exe538) continue;   // 0.6.23 (CHF1): registered unless Exe538=0
+        if (all[k].id == 538 && g_listExe) continue;   // 0.6.25: the exe's 538 again (0.6.23 branch removed, TSC24)
         out[n++] = all[k];
     }
     return n;
@@ -3386,9 +3381,8 @@ void __fastcall RegHook(void *self, void *edx, DWORD a, DWORD b) {
             const CondAdd m2[] = {{2005, &Cond2005, 0}, {2013, &Cond2013, 0},
                                   {2011, &Cond2011, kCond2011Pc}, {538, &Cond538, kCond538Pc},
                                   {150, &Cond150, kCond150Pc}};
-            // 0.6.21 (CHB): 2011 owned by the exe (up.fin) is left out; 0.6.23 (CHF1): 538 replaced on the exe's own
-            // list too (its record still holds the PC handler 0x765fb0 on the chain and stage 41) - Pred538 reads the
-            // exe's S' through TruShadowPower's mirror; [Conditions] Exe538=0 = left to the exe as in 0.6.21 / 0.6.22
+            // 0.6.21 (CHB): 2011 owned by the exe (up.fin) is left out; 538 stays the exe's on its own list (0.6.25:
+            // 0.6.23's replacement removed - DLC 2 never asks 538, docs Befund-TSC24-1012.md 1.2)
             CondAdd a1[6], a2[5];
             const int n1 = PickConds(m1, g_cond150Ok ? 6 : 5, a1);
             const int n2 = PickConds(m2, g_cond150Ok ? 5 : 4, a2);
@@ -3460,6 +3454,7 @@ int g_dmgLog = 1;                  // [Damage] Log
 int g_dmgMax = 3000;               // [Damage] MaxLines
 bool g_dmgHooked = false;          // entry hook placed (all checks passed)
 bool g_dmgApplied = false;         // switch extended (bound 0x1b, TU table)
+bool g_dmgExe = false;             // 0.6.25: the exe's own switch is upstream's up.dmg (bound 0x1b) - this plugin's steps back
 bool g_dmgBroken = false;          // the switch bytes are neither ours nor the game's - switch frozen
 bool g_dmgLabels = false;          // the three call sites below verified (names in the log)
 bool g_dmgFlusher = false;         // flush thread runs
@@ -3538,7 +3533,7 @@ bool DamageSet(bool on, const char *when) {
 // [Damage] Translate again from the INI, at most once per second, on the game thread (from the entry hook, before the
 // original runs - so the hit that notices the change already uses it)
 void DamageReadSwitch() {
-    if (!g_iniPath[0] || g_dmgBroken) return;
+    if (!g_iniPath[0] || g_dmgBroken || g_dmgExe) return;   // 0.6.25: up.dmg = the exe's switch, never written
     const DWORD now = GetTickCount();
     if (now - g_dmgSwitchTick < 1000) return;
     g_dmgSwitchTick = now;
@@ -3597,6 +3592,9 @@ void DamageLine(const DmgSlot &s) {
     char what[160];
     if (s.verdict == kVSkip)
         _snprintf_s(what, sizeof(what), _TRUNCATE, "%s", kVerdict[kVSkip]);
+    else if (g_dmgExe)                                     // 0.6.25: stage part up.dmg acts
+        _snprintf_s(what, sizeof(what), _TRUNCATE, "switch in the exe (up.dmg, 0..27): %s%s%s%s", kVerdict[tu],
+                    pc != tu ? " (PC alone: " : "", pc != tu ? kVerdict[pc] : "", pc != tu ? ")" : "");
     else if (s.applied)
         _snprintf_s(what, sizeof(what), _TRUNCATE, "switch as TU: %s%s%s%s", kVerdict[tu], pc != tu ? " (PC alone: " : "",
                     pc != tu ? kVerdict[pc] : "", pc != tu ? ")" : "");
@@ -3675,7 +3673,7 @@ DWORD __cdecl DamageHook(BYTE *inst, void *vec, float amount, DWORD reset, DWORD
     BYTE *brain = DamageBrain(inst);
     const float before = brain ? RdFloat(brain + 0x2c64) : 0.0f;
     const bool skip = brain && (Rd(brain + 8) & 0x800) != 0;
-    const int verdict = skip ? kVSkip : DamageCase(type, g_dmgApplied);
+    const int verdict = skip ? kVSkip : DamageCase(type, g_dmgApplied || g_dmgExe);
     const DWORD r = g_oDamage(inst, vec, amount, reset, type, sub, flags);
     if (g_dmgLog) DamageRecord(inst, type, sub, ret, flags, amount, before, brain ? RdFloat(brain + 0x2c64) : 0.0f, verdict);
     return r;
@@ -3711,10 +3709,9 @@ void SetupDamage() {
         // place at 0x6376d5: 17 -> case 2 nothing, 18..27 -> case 0 damage + death check, as TU 0x822f61e4)
         if (f.at == 0x00637614 && HexAt(0x00637614, "56 8b742420 83fe1b 0f878f000000 0fb696c4766300 ff2495b8766300") &&
             HexAt(0x006376d5, "02 00 00 00 00 00 00 00 00 00 00")) {
-            Log(1, "0.6 damage: switch in the exe (upstream up.dmg: bound 0x1b, table 0x6376c4 grown to 28 entries, 17 "
-                   "nothing, 18..27 damage + death check = the TU) - this plugin's switch steps back; the damage probe "
-                   "(log) is not placed on this exe (MISSING: [Damage] log lines only)");
-            return;
+            // 0.6.25 (LOG1): the switch is the exe's; the entry hook (probe, call-through) is still placed below
+            g_dmgExe = true;
+            continue;
         }
         Log(0, "0.6 damage: MISSING - %s at 0x%08lx does not match - damage probe and switch off", f.what, f.at);
         return;
@@ -3723,8 +3720,13 @@ void SetupDamage() {
         Log(0, "0.6 damage: PC byte table differs from the TU table 0..16 - damage probe and switch off");
         return;
     }
-    if (DamageSwitchState() != 0) {
+    if (!g_dmgExe && DamageSwitchState() != 0) {
         Log(0, "0.6 damage: switch bytes are not the game's - damage probe and switch off");
+        return;
+    }
+    if (g_dmgExe && !g_dmgLog) {
+        Log(1, "0.6 damage: switch in the exe (upstream up.dmg: bound 0x1b, table 0x6376c4 grown to 28 entries, 17 "
+               "nothing, 18..27 damage + death check = the TU) - this plugin's switch steps back; [Damage] Log=0 - no probe");
         return;
     }
     // names in the log: the object name table as TruTrace / 0.5.2 (read only)
@@ -3758,7 +3760,11 @@ void SetupDamage() {
            "switch: [Damage] Translate %d (read again at run time at most once per second while hits come)",
         g_dmgLog, g_dmgMax, g_dmgFlusher ? "flush thread" : "flushed by the next hit",
         g_dmgLabels ? "named" : "by return address", g_dmgTranslate);
-    if (g_dmgTranslate) DamageSet(true, "start");
+    if (g_dmgExe)
+        Log(1, "0.6 damage: switch in the exe (upstream up.dmg: bound 0x1b, table 0x6376c4 grown to 28 entries, 17 "
+               "nothing, 18..27 damage + death check = the TU) - this plugin's switch steps back ([Damage] Translate "
+               "unused); 0.6.25: the probe runs on this exe - '0.6 damage types: ... switch in the exe (up.dmg, 0..27)'");
+    else if (g_dmgTranslate) DamageSet(true, "start");
     else Log(1, "0.6 damage switch (start): the game's (0..16, types 17..27 dropped) - [Damage] Translate=0");
 }
 
@@ -4124,6 +4130,7 @@ bool ExeStageJumpAt(DWORD at) {
     const DWORD to = JumpTargetAt(at);
     return to >= g_stageFin1008.va && to < g_stageFin1008.va + 0x1000;
 }
+const char *ExeBitText(DWORD bit);   // section "0.6.20 (PLG1)" below: "on" / "off" of a .tucmb mask bit
 DWORD g_splashSwitchTick = 0;
 volatile DWORD g_splashTarget = 0; // main target of the running splash call (0 = none); read by AreaLoopStub
 volatile LONG g_splashSkips = 0;   // area hits held back from the main target (AreaLoopStub)
@@ -4132,14 +4139,16 @@ DWORD g_areaFnTo = kAreaFn, g_areaGoTo = kAreaLoopGo, g_areaNextTo = kAreaNext;
 int g_splashTableSource = -1;      // last logged table source
 CRITICAL_SECTION g_splashLock;
 
-enum { kSOff = 0, kSNotDg, kSNoTable, kSNoMatch, kSRemap, kSHeld };
-const char *const kSplashHow[6] = {
+enum { kSOff = 0, kSNotDg, kSNoTable, kSNoMatch, kSRemap, kSHeld, kSExe };
+const char *const kSplashHow[7] = {
     "[Splash] Translate=0: PC (type kept, main target not excluded)",
     "not in doppelganger mode (gameTracker+0x1244 = 0): type kept",
     "doppelganger mode, no pair table (object 858 not loaded or table empty - TU: no extension, type kept)",
     "doppelganger mode, no pair for this type: kept",
     "doppelganger mode: REMAPPED as TU 0x823e1220",
-    "doppelganger mode: the TU remaps it, HELD BACK - damage switch is the PC's ([Damage] Translate=0)"};
+    "doppelganger mode: the TU remaps it, HELD BACK - damage switch is the PC's ([Damage] Translate=0)",
+    // 0.6.25 (TSC24 F1): up.splash remapped argument 13 before the call - the type shown is the exe's result
+    "doppelganger mode: remap (b) in the exe (upstream up.splash at 0x6e68dc; type shown = the exe's result)"};
 enum { kTNone = 0, kTObject = 1, kTFallback = 2, kTLoaded = 3, kTEmpty = 4 };
 const char *const kTableSource[5] = {"none (object 858 not loaded)", "object 858 (= the Xbox values)",
                                      "Xbox values (FALLBACK: the loaded table differs)",
@@ -4204,11 +4213,13 @@ void SplashLine(const SplashSlot &s) {
         _snprintf_s(type, sizeof(type), _TRUNCATE, "type %lu (TU: -> %lu)", s.typeIn, s.target);
     else
         _snprintf_s(type, sizeof(type), _TRUNCATE, "type %lu", s.typeIn);
-    const int verdict = DamageCase(s.typeOut, s.applied);
+    // 0.6.25 (TSC24 F2): with upstream up.dmg the exe's own switch has the TU bound 0x1b - judge against that one
+    const int verdict = DamageCase(s.typeOut, s.applied || g_dmgExe);
     Log(1, "0.6.2 splash: x%lu record %s - %s%s%s; main target %s; enemy switch %s: %s", s.count, type, kSplashHow[s.how],
         s.how == kSRemap || s.how == kSHeld || s.how == kSNoMatch ? ", table " : "",
         s.how == kSRemap || s.how == kSHeld || s.how == kSNoMatch ? kTableSource[s.source] : "",
-        s.how == kSOff ? "not excluded" : s.who, s.applied ? "as TU (0..27)" : "PC (0..16)", kVerdict[verdict]);
+        s.how == kSOff ? "not excluded" : s.who,
+        s.applied ? "as TU (0..27)" : g_dmgExe ? "in the exe (up.dmg, 0..27)" : "PC (0..16)", kVerdict[verdict]);
 }
 
 void SplashFlush(bool force) {
@@ -4301,8 +4312,10 @@ void __cdecl SplashPrepare(BYTE *cm, DWORD *args) {
         g_splashTarget = reinterpret_cast<DWORD>(target);
         const BYTE *gt = GameTracker();
         const bool dg = gt && (Rd(gt + 0x1244) & 0xff) != 0;                   // TU 0x823e1270 lbz 0x1244
-        if (!dg || g_splashExeRemap) {                                         // 0.6.20: remap (b) in the exe
+        if (!dg) {
             how = kSNotDg;
+        } else if (g_splashExeRemap) {                                         // 0.6.20: remap (b) in the exe
+            how = kSExe;                                                       // 0.6.25 (TSC24 F1)
         } else {
             const LONG *pairs = nullptr;
             DWORD n = 0;
@@ -4397,6 +4410,12 @@ void SetupSplash() {
     g_splashExeRemap = SplashTypeLoadIsUpstream();
     if (!g_splashExeRemap && !HexAt(kSplashTypeLoad, "8b480c 83ec0c")) {
         Log(0, "0.6.2 splash: type load tru+0x2e68dc is neither the PC's nor upstream's up.splash jump - splash left to the game");
+        return;
+    }
+    if (ExeStageJumpAt(kSplashCall)) {   // 0.6.25 (TSC24 F3): one "in the exe" line instead of "does not match"
+        Log(1, "0.6.2 splash: in the exe (stage 41, bit 3, %s) - the call tru+0x2e692d goes into .tucmb (main target cell "
+               "0x1243008, loop test 0x1243261); remap (b) %s; this plugin steps back (part L6; the 0.6.25 stage poll logs "
+               "the main target cell)", ExeBitText(0x08), g_splashExeRemap ? "in the exe (up.splash)" : "PC");
         return;
     }
     for (const auto &f : facts)
@@ -6390,6 +6409,8 @@ void SetupN4c() {
 //    function's head differs in its object call (not ported). Start only.
 int g_hitMax = 3000;               // [Hit] MaxLines
 int g_chunkLimit8 = 1;             // [Chunk] Limit8 (start only)
+// 0.6.8 / 0.6.10 placed by this plugin, or (0.6.25) the site jumps into .tucmb = exe stage 41 bit 4 / bit 5
+bool g_impulsePlaced = false, g_impulseExe = false, g_hitSpeedPlaced = false, g_hitSpeedExe = false;
 volatile LONG g_hitLines = 0;
 bool g_hitSelPlaced = false, g_hitKbPlaced = false, g_hitDecPlaced = false, g_chunk8Placed = false;
 const DWORD kHitSelect = 0x006159a0, kHitRedirect = 0x00613c70, kHitDecide = 0x00623410;
@@ -6555,6 +6576,25 @@ __declspec(naked) void HitSelStubLaunch() {
     }
 }
 
+// 0.6.25 (LOG1, TSC24 F4): who sets msg+0x44 / +0x48 (this plugin 0.6.10, exe stage 41 bit 5, PC 0 / 0) and the
+// impulse 0x91 answer for this target from the same predicate as the TU 0x823e1870 / stage 41 0x1243287 (read only:
+// [[inst+0x10]]+4 bit 0x400000) - a prediction, the exe's code decides
+void HitStageText(const BYTE *inst, char *out, size_t size) {
+    const BYTE *o = inst ? reinterpret_cast<const BYTE *>(Rd(inst + 0x10)) : nullptr;
+    const BYTE *d = o ? reinterpret_cast<const BYTE *>(Rd(o)) : nullptr;
+    const bool flag = d && (Rd(d + 4) & 0x00400000) != 0;
+    const DWORD mask = ExeStageMask();
+    const char *speed = g_hitSpeedPlaced ? (g_hitSpeed ? "hit speed this plugin (TranslateHitSpeed 1)"
+                                                       : "hit speed PC 0 / 0 (TranslateHitSpeed 0)")
+                        : g_hitSpeedExe ? ((mask & 0x20) ? "hit speed in the exe (stage 41, bit 5 on)"
+                                                         : "hit speed PC 0 / 0 (stage 41, bit 5 off)")
+                                        : "hit speed PC 0 / 0";
+    const bool gate = g_impulsePlaced ? g_hitImpulseGate != 0 : g_impulseExe ? (mask & 0x10) != 0 : false;
+    const char *who = g_impulsePlaced ? "this plugin" : g_impulseExe ? "exe stage 41 bit 4" : "PC, no gate";
+    _snprintf_s(out, size, _TRUNCATE, "%s; impulse gate %s %s: target flag 0x400000 = %d -> 0x91 %s", speed, who,
+                gate ? "on" : "off", flag ? 1 : 0, (gate && flag) ? "NOT sent" : "sent (if A+0x10 > 0)");
+}
+
 // tru+0x23b183: the decision tru+0x223410 (cdecl, returns al: 1 = heavy -> tru+0x220650, 0 = light -> tru+0x25ac80)
 DWORD __cdecl HitDecideHook(BYTE *inst, BYTE *msg, BYTE *d, float amount) {
     g_selInst = nullptr;
@@ -6575,10 +6615,12 @@ DWORD __cdecl HitDecideHook(BYTE *inst, BYTE *msg, BYTE *d, float amount) {
             m48 = *reinterpret_cast<const LONG *>(msg + 0x48);
         } __except (EXCEPTION_EXECUTE_HANDLER) {}
         const int src = (g_selInst == inst) ? g_selSource : 0;
+        char parts[200];
+        HitStageText(inst, parts, sizeof(parts));
         Log(1, "0.6.7 hit: %s type %ld sub %ld msg+0x54 %ld amount %.1f msg+0x44 %ld msg+0x48 %ld - structure: %s (flags "
-               "+0x14 0x%08lx) -> %s ([Hit] Translate %d, TranslateHitSpeed %d)",
+               "+0x14 0x%08lx) -> %s ([Hit] Translate %d; %s)",
             who, type, sub, m54, amount, m44, m48, kSelSource[src], src ? g_selFlags : 0,
-            r ? "HEAVY (knockback tru+0x220650)" : "light (MoveHit tru+0x25ac80)", g_hitTranslate, g_hitSpeed);
+            r ? "HEAVY (knockback tru+0x220650)" : "light (MoveHit tru+0x25ac80)", g_hitTranslate, parts);
     }
     return r;
 }
@@ -6715,8 +6757,7 @@ void SetupHit() {
 // Switch off = the two moved instructions and back to tru+0x3192df (PC).
 const DWORD kImpulseSite = 0x007192da;
 DWORD g_impulseBack = 0x007192df, g_impulseSkip = 0x00719398;
-bool g_impulsePlaced = false;
-volatile LONG g_impulseGated = 0;
+volatile LONG g_impulseGated = 0;   // g_impulsePlaced / g_impulseExe: section 0.6.7 (the hit line reads them)
 
 // 1 = skip the impulse (TU), 0 = send it (PC)
 DWORD __cdecl ImpulseGate(const BYTE *mgr, const BYTE *inst) {
@@ -6776,6 +6817,13 @@ void SetupImpulseGate() {
         {0x007192d5, "e9be000000 8d542420 52 e8dc5cd8ff", "sender: message 7 -> tru+0x319398; impulse branch tru+0x3192da"},
         {0x00719386, "6891000000 53 e8bfa3e9ff 83c454 eb02 ddd8 8b97c4000000", "sender: impulse 0x91 to ebx, tru+0x319398"},
     };
+    if (ExeStageJumpAt(kImpulseSite)) {  // 0.6.25 (TSC24 F3): stage 41 owns the gate - no "(PC)" lines
+        g_impulseExe = true;
+        Log(1, "0.6.8 impulse gate: in the exe (stage 41, bit 4, %s) - tru+0x3192da jumps into .tucmb (no impulse 0x91 to "
+               "targets with [[inst+0x10]]+4 bit 0x400000 while bit 4 is on); this plugin steps back - part 3b, the "
+               "0.6.7 hit line predicts the exe's answer", ExeBitText(0x10));
+        return;
+    }
     if (!FactsOk66(f, sizeof(f) / sizeof(f[0]), "0.6.8 impulse gate")) {
         Log(0, "0.6.8 impulse gate: not placed - Lara's contact hit sends the impulse 0x91 to every target (PC)");
         return;
@@ -6900,11 +6948,15 @@ DWORD __cdecl ChunkBuildLog(BYTE *inst, const BYTE *record) {
         Describe(inst, who, sizeof(who));
         const BYTE *brain = P1dBrain(inst);
         const DWORD w44 = Rd(record + 0x44), w48 = Rd(record + 0x48);
+        // 0.6.25 (LOG1): who sets the limit; a build past the PC's 4 = the limit 8 acted (stage 38 Limit8 or 0.6.7)
+        const char *limitBy = g_chunk8Placed ? "this plugin 0.6.7" : ExeChunkLimitName();
+        const bool past4 = (r & 0xff) && before >= 4;
         Log(1, "0.6.9 chunk build: %s in the Death state (tru+0x26c9f9 -> tru+0x296f90, TU 0x8232ce28 -> 0x823766c0): record "
-               "+0x46 %lu, +0x48 %lu, +0x4c %.2f -> %s; chunkdoll count [0xecfc70] %ld -> %ld (limit %d), physics lock "
-               "0x%lx%s, LP %.1f (#%ld, [Death] Log %d)",
+               "+0x46 %lu, +0x48 %lu, +0x4c %.2f -> %s; chunkdoll count [0xecfc70] %ld -> %ld (limit %d by %s%s), physics "
+               "lock 0x%lx%s, LP %.1f (#%ld, [Death] Log %d)",
             who, w44 >> 16, w48 & 0xff, RdFloat(record + 0x4c), (r & 0xff) ? "BUILT" : "not built (al 0)", before,
-            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), ChunkLimitNow(), lock,
+            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), ChunkLimitNow(), limitBy,
+            past4 ? " - LIMIT 8 ACTED (the PC stops at 4)" : "", lock,
             (lock != 0xffffffff && (lock & 1)) ? " (inside the physics step!)" : "",
             brain ? RdFloat(brain + 0x2c64) : 0.0f, n, g_deathLog);
     }
@@ -7152,8 +7204,7 @@ void SetupK8Log() {
 // TU copies it over A for type 27 first; the stub reads A as the PC does. Once that substitute is ported, A+0x10 /
 // A+0x14 come from the substitute copy.
 const DWORD kHitSpeedSite = 0x00719169;
-DWORD g_hitSpeedBack = 0x0071916f;
-bool g_hitSpeedPlaced = false;
+DWORD g_hitSpeedBack = 0x0071916f;   // g_hitSpeedPlaced / g_hitSpeedExe: section 0.6.7 (the hit line reads them)
 
 // jumped to from tru+0x319169: eax = A, st0 = A+4; switch read again by P1dReadSwitches (every contact through the
 // 0.6.9 hit-list hook and every hit selection)
@@ -7186,6 +7237,13 @@ void SetupHitSpeed() {
         {0x0063c9d4, "8b54241c 894838 8b4c2420 895044 8b542424 894848 8b4c2428 895040",
          "builder: argument 5 -> msg+0x44, 6 -> msg+0x48, 7 -> msg+0x40"},
     };
+    if (ExeStageJumpAt(kHitSpeedSite)) {  // 0.6.25 (TSC24 F3): stage 41 owns the hit speed - no "(PC)" lines
+        g_hitSpeedExe = true;
+        Log(1, "0.6.10 hit speed: in the exe (stage 41, bit 5, %s) - tru+0x319169 jumps into .tucmb (msg+0x44 / +0x48 = "
+               "(int) A+0x10 / A+0x14 while bit 5 is on, else 0 / 0); this plugin steps back - part 3c, the values show in "
+               "the 0.6.7 hit line", ExeBitText(0x20));
+        return;
+    }
     if (!FactsOk66(f, sizeof(f) / sizeof(f[0]), "0.6.10 hit speed")) {
         Log(0, "0.6.10 hit speed: not placed - Lara's contact hit gives msg+0x44 / +0x48 = 0 / 0 (PC)");
         return;
@@ -7983,6 +8041,92 @@ void Q108Scale(const char *what, float before, float now, DWORD tick, DWORD *sin
     }
 }
 
+// ---------------------------------------------------------------- 0.6.25 (LOG1): exe stage parts in the log
+// Read-only poll (from the Q108 thread, every 100 ms; no hook, no write, every read SEH-guarded by Rd): the .tucmb mask
+// (stages 38 / 40 / 41) and the fin mask 0x1242020 (upstream fin / chunk / #64) per changed bit, the stage 41 splash
+// main target cell 0x1243008 (written by 0x1243257 on every splash call with bit 3 on), the stage 40 hit list clear
+// counter 0x124300c (0x1243359, one per combo record with bit 6 on). First lines in full, then sums at most every 30 s.
+// The cells are read only when the code that writes them is there (positive byte check in LogStageParts).
+volatile LONG g_stagePollReady = 0;
+bool g_stage40 = false, g_stage41Splash = false, g_finFound = false;
+const DWORD kCmbSplashCell = 0x01243008, kCmbClearCount = 0x0124300c;
+struct StagePollState {
+    bool have;
+    DWORD cmb, fin, cell, clears, tick, sumTick, clearTick, clearsLogged;
+    LONG cellEvents, clearLines;
+};
+StagePollState g_sp;
+
+const char *const kCmbBitName[8] = {"reserved", "reserved", "Limit8 (stage 38)", "splash (a) main target (stage 41)",
+                                    "impulse gate (stage 41)", "hit speed (stage 41)", "state1004 (stage 40)",
+                                    "difmedium (stage 42, TruDlc2Player)"};
+const char *const kFinBitName[8] = {"fin F1 (up.fin)", "fin F2 (up.fin)", "fin F3 (up.fin)", "fin F4 (up.fin)",
+                                    "fin F5 (up.fin)", "chunk guard (up.chunk)", "fin1008 + 1015 exit (#64, stage 39)", "free"};
+
+void StageMaskLine(const char *what, const char *const *names, DWORD before, DWORD now) {
+    char text[400];
+    int w = 0;
+    const DWORD changed = (before ^ now) & 0xff;
+    for (int bit = 0; bit < 8 && w >= 0 && w < static_cast<int>(sizeof(text)) - 60; ++bit)
+        if (changed & (1u << bit))
+            w += _snprintf_s(text + w, sizeof(text) - w, _TRUNCATE, "%sbit %d %s %s", w ? ", " : "", bit, names[bit],
+                             (now & (1u << bit)) ? "ON" : "off");
+    Log(1, "0.6.25 stage mask %s 0x%02lx -> 0x%02lx (changed at run time, e.g. TruLink write): %s", what, before & 0xff,
+        now & 0xff, text);
+}
+
+void StagePollCell(const StagePollState &prev, DWORD cell, DWORD now) {
+    if (!cell || cell == prev.cell) return;
+    const LONG n = ++g_sp.cellEvents;
+    if (n <= 8) {
+        char who[96];
+        Describe(reinterpret_cast<const BYTE *>(cell), who, sizeof(who));
+        Log(1, "0.6.25 stage 41 part L6 splash (a) in the exe: main target cell 0x1243008 = %s (new target #%ld, bit 3 %s) "
+               "- this target gets no second splash hit", who, n, (g_sp.cmb & 8) ? "on" : "off");
+        return;
+    }
+    if (now - g_sp.sumTick < 30000) return;
+    g_sp.sumTick = now;
+    Log(1, "0.6.25 stage 41 part L6 splash (a): main target cell changed %ld times so far (last 0x%08lx, at most one sum "
+           "line per 30 s)", n, cell);
+}
+
+void StagePollClears(DWORD clears, DWORD now) {
+    if (clears == g_sp.clearsLogged) return;
+    const bool full = g_sp.clearLines < 12;
+    if (now - g_sp.clearTick < (full ? 500u : 30000u)) return;   // bundle a combo into one line
+    g_sp.clearTick = now;
+    ++g_sp.clearLines;
+    Log(1, "0.6.25 stage 40 state1004 in the exe: hit list cleared %+ld (total %lu, counter 0x124300c, bit 6 %s)%s",
+        static_cast<long>(clears - g_sp.clearsLogged), clears, (g_sp.cmb & 0x40) ? "on" : "off",
+        full ? "" : " - sum line, at most one per 30 s");
+    g_sp.clearsLogged = clears;
+}
+
+void StagePoll(DWORD now) {
+    if (!InterlockedCompareExchange(&g_stagePollReady, 0, 0)) return;
+    if (now - g_sp.tick < 100) return;
+    g_sp.tick = now;
+    StagePollState prev = g_sp;
+    const DWORD cmb = g_stageFin1008.found ? Rd(reinterpret_cast<const void *>(g_stageFin1008.va)) : 0;
+    const DWORD fin = g_finFound ? FinMask() : 0;
+    const DWORD cell = g_stage41Splash ? Rd(reinterpret_cast<const void *>(kCmbSplashCell)) : 0;
+    const DWORD clears = g_stage40 ? Rd(reinterpret_cast<const void *>(kCmbClearCount)) : 0;
+    if (!g_sp.have) {
+        g_sp.have = true;
+        g_sp.cmb = cmb; g_sp.fin = fin; g_sp.cell = cell; g_sp.clears = clears; g_sp.clearsLogged = clears;
+        return;
+    }
+    if (g_stageFin1008.found && ((cmb ^ prev.cmb) & 0xff)) StageMaskLine(".tucmb 0x1243000", kCmbBitName, prev.cmb, cmb);
+    if (g_finFound && ((fin ^ prev.fin) & 0xff)) StageMaskLine("fin 0x1242020", kFinBitName, prev.fin, fin);
+    g_sp.cmb = cmb;
+    g_sp.fin = fin;
+    if (g_stage41Splash) StagePollCell(prev, cell, now);
+    g_sp.cell = cell;
+    if (g_stage40) StagePollClears(clears, now);
+    g_sp.clears = clears;
+}
+
 DWORD WINAPI Q108Thread(LPVOID) {
     Q108State prev;
     memset(&prev, 0, sizeof(prev));
@@ -8000,6 +8144,7 @@ DWORD WINAPI Q108Thread(LPVOID) {
             M15Apply("run time");   // 0.6.15
         }
         M15Poll(now);               // 0.6.15: own reads, independent of [Adrenaline] Log
+        StagePoll(now);             // 0.6.25 (LOG1): exe stage masks / cells, read only, every 100 ms
         if (!g_adrLog || !g_q108ReadOk) continue;
         Q108State s;
         Q108Read(&s);
@@ -8132,7 +8277,6 @@ void ReadOptions(const char *dir) {
     g_logLevel = GetPrivateProfileIntA("ShadowCombat", "LogLevel", 1, ini);
     g_targetList = GetPrivateProfileIntA("TargetList", "Enabled", 1, ini);
     g_conditions = GetPrivateProfileIntA("Conditions", "Enabled", 1, ini);
-    g_exe538 = GetPrivateProfileIntA("Conditions", "Exe538", 1, ini);   // 0.6.23 (CHF1)
     g_strikeGate = GetPrivateProfileIntA("Strike", "Gate", 1, ini);
     g_strikeTranslate = GetPrivateProfileIntA("Strike", "Translate", 0, ini);
     g_statesOn = GetPrivateProfileIntA("States", "Enabled", 1, ini);
@@ -8224,9 +8368,9 @@ void LogExeNumbering() {
            "snapshot of targeter 9) %s", g_listExe ? "in the exe (up.s4.tm10)" : g_listOk ? "patched"
                                                                                    : "NOT patched (switched off or byte check failed)",
         g_s1008Ok ? "checked (wrapped at Lara's registration)"
-                  : g_stageFin1008.found ? "stepped back (exe stage fin1008)" : "stepped back (PC handler)",
+                  : g_stage64 ? "stepped back (exe stage 39 fin1008)" : "stepped back (PC handler)",
         g_s1015Ok ? "checked (wrapped at Lara's registration)"
-                  : g_stageFin1008.found ? "stepped back (exe stage fin1008)" : "stepped back (PC handler)",
+                  : g_stage64 ? "stepped back (exe stage 39 fin1008)" : "stepped back (PC handler)",
         g_listOk ? "active" : "off (they need the target list)");
 }
 
@@ -8262,22 +8406,18 @@ void LogPlg1Parts() {
             !g_strikeOk ? "TU strike building blocks not verified - the PC strike runs in doppelganger mode (no gate)"
                         : "own building blocks verified (targets, query, channel, strike list); the TU strike also needs "
                           "TruShadowPowerMeterApi at run time, else the PC strike runs");
-    if (g_conditions && g_listExe && !g_exe538) {
-        LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", "MISSING",
-                "[Conditions] Exe538=0: the exe's 538 stays the PC's (0x765fa0 = adrenaline full) also in doppelganger "
-                "mode - the strike asks the adrenaline bar, not S'");
-    } else if (g_conditions && g_listExe) {
-        LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", "active",
-                "0.6.23 CHF1: replaced on the exe's own list at Lara's registration (machine 1 / 2 line '538 (replaced)'); "
-                "meter = the exe's S' through TruShadowPower's mirror (0.27.8 export TruShadowPowerExeMeter), without "
-                "it the PC test (adrenaline full) - the first doppelganger answer names the source");
-    } else {
-        LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", g_conditions ? "active" : "MISSING",
-                g_conditions ? "with the condition set"
-                             : "condition set off (target list not recognised / condition 2011 or [Conditions] Enabled=0); "
-                               "not registered alone on purpose - on an upstream exe the doppelganger meter is upstream's, "
-                               "not TruShadowPower's (PLG1 F2): the PC condition (adrenaline full) decides the strike entry");
-    }
+    // 0.6.25 (TSC24 F5): 538 is asked only by the main game's chart - the doppelganger branch is never reached in DLC 2
+    const char *const k538Why = "538 is asked only by the main game's chart (lara DTP 850, records 711 / 724 / 730); the "
+                                "doppelganger chart DTP 20212 holds its 538 strike entry (slot 1464 -> 1014) in no record - "
+                                "the doppelganger branch is never reached; the DLC 2 strike's meter gate is 1056 "
+                                "(TruShadowPower)";
+    char why538[420];
+    _snprintf_s(why538, sizeof(why538), _TRUNCATE, "%s; %s", k538Why,
+                g_listExe ? "on this exe the exe's own 538 (PC handler 0x765fb0) stays - main game as the PC"
+                : g_conditions ? "registered with the condition set (main game: PC test + [Adrenaline] StrikeWithoutFullMeter)"
+                               : "condition set off - the PC's 538 runs");
+    LogPart("L3", "condition 538 (main game; doppelganger never asks it)",
+            g_listExe ? "in the exe (PC handler)" : g_conditions ? "active" : "PC", why538);
     LogPart("L4", "Vaulted chain + clock", g_vaultChain ? "active" : "MISSING",
             g_vaultChain ? "all six links placed" : "needs the 1013 finisher site E (target list) - PLG1 F1");
     LogPart("L5", "state 1013 (doppelganger finisher target)", g_t1013Patched ? "active" : "MISSING",
@@ -8295,6 +8435,104 @@ void LogPlg1Parts() {
             g_s231Ok ? "own building blocks verified (0.6.19)" : "building blocks of 231 / move helpers not verified");
     LogStagePart("3b", "impulse gate", g_impulsePlaced, 0x007192da, 0x10, 4, "tru+0x3192da patched");
     LogStagePart("3c", "hit speed", g_hitSpeedPlaced, 0x00719169, 0x20, 5, "tru+0x319169 patched");
+}
+
+// ---------------------------------------------------------------- 0.6.25 (LOG1): one start line per exe stage part
+// "0.6.25 stage part <stage> <name>: <who> - events: <the log line that shows it acting>". who = in the exe (stage n,
+// bit m, on / off) | this plugin | PC (not in this exe). Stages 38 / 40 / 41 are ours (.tucmb), 39 = upstream #64,
+// up.* = upstream chain parts this plugin recognises. Arms the read-only poll (StagePoll) afterwards.
+void LogStagePartLine(const char *stage, const char *name, const char *who, const char *events) {
+    Log(1, "0.6.25 stage part %s %s: %s - events: %s", stage, name, who, events);
+}
+
+// stage 40 state1004: record 1004 slot 0 code 0x1243300 (`test byte ptr [0x1243000], 0x40`) and its counter store
+// 0x1243359 (`add dword ptr [0x124300c], 1`); stage 41 part (a): the store of the main target 0x1243257 (`mov
+// [0x1243008], eax`) behind the call at tru+0x2e692d
+bool FindExeStage40() {
+    return g_stageFin1008.found && HexAt(0x01243300, "f6050030240140") && HexAt(0x01243359, "83050c30240101");
+}
+
+bool FindExeStage41Splash() {
+    return ExeStageJumpAt(kSplashCall) && HexAt(0x01243257, "a308302401");
+}
+
+bool FindExeStageFinMarker() {
+    return HexAt(kFinMaskCell + 4, "46494e31");
+}
+
+void LogStageParts() {
+    const DWORD cmb = ExeStageMask(), fin = FinMask();
+    char who[120];
+    const bool finMark = FindExeStageFinMarker();
+    const bool s40 = FindExeStage40();
+    const bool s41 = FindExeStage41Splash();
+    g_finFound = finMark;
+    g_stage40 = s40;
+    g_stage41Splash = s41;
+    // 38 Limit8
+    if (g_exeChunkLimit == kLimitStageCombat)
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 38, bit 2, %s)", (cmb & 4) ? "on" : "off");
+    else
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_chunk8Placed ? "this plugin (0.6.7 [Chunk] Limit8)"
+                                                       : g_exeChunkLimit == kLimitPc4 ? "PC (limit 4)" : ExeChunkLimitName());
+    LogStagePartLine("38", "Limit8 (chunkdoll limit 4 -> 8, TU 0x82376700)", who,
+                     "'0.6.9 chunk build: ... (limit 8 by ...) - LIMIT 8 ACTED' when a 5th chunkdoll is built");
+    // 39 fin1008 (#64)
+    if (g_stage64)
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 39 = upstream #64, fin bit 6, %s)", (fin & 0x40) ? "on" : "off");
+    else
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", (g_s1008Ok || g_s1015Ok) ? "this plugin (0.6.11 / 0.6.12 when "
+                                                       "Translate1008 / Translate1015Exit = 1)" : "PC (slot 4 / PC clear)");
+    LogStagePartLine("39", "fin1008 (state 1008 enter / tick + 1015 exit, TU 0x8245f7b0 / 0x8245fe58)", who,
+                     g_stage64 ? "no counter in the stage - fin mask changes in the stage poll; the finisher in "
+                                 "'0.6.3 death' / '0.6.9 death switch' lines"
+                               : "'state 1008' gap lines (0.6.16) and the 1015 exit lines of this plugin");
+    // 40 state1004
+    if (g_stage40)
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 40, bit 6, %s)", (cmb & 0x40) ? "on" : "off");
+    else
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_s1004Ok ? "this plugin (0.6.19 Translate1004)" : "PC (combo does not chain)");
+    LogStagePartLine("40", "state1004 (hit list cleared per combo record, TU 0x8245efc8 slot 1)", who,
+                     g_stage40 ? "'0.6.25 stage 40 state1004 in the exe: hit list cleared +n' (counter 0x124300c)"
+                               : "'hit list: contact ... added' lines of this plugin (0.6.9)");
+    // 41 parts
+    if (g_stage41Splash)
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 41, bit 3, %s)", (cmb & 8) ? "on" : "off");
+    else
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_splashHooked ? "this plugin (0.6.2)" : "PC (main target not excluded)");
+    LogStagePartLine("41/L6", "splash (a) main target (TU 0x8237af64)", who,
+                     g_stage41Splash ? "'0.6.25 stage 41 part L6 splash (a) in the exe: main target cell ...'"
+                                     : "'0.6.2 splash: ... area hit(s) on the main target held back'");
+    _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_impulseExe ? ((cmb & 0x10) ? "in the exe (stage 41, bit 4, on)"
+                                                                              : "in the exe (stage 41, bit 4, off)")
+                                                 : g_impulsePlaced ? "this plugin (0.6.8)" : "PC (no gate)");
+    LogStagePartLine("41/3b", "impulse gate (no 0x91 to targets with flag 0x400000, TU 0x823e1870)", who,
+                     "'0.6.7 hit: ... impulse gate ...: target flag 0x400000 = n -> 0x91 sent / NOT sent' (prediction "
+                     "from the same predicate); this plugin's own gate: '0.6.8 impulse gate: ... not sent'");
+    _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_hitSpeedExe ? ((cmb & 0x20) ? "in the exe (stage 41, bit 5, on)"
+                                                                               : "in the exe (stage 41, bit 5, off)")
+                                                 : g_hitSpeedPlaced ? "this plugin (0.6.10)" : "PC (0 / 0)");
+    LogStagePartLine("41/3c", "hit speed (msg+0x44 / +0x48, TU 0x823e169c)", who,
+                     "'0.6.7 hit: ... msg+0x44 n msg+0x48 n ... hit speed ...'");
+    // upstream chain parts this plugin recognises
+    LogStagePartLine("up.dmg", "damage types 18..27 (TU 0x822f61e4)",
+                     g_dmgExe ? "in the exe (bound 0x1b)" : g_dmgApplied ? "this plugin (0.6 switch)" : "PC (0..16)",
+                     g_dmgHooked ? "'0.6 damage types: ... switch ...' per hit burst" : "none (damage probe not placed)");
+    LogStagePartLine("up.splash", "splash remap (b) 0x1a -> 0x10, 0x10 -> 0x16 (TU 0x823e1220)",
+                     g_splashExeRemap ? "in the exe" : g_splashHooked ? "this plugin (0.6.2)" : "PC",
+                     g_splashHooked ? "'0.6.2 splash: ... remap (b) in the exe ...' / '... REMAPPED ...'"
+                                    : "none while this plugin does not hold part (a)");
+    LogStagePartLine("up.chunk", "no chunkdoll while the physics world is locked (crash guard)",
+                     g_chunkExeGuard ? "in the exe (behind this plugin's 0.6.1 branch)" : "not in this exe",
+                     "'0.6.1 chunk: ...' lines of this plugin's lethal branch");
+    LogStagePartLine("up.fin", "condition 2011 doppelganger branch (predicate 0x1242254)",
+                     g_cond2011Exe ? "in the exe" : "this plugin / PC", "'2011' lines of the diag (0.5.2, [Diag])");
+    LogStagePartLine("up.s4.tm10", "target list 7 -> 10 (TU numbering)",
+                     g_listExe ? "in the exe" : g_listOk ? "this plugin" : "MISSING", "'0.6.16 exe targeter numbering' line");
+    InterlockedExchange(&g_stagePollReady, 1);
+    Log(1, "0.6.25 stage poll armed (read only, every 100 ms): .tucmb mask %s, fin mask %s, splash cell 0x1243008 %s, "
+           "clear counter 0x124300c %s", g_stageFin1008.found ? "yes" : "no", g_finFound ? "yes" : "no",
+        g_stage41Splash ? "yes" : "no (no stage 41 store at 0x1243257)", g_stage40 ? "yes" : "no (no stage 40 code)");
 }
 
 void Start(HMODULE self) {
@@ -8331,7 +8569,9 @@ void Start(HMODULE self) {
     // of target list / conditions stopped before them). Not tied to the target list or condition 2011 any more.
     g_s1004Ok = CheckState1004Blocks();
     g_s231Ok = CheckState231Blocks() && (g_s1019Ok || (CheckStateBlocks() && CheckState1019Blocks()));
-    const bool stage = FindExeStageFin1008();   // 0.6.17 (EXE2)
+    const bool tucmb = FindExeStageFin1008();   // 0.6.17 (EXE2): section .tucmb (stages 38 / 40 / 41: mask, cells)
+    const bool stage = FindExeStage64();        // 0.6.25 (LOG1): upstream #64 fin1008 by its own code
+    g_stage64 = stage;
     if (g_statesOn && g_probe231)
         Log(g_s1004Ok ? 1 : 0, "0.6.19 states 231 / 1004 (TU 0x82464160 / 0x8245efc8, slots 0 / 1): 1004 %s; 231 %s - "
                "Translate231Slot0 %d, Translate231Slot1 %d, Translate1004 %d (0 = PC handler + \"off (would)\" lines; read "
@@ -8341,14 +8581,19 @@ void Start(HMODULE self) {
                       : "building blocks NOT verified - PC handler, PUNCH COMBO WILL NOT CHAIN",
             g_s231Ok ? "building blocks verified" : "building blocks not verified - PC handler",
             g_translate231s0, g_translate231s1, g_translate1004, g_listOk ? 1 : 0, g_blocksOk ? 1 : 0);
+    if (tucmb)
+        Log(1, "0.6.25 exe stage section .tucmb at 0x%08lx (marker CMB1), mask 0x%02lx: bits 0 / 1 reserved, bit 2 Limit8 "
+               "(stage 38) %s, bits 3 / 4 / 5 (stage 41) %s / %s / %s, bit 6 state1004 (stage 40) %s - which stage parts "
+               "this exe really has: the '0.6.25 stage part' lines at the end of the start",
+            g_stageFin1008.va, g_stageFin1008.mask, (g_stageFin1008.mask & 4) ? "on" : "off",
+            (g_stageFin1008.mask & 8) ? "on" : "off", (g_stageFin1008.mask & 0x10) ? "on" : "off",
+            (g_stageFin1008.mask & 0x20) ? "on" : "off", (g_stageFin1008.mask & 0x40) ? "on" : "off");
     if (stage)
-        Log(1, "0.6.17 exe stage fin1008 / combat (EXE2, STG1): section .tucmb at 0x%08lx, marker CMB1, mask 0x%02lx (bit 0 "
-               "state 1008 %s, bit 1 state 1015 exit %s, bit 2 chunkdoll limit 8 %s) - the exe translates both, this "
-               "plugin's state 1008 / 1015 exit parts step back (Translate1008 / Translate1015Exit / Log1008Gap unused; the "
-               "exe's mask is the switch; bit 2 only in stage combat, see the 0.6.18 chunk line)",
-            g_stageFin1008.va, g_stageFin1008.mask, (g_stageFin1008.mask & 1) ? "on" : "off (PC slot 4)",
-            (g_stageFin1008.mask & 2) ? "on" : "off (PC clear only)", (g_stageFin1008.mask & 4) ? "on" : "off");
-    const char *const stageBack = "in the exe (stage fin1008) - stepped back";
+        Log(1, "0.6.25 exe stage fin1008 (upstream #64, stage 39): code at 0x%08lx / 0x%08lx / 0x%08lx starts with `test byte "
+               "ptr [0x1242020], 0x40`, fin mask 0x%02lx, bit 6 %s - the exe translates 1008 enter / tick and the 1015 exit, "
+               "this plugin's state 1008 / 1015 exit parts step back (Translate1008 / Translate1015Exit / Log1008Gap unused)",
+            kStage64Enter, kStage64Tick, kStage64Exit, FinMask(), (FinMask() & 0x40) ? "on" : "off (PC slot 4 / PC clear)");
+    const char *const stageBack = "in the exe (stage 39 fin1008, upstream #64) - stepped back";
     g_s1008Ok = !stage && g_blocksOk && g_s1019Ok && CheckState1008Blocks();   // 0.6.11
     if (g_statesOn && g_probe1008)
         Log(1, "state 1008 (finisher Y move, TU 0x8245f7b0 / 0x8245fa40, slot 4 removed): %s - Translate1008 %d (0 = PC "
@@ -8387,6 +8632,7 @@ void Start(HMODULE self) {
     SetupL14();                       // 0.6.14: group L - F6 fill / drain percent, strike without a full meter
     SetupM15();                       // 0.6.15: test switches ModeWithoutTarget / StrikeWithoutButton
     LogPlg1Parts();                   // 0.6.20 (PLG1): one line per KET1 part, last (after every setup)
+    LogStageParts();                  // 0.6.25 (LOG1): one line per exe stage part, then the stage poll
 }
 
 }  // namespace

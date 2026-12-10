@@ -1,4 +1,40 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.24)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.25)
+
+0.6.25 (2026-12-10, LOG1, offline build `local_results\log1_1012\build` in the workspace, not installed, not played).
+Origin: the owner asked for log texts that match the chain exe and for every exe stage part to show in the logs.
+**Log texts and visibility only** - nothing new is translated:
+
+- one start line per exe stage part, `0.6.25 stage part <stage> <name>: <who> - events: <line>` (38 Limit8, 39
+  fin1008 = upstream #64, 40 state1004, 41 L6 / 3b / 3c, up.dmg, up.splash, up.chunk, up.fin, up.s4.tm10); who = `in
+  the exe (stage n, bit m, on / off)` / `this plugin (...)` / `PC (...)`.
+- read-only stage poll (Q108 thread, every 100 ms, no hook, no write): `.tucmb` mask and fin mask 0x1242020 per changed
+  bit (`0.6.25 stage mask ...`), stage 41 main target cell 0x1243008 (`0.6.25 stage 41 part L6 splash (a) in the exe:
+  main target cell = ...`, 8 lines then a sum per 30 s), stage 40 clear counter 0x124300c (`0.6.25 stage 40 state1004
+  in the exe: hit list cleared +n (total N ...)`, 12 lines then a sum per 30 s). Cells only read when the code that
+  writes them is byte-checked (0x1243257 / 0x1243359).
+- stage 39 (#64) recognised by its own code (0x1242d71 / 0x1242dcb / 0x1242f09 start with `test byte ptr [0x1242020],
+  0x40`, marker FIN1) - stage 38 alone (section `.tucmb` without #64) no longer makes 1008 / 1015 exit step back.
+- the damage probe also runs on an exe with upstream up.dmg (entry hook, call-through; the exe's switch decides):
+  `0.6 damage types: ... switch in the exe (up.dmg, 0..27): damage + death check`.
+- TSC24 F1 - F5: splash `doppelganger mode: remap (b) in the exe ...` (was "not in doppelganger mode"); enemy switch
+  verdict against the exe's bound (`in the exe (up.dmg, 0..27)`, no more "DROPPED" for type 22); on stage 41 `0.6.2
+  splash` / `0.6.8 impulse gate` / `0.6.10 hit speed` say `in the exe (stage 41, bit n, on / off)` instead of "does not
+  match ... (PC)"; the `0.6.7 hit:` line ends with `hit speed <who>; impulse gate <who> on / off: target flag 0x400000
+  = n -> 0x91 sent / NOT sent`; `0.6.9 chunk build` names who sets the limit and says `LIMIT 8 ACTED` on a 5th
+  chunkdoll; L3 names why 538 does not matter in DLC 2.
+- `[Conditions] Exe538` and the 0.6.23 chain branch of condition 538 removed (DLC 2 never asks 538, TSC24 1.2); the
+  main-game path (PC test, `[Adrenaline] StrikeWithoutFullMeter`) is unchanged.
+
+| # | TO TEST LOG1 (0.6.25), A = our exe, B = chain 58129c14, C = stage 41 1148411a | expected log line |
+|---|---|---|
+| 1 | start A | `0.6.25 stage part 38 Limit8 ...: this plugin (0.6.7 [Chunk] Limit8)`, `39 ...: this plugin ...` or `PC ...`, `40 ...: this plugin (0.6.19 Translate1004)`, `41/... : this plugin ...`, `up.dmg ...: this plugin (0.6 switch)`; `0.6.25 stage poll armed ...: .tucmb mask no, fin mask no` |
+| 2 | start B | `0.6.25 exe stage section .tucmb ... mask 0x04`, `0.6.25 exe stage fin1008 (upstream #64, stage 39) ... fin mask 0x7f, bit 6 on`, `stage part 38 ...: in the exe (stage 38, bit 2, on)`, `39 ...: in the exe (stage 39 = upstream #64, fin bit 6, on)`, `40 ...: this plugin (0.6.19 Translate1004)`, `up.dmg ...: in the exe (bound 0x1b)`; `0.6 damage: entry hook tru+0x237590 placed` |
+| 3 | start C | as B plus `40 ...: in the exe (stage 40, bit 6, on)`, `41/L6 / 41/3b / 41/3c ...: in the exe (stage 41, bit 3 / 4 / 5, on)`; `0.6.2 splash: in the exe (stage 41, bit 3, on)`, `0.6.8 impulse gate: in the exe (stage 41, bit 4, on)`, `0.6.10 hit speed: in the exe (stage 41, bit 5, on)`; no `not placed ... (PC)` line for them |
+| 4 | C, DLC 2: combo X X X X on a thrall | `0.6.25 stage 40 state1004 in the exe: hit list cleared +n`, `0.6.7 hit: ... hit speed in the exe (stage 41, bit 5 on); impulse gate exe stage 41 bit 4 on: ...` |
+| 5 | C: TruLink `write 0x01243000 44000000 force`, then back `7c000000` | `0.6.25 stage mask .tucmb 0x1243000 0x7c -> 0x44 ...: bit 3 splash (a) main target (stage 41) off, bit 5 hit speed (stage 41) off`, back `0x44 -> 0x7c ... ON` |
+| 6 | B, DLC 2: splash hit on a thrall | `0.6.2 splash: ... doppelganger mode: remap (b) in the exe ...; enemy switch in the exe (up.dmg, 0..27): damage + death check` |
+
+Full list with sources: workspace `local_results\log1_1012\Testliste-LOG1.md`.
 
 0.6.24 (2026-12-10, RGN1, offline build `local_results\rgn1_1012\build` in the workspace, not installed, not played).
 Origin: thralls died without the finisher in the proof runs of 10.12. Result: the direct deaths are the TU's own T5
@@ -29,8 +65,9 @@ adrenaline full (CM+0x1fc bit 22) also in doppelganger mode, while the exe skips
 replaces 538 on the exe's own list as well (machine 1 / 2 line `538 (replaced)`); in doppelganger mode the answer is
 meter flag 8 of the exe's S' when TruShadowPower 0.27.8 reports its mirror (export `TruShadowPowerExeMeter`), else the
 PC test. `[Conditions] Exe538` (default 1; 0 = the exe's own 538 as in 0.6.22). Our exe unchanged.
+**Removed in 0.6.25** (TSC24: DLC 2 never asks 538) - the rows below are obsolete.
 
-| # | TO TEST CHF1 (0.6.23) | expected log line |
+| # | TO TEST CHF1 (0.6.23, obsolete since 0.6.25) | expected log line |
 |---|---|---|
 | 1 | start, chain / stage 41 | `0.6.20 part L3 condition 538 (doppelganger -> meter flag 8): active - 0.6.23 CHF1: replaced on the exe's own list ...`; our exe: `active - with the condition set` |
 | 2 | chain: enter DLC 2 (Lara's registration) | `machine 1 conditions: 538 (replaced) ...` and `machine 2 conditions: 538 (replaced) ...` |
