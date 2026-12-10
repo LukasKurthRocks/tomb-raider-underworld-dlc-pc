@@ -1,4 +1,20 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.22)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.23)
+
+0.6.23 (2026-12-10, CHF1, offline build `local_results\chf1_1012\build` in the workspace, not installed, not played).
+Origin: the chain logs said `0.6.20 part L3 condition 538 (doppelganger -> meter flag 8): MISSING` - on the chain exe
+538 (first condition of the strike entry, records 711 / 724 / 730 -> 1014) still holds the PC handler 0x765fb0 =
+adrenaline full (CM+0x1fc bit 22) also in doppelganger mode, while the exe skips the adrenaline tick there. 0.6.23
+replaces 538 on the exe's own list as well (machine 1 / 2 line `538 (replaced)`); in doppelganger mode the answer is
+meter flag 8 of the exe's S' when TruShadowPower 0.27.8 reports its mirror (export `TruShadowPowerExeMeter`), else the
+PC test. `[Conditions] Exe538` (default 1; 0 = the exe's own 538 as in 0.6.22). Our exe unchanged.
+
+| # | TO TEST CHF1 (0.6.23) | expected log line |
+|---|---|---|
+| 1 | start, chain / stage 41 | `0.6.20 part L3 condition 538 (doppelganger -> meter flag 8): active - 0.6.23 CHF1: replaced on the exe's own list ...`; our exe: `active - with the condition set` |
+| 2 | chain: enter DLC 2 (Lara's registration) | `machine 1 conditions: 538 (replaced) ...` and `machine 2 conditions: 538 (replaced) ...` |
+| 3 | chain, doppelganger, S' full, adrenaline not full: strike entry (X behind a vaulted enemy) | strike runs; once `0.6.23 condition 538 on the chain exe (doppelganger): meter flag 8 of the exe's S' (TruShadowPower mirror) -> 1` |
+| 4 | chain, S' empty (Rescue / cheats -> Cheats -> Infinite shadow power off, power used up): strike entry | no strike, the "not full" feedback; condition 538 answers 0 |
+| 5 | chain with TruShadowPower 0.27.7 (no export) | `... PC test 0x765fa0 (adrenaline full) - TruShadowPower does not report a mirrored S' ...` |
 
 0.6.22 (2026-12-10, THR1, offline build `local_results\thr1_1012\build` in the workspace, not installed, not played).
 Origin: the hall02 tutorial thrall (object 1004) attacks on the PC but its hits never reach Lara (Xbox reference:

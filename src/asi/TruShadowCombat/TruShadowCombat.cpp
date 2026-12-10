@@ -129,6 +129,10 @@
 //    event list / G4 range, damage calls D1 / D2, contact message 0x26) as "0.6.22 hitgate:" lines, one per enemy and
 //    step when its result changes ([Melee] HitGateLog, HitGateMaxLines). Every hook calls the game's function with the
 //    same arguments and returns its result; the hall02 tutorial thrall question (docs Befund-THR1-1012.md).
+// 29. 0.6.23 (CHF1): condition 538 (first condition of the strike entry) is registered on the chain exe's own list too
+//    (PLG1 F2 decided as SHP1's plan): doppelganger mode answers meter flag 8 of the exe's S' when TruShadowPower
+//    0.27.8 reports its mirror (export TruShadowPowerExeMeter), else the PC test; [Conditions] Exe538=0 = as 0.6.22
+//    (docs Befund-CHF1-1012.md).
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -146,7 +150,9 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.22 (THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
+const char kVersion[] = "TruShadowCombat 0.6.23 (CHF1: condition 538 on the upstream chain exe registered on the exe's "
+                        "own list - doppelganger mode reads meter flag 8 of the exe's S' mirrored by TruShadowPower "
+                        "0.27.8, else the PC test; 0.6.22 THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
                         "+ up.s4.slot7 + up.fin recognised byte for byte, TU numbering, the list parts run on it; "
                         "condition 2011 stays the exe's (up.fin); 0.6.20: TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
@@ -1036,8 +1042,47 @@ const DWORD kCond150Pc = 0x00760b50;
 volatile LONG g_strikeNoButton = 0;
 bool g_cond150Ok = false;
 char __cdecl Cond150(void *agent, void *cache, const BYTE *record);
+// 0.6.23 (CHF1, workspace docs\Befund-CHF1-1012.md, plan Befund-SHP1-1012.md 3): on the upstream chain exe 538's record
+// still holds the PC handler 0x765fb0 (predicate 0x765fa0 -> 0x6e66c0 = CM+0x1fc bit 22, adrenaline full) also in
+// doppelganger mode, while up.fx.cm skips the adrenaline tick there - the strike asked the wrong meter. 0.6.23 replaces
+// 538 on the exe's own list as well; in doppelganger mode the answer is meter flag 8 of the exe's S' only when
+// TruShadowPower (0.27.8 export TruShadowPowerExeMeter) says it mirrors S' into the meter interface; without that the
+// PC test (not 0 - else never a strike). [Conditions] Exe538=0 = the exe's own 538 as before.
+int g_exe538 = 1;                                // [Conditions] Exe538
+volatile LONG g_p538Source = -1;                 // last doppelganger source on the chain: 0 PC test, 1 S' mirror
+typedef int(__cdecl *ExeMeterFn)();
+int TspExeMeter() {                              // 1 = TruShadowPower mirrors the exe's S', 0 = no / unknown
+    static ExeMeterFn fn = nullptr;
+    static int looked = 0;
+    if (!fn && looked < 50) {
+        ++looked;
+        HMODULE m = GetModuleHandleA("TruShadowPower.asi");
+        fn = m ? reinterpret_cast<ExeMeterFn>(GetProcAddress(m, "TruShadowPowerExeMeter")) : nullptr;
+    }
+    return fn ? fn() : 0;
+}
+char Pred538ChainSource(int source, char r, DWORD flags) {
+    if (InterlockedExchange(&g_p538Source, source) != source)
+        Log(1, "0.6.23 condition 538 on the chain exe (doppelganger): %s -> %d (S' flags 0x%03lx; one line per source "
+               "change)", source ? "meter flag 8 of the exe's S' (TruShadowPower mirror)"
+                                 : "PC test 0x765fa0 (adrenaline full) - TruShadowPower does not report a mirrored S' "
+                                   "(0.27.8 export TruShadowPowerExeMeter) or no meter interface",
+            r, flags);
+    return r;
+}
 char __cdecl Pred538(const BYTE *record) {
     const int dg = Doppelganger();
+    if (dg && g_listExe) {
+        const TruShadowPowerMeter *m = Meter();
+        if (!m || !TspExeMeter()) {
+            const char pc = reinterpret_cast<PredFn>(kPred538Pc)(record);
+            Hit(g_p538, pc, "doppelganger on the chain exe, no S' mirror - PC test (adrenaline full)");
+            return Pred538ChainSource(0, pc, 0);
+        }
+        const char r = static_cast<char>((*m->flags >> 3) & 1);
+        Hit(g_p538, r, "doppelganger on the chain exe, S' flags 0x%03lx (TruShadowPower mirror)", *m->flags);
+        return Pred538ChainSource(1, r, *m->flags);
+    }
     if (!dg) {
         const char full = reinterpret_cast<PredFn>(kPred538Pc)(record);  // player +0x1fc bit 22 (retail = PC)
         if (full || !g_strikeAnyMeter) return full;
@@ -3316,7 +3361,7 @@ int PickConds(const CondAdd *all, int count, CondAdd *out) {
     int n = 0;
     for (int k = 0; k < count; ++k) {
         if (all[k].id == 2011 && g_cond2011Exe) continue;
-        if (all[k].id == 538 && g_listExe) continue;
+        if (all[k].id == 538 && g_listExe && !g_exe538) continue;   // 0.6.23 (CHF1): registered unless Exe538=0
         out[n++] = all[k];
     }
     return n;
@@ -3334,8 +3379,9 @@ void __fastcall RegHook(void *self, void *edx, DWORD a, DWORD b) {
             const CondAdd m2[] = {{2005, &Cond2005, 0}, {2013, &Cond2013, 0},
                                   {2011, &Cond2011, kCond2011Pc}, {538, &Cond538, kCond538Pc},
                                   {150, &Cond150, kCond150Pc}};
-            // 0.6.21 (CHB): 2011 owned by the exe (up.fin) is left out; 538 stays the PC's on the exe's own list (PLG1
-            // F2 variant (a): upstream's doppelganger meter runs there, the decision is open)
+            // 0.6.21 (CHB): 2011 owned by the exe (up.fin) is left out; 0.6.23 (CHF1): 538 replaced on the exe's own
+            // list too (its record still holds the PC handler 0x765fb0 on the chain and stage 41) - Pred538 reads the
+            // exe's S' through TruShadowPower's mirror; [Conditions] Exe538=0 = left to the exe as in 0.6.21 / 0.6.22
             CondAdd a1[6], a2[5];
             const int n1 = PickConds(m1, g_cond150Ok ? 6 : 5, a1);
             const int n2 = PickConds(m2, g_cond150Ok ? 5 : 4, a2);
@@ -8042,6 +8088,7 @@ void ReadOptions(const char *dir) {
     g_logLevel = GetPrivateProfileIntA("ShadowCombat", "LogLevel", 1, ini);
     g_targetList = GetPrivateProfileIntA("TargetList", "Enabled", 1, ini);
     g_conditions = GetPrivateProfileIntA("Conditions", "Enabled", 1, ini);
+    g_exe538 = GetPrivateProfileIntA("Conditions", "Exe538", 1, ini);   // 0.6.23 (CHF1)
     g_strikeGate = GetPrivateProfileIntA("Strike", "Gate", 1, ini);
     g_strikeTranslate = GetPrivateProfileIntA("Strike", "Translate", 0, ini);
     g_statesOn = GetPrivateProfileIntA("States", "Enabled", 1, ini);
@@ -8171,10 +8218,15 @@ void LogPlg1Parts() {
             !g_strikeOk ? "TU strike building blocks not verified - the PC strike runs in doppelganger mode (no gate)"
                         : "own building blocks verified (targets, query, channel, strike list); the TU strike also needs "
                           "TruShadowPowerMeterApi at run time, else the PC strike runs");
-    if (g_conditions && g_listExe) {
+    if (g_conditions && g_listExe && !g_exe538) {
         LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", "MISSING",
-                "the exe's 538 is the PC's (0x765fa0 = adrenaline full, bytes equal), not registered on the exe's own "
-                "list: PLG1 F2 open (which meter decides on the chain) - conditions 2005 / 2006 / 2013 are registered");
+                "[Conditions] Exe538=0: the exe's 538 stays the PC's (0x765fa0 = adrenaline full) also in doppelganger "
+                "mode - the strike asks the adrenaline bar, not S'");
+    } else if (g_conditions && g_listExe) {
+        LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", "active",
+                "0.6.23 CHF1: replaced on the exe's own list at Lara's registration (machine 1 / 2 line '538 (replaced)'); "
+                "meter = the exe's S' through TruShadowPower's mirror (0.27.8 export TruShadowPowerExeMeter), without "
+                "it the PC test (adrenaline full) - the first doppelganger answer names the source");
     } else {
         LogPart("L3", "condition 538 (doppelganger -> meter flag 8)", g_conditions ? "active" : "MISSING",
                 g_conditions ? "with the condition set"
