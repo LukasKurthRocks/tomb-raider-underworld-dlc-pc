@@ -2618,6 +2618,15 @@ float ExeFloat(DWORD at) {
 void CheckExeMeter() {
     const DWORD cave = ExeRel(0x007655c0, 0xe9);
     if (!cave) return;                                      // PC code at 1046: no exe meter (our exe)
+    char owner[MAX_PATH] = {0};
+    ModuleBaseName(static_cast<LONG>(cave), owner, sizeof(owner));
+    if (_stricmp(owner, "?") != 0 && _stricmp(owner, "tru.exe") != 0) {
+        // 0.27.6: the jump leads into a DLL - this plugin's own 1046 hook (placed just before on our exe) or another
+        // plugin's, not upstream's S' cave in the exe; up to 0.27.5 this was reported as "MISSING" (false alarm)
+        Log(1, "0.27.6 exe meter: condition 1046 0x007655c0 jumps into %s (a plugin hook, not the exe) - no S' cave, "
+               "this plugin's own meter runs", owner);
+        return;
+    }
     if (!HexBytesAt(cave, "a158dbfa00 85c0 74") || !HexBytesAt(cave + 9, "80b84412000000 74")) {
         Log(0, "0.27.5 exe meter: MISSING - condition 1046 0x007655c0 jumps to 0x%08lx, not the known S' cave - no "
                "meter recognised (own conditions not registered either)", cave);
@@ -5714,7 +5723,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.5 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.6 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
@@ -5872,7 +5881,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.5 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.6 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "
