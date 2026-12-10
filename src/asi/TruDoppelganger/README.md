@@ -4,6 +4,23 @@ DLC 2 *Lara's Shadow*: the state-machine ids the Xbox title update added for the
 the PC `tru.exe` - see docs/PLUGINS.md, "How the Xbox title update is brought to PC", and
 docs/WINDOWS_REBUILD.md finding 43. **Not yet played** - first build 2026-10-30.
 
+## 0.2: tables moved by an exe stage (CHA, 2026-12-10)
+
+Built 2026-12-10 into the workspace folder `local_results\cha_1012\build`, not installed, not played. On the upstream
+chain exe `58129c14` the plugin logged `state-machine builder at 0x00787341 does not match (other tru.exe build, or
+patched) - not patched` and said nothing about the ids. The chain's builder is the PC code except the three `push table`
+operands (0x787343 / 0x78735a / 0x78736a), which point at the stage's extended copies 0x123a200 / 0x123b200 / 0x123c000;
+the condition copy holds the 13 TU conditions (1048 - 1056, 2005, 2006, 2013, 2401; `tools/xbox_cond_table.py --pc-list`),
+the stage source lists the same 9 activities and 8 states. 0.2 checks the builder with those operands left out, then
+each TU id in the exe's tables: all present = `title-update ids: in the exe - ... nothing added`; missing ids are appended
+to copies of the exe's tables (`active - added to copies of the exe's tables ...`); unreadable tables or a builder that has
+already run = `MISSING - <ids> - <why>`. On our exe unchanged (`title-update ids: active - registered 13 conditions, ...`).
+
+| # | TO TEST CHA (TruDoppelganger 0.2) | expected log line |
+|---|---|---|
+| T13 | start on our exe `ba0568fb` | `title-update ids: active - registered 13 conditions, 9 activities, 8 states ...` |
+| T14 | start on the chain `58129c14` (and stage 40 / 41) | `title-update ids: in the exe - the builder (0x00787341, ...) reads tables 0x0123a200 / 0x0123b200 / 0x0123c000 (... records) and all 13 conditions, 9 activities, 8 states are in them - nothing added` |
+
 ## 0.1.1: dated log lines (Q107, 2026-11-12)
 
 Built 2026-11-12 into `work\asi\i_1211\TruDoppelganger`, not installed, not played. Only the log format changed
