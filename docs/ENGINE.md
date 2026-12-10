@@ -1295,6 +1295,39 @@ TruShadowCombat 0.6.4 `[Melee] Translate`, 0.6.5 `TranslateInterrupt` (slot 0x85
 contradictions); pipeline step `meleelink` since 08.11. Sources: `Befund-P1b-MeleeAttack-0711.md`, `Befund-Thrall-MeleeAttack-Freeze-0711.md`,
 `Befund-Melee-Kombo-Datenfix-0711.md`.
 
+**Enemy hit chain (THR1, 2026-12-10)** ✅ static. Two ways from MeleeAttack to Lara's damage, both through **0x642d80**
+(inst, target, state data, factor 0x6460c0(brain+0x4e40), a5, a6): (1) **timed** - update 0x665f10 at 0x666095: game
+clock `[0xecfaf0]:[0xecfaec]` >= data+0x1c:+0x18 and data+0x9c bit 0 clear, then G1 0x60da60 (thiscall brain+0xc70,
+`ret 8`: running anim of layer 0 == record+0x78), G2 **0x60f360(out, inst, 0, 0x75)** -> 0x60f2d0 (anim event 0x75
+present = no timed hit), G3 **0x642e70(inst, record)** (record+8 bit 0x1000, or an anim event 0xe whose id is in the
+record's s16 list +0x218 / +0x21c via 0x60f390 = no timed hit), G4 **0x631220(inst+0x20, inst+0x30, point, record+0x28)**
+(range / cone, reads the s16 pair at limits+8 / +0xa), then D1 call at 0x666145 and data+0x9c |= 5; (2) **contact** -
+message slot case **0x26** (jump table 0x66672c entry 1 -> 0x666692): `[msg data+4]` == the current target
+(0x60e420) -> D2 call at 0x6666c9. 0x642d80 returns without damage when record+0x8e != 0xffff unless a5 == 1 (both
+callers pass 0) or data+0x9c bit 0; else 0x63a8f0 builds Lara's hit records from record +0x154 (amount x factor) /
++0x158 (kind) / +0x15c .. and +0x164 .. (second slot), effect record+0x1f3 (0x6a5dd0), record+8 bit 0x40000 -> message
+0x113. Message 0xe0 (0x6664d6) is no damage path: record+0x8e anim, 0x631220, then 0x638750 (warning to the target, -0x46
+/ -0x47) and data+0x9c |= 0x10 - the same block runs in the update at 0x666028. Update, message slot, 0x642d80,
+0x63a8f0, 0x60da60, 0x631220, 0x60f2d0, 0x65c7b0 are byte-equal on our exe `ba0568fb`, the chain `58129c14` and stage 41
+`1148411a` (no stage touches them); TU = retail = PC for the update (freeze finding §4). Log: TruShadowCombat 0.6.22
+`[Melee] HitGateLog` (`0.6.22 hitgate:` lines G1 .. G4, D1, M26, D2). **hall02 tutorial thrall 1004** (PC 10.12. runs
+A2 / B2): 5 of 6 attack starts were cut by Lara's own contact hit 21 ms before to 227 ms after the start (TruShadowCombat
+`hit list: contact -> 0x00ce48b0 obj 1004`), the one uncut attack (B2 16:43:19.148) ran through the pause menu
+(16:43:20.672 `UIPause::Run()` .. 16:45:58.846 unmute) and ended with FinishAttack 0.33 s after it - **no "160 s
+stuck"**, no hit on Lara; Xbox (TruXenia 17:10 - 17:13) 8 hits at distance 434 - 631, the first about 0.86 s after the
+MeleeAttack start. His DRM shares 464 non-media sections byte for byte with `viking_thrall_dlc2_` on the Xbox; all 464
+are converted to identical PC bytes (B292 tree); his own enemy DTP 24536 differs from the viking's 24426 only in 10
+words of records no tune points to (+0x46d0 / +0x48f0 / +0x4b0c: u32 instead of u16 pairs). Cause of the missing hit ⬜
+(log 0.6.22 live).
+
+**Lara's maximum health (THR1)** ✅ static: 0x6e7990 = f32 `[[0xe7ee50]+0x24] + 24 * PlayerHP + 8` (PlayerHP step =
+`[[0xc59264]+0x3efa4]`, 0..2) x f32 `[[0xe7f094]+0x50]+0x44` (Lara's tuning) x 0x5d6170() = double 0x8414a8 (1.0) +
+`[[0xc59264]+0x3ef10]` / `[0xe7ba38]` (the total set by 0x5d5f80 from DTP `[[0xe7ee50]+0x194]`). TU twins 0x822a4f60 /
+0x8217b700 (`relink`, equal); TU PlayerHP = `[[0x829be4a8]+0x3efac]` (Befund-DLC-Schwierigkeit-1111 §2). Lara's damage
+0x6f4f70 multiplies by `[[0xe7ee50]+0x24]` entry +0xc (by difficulty); in the PC runs of 10.12. every `[Death] hit`
+lowered the health by exactly its amount (factor 1.0). Xbox max 2000 against PC 2600: inputs not read ⬜ (TruLink:
+`read c59264 1`, `read <P+3efa4> 1`, `read <P+3ef10> 1`, `read e7ba38 1`).
+
 ### 13.6 Chunkdoll (type 0x3b) and the physics pool
 
 | Item | PC | TU | St |

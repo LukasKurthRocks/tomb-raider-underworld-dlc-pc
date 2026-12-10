@@ -1,4 +1,30 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.21)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.22)
+
+0.6.22 (2026-12-10, THR1, offline build `local_results\thr1_1012\build` in the workspace, not installed, not played).
+Origin: the hall02 tutorial thrall (object 1004) attacks on the PC but its hits never reach Lara (Xbox reference:
+8 hits in about 2 minutes). **Log only** - nothing in the game changes: `[Melee] HitGateLog=1` (default) places
+pass-through hooks on the hit steps of the enemy state MeleeAttack and writes `0.6.22 hitgate:` lines, one per enemy
+and step whenever its result changes (first call included), at most `[Melee] HitGateMaxLines` (600):
+
+| step | site (call replaced by a pass-through) | meaning |
+|---|---|---|
+| G1 | tru+0x2660dd `0x60da60` | timed hit: the anim of the record (+0x78) runs on layer 0 (0 = no hit now) |
+| G2 | tru+0x2660f0 `0x60f360(.., 0x75)` | the anim has event 0x75 (1 = no timed hit) |
+| G3 | tru+0x2660fe `0x642e70` | an event 0xe of the record's +0x21c list, or record+8 bit 0x1000 (1 = no timed hit) |
+| G4 | tru+0x26611b `0x631220` | the point lies inside the attack's range / cone (record+0x28); the line has the distance |
+| D1 | tru+0x266145 `0x642d80` | timed damage call; the line says whether 0x642d80 returns without damage (record+0x8e != 0xffff, or data+0x9c bit 0 = already hit) |
+| M26 | jump table tru+0x26672c entry 1 (case 0x26 -> tru+0x266692) | contact message: `[data+4]` = the touched instance |
+| D2 | tru+0x2666c9 `0x642d80` | contact damage call (only when `[data+4]` is the current target) |
+
+Lara's side stays TruMenu's `[Death] hit` line. 13 byte checks (`trudlcport\work\thr1_1012\prechecks_combat0622.txt`,
+0 mismatches on our exe `ba0568fb`, the chain `58129c14` and stage 41 `1148411a`); a failed check = no hook, one line
+`0.6.22 hitgate: ... does not match - no hit-gate log`. The MeleeAttack update, the message slot and the hit helpers
+are byte-equal on all three exes (no stage touches them).
+
+| # | TO TEST THR1 (0.6.22) | expected log line |
+|---|---|---|
+| T1 | start to hall02 | `0.6.22 hitgate: MeleeAttack hit steps logged (nothing changed in the game): 6 of 6 calls placed ..., message 0x26 on` |
+| T2 | hall02 checkpoint 11258, stand still next to the tutorial thrall 60 s | per attack: `G1 ...`, `G2 ...` / `G3 ...`, `G4 ...` or `M26 ...`, then `D1` / `D2` and a TruMenu `[Death] hit` - the first missing step is the cause |
 
 0.6.21 (2026-12-10, CHB, offline build, not installed, not played). Origin: the owner's test of the chain exe
 `58129c14` (2026-12-10 15:52): "the shadow power is not even filled ... not single values, ALL of them". Rule: a part
@@ -1058,6 +1084,8 @@ instead of 6 in records #764 / #765 / #770 (#773: 5 -> 0).
 | `[Death] TranslateRegenList` | 1 | 0.6.5 (H1): companion regeneration list before the tune list in ShouldRegenerate (TU 0x8235ece8); live |
 | `[Death] TranslateLand` | 1 | 0.6.5 (H3 / H4 / H3b): T2 Land with LP <= 0 -> 33 (with TranslateNotify33) + RegenerateDeath, Land slot 13 with companion, Land exception of T3; live |
 | `[Melee] TranslateInterrupt` | 1 | 0.6.5 (H5, T-M3): Vaulted and (with companion) RegenerateDeath may interrupt MeleeAttack (TU 0x82330830); live |
+| `[Melee] HitGateLog` | 1 | 0.6.22 (THR1): log only - `0.6.22 hitgate:` lines for the hit steps of MeleeAttack (G1..G4, D1 / D2, message 0x26); 0 = nothing placed; start only |
+| `[Melee] HitGateMaxLines` | 600 | 0.6.22: at most this many hitgate lines per start |
 | `[Death] TranslateT5` | 1 | 0.6.6 (T5): lethal, not regenerating hit on an enemy with a companion -> death kind 7 at once in the hit reaction (TU 0x823038d8); live |
 | `[Death] TranslateVaulted` | 1 | 0.6.6 (P1c): Vaulted Enter as the TU 0x8232b630 with the step chain (records 0xbe / 0xf4, switch, copier); step table only from fixed extension data; live |
 | `[Death] TranslateVaultedClock` | 1 | 0.6.6 (P1c K): the TU's Vaulted clock - 5 s without slow motion (Enter 0x8232b698, enemy update 0x822db190); needs the chain; live |

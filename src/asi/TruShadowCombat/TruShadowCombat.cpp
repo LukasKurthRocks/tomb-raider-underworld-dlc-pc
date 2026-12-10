@@ -125,6 +125,10 @@
 //    0x1242254 the exe owns 2011 (the doppelganger branch) and this plugin leaves 2011 alone; 538 stays the PC's on such
 //    an exe (PLG1 F2 variant (a), the meter question is open). Any other byte difference still switches the part off
 //    with a "MISSING" line.
+// 28. 0.6.22 (THR1): log only - the hit steps of the enemy state MeleeAttack (timed hit G1 anim / G2 event 0x75 / G3
+//    event list / G4 range, damage calls D1 / D2, contact message 0x26) as "0.6.22 hitgate:" lines, one per enemy and
+//    step when its result changes ([Melee] HitGateLog, HitGateMaxLines). Every hook calls the game's function with the
+//    same arguments and returns its result; the hall02 tutorial thrall question (docs Befund-THR1-1012.md).
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -142,7 +146,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.21 (CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
+const char kVersion[] = "TruShadowCombat 0.6.22 (THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
                         "+ up.s4.slot7 + up.fin recognised byte for byte, TU numbering, the list parts run on it; "
                         "condition 2011 stays the exe's (up.fin); 0.6.20: TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
@@ -4672,6 +4676,239 @@ void SetupMelee() {
         g_meleeMsgHooked ? "on" : "OFF", g_meleeEnterHooked ? "on" : "OFF");
 }
 
+// ---------------------------------------------------------------- 0.6.22: THR1 - hit-gate log of the enemy state
+// MeleeAttack (docs Befund-THR1-1012.md in the main workspace). LOG ONLY: every hook calls the game's function with the
+// same arguments and returns its result unchanged. Question: the hall02 tutorial thrall attacks on the PC but never
+// damages Lara (Xbox: 8 hits in 2 min) - which step of the enemy's hit chain stops? Code (PC = retail = TU for the update
+// and the hit helpers, docs Befund-Thrall-MeleeAttack-Freeze-0711.md section 4; tu_funcdiff):
+//   timed hit (update tru+0x265f10, once the clock passes state data +0x18 / +0x1c and data+0x9c bit 0 is clear):
+//     G1 tru+0x2660dd  0x60da60 (thiscall brain+0xc70: running anim of layer 0 == record+0x78?)    0 -> no hit now
+//     G2 tru+0x2660f0  0x60f360(out, inst, 0, 0x75): the anim has event 0x75                     1 -> no timed hit
+//     G3 tru+0x2660fe  0x642e70(inst, record): an event 0xe of the record+0x21c list (or +8 bit 0x1000) 1 -> no timed hit
+//     G4 tru+0x26611b  0x631220(inst+0x20, inst+0x30, point, record+0x28): point inside the attack's range / cone
+//     D1 tru+0x266145  0x642d80(inst, target, data, f, 0, 0): damage (0x63a8f0 hit record, effect record+0x1f3)
+//   contact hit (message slot tru+0x266350, case 0x26 = jump table entry 1 -> tru+0x266692): [msg data+4] must be the
+//     current target (0x60e420), then
+//     D2 tru+0x2666c9  0x642d80(inst, target, data, f, 0, 0)
+//   0x642d80 itself returns without damage when record+0x8e != 0xffff (both callers pass 0 as the 5th argument) or
+//   data+0x9c bit 0 is set (already hit in this attack).
+// Lara's side is TruMenu's [Death] hit line (damage 0x6f5030). One line per enemy and step whenever its result changes
+// (first call included), at most [Melee] HitGateMaxLines (default 600). [Melee] HitGateLog=1 (default), start only.
+const DWORD kHgAnimFn = 0x0060da60, kHgEvtFn = 0x0060f360, kHgListFn = 0x00642e70, kHgGeoFn = 0x00631220,
+            kHgDmgFn = 0x00642d80;
+const DWORD kHgCase26 = 0x00666692;          // message 0x26: target check, then D2
+int g_hgOn = 1;                              // [Melee] HitGateLog (0.6.22, start only)
+LONG g_hgMax = 600;                          // [Melee] HitGateMaxLines
+volatile LONG g_hgLines = 0;
+bool g_hgMsgHooked = false;
+DWORD g_hgCase26To = kHgCase26;
+typedef char(__fastcall *HgAnimFn)(void *self, void *edx, const WORD *animRef, DWORD layer);
+typedef char(__cdecl *HgEvtFn)(void *out, BYTE *inst, DWORD a3, DWORD event);
+typedef char(__cdecl *HgListFn)(BYTE *inst, BYTE *record);
+typedef char(__cdecl *HgGeoFn)(const float *pos, const void *rot, const float *point, const void *limits);
+typedef DWORD(__cdecl *HgDmgFn)(BYTE *inst, BYTE *target, BYTE *data, float f, DWORD a5, DWORD a6);
+
+enum HgStep { kHgG1 = 0, kHgG2, kHgG3, kHgG4, kHgD1, kHgD2, kHgM26, kHgSteps };
+const char *const kHgNames[kHgSteps] = {
+    "G1 anim of the record runs (0x60da60)", "G2 anim event 0x75 (0x60f360, 1 = no timed hit)",
+    "G3 event 0xe of the record+0x21c list (0x642e70, 1 = no timed hit)", "G4 range / cone (0x631220)",
+    "D1 timed damage call 0x642d80", "D2 contact damage call 0x642d80", "M26 contact message 0x26"};
+struct HgRec { BYTE *inst; DWORD record, tick; LONG last[kHgSteps]; LONG count[kHgSteps]; };
+HgRec g_hgRec[32];
+volatile LONG g_hgRecN = 0;
+const DWORD kHgEpisodeGapMs = 1000;          // no hit step of this enemy for 1 s = the next attack (new episode)
+
+void HgNewEpisode(HgRec *r, DWORD record) {
+    r->record = record;
+    for (int s = 0; s < kHgSteps; ++s) r->last[s] = -1;
+}
+// record 0 = the caller does not know it (G2): the record stays. A new episode (every step logs again) on another
+// record or after a gap of kHgEpisodeGapMs
+HgRec *HgRecOf(BYTE *inst, DWORD record) {   // game thread only (the state machine)
+    const DWORD now = GetTickCount();
+    LONG n = g_hgRecN;
+    for (LONG i = 0; i < n; ++i) {
+        HgRec *r = &g_hgRec[i];
+        if (r->inst != inst) continue;
+        const bool other = record && r->record != record;
+        if (other || now - r->tick > kHgEpisodeGapMs) HgNewEpisode(r, record ? record : r->record);
+        r->tick = now;
+        return r;
+    }
+    const LONG k = n < 32 ? n : static_cast<LONG>(now % 32);
+    if (n < 32) g_hgRecN = n + 1;
+    HgRec *r = &g_hgRec[k];
+    r->inst = inst;
+    r->tick = now;
+    HgNewEpisode(r, record);
+    for (int s = 0; s < kHgSteps; ++s) r->count[s] = 0;
+    return r;
+}
+
+// one line when the step's result differs from the last one logged for this enemy in this episode
+void HgNote(BYTE *inst, DWORD record, int step, LONG result, const char *detail) {
+    HgRec *r = HgRecOf(inst, record);
+    ++r->count[step];
+    if (r->last[step] == result) return;
+    r->last[step] = result;
+    const LONG n = InterlockedIncrement(&g_hgLines);
+    if (n > g_hgMax) return;
+    char who[96];
+    Describe(inst, who, sizeof(who));
+    Log(1, "0.6.22 hitgate: %s record 0x%08lx %s -> %ld (call %ld)%s%s", who, r->record, kHgNames[step], result,
+        r->count[step], detail && detail[0] ? " - " : "", detail ? detail : "");
+    if (n == g_hgMax) Log(1, "0.6.22 hitgate: %ld lines - no more ([Melee] HitGateMaxLines)", g_hgMax);
+}
+
+BYTE *HgInstOfBrain(const BYTE *brain) {     // health component brain+0x2c60: +0 instance (ENGINE.md 13.4)
+    return reinterpret_cast<BYTE *>(Rd(brain + 0x2c60));
+}
+
+char __fastcall HgAnimHook(void *self, void *edx, const WORD *animRef, DWORD layer) {
+    const char r = reinterpret_cast<HgAnimFn>(kHgAnimFn)(self, edx, animRef, layer);
+    const BYTE *brain = static_cast<const BYTE *>(self) - 0xc70;
+    const DWORD running = Rd(static_cast<const BYTE *>(self) + layer * 4 + 0x1b2);
+    char d[120];
+    _snprintf_s(d, sizeof(d), _TRUNCATE, "record anim %u/%u, layer %lu running %u/%u", animRef ? animRef[0] : 0,
+                animRef ? animRef[1] : 0, layer, running & 0xffff, running >> 16);
+    HgNote(HgInstOfBrain(brain), reinterpret_cast<DWORD>(animRef) - 0x78, kHgG1, r ? 1 : 0, d);
+    return r;
+}
+
+char __cdecl HgEvtHook(void *out, BYTE *inst, DWORD a3, DWORD event) {
+    const char r = reinterpret_cast<HgEvtFn>(kHgEvtFn)(out, inst, a3, event);
+    HgNote(inst, 0, kHgG2, r ? 1 : 0, nullptr);
+    return r;
+}
+
+char __cdecl HgListHook(BYTE *inst, BYTE *record) {
+    const char r = reinterpret_cast<HgListFn>(kHgListFn)(inst, record);
+    char d[120];
+    _snprintf_s(d, sizeof(d), _TRUNCATE, "record+8 0x%08lx, list count %lu, first id %d", Rd(record + 8),
+                Rd(record + 0x218), static_cast<short>(Rd(record + 0x21c) & 0xffff));
+    HgNote(inst, reinterpret_cast<DWORD>(record), kHgG3, r ? 1 : 0, d);
+    return r;
+}
+
+float HgDist(const float *a, const float *b) {
+    __try {
+        const float x = a[0] - b[0], y = a[1] - b[1], z = a[2] - b[2];
+        return sqrtf(x * x + y * y + z * z);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1.0f;
+    }
+}
+
+char __cdecl HgGeoHook(const float *pos, const void *rot, const float *point, const void *limits) {
+    const char r = reinterpret_cast<HgGeoFn>(kHgGeoFn)(pos, rot, point, limits);
+    BYTE *inst = reinterpret_cast<BYTE *>(const_cast<float *>(pos)) - 0x20;
+    const BYTE *lim = static_cast<const BYTE *>(limits);
+    char d[160];
+    _snprintf_s(d, sizeof(d), _TRUNCATE, "distance to the point %.0f, record+0x28 words %08lx %08lx %08lx %08lx",
+                HgDist(pos, point), Rd(lim), Rd(lim + 4), Rd(lim + 8), Rd(lim + 0xc));
+    HgNote(inst, reinterpret_cast<DWORD>(lim) - 0x28, kHgG4, r ? 1 : 0, d);
+    return r;
+}
+
+DWORD HgDamage(int step, BYTE *inst, BYTE *target, BYTE *data, float f, DWORD a5, DWORD a6) {
+    const DWORD record = Rd(data + 0x50);
+    const DWORD alt = Rd(reinterpret_cast<const void *>(record + 0x8c)) >> 16;
+    const DWORD done = Rd(data + 0x9c) & 1;
+    const bool skipAlt = alt != 0xffff && a5 != 1;
+    char tgt[96], d[220];
+    Describe(target, tgt, sizeof(tgt));
+    _snprintf_s(d, sizeof(d), _TRUNCATE, "target %s, factor %.2f, record+0x8e 0x%04lx (arg5 %lu), data+0x9c bit 0 %lu "
+                "-> %s", tgt, f, alt, a5, done, skipAlt ? "returns WITHOUT damage (record+0x8e)"
+                : done ? "returns WITHOUT damage (already hit)" : "damage: 0x63a8f0 hit record (see [Death] hit)");
+    HgNote(inst, record, step, skipAlt ? 2 : done ? 3 : 1, d);
+    return reinterpret_cast<HgDmgFn>(kHgDmgFn)(inst, target, data, f, a5, a6);
+}
+DWORD __cdecl HgDmgTimedHook(BYTE *i, BYTE *t, BYTE *d, float f, DWORD a5, DWORD a6) {
+    return HgDamage(kHgD1, i, t, d, f, a5, a6);
+}
+DWORD __cdecl HgDmgContactHook(BYTE *i, BYTE *t, BYTE *d, float f, DWORD a5, DWORD a6) {
+    return HgDamage(kHgD2, i, t, d, f, a5, a6);
+}
+
+// case 0x26 of the message slot: ebp frame of tru+0x266350 ([ebp+8] inst, [ebp+0x14] message data), esi = state data
+void __cdecl HgMsg26(BYTE *inst, const BYTE *data, const BYTE *msg) {
+    BYTE *hit = msg ? reinterpret_cast<BYTE *>(Rd(msg + 4)) : nullptr;
+    char who[96], d[160];
+    Describe(hit, who, sizeof(who));
+    _snprintf_s(d, sizeof(d), _TRUNCATE, "message data 0x%08lx, [data+4] = %s (must be the current target for D2)",
+                reinterpret_cast<DWORD>(msg), who);
+    HgNote(inst, Rd(data + 0x50), kHgM26, static_cast<LONG>(reinterpret_cast<DWORD>(hit) & 0x7fffffff), d);
+}
+__declspec(naked) void HgMsg26Stub() {
+    __asm {
+        pushad
+        push dword ptr [ebp + 0x14]
+        push esi
+        push dword ptr [ebp + 8]
+        call HgMsg26
+        add esp, 12
+        popad
+        jmp dword ptr [g_hgCase26To]
+    }
+}
+
+void SetupHitGateLog() {
+    if (!g_hgOn) {
+        Log(1, "0.6.22 hitgate: [Melee] HitGateLog=0 - MeleeAttack hit steps not logged");
+        return;
+    }
+    struct { DWORD at; const char *hex; const char *what; } const facts[] = {
+        {0x006660cd, "8b4c2414 6a00 8d4778 50 81c1700c0000 e87e79faff 84c0 746f",
+         "update tru+0x2660cd: G1 0x60da60(record+0x78, 0) on brain+0xc70"},
+        {0x006660e6, "6a75 6a00 8d4c2428 53 51 e86b92faff 83c410 84c0 7559", "update tru+0x2660e6: G2 0x60f360(.., 0x75)"},
+        {0x006660fc, "57 53 e86dcdfdff 83c408 84c0 754b", "update tru+0x2660fc: G3 0x642e70(inst, record)"},
+        {0x0066610a, "83c728 57 8d542434 52 8d4330 50 8d4b20 51 e800b1fcff 83c410 84c0 742e",
+         "update tru+0x26610a: G4 0x631220(inst+0x20, inst+0x30, point, record+0x28)"},
+        {0x00666142, "56 52 53 e836ccfdff 83c418 66838e9c00000005", "update tru+0x266142: D1 0x642d80"},
+        {0x006666c6, "56 57 52 e8b2c6fdff 83c418 32c0", "message case 0x26 tru+0x2666c6: D2 0x642d80"},
+        {kHgCase26, "8d8b104e0000 e8837dfaff 8bf8 85ff 0f847a000000 8b4d14 3b7904",
+         "message case 0x26 tru+0x266692: target == [data+4]"},
+        {kMeleeJumpTable + 4, "92666600", "jump table entry 1 -> tru+0x266692"},
+        {kHgAnimFn, "8b542404 8b442408 56 668b32 663bb481b2010000", "0x60da60: anim ref against [ecx+layer*4+0x1b2]"},
+        {kHgDmgFn, "56 57 8b7c2414 8b7750 6681be8e000000ffff b801000000 7406 3944241c 756b 84879c000000",
+         "0x642d80: record+0x8e / 5th argument / data+0x9c bit 0"},
+        {0x00642e70, "53 8b5c240c 55 56 33f6 39b318020000", "0x642e70: record+0x218 list"},
+        {0x0060f360, "8b442410 8b4c240c 8b542408 6a00 6866fdffff", "0x60f360 -> 0x60f2d0"},
+    };
+    for (const auto &f : facts)
+        if (!HexAt(f.at, f.hex)) {
+            Log(0, "0.6.22 hitgate: %s at 0x%08lx does not match - no hit-gate log", f.what, f.at);
+            return;
+        }
+    const BYTE *bt = reinterpret_cast<const BYTE *>(kMeleeByteTable);
+    int odd = 0;
+    for (int m = 0x15; m <= 0xf7; ++m)
+        if ((bt[m - 0x15] == 1) != (m == 0x26)) ++odd;
+    if (odd) {
+        Log(0, "0.6.22 hitgate: byte table tru+0x266764 index 1 is not exactly case 0x26 (%d entries) - no hit-gate log",
+            odd);
+        return;
+    }
+    if (HexAt(0x005bcff9, "8b0dd094db00 52 8b14c1")) g_namesOk = true;
+    const struct { DWORD at; const void *to; } calls[] = {
+        {0x006660dd, reinterpret_cast<const void *>(&HgAnimHook)},
+        {0x006660f0, reinterpret_cast<const void *>(&HgEvtHook)},
+        {0x006660fe, reinterpret_cast<const void *>(&HgListHook)},
+        {0x0066611b, reinterpret_cast<const void *>(&HgGeoHook)},
+        {0x00666145, reinterpret_cast<const void *>(&HgDmgTimedHook)},
+        {0x006666c9, reinterpret_cast<const void *>(&HgDmgContactHook)},
+    };
+    int placed = 0;
+    for (const auto &c : calls)
+        if (WriteCall(c.at, c.to)) ++placed;
+    const DWORD stub = reinterpret_cast<DWORD>(&HgMsg26Stub);
+    g_hgMsgHooked = WriteCode(kMeleeJumpTable + 4, &stub, 4);
+    Log(1, "0.6.22 hitgate: MeleeAttack hit steps logged (nothing changed in the game): %d of 6 calls placed (G1 "
+           "tru+0x2660dd, G2 tru+0x2660f0, G3 tru+0x2660fe, G4 tru+0x26611b, D1 tru+0x266145, D2 tru+0x2666c9), message "
+           "0x26 %s (jump table entry 1); at most %ld lines, one per enemy and step when its result changes",
+        placed, g_hgMsgHooked ? "on" : "OFF", g_hgMax);
+}
+
 // ---------------------------------------------------------------- 0.6.5: P1d - the thrall's companion (T4) and what
 // the TU hangs on it (docs Befund-P1d-Begleiter-0711.md section 3 in the main workspace; T1 / T2 of
 // Befund-Thrall-Felder-0611.md 3.2, T-M3 of Befund-P1b-MeleeAttack-0711.md, notifications 34 / 38 of
@@ -7829,6 +8066,9 @@ void ReadOptions(const char *dir) {
     g_dmgTranslate = GetPrivateProfileIntA("Damage", "Translate", 1, ini) ? 1 : 0;   // 0.6 (0.6.3: default 1)
     g_notify33 = GetPrivateProfileIntA("Death", "TranslateNotify33", 1, ini) ? 1 : 0;   // 0.6.3
     g_meleeTranslate = GetPrivateProfileIntA("Melee", "Translate", 1, ini) ? 1 : 0;      // 0.6.4
+    g_hgOn = GetPrivateProfileIntA("Melee", "HitGateLog", 1, ini) ? 1 : 0;               // 0.6.22
+    g_hgMax = static_cast<LONG>(GetPrivateProfileIntA("Melee", "HitGateMaxLines", 600, ini));
+    if (g_hgMax < 0) g_hgMax = 0;
     for (const auto &k : kP1dKeys)                                                       // 0.6.5 (all default 1)
         *k.value = GetPrivateProfileIntA(k.section, k.key, 1, ini) ? 1 : 0;
     g_dmgLog = GetPrivateProfileIntA("Damage", "Log", 1, ini) ? 1 : 0;
@@ -8040,6 +8280,7 @@ void Start(HMODULE self) {
     SetupSplash();                    // 0.6.2: K9 splash as the TU (after SetupDamage: the remap follows its switch)
     SetupDeath();                     // 0.6.3: notification 33 of the TU's death check (independent of the parts above)
     SetupMelee();                     // 0.6.4: MeleeAttack T-M1 / T-M2 (independent of the parts above)
+    SetupHitGateLog();                // 0.6.22: MeleeAttack hit steps, log only (after SetupMelee: same jump table)
     SetupCompanion();                 // 0.6.5: P1d (after SetupDeath: the Land exception H3b lives in its hook)
     SetupN4c();                       // 0.6.6: T5 + P1c (after SetupCompanion: companion facts; after SetupTranslate1013)
     SetupHit();                       // 0.6.7: K-1 hit structures / knockback + K-7 chunk limit (after SetupCompanion)
