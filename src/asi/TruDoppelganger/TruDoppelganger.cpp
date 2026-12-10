@@ -24,6 +24,13 @@
 // the builder code, the table sizes and the handlers at known ids are checked first; on any mismatch (or if the
 // builder has already run) nothing is patched and the reason is logged. Options: TruDoppelganger.ini.
 //
+// 0.2 (2026-12-10, CHA, workspace docs\Befund-CHA-1012.md): on the upstream chain exe the builder code is the PC's except
+// the three `push table` operands, which point at the stage's extended copies in .tuext (0x123a200 / 0x123b200 /
+// 0x123c000; upstream patch_exe_shadow.py stage 1 NEW_G12 / NEW_G8 / NEW_G28 = exactly this plugin's 13 / 9 / 8 ids).
+// Up to 0.1.1 the plugin logged "builder does not match - not patched" there and said nothing about the ids. 0.2 checks
+// the builder with the operands masked, then every TU id in the exe's tables: all present = "in the exe"; missing ones
+// are appended to copies of the exe's tables ("active"); unreadable / too late = "MISSING - <ids> - <why>".
+//
 // Not ported: DoppelgangerInit (TU 0x82412c48, init of the TU-only player object type "doppelganger_casual": after the
 // base init, if the object's flag bit 0x20000 at +0x14 is clear, gameTracker+0x1244 = 1). Its only readers are the
 // dlc2data native f0 and TU-only code that the PC exe does not have, so the flag would change nothing yet.
@@ -157,12 +164,123 @@ bool HasId(DWORD table, int stride, int count, DWORD id) {
     return false;
 }
 
+// ---- 0.2 (CHA): an exe whose stage already extended the tables (upstream chain: s1 copies in .tuext) ----
+const int kExeMax = 1024;                // records per exe table copy (chain: 320 / 341 / 207)
+CondRec g_exeCond[kExeMax + 16];
+ActRec g_exeAct[kExeMax + 16];
+StateRec g_exeState[kExeMax + 16];
+
+bool IsPushOperand(DWORD at) {
+    return (at >= kPushCond && at < kPushCond + 4) || (at >= kPushAct && at < kPushAct + 4) ||
+           (at >= kPushState && at < kPushState + 4);
+}
+
+// the builder code with the three push operands left out (the exe stage changes only those)
+bool BuilderMasked() {
+    for (size_t i = 0; i < sizeof(kBuilderBytes); ++i) {
+        const DWORD at = kBuilderCode + static_cast<DWORD>(i);
+        if (IsPushOperand(at)) continue;
+        if (!BytesAt(at, &kBuilderBytes[i], 1)) return false;
+    }
+    return BytesAt(kBuilderGuard, kBuilderGuardBytes, sizeof(kBuilderGuardBytes));
+}
+
+// copies of the exe's tables with the missing title-update ids appended before the id-0 record; false if too big
+bool BuildExeTables(DWORD cond, int nc, DWORD act, int na, DWORD state, int ns) {
+    if (nc + kNewCondCount >= kExeMax || na + kNewActCount >= kExeMax || ns + kNewStateCount >= kExeMax) return false;
+    const CondRec *c = reinterpret_cast<const CondRec *>(cond);
+    const ActRec *a = reinterpret_cast<const ActRec *>(act);
+    const StateRec *s = reinterpret_cast<const StateRec *>(state);
+    int n = 0;
+    for (int i = 0; i < nc; ++i) g_exeCond[n++] = c[i];
+    for (int i = 0; i < kNewCondCount; ++i)
+        if (g_addConditions && !HasId(cond, 3, nc, kNewCond[i].id)) g_exeCond[n++] = kNewCond[i];
+    g_exeCond[n] = c[nc];
+    n = 0;
+    for (int i = 0; i < na; ++i) g_exeAct[n++] = a[i];
+    for (int i = 0; i < kNewActCount; ++i)
+        if (g_addActivities && !HasId(act, 2, na, kNewAct[i].id)) g_exeAct[n++] = kNewAct[i];
+    g_exeAct[n] = a[na];
+    n = 0;
+    for (int i = 0; i < ns; ++i) g_exeState[n++] = s[i];
+    for (int i = 0; i < kNewStateCount; ++i) {
+        if (!g_addStates || HasId(state, 7, ns, kNewStateIds[i])) continue;
+        StateRec r;
+        r.id = kNewStateIds[i];
+        for (int k = 0; k < 6; ++k) r.fn[k] = kStateDefault;
+        g_exeState[n++] = r;
+    }
+    g_exeState[n] = s[ns];
+    return true;
+}
+
+bool PatchPush(DWORD operand, DWORD expected, DWORD value);
+
+// the exe's moved tables: every title-update id there = in the exe; missing ones are added to copies (own blocks)
+void UseExeTables() {
+    DWORD cond = 0, act = 0, state = 0, registry = 1;
+    ReadDword(kPushCond, &cond);
+    ReadDword(kPushAct, &act);
+    ReadDword(kPushState, &state);
+    const int nc = CountRecords(cond, 3, kExeMax), na = CountRecords(act, 2, kExeMax), ns = CountRecords(state, 7, kExeMax);
+    if (nc < 0 || na < 0 || ns < 0) {
+        Log(0, "title-update ids: MISSING - the builder reads tables 0x%08lx / 0x%08lx / 0x%08lx (exe stage), but they "
+               "are not readable as id tables (%d / %d / %d) - nothing added", cond, act, state, nc, na, ns);
+        return;
+    }
+    char missing[400] = "";
+    int miss = 0;
+    for (int i = 0; i < kNewCondCount; ++i)
+        if (!HasId(cond, 3, nc, kNewCond[i].id) && ++miss)
+            _snprintf_s(missing + strlen(missing), sizeof(missing) - strlen(missing), _TRUNCATE, " c%lu", kNewCond[i].id);
+    for (int i = 0; i < kNewActCount; ++i)
+        if (!HasId(act, 2, na, kNewAct[i].id) && ++miss)
+            _snprintf_s(missing + strlen(missing), sizeof(missing) - strlen(missing), _TRUNCATE, " a%lu", kNewAct[i].id);
+    for (int i = 0; i < kNewStateCount; ++i)
+        if (!HasId(state, 7, ns, kNewStateIds[i]) && ++miss)
+            _snprintf_s(missing + strlen(missing), sizeof(missing) - strlen(missing), _TRUNCATE, " s%lu", kNewStateIds[i]);
+    if (!miss) {
+        Log(1, "title-update ids: in the exe - the builder (0x%08lx, code as the PC apart from the three table pushes) "
+               "reads tables 0x%08lx / 0x%08lx / 0x%08lx (%d / %d / %d records) and all %d conditions, %d activities, %d "
+               "states are in them - nothing added", kBuilderCode, cond, act, state, nc, na, ns, kNewCondCount,
+            kNewActCount, kNewStateCount);
+        return;
+    }
+    if (!ReadDword(kSingleton, &registry) || registry != 0) {
+        Log(0, "title-update ids: MISSING -%s - not in the exe's tables 0x%08lx / 0x%08lx / 0x%08lx and the builder has "
+               "already run (registry 0x%08lx)", missing, cond, act, state, registry);
+        return;
+    }
+    if (!BuildExeTables(cond, nc, act, na, state, ns)) {
+        Log(0, "title-update ids: MISSING -%s - the exe's tables are larger than the plugin's copies (%d)", missing, kExeMax);
+        return;
+    }
+    const bool ok = PatchPush(kPushCond, cond, reinterpret_cast<DWORD>(g_exeCond)) &&
+                    PatchPush(kPushAct, act, reinterpret_cast<DWORD>(g_exeAct)) &&
+                    PatchPush(kPushState, state, reinterpret_cast<DWORD>(g_exeState));
+    if (!ok) {
+        PatchPush(kPushCond, reinterpret_cast<DWORD>(g_exeCond), cond);
+        PatchPush(kPushAct, reinterpret_cast<DWORD>(g_exeAct), act);
+        Log(0, "title-update ids: MISSING -%s - push operands not writable, the exe's tables restored", missing);
+        return;
+    }
+    Log(1, "title-update ids: active - added to copies of the exe's tables 0x%08lx / 0x%08lx / 0x%08lx (missing "
+           "there:%s); the rest is in the exe", cond, act, state, missing);
+}
+
 bool CheckGame() {
     DWORD base = static_cast<DWORD>(reinterpret_cast<DWORD_PTR>(GetModuleHandleA(nullptr)));
     if (base != kImageBase) { Log(0, "image base 0x%08lx, expected 0x%08lx - not patched", base, kImageBase); return false; }
     if (!BytesAt(kBuilderGuard, kBuilderGuardBytes, sizeof(kBuilderGuardBytes)) ||
         !BytesAt(kBuilderCode, kBuilderBytes, sizeof(kBuilderBytes))) {
-        Log(0, "state-machine builder at 0x%08lx does not match (other tru.exe build, or patched) - not patched", kBuilderCode);
+        // 0.2: up to 0.1.1 "does not match - not patched" also on the upstream chain exe, whose stage only moved the
+        // three tables (and added the TU ids there): recognised, checked id by id
+        if (BuilderMasked()) {
+            UseExeTables();
+            return false;
+        }
+        Log(0, "title-update ids: MISSING - state-machine builder at 0x%08lx does not match (neither the PC code nor the "
+               "PC code with moved tables) - not patched", kBuilderCode);
         return false;
     }
     DWORD registry = 1;
@@ -284,7 +402,7 @@ void Start(HMODULE self) {
         Log(0, "patch incomplete - original tables restored");
         return;
     }
-    Log(1, "title-update ids registered: %d conditions, %d activities, %d states (tables at 0x%08lx / 0x%08lx / 0x%08lx)",
+    Log(1, "title-update ids: active - registered %d conditions, %d activities, %d states (tables at 0x%08lx / 0x%08lx / 0x%08lx)",
         g_addConditions ? kNewCondCount : 0, g_addActivities ? kNewActCount : 0, g_addStates ? kNewStateCount : 0,
         reinterpret_cast<DWORD>(g_cond), reinterpret_cast<DWORD>(g_act), reinterpret_cast<DWORD>(g_state));
 }
@@ -302,5 +420,6 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruDoppelgangerVersion() {
-    return "TruDoppelganger 0.1.1 (title-update state-machine ids; 0.1.1: dated log lines)";
+    return "TruDoppelganger 0.2 (title-update state-machine ids; 0.1.1: dated log lines; 0.2: tables moved by an exe stage "
+           "recognised - ids there = in the exe, missing ones added)";
 }
