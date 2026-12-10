@@ -87,6 +87,10 @@
 //    accepts the soft lock (CM+0x1fc bit 9, LT held without a target) besides the hard lock (bit 10), two bytes written
 //    only while 1 and only after the first combat manager; [Adrenaline] StrikeWithoutButton - condition 150 answers 1
 //    for the vault-off strike entry's {150,150,46} (pad X held) only. Both default off, live (section "0.6.15").
+// 22. 0.6.16 (FIN61, log only): one gap line per state 1008 run - Lara +0x20 -> target +0x20 (3D / horizontal) at the
+//    enter, smallest, last reading and end, the measure of upstream #61 ([States] Log1008Gap, default on); one line at the
+//    start with the targeter number the exe pushes at upstream's up.s4.slot7 sites and which parts stepped back
+//    (LogExeNumbering); the state 1015 exit line tells an EMPTY from a STALE CM+0x48 handle.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -104,7 +108,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.15 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
+const char kVersion[] = "TruShadowCombat 0.6.16 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
                         "finisher 1013 probe + doppelganger translation (Translate1013); 0.4.1: both switches read "
                         "again at run time; 0.5: states 1019 / 1020 (Translate1019 / Translate1020, log only by default); 0.5.1: states 231 / 1004 slots 0 / 1 "
@@ -157,7 +161,9 @@ const char kVersion[] = "TruShadowCombat 0.6.15 (TU target list 7 -> 10, conditi
                         "strike-prompt log lines; 0.6.15: test switches - adrenaline mode with the soft lock, no "
                         "target needed ([Adrenaline] ModeWithoutTarget, lock test 0x718beb, off by default) and the "
                         "vault-off strike without pad X (StrikeWithoutButton, condition 150 for the strike entry "
-                        "only, off by default))";
+                        "only, off by default); 0.6.16: finisher Y gap line per state 1008 run - enter / smallest / "
+                        "last reading Lara -> target ([States] Log1008Gap, on by default), exe targeter numbering line "
+                        "at the start, state 1015 exit line says EMPTY / STALE)";
 const DWORD kImageBase = 0x00400000;
 
 // ---------------------------------------------------------------- options / log
@@ -2620,8 +2626,17 @@ DWORD *Handle1008() {
     return g_h1008;
 }
 
-// one run of the state (enter .. exit) for the log
-struct Run1008 { DWORD enterTick, lastLine; LONG ticks, lines; int path; float enter[4], point[4]; } g_run1008;
+// one run of the state (enter .. exit) for the log; 0.6.16 (FIN61): gap Lara +0x20 -> target +0x20 per reading
+// ([0] 3D, [1] horizontal) - enter (first reading), smallest, last
+struct Run1008 {
+    DWORD enterTick, lastLine;
+    LONG ticks, lines;
+    int path;
+    float enter[4], point[4];
+    LONG gapReadings, gapMinTick, gapLastTick;
+    float gapEnter[2], gapMin[2], gapLast[2];
+} g_run1008;
+int g_log1008Gap = 1;                            // 0.6.16 [States] Log1008Gap: one gap summary line per finisher (start only)
 Trace g_t1008e = {"state 1008 slot 0 (TU 0x8245f7b0: finisher Y - target TU 7, steer onto it)"};
 Trace g_t1008x = {"state 1008 slot 2 (TU 0x82455a38 empty: end)"};
 Trace g_t1008s4 = {"state 1008 slot 4 (PC tru+0x36d9a0, not in the TU table)"};
@@ -2634,6 +2649,43 @@ float Dist3(const float *a, const float *b) {
 float DistXY(const float *a, const float *b) {
     const float d[2] = {a[0] - b[0], a[1] - b[1]};
     return sqrtf(d[0] * d[0] + d[1] * d[1]);
+}
+
+// 0.6.16 (FIN61): one gap reading (Lara instance +0x20 -> target +0x20) at the enter (tick 0) or a tick - the measure
+// of upstream #61 ("enter gap -> last reading"), so both sides compare the same size; no target = no reading
+void Gap1008(const BYTE *inst, const BYTE *t, LONG tick) {
+    if (!t) return;
+    Run1008 &r = g_run1008;
+    const float d3 = Dist3(Pos(inst), Pos(t)), dxy = DistXY(Pos(inst), Pos(t));
+    if (++r.gapReadings == 1) {
+        r.gapEnter[0] = d3;
+        r.gapEnter[1] = dxy;
+    }
+    if (r.gapReadings == 1 || d3 < r.gapMin[0]) {
+        r.gapMin[0] = d3;
+        r.gapMin[1] = dxy;
+        r.gapMinTick = tick;
+    }
+    r.gapLast[0] = d3;
+    r.gapLast[1] = dxy;
+    r.gapLastTick = tick;
+}
+
+// 0.6.16 (FIN61): the summary line at the end of a run (slot 2); t = the target at the end (0 = none / stale)
+void Gap1008Line(const BYTE *inst, const BYTE *t) {
+    if (!g_log1008Gap) return;
+    const Run1008 &r = g_run1008;
+    char end[64] = "no valid target";
+    if (t) _snprintf_s(end, sizeof(end), _TRUNCATE, "%.1f / %.1f", Dist3(Pos(inst), Pos(t)), DistXY(Pos(inst), Pos(t)));
+    if (!r.gapReadings) {
+        Log(1, "state 1008 gap (FIN61, Lara +0x20 -> target +0x20, 3D / horizontal): no reading (no valid target at the "
+               "enter or in any of %ld ticks); end %s; Translate1008 %d", r.ticks, end, g_translate1008);
+        return;
+    }
+    Log(1, "state 1008 gap (FIN61, as upstream #61 \"enter gap -> last reading\"; Lara +0x20 -> target +0x20, 3D / "
+           "horizontal): enter %.1f / %.1f -> smallest %.1f / %.1f (tick %ld) -> last reading %.1f / %.1f (tick %ld); "
+           "%ld readings in %ld ticks; end %s; Translate1008 %d", r.gapEnter[0], r.gapEnter[1], r.gapMin[0], r.gapMin[1],
+        r.gapMinTick, r.gapLast[0], r.gapLast[1], r.gapLastTick, r.gapReadings, r.ticks, end, g_translate1008);
 }
 
 // common body of TU 0x8245f7b0 (from 0x8245f84c) / 0x8245fa40 (from 0x8245faa0). Returns the path: 1 Busy244 -> mode 2
@@ -2685,6 +2737,8 @@ void __cdecl State1008Slot0(void *agent) {
         const int path = Move1008(agent, t, apply, point, &frames);
         g_run1008.enterTick = g_run1008.lastLine = GetTickCount();
         g_run1008.ticks = g_run1008.lines = 0;
+        g_run1008.gapReadings = 0;
+        Gap1008(inst, t, 0);
         g_run1008.path = path;
         Copy4(g_run1008.enter, Pos(inst));
         Copy4(g_run1008.point, point);
@@ -2708,6 +2762,7 @@ void __cdecl State1008Slot3(void *agent) {
         int frames = 0;
         const int path = Move1008(agent, t, apply, point, &frames);
         const LONG k = ++g_run1008.ticks;
+        Gap1008(inst, t, k);
         const bool changed = path != g_run1008.path;
         g_run1008.path = path;
         Copy4(g_run1008.point, point);
@@ -2743,6 +2798,7 @@ void __cdecl State1008Slot2(void *agent) {
                  GetTickCount() - g_run1008.enterTick, l[0], l[1], l[2], Dist3(l, g_run1008.enter),
                  DistXY(l, g_run1008.enter), where, g_run1008.path, g_run1008.point[0], g_run1008.point[1],
                  g_run1008.point[2]);
+        Gap1008Line(inst, t);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Log(0, "state 1008 slot 2: access fault in the end line");
     }
@@ -6429,6 +6485,10 @@ void SetupHitSpeed() {
 // [States] Translate1015Exit (default 0, read again at run time): 0 = only the PC slot 2 (clear), the line says what
 // the TU would do ("off (would)"); 1 = the kill as the TU, then the PC slot 2. One line per exit with a valid target
 // (target, LP and layer-0 state before / after, Lara's chart record). [States] Enabled=0: record untouched.
+// 0.6.16 (FIN61): without a valid target the line says EMPTY or STALE with the raw CM+0x48 / +0x4c. Live 13.11. /
+// 28.11. / 30.11.: the finisher hit (type 16, Lara record 743) kills the downed thrall with a companion at once through
+// the RegenerateDeath finisher block ([Death] TranslateNotify38, 0.6.5 H7: kind 7 + chunkdoll), so the exit finds no
+// target; the TU's exit kill is the fallback when that hit does not kill ("Enemy Didn't Chunk from Fatality").
 Trace g_t1015x = {"state 1015 slot 2 (TU 0x8245fe58 ThrallFatalityEnd: kill the finisher's target, then the clear)"};
 
 bool CheckState1015Blocks() {
@@ -6493,8 +6553,15 @@ void __cdecl State1015Slot2(void *agent) {
                          "kind 0 now (v = %.1f %.1f %.1f); Lara record %d; only the PC clear tru+0x2e66d0", who, lpBefore,
                          before, v[0], v[1], v[2], LaraRecord());
         } else {
-            TraceLog(g_t1015x, true, 2, "%s no valid target in CM+0x48 (empty or stale handle) - nothing, as the TU; the PC "
-                     "clear tru+0x2e66d0", apply ? "ON:" : "off:");
+            // 0.6.16 (FIN61): empty (slot 0 stored nothing, e.g. target flag 0x400000, or already cleared) vs stale
+            // (stored, but [object+0x44] != the id: the target is gone - killed / chunked before the attack ended)
+            const DWORD *hh = cm ? reinterpret_cast<const DWORD *>(cm + 0x48) : nullptr;
+            const bool stale = hh && hh[0];
+            TraceLog(g_t1015x, true, stale ? 3 : 2, "%s no valid target in CM+0x48: %s (CM+0x48 0x%08lx, +0x4c 0x%08lx) - "
+                     "nothing, as the TU; the PC clear tru+0x2e66d0", apply ? "ON:" : "off:",
+                     !cm ? "no combat manager" : stale ? "STALE handle (target gone before the attack ended)"
+                                                       : "EMPTY (slot 0 stored nothing or it was cleared)",
+                     hh ? hh[0] : 0, hh ? hh[1] : 0);
         }
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         Log(0, "state 1015 slot 2: access fault - kill skipped, the PC clear runs");
@@ -7338,6 +7405,7 @@ void ReadOptions(const char *dir) {
     g_probe231 = GetPrivateProfileIntA("Probe", "States231And1004", 1, ini);
     g_translate1008 = GetPrivateProfileIntA("States", "Translate1008", 0, ini) ? 1 : 0;   // 0.6.11
     g_probe1008 = GetPrivateProfileIntA("Probe", "State1008", 1, ini);
+    g_log1008Gap = GetPrivateProfileIntA("States", "Log1008Gap", 1, ini) ? 1 : 0;   // 0.6.16 (FIN61)
     g_translate1015Exit = GetPrivateProfileIntA("States", "Translate1015Exit", 0, ini) ? 1 : 0;   // 0.6.12
     g_diagT9 = GetPrivateProfileIntA("Diag", "Targeter9", 1, ini);
     g_diagWhy = GetPrivateProfileIntA("Diag", "Targeter9Why", 1, ini);
@@ -7366,6 +7434,50 @@ void ReadOptions(const char *dir) {
     if (g_splashMax < 0) g_splashMax = 0;
     if (g_diagMax < 0) g_diagMax = 0;
     g_adrLog = GetPrivateProfileIntA("Adrenaline", "Log", 1, ini) ? 1 : 0;   // 0.6.13 (the run-time switches: Q108ReadSwitches)
+}
+
+// ---------------------------------------------------------------- 0.6.16 (FIN61): targeter numbering of the exe
+// Upstream's exe step up.s4.slot7 changes `push 6` -> `push 7` at four sites (immediates 0x71d8c2 / 0x765a0d / 0x765a29
+// / 0x76d9b6: 1015 slot 0 helper tru+0x31d8c0, condition tru+0x365a00 = TU 0x8246f280 (two pushes), 1008 slot 4
+// tru+0x36d9a0) and its 10-targeter list the ctor limit 0x71dc7a 07 -> 0a, i.e. the TU numbering (slot 7 = TU 7). This
+// plugin keeps the retail numbering (PC slot 6 = TU 7, SlotOf) and patches the list itself. One line at the start says
+// which numbering the exe has and which parts therefore stepped back (their own byte checks decide, this line only
+// reports). Offline 2026-12-10: data\pc\tru.exe (md5 ba0568fb) 6 6 6 6 / 07, upstream B289 (md5 746e02d9) 7 7 7 7 / 0a.
+int ByteAt(DWORD at) {
+    __try {
+        return *reinterpret_cast<const BYTE *>(at);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+}
+
+int PushImmAt(DWORD opcodeAt) {
+    return ByteAt(opcodeAt) == 0x6a ? ByteAt(opcodeAt + 1) : -1;
+}
+
+void LogExeNumbering() {
+    const DWORD kPushAt[4] = {0x0071d8c1, 0x00765a0c, 0x00765a28, 0x0076d9b5};
+    int push[4], sixes = 0, sevens = 0;
+    for (int k = 0; k < 4; ++k) {
+        push[k] = PushImmAt(kPushAt[k]);
+        if (push[k] == 6) ++sixes;
+        if (push[k] == 7) ++sevens;
+    }
+    const int limit = ByteAt(0x0071dc7a);
+    const char *verdict = "mixed / unknown - see the byte-check lines of the parts";
+    if (sixes == 4 && limit == 7) verdict = "retail numbering (PC slot 6 = TU 7, as this plugin's SlotOf) - nothing steps back for it";
+    if (sevens == 4 && limit == 0x0a)
+        verdict = "upstream up.s4.slot7 + 10 targeters (TU numbering): this plugin's TU 7 -> PC slot 6 does not fit, its "
+                  "parts that use the targeters step back by their byte checks";
+    Log(1, "0.6.16 exe targeter numbering (FIN61): push %d / %d / %d / %d at 0x71d8c1 (1015 slot 0 helper) / 0x765a0c / "
+           "0x765a28 (condition tru+0x365a00) / 0x76d9b5 (1008 slot 4), list ctor limit 0x71dc7a = %d -> %s",
+        push[0], push[1], push[2], push[3], limit, verdict);
+    Log(1, "0.6.16 parts by numbering: target list 7 -> 10 %s; state 1008 %s; state 1015 exit %s; SlotOf users (states "
+           "1017 / 244 / 1007, 1019 / 1020, 1013 doppelganger, conditions 2005 / 2006 / 2013 + 2011 doppelganger, diag / "
+           "snapshot of targeter 9) %s", g_listOk ? "patched" : "NOT patched (switched off or byte check failed)",
+        g_s1008Ok ? "checked (wrapped at Lara's registration)" : "stepped back (PC handler)",
+        g_s1015Ok ? "checked (wrapped at Lara's registration)" : "stepped back (PC handler)",
+        g_listOk ? "active" : "off (they need the target list)");
 }
 
 void Start(HMODULE self) {
@@ -7413,6 +7525,7 @@ void Start(HMODULE self) {
                "clear + \"off (would)\" lines; 1 = death switch kind 0 on the CM+0x48 target, then the PC clear; read "
                "again at run time)", g_s1015Ok ? "building blocks verified, wrapped at Lara's registration"
                                              : "building blocks NOT verified - PC handler", g_translate1015Exit);
+    LogExeNumbering();                // 0.6.16 (FIN61): after the checks of the target list, 1008 and 1015
     if (g_strikeTranslate)
         Log(1, "shadow strike translation %s ([Strike] Translate=1; also needs TruShadowPowerMeterApi at run time)",
             g_strikeOk ? "ready" : "OFF: building blocks not verified");
