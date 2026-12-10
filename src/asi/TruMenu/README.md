@@ -2974,6 +2974,50 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.56 - KOB1: the shadow-hold corkscrew - delivery verdict and uber.cobrawatch (2026-12-10)
+
+Built on 0.23.55 into the workspace folder `local_results/kob1_1012/build` (not installed, not played; md5 in the
+workspace `docs\Befund-KOB1-1012.md`). Core, section "0.22.76 build B1" (next to `uber.cmdlog`); read only - nothing is
+written to the game.
+
+Why (M49): on the Xbox the machine-room corkscrew ("cobra", object 968) turns only while the shadow-power hand holds it;
+on the PC a pushed one slid to its end. The data are equal (G2). Static (ENGINE section 9 "Corkscrew commands"): entries
+1 / 2 (spin right / left) and 0 (stop) come only from its script class 25502 on the channel messages `run_right` /
+`run_left` / `run_stop`, which the unit script 25393 sends from its notification handler (23 / 24 / any other id); the
+engine drops a command while the link's uber runs a transition (`[b+0x80]`) and the script clears its "running" flag
+anyway - a stop that comes too early is lost for good.
+
+What changed:
+- **`uber.cmdlog`**: every `[UberCmd]` line ends with `delivery: r0 <verdict>[; r1 ...]`, one per record, read before
+  the game delivers it with the engine's own tests (0x4d7680 / 0x4d4be0 / 0x4d5b30 / 0x4d5bb0): `accepted: 'a' -> 'b'`
+  (`(random chance ...)` when TRANS +0x34 bit 0x10), `DROPPED: a transition runs in 'a' ([b+0x80] ..., n s in node)`,
+  `DROPPED: [b+0x90] ... & 9`, `no transition for it in 'a' (ignored)`, `set node 'a' -> 'b' (never dropped)`; the
+  prefix `start node first,` when +0x90 bit 0 is set (0x4d76b5).
+- **`uber.cobrawatch`** (bool, session only, default 0; TruLink `menu uber.cobrawatch 1`): finds the corkscrew anchors
+  (object 968) every 2 s and logs per game frame `[Cobra] intro <i> link <k> 'a' -> 'b' (transition running / none)`,
+  `... transition starts / done ([b+0x80] ..., n s in node)` and `[Cobra] intro <i> script flags: player near (+32) n,
+  running (+108) n` on every change (offsets of class 25502 from its member list, 🔶 until the first live read); keeps
+  `uber.cmdlog 968` open (5-s windows) unless another `uber.cmdlog` filter runs; off ends its window.
+- Not here: a fix (variants in the workspace finding: re-send a dropped stop after the transition, or the stop on the
+  move that should send it); `PlayNotification` is not hooked (TruShadowCombat checks the bytes of 0x77a540 / 0x768a20).
+
+### TO TEST 0.23.56
+
+Start the game as usual (`Start-TruWithOverlay.ps1`), DLC 2 machine room V1 (CP 11597 or a save before the first
+corkscrew). Read TruMenu.log after the session's "loaded" line.
+
+- [ ] KOB1 T1 `menu uber.cobrawatch 1`: `[Cobra] 7 corkscrew anchor(s)` (or the loaded count), one `in 'stopped'` line
+      per link, one `script flags ... (first read)` line per corkscrew; `menu uber.cobrawatch` shows `1 (n anchor(s)
+      watched; uber.cmdlog hook on)`
+- [ ] KOB1 T2 walk to corkscrew 11676: `player near (+32) 1` for 11676 (if it stays 0 or jumps at random: offsets wrong)
+- [ ] KOB1 T3 grab 11676 with the shadow-power hand and push it a little, then let go: `[UberCmd] obj 968 ... intro 11676
+      entry 1` (or 2) `... delivery: r0 accepted: 'stopped' -> 'spin_right'`, `[Cobra] ... 'stopped' -> 'spin_right'`,
+      `running (+108) 1`; then at the release either an `entry 0` line (`accepted` / `DROPPED: a transition runs`) or
+      none - write down which, with the times
+- [ ] KOB1 T4 the same with a long hold (3 s) before letting go: does `entry 0` come only at the release, or already at
+      the start (then `DROPPED`)?
+- [ ] KOB1 T5 `menu uber.cobrawatch 0`: `[Cobra] watch idle (off)`, `[UberCmd] hook off` within 5 s
+
 ## 0.23.55 - RS3: module Restart - restart the game from TruMenu (2026-12-10)
 
 Built on 0.23.54 into the workspace folder `local_results/rs3_1012/build` (not installed, not played; md5 in the

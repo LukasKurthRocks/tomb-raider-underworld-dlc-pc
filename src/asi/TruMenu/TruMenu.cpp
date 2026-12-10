@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.55 (build RS3 2026-12-10, module Restart: restart.now - pressed twice, the "
+const char *const kVersion = "TruMenu 0.23.56 (build KOB1 2026-12-10, uber.cmdlog lines carry the delivery verdict "
+    "(accepted / DROPPED while a transition runs or +0x90 & 9 / ignored), uber.cobrawatch: read-only watch of the "
+    "corkscrews (object 968) - node, transition and script-flag changes, uber.cmdlog kept on for 968; before: "
+    "0.23.55 RS3 2026-12-10, module Restart: restart.now - pressed twice, the "
     "saves copied (save.backup before_restart, [Restart] BackupSaves 1), tru.exe started again suspended with the same "
     "command line, this process ends (exit code 0x5253), the new one waits for it before WinMain; refused while a save is "
     "written or a level loads, never over TruLink / a shortcut / the ring; before: "
@@ -50761,6 +50764,8 @@ void ValUnitPosGo(char *o, size_t n);
 bool RunUnitPosGo(const char *arg, char *o, size_t n);
 void ValUberCmdLog(char *o, size_t n);
 bool RunUberCmdLog(const char *arg, char *o, size_t n);
+void ValCobraWatch(char *o, size_t n);       // 0.23.56 (KOB1)
+bool RunCobraWatch(const char *arg, char *o, size_t n);
 void B1Tick(DWORD now);                      // game thread (B5Tick)
 void ValUberHold(char *o, size_t n);          // 0.22.77 (B2), section "0.22.77 build B2": uber.hold
 bool RunUberHold(const char *arg, char *o, size_t n);
@@ -51673,6 +51678,12 @@ const Item kItems[] = {
                               "<s> seconds (default 10, at most 600): [UberCmd] obj / intro / entry -> link / command / "
                               "return address, at most 120 lines a minute; off by default", false, ValUberCmdLog,
      RunUberCmdLog},
+    // 0.23.56 (KOB1, M49): read-only watch of the corkscrews; the [UberCmd] lines carry the delivery verdict
+    {"uber.cobrawatch", "bool", "0.23.56 (KOB1 M49): read only - [Cobra] lines for the corkscrews (object 968): node / "
+                                "transition changes of both links per game frame, script flags player near / running "
+                                "(class 25502 +32 / +108), and uber.cmdlog kept on for 968 ([UberCmd] ... delivery: "
+                                "accepted / DROPPED / ignored); session only, default off", false, ValCobraWatch,
+     RunCobraWatch, kTmSession},
     // 0.22.77 (B2, Befund-M39 / M40): puzzle holders - the object command table changed in memory (data, no hook)
     {"uber.hold", "action", "0.22.77 (B2 M39 / M40 / M42 / M43) <preset> | <intro|o<object id>> block <e,..> | map "
                             "<e>=<f>[,..] | off [<preset>|<intro>|o<id>|all] | list: cheat - command table entries of an "
@@ -81019,8 +81030,10 @@ void UnFollowTick(DWORD now) {
     g_unLastSwitch = now;                     // also after a refusal: no retry storm
 }
 void UcTick(DWORD now);
+void CwTick(DWORD now);                       // 0.23.56 (KOB1): uber.cobrawatch
 void B1Tick(DWORD now) {                      // game thread (B5Tick)
     if (!g_b1Chk[0]) B1Check();
+    CwTick(now);                              // before UcTick: it may keep the uber.cmdlog window open
     UcTick(now);
     if (!InLevel()) {
         static UnHere none;                   // ok = false: the overlay shows no unit line
@@ -81132,6 +81145,59 @@ void UcSite(DWORD ret, char *o, size_t n) {   // where the call came from
     }
     Out(o, n, "0x%08lx (?)", ret);
 }
+// 0.23.56 (KOB1): what the link's uber will do with one record of the entry - read before the game delivers it, by the
+// same tests as the engine: 0x4d7680 kind 1 = set node; kinds 2 / 3 / 4 first enter the start node (DESC +0x14) when
+// +0x90 bit 0 is set (0x4d76b5 .. 0x4d772e), then 0x4d4be0 / 0x4d5b30 / 0x4d5bb0 drop the event while [b+0x80] != 0 or
+// [b+0x90] & 9 (0x4d5bb3 / 0x4d5bbc) and take the first TRANS of the current node whose condition matches (kind 2: cond
+// == value; 3: cond 13, arg == value; 4: cond 16, arg == value), TRANS +0x34 bit 0x10 = random chance (0x4d0e10).
+// Read only; "DROPPED" = the engine throws the record away (no queue, no later re-check).
+void UcVerdict(DWORD x, LONG link, DWORD kind, LONG value, char *o, size_t n) {
+    const DWORD inst = link >= 0 ? tlobj::LinkInst(x, static_cast<int>(link)) : 0, b = inst ? tlobj::Uber(inst) : 0;
+    if (!b) { Out(o, n, "link %ld: no uber state (not read)", link); return; }
+    LONG node = static_cast<LONG>(tlobj::D(b + 0x84));
+    DWORD flags = tlobj::D(b + 0x90);
+    const DWORD running = tlobj::D(b + 0x80);
+    char now[48], to[48];
+    tlobj::NodeName(b, node, now, sizeof(now));
+    if (kind == 1) {
+        tlobj::NodeName(b, value, to, sizeof(to));
+        Out(o, n, "set node '%s' -> '%s' (never dropped)", now, to);
+        return;
+    }
+    if (kind < 2 || kind > 4) { Out(o, n, "kind %lu: not delivered (0x4d7691)", kind); return; }
+    const char *first = "";
+    if (flags & 1) {                              // 0x4d76b5: enter the start node first, then clear bit 0
+        const DWORD desc = tlobj::D(b + 0x78);
+        node = desc ? static_cast<LONG>(tlobj::D(desc + 0x14)) : node;
+        flags &= ~1u;
+        tlobj::NodeName(b, node, now, sizeof(now));
+        first = "start node first, ";
+    }
+    if (running) {
+        float t = 0.0f;
+        const DWORD raw = tlobj::D(b + 0x88);
+        memcpy(&t, &raw, 4);
+        Out(o, n, "%sDROPPED: a transition runs in '%s' ([b+0x80] 0x%08lx, %.2f s in node)", first, now, running,
+            static_cast<double>(t));
+        return;
+    }
+    if (flags & 9) { Out(o, n, "%sDROPPED: [b+0x90] 0x%08lx & 9 in '%s'", first, flags, now); return; }
+    const DWORD at = tlobj::NodeAddr(b, node);
+    for (int j = 0; at && j < tlobj::TransCount(at); ++j) {
+        const DWORD tr = tlobj::TransAt(at, j);
+        if (!tr) continue;
+        const DWORD cond = tlobj::D(tr + 0x18), arg = tlobj::D(tr + 0x1c);
+        const bool match = kind == 2 ? cond == static_cast<DWORD>(value)
+                                     : cond == (kind == 3 ? 13u : 16u) && arg == static_cast<DWORD>(value);
+        if (!match) continue;
+        BYTE fl = 0;
+        ReadByte(tr + 0x34, &fl);
+        tlobj::NodeName(b, static_cast<LONG>(tlobj::D(tr + 4)), to, sizeof(to));
+        Out(o, n, "%saccepted: '%s' -> '%s'%s", first, now, to, (fl & 0x10) ? " (random chance, TRANS +0x34 bit 0x10)" : "");
+        return;
+    }
+    Out(o, n, "%sno transition for it in '%s' (ignored)", first, now);
+}
 void __cdecl UcNote(DWORD x, DWORD entry, DWORD ret) {   // game thread, inside the game's call
     InterlockedIncrement(&g_ucCalls);
     if (!g_ucWant || static_cast<LONG>(GetTickCount() - static_cast<DWORD>(g_ucUntil)) > 0) return;
@@ -81147,12 +81213,12 @@ void __cdecl UcNote(DWORD x, DWORD entry, DWORD ret) {   // game thread, inside 
     }
     if (g_ucLines >= kUcLineMax) { ++g_ucDropped; return; }
     ++g_ucLines;
-    char name[64], site[160], recs[200] = "";
+    char name[64], site[160], recs[200] = "", what[600] = "";
     tlobj::InstName(inst, name, sizeof(name));
     UcSite(ret, site, sizeof(site));
     DWORD records = 0;
     int rn = 0;
-    size_t used = 0;
+    size_t used = 0, wused = 0;
     LONG link = -1, command = -1;
     DWORD kind = 0;
     if (tlobj::CmdRecords(x, static_cast<int>(entry), &records, &rn) && records) {
@@ -81161,11 +81227,14 @@ void __cdecl UcNote(DWORD x, DWORD entry, DWORD ret) {   // game thread, inside 
             const DWORD l = tlobj::D(at), k = tlobj::D(at + 4), v = tlobj::D(at + 8);
             if (!r) { link = static_cast<LONG>(l); kind = k; command = static_cast<LONG>(v); }
             else LabelAdd(recs, sizeof(recs), &used, " +{link %lu kind %lu value %ld}", l, k, static_cast<LONG>(v));
+            char v1[200];
+            UcVerdict(x, static_cast<LONG>(l), k, static_cast<LONG>(v), v1, sizeof(v1));   // 0.23.56 (KOB1)
+            LabelAdd(what, sizeof(what), &wused, "%sr%d %s", r ? "; " : "", r, v1);
         }
     }
-    Log(1, "[UberCmd] obj %d %s intro %lu entry %lu -> link %ld command %ld (kind %lu %s, %d record(s)%s) from %s", obj, name,
-        intro, entry, link, command, kind, kind == 2 ? "event" : kind == 3 ? "broadcast" : kind == 4 ? "command" : "?", rn,
-        recs, site);
+    Log(1, "[UberCmd] obj %d %s intro %lu entry %lu -> link %ld command %ld (kind %lu %s, %d record(s)%s) from %s; delivery: %s",
+        obj, name, intro, entry, link, command, kind, kind == 2 ? "event" : kind == 3 ? "broadcast" : kind == 4 ? "command" : "?",
+        rn, recs, site, what[0] ? what : "no records");
 }
 __declspec(naked) void UcStub() {
     __asm {
@@ -81245,6 +81314,120 @@ bool RunUberCmdLog(const char *arg, char *o, size_t n) {   // any thread: the ga
     Log(1, "[UberCmd] uber.cmdlog %s for %ld s (src=%s): [UberCmd] line per call of X vf+4 0x4d77a0 (object id or intro), "
            "at most %ld a minute; read only", what, seconds, ShotSource("uber.cmdlog"), kUcLineMax);
     Out(o, n, "uber.cmdlog %s for %ld s (hook at the next game frame)", what, seconds);
+    return true;
+}
+
+// ---- 0.23.56 (KOB1, M49): uber.cobrawatch - read-only watch of the corkscrews ("cobras") of the DLC 2 machine room ----
+// Workspace docs/Befund-KOB1-1012.md. Object 968 dlc2_uo_corkscrew_200cm: link 0 stopped -> spin_right / spin_left on
+// command 1 / 0 (entries 1 / 2), back to stopped only on command 2 (entry 0). Its script class 25502 sends entry 2 / 1 / 0
+// on the channel messages run_left / run_right / run_stop (f5 -> f0 / f1 / f2); f0 / f1 only while the player sensor
+// flag +32 is set and then set "running" +108, f2 only while +108 is set. While on: [Cobra] line on every node or
+// transition change of both links (game frame) and on every change of the two script flags (data block
+// [[inst+0x60]+0xc], offsets from the class's member list - 🔶 until a live read), and uber.cmdlog stays on for object
+// 968 (its [UberCmd] lines carry the delivery verdict: accepted / DROPPED / ignored). Nothing is written to the game.
+const int kCwObject = 968, kCwMax = 8, kCwLinks = 2;
+const DWORD kCwScanMs = 2000, kCwFlagNear = 32, kCwFlagRunning = 108;
+volatile LONG g_cwOn = 0;
+struct CwLink { LONG node; DWORD run; bool seen; };
+struct CwObj { DWORD x, inst, intro; CwLink l[kCwLinks]; BYTE nearFlag, runFlag; bool flagsSeen; };   // not "near": windows.h macro
+CwObj g_cw[kCwMax];
+int g_cwN = 0;
+DWORD g_cwScanAt = 0;
+bool g_cwWas = false;
+void CwScan(DWORD now) {                      // the anchors of object 968; known ones keep their last state
+    CwObj found[kCwMax];
+    int fn = 0;
+    tlobj::ForInstances([&](DWORD inst, int) {
+        if (fn >= kCwMax) return false;
+        if (tlobj::ObjectId(inst) != kCwObject) return true;
+        const DWORD x = tlobj::Multi(inst);
+        if (!x) return true;                  // only the placed intro (the anchor) has the link table
+        CwObj c = {};
+        c.x = x;
+        c.inst = inst;
+        c.intro = tlobj::D(inst + 0x58);
+        for (int i = 0; i < g_cwN; ++i)
+            if (g_cw[i].x == x && g_cw[i].inst == inst) c = g_cw[i];
+        found[fn++] = c;
+        return true;
+    });
+    if (fn != g_cwN) Log(1, "[Cobra] %d corkscrew anchor(s) of object %d in the instance list", fn, kCwObject);
+    for (int i = 0; i < fn; ++i) g_cw[i] = found[i];
+    g_cwN = fn;
+    g_cwScanAt = now;
+}
+void CwKeepCmdLog(DWORD now) {                // uber.cmdlog on object 968 unless the owner runs another filter
+    const bool open = g_ucWant && static_cast<LONG>(now - static_cast<DWORD>(g_ucUntil)) <= 0;
+    if (open && (g_ucAll || g_ucValue != kCwObject)) return;
+    if (g_b1Chk[1] < 0) return;
+    InterlockedExchange(&g_ucAll, 0);
+    InterlockedExchange(&g_ucValue, kCwObject);
+    InterlockedExchange(&g_ucUntil, static_cast<LONG>(now + 5000));
+    InterlockedExchange(&g_ucWant, 1);
+}
+void CwLinkTick(CwObj &c, int k) {
+    const DWORD inst = tlobj::LinkInst(c.x, k), b = inst ? tlobj::Uber(inst) : 0;
+    if (!b) return;
+    CwLink &l = c.l[k];
+    const LONG node = static_cast<LONG>(tlobj::D(b + 0x84));
+    const DWORD run = tlobj::D(b + 0x80);
+    if (l.seen && node == l.node && (run != 0) == (l.run != 0)) return;
+    char was[48], now[48];
+    tlobj::NodeName(b, l.node, was, sizeof(was));
+    tlobj::NodeName(b, node, now, sizeof(now));
+    float t = 0.0f;
+    const DWORD raw = tlobj::D(b + 0x88);
+    memcpy(&t, &raw, 4);
+    if (!l.seen) Log(1, "[Cobra] intro %lu link %d in '%s' (transition %s, %.2f s in node)", c.intro, k, now,
+                     run ? "running" : "none", static_cast<double>(t));
+    else if (node != l.node) Log(1, "[Cobra] intro %lu link %d '%s' -> '%s' (transition %s)", c.intro, k, was, now,
+                                 run ? "running" : "none");
+    else Log(1, "[Cobra] intro %lu link %d '%s': transition %s ([b+0x80] 0x%08lx, %.2f s in node)", c.intro, k, now,
+             run ? "starts" : "done", run, static_cast<double>(t));
+    l.node = node;
+    l.run = run;
+    l.seen = true;
+}
+void CwFlagsTick(CwObj &c) {                  // class 25502 +32 player sensor, +108 running (🔶 offsets)
+    const DWORD so = tlobj::D(c.inst + 0x60), data = so ? tlobj::D(so + 0xc) : 0;
+    BYTE nearNow = 0xff, runNow = 0xff;
+    if (!data || !ReadByte(data + kCwFlagNear, &nearNow) || !ReadByte(data + kCwFlagRunning, &runNow)) return;
+    if (c.flagsSeen && nearNow == c.nearFlag && runNow == c.runFlag) return;
+    Log(1, "[Cobra] intro %lu script flags: player near (+%lu) %d, running (+%lu) %d%s", c.intro, kCwFlagNear, nearNow,
+        kCwFlagRunning, runNow, c.flagsSeen ? "" : " (first read)");
+    c.nearFlag = nearNow;
+    c.runFlag = runNow;
+    c.flagsSeen = true;
+}
+void CwTick(DWORD now) {                      // game thread (B1Tick)
+    const bool on = g_cwOn != 0 && InLevel();
+    if (!on) {
+        if (g_cwWas) Log(1, "[Cobra] watch idle (%s)", g_cwOn ? "not in a level" : "off");
+        g_cwWas = false;
+        g_cwN = 0;
+        return;
+    }
+    if (!g_cwWas || now - g_cwScanAt >= kCwScanMs) CwScan(now);
+    g_cwWas = true;
+    CwKeepCmdLog(now);
+    for (int i = 0; i < g_cwN; ++i) {
+        for (int k = 0; k < kCwLinks && k < tlobj::Links(g_cw[i].x); ++k) CwLinkTick(g_cw[i], k);
+        CwFlagsTick(g_cw[i]);
+    }
+}
+void ValCobraWatch(char *o, size_t n) {
+    Out(o, n, "%ld (%d anchor(s) watched; uber.cmdlog %s)", static_cast<LONG>(g_cwOn), g_cwN,
+        g_ucOn ? "hook on" : "hook off");
+}
+bool RunCobraWatch(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_cwOn != 0);
+    InterlockedExchange(&g_cwOn, on ? 1 : 0);
+    if (!on && g_ucWant && !g_ucAll && g_ucValue == kCwObject)
+        InterlockedExchange(&g_ucUntil, static_cast<LONG>(GetTickCount()));   // our cmdlog window ends with the watch
+    Log(1, "[Cobra] uber.cobrawatch %d (src=%s): read only - [Cobra] node / transition / script-flag changes of the "
+           "corkscrews (object %d) and uber.cmdlog %d with the delivery verdict", on ? 1 : 0, ShotSource("uber.cobrawatch"),
+        kCwObject, kCwObject);
+    Out(o, n, "uber.cobrawatch %d", on ? 1 : 0);
     return true;
 }
 // ---- end of 0.22.76 build B1 ----

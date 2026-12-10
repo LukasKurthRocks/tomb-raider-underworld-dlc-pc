@@ -950,6 +950,25 @@ hand holds it** (both directions, not locked) and the timed one turns back after
 clock above is original; on the PC 2026-12-01 a pushed corkscrew slid to its end by itself - **difference, cause open
 ⬜** (joint motor / limits of the uber joints, the hold detection through the TU keys 141 / 145, or physics 🔶).
 
+**Corkscrew commands: who sends entries 0 / 1 / 2 (KOB1, 2026-12-10; `tools/intro_script_read.py` on the 2026-11-29
+snapshot `dlc2_machine_room`, `tools/chart_transitions.py`, exe bytes):** the corkscrew's data are the same on Xbox and
+PC (G2); its command entries 1 / 2 (command 1 / 0 = `spin_right` / `spin_left`, motor 530 deg/s up to the range 60 - 100
+deg) and 0 (command 2 = back to `stopped`) are sent **only by its own script class 25502** (base of the instance scripts
+25403 - 25410): vt 0 (f5) reads its `messagechannel` +36 (channel 1) and calls f0 on `run_left` (entry 2, only while the
+`playersensor` flag +32 is set, then sets "running" +108), f1 on `run_right` (entry 1, same guard) and f2 on `run_stop`
+(entry 0, **only while "running" +108 is set**, then clears it); f9 = entry 3 (`snap_left`, the script clock), f10 = entry
+4. The three messages come from the machine-room **unit script 25393 f0 = unit vt 23 = OnNotification** (`PlayNotification`
+0x77a540, this section 7.3): notification **23 -> `run_right`, 24 -> `run_left`, every other id -> `run_stop`** (channel
+messages sent with value 1). So the corkscrew turns from one notification of the player's moves to the next one, not
+from a key state; the doppelganger charts (`doppelganger` / `doppelganger_casual`, DTP 20212) have **no** condition on
+the TU keys 141 or 145 (142 / 143 / 144 / 146 / 147 only), and the strings are in no exe (PC `tru_ours`, TU image).
+Delivery: every `uberobjectcommand` record goes X vf+4 0x4d77a0 -> 0x4d7680 -> 0x4d5bb0, which drops a command while
+`[b+0x80]` != 0 or `[b+0x90]` & 9 (0x4d5bb3 / 0x4d5bbc) - a `run_stop` that comes while the entry into `spin_right` /
+`spin_left` is still a running transition (PC 2026-11-30: 0.25 s) is lost, and "running" is cleared anyway, so no later
+`run_stop` can repair it. Open ⬜: which move sends 23 / 24 and which one sends the stop on the Xbox; whether the PC sends
+the stop at all and when (TruMenu 0.23.56 `uber.cobrawatch`, `[UberCmd] ... delivery:`); the TU drops a repeat of the
+last notification id (row "Script message 0x20 -> PlayNotification"), the PC does not 🔶 (no effect on the stop found).
+
 **Reward grate 4836 hold and the villa lever (owner test 2026-11-20 evening, TruMenu 0.22.69):** `puzzle.hold 4836 counter`
 logged "link 0 now 'Lower'" without "closed" and sent **0** counter commands: `PzCounterOf` takes the current node as the
 open side whenever it is itself a set-node target, so the closed grate (`Lower`, the node plate 4833 sets on release) was
