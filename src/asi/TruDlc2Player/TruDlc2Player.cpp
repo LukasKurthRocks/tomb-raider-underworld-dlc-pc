@@ -156,6 +156,19 @@
 //   case 9 needs nothing: TU 0x8247f584..0x8247f5c0 = retail 0x824798e4..0x824798f8 with the two getters inlined
 //   ([0x829ca6d9] = 1; [0x829be084] vcall +8 = retail bl 0x821666c0; [0x829be07c] vcall +0xc = retail bl 0x821669a0)
 //   = PC tru+0x37e900..0x37e911 ([0xfae8dc] = 1; tru+0xbe560 = [0xa13f58] vcall +8; tru+0xbdd90 = [0xa13f50] vcall +0xc).
+//
+// 0.9 (2026-12-10, CPX1, workspace docs\Befund-CPX1-1012.md): the 0.3 reset the other way round, [Dlc2Player]
+// CostumeResetIntoDlc2 (default 1). Build test 2026-12-09 20:35 - 20:38: "Continue DLC 2" (the game's own continue, also
+// with the untouched Autosave_DLC2 that loaded doppelganger_casual at 00:11) loaded the normal Lara - this log: level
+// load 7 / 8 costume "lara_casual", chosen +0x20c 10 = the outfit chosen at the DLC 1 start of the same session (19:59).
+// The chosen costume words are session state (game data [0xc59264]); only the new-game block of a mission start zeroes
+// them (TU UILoadLevel 0x8247d818 -> reset 0x821fe9a8 at 0x8247d95c), and the TU starts DLC 2 without the outfit
+// selection (script 134 f9 rule), so on the TU a DLC 2 unit never loads a non-DLC-2 chosen costume. The continue path
+// and a direct level change (TruMenu level.load) skip that block. CostumeResetIntoDlc2: a level load of a costume that is
+// not the DLC 2 player in a unit whose default costume is lara_doppelganger (a DLC 2 unit), when the previous level load
+// of the session was not in a DLC 2 unit (or there was none), zeroes +0x210 / +0x20e / +0x20c and loads the unit
+// default (-> doppelganger_casual with Costume=1). After a load in DLC 2 the chosen costume is kept (a choice made in
+// DLC 2, e.g. TruMenu costume.setreload). Not a TU code path, its outcome only (as 0.3).
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -319,6 +332,8 @@ typedef void(__cdecl *LevelRequestFn)(const char *, int);
 // options (TruDlc2Player.ini, section [Dlc2Player])
 int g_enabled = 1, g_logLevel = 1, g_costume = 1, g_typeRecord = 1, g_flagReset = 1, g_costumeReset = 1;
 int g_trackerFlag = 1;                     // 0.4: DoppelgangerInit also stores [[0xfadb58]]+0x1244 = 1 (TU 0x82412c84)
+int g_costumeResetDlc2 = 1;                // 0.9: [Dlc2Player] CostumeResetIntoDlc2 - a leftover outfit in a DLC 2 unit
+int g_lastLoadDlc2 = -1;                   // 0.9: the previous level load's unit: 1 DLC 2, 0 other, -1 none / unknown
 int g_tuMapping = 0;                       // 0.5: [Costume] TuMapping - the TU's 857 <-> 11 in save / load / spawns
 volatile LONG g_mapCount = 0;              // 0.5: mappings done (each one logged)
 int g_dialogStart = 1;                     // 0.6: [Mission] DialogStart - dialog accept case 8 as the TU
@@ -466,6 +481,38 @@ bool UnitDefault(DWORD *unit, WORD *id, const char **name) {
     return true;
 }
 
+// 0.9: 1 = the loading unit's default costume is lara_doppelganger (a DLC 2 unit), 0 = another default, -1 = unknown
+int LoadingUnitIsDlc2(DWORD *unit) {
+    WORD def = 0;
+    const char *defName = nullptr;
+    char defShown[64];
+    if (!g_resetOk || !UnitDefault(unit, &def, &defName)) return -1;
+    SafeName(defName, defShown, sizeof(defShown));
+    return strcmp(defShown, kFromName) == 0 ? 1 : 0;
+}
+
+// 0.9: CostumeResetIntoDlc2 (see the header) - returns the costume name to load
+const char *IntoDlc2Reset(LONG call, const char *name, const char *shown, DWORD game, WORD chosen0, WORD chosen1,
+                          int isDlc2, DWORD unit) {
+    if (!g_costumeResetDlc2 || isDlc2 != 1) return name;
+    if (strcmp(shown, kFromName) == 0 || strcmp(shown, kToName) == 0) return name;   // the DLC 2 player already
+    if (g_lastLoadDlc2 == 1) {
+        Log(1, "level load %ld: costume \"%s\" (chosen +0x20c %u) in DLC 2 unit %lu after a level load in DLC 2 - kept "
+               "(a choice made in DLC 2, e.g. TruMenu costume.setreload)", call, shown, chosen0, unit);
+        return name;
+    }
+    if (!game || !WriteWord(game + 0x210, 0) || !WriteWord(game + 0x20e, 0) || !WriteWord(game + 0x20c, 0)) {
+        Log(0, "level load %ld: costume \"%s\" in DLC 2 unit %lu: game data 0x%08lx not writable - chosen costume kept",
+            call, shown, unit, game);
+        return name;
+    }
+    Log(1, "level load %ld: costume \"%s\" (chosen +0x20c %u / +0x210 %u) in DLC 2 unit %lu, previous level load %s: "
+           "chosen costume +0x210 / +0x20e / +0x20c = 0 as the TU's DLC 2 start (no outfit selection, new-game reset "
+           "0x821fe9a8), unit default \"%s\" loaded ([Dlc2Player] CostumeResetIntoDlc2=1)", call, shown, chosen0, chosen1,
+        unit, g_lastLoadDlc2 == 0 ? "outside DLC 2" : "none in this session", kFromName);
+    return g_costume ? kToName : kFromName;
+}
+
 // ---------------------------------------------------------------------------------------------------------------
 // costume: TU 0x82297d30, the added name test before GAMELOOP_RequestPlayerCostumeLoad
 extern "C" const char *__cdecl ChooseCostume(const char *name) {
@@ -512,6 +559,12 @@ extern "C" const char *__cdecl ChooseCostume(const char *name) {
         }
     }
     if (g_costume && result == name && name && strcmp(shown, kFromName) == 0) result = kToName;
+    // 0.9: the leftover outfit of DLC 1 / the base game in a DLC 2 unit (Continue DLC 2, a direct level change)
+    DWORD loadUnit = 0;
+    const int isDlc2 = name ? LoadingUnitIsDlc2(&loadUnit) : -1;
+    if (result == name && name)
+        result = IntoDlc2Reset(call, name, shown, game, chosen0, chosen1, isDlc2, loadUnit);
+    if (isDlc2 >= 0) g_lastLoadDlc2 = isDlc2;
     char to[64] = "";
     if (result != name) SafeName(result, to, sizeof(to));
     Log(1, "level load %ld: costume \"%s\"%s%s (game data +0x1f4 %u, chosen +0x20c %u / +0x210 %u)", call, shown,
@@ -543,7 +596,8 @@ bool PatchCostume() {
         return false;
     }
     // 0.3: the reset reads the unit default the way the level load does - its code and the stream-unit lookup checked
-    if (g_costumeReset) {
+    // (0.9: also for CostumeResetIntoDlc2)
+    if (g_costumeReset || g_costumeResetDlc2) {
         g_resetOk = HexBytesAt(kUnitDefault, kUnitDefaultHex) && HexBytesAt(kStreamUnit, kStreamUnitHex);
         if (!g_resetOk)
             Log(0, "costume reset: unit default code 0x%08lx / stream unit lookup 0x%08lx does not match - reset off "
@@ -554,13 +608,19 @@ bool PatchCostume() {
     memcpy(jmp + 1, &rel, 4);
     if (!WriteCode(kCostumeSite, jmp, sizeof(jmp))) { g_resetOk = false; return false; }
     Log(1, "costume: \"%s\" -> \"%s\" at level load (detour at 0x%08lx)", kFromName, kToName, kCostumeSite);
-    if (g_resetOk)
+    if (g_resetOk && g_costumeReset)
         Log(1, "costume reset: a level load of \"%s\" / \"%s\" in a unit whose default costume is not \"%s\" (no DLC 2 "
                "unit) zeroes the chosen costume and takes the unit default, as the TU's mission start (0x821fe9a8)",
             kFromName, kToName, kFromName);
     else if (!g_costumeReset)
         Log(1, "costume reset: off ([Dlc2Player] CostumeReset=0) - after DLC 2 a direct level change keeps the "
                "doppelganger");
+    if (g_resetOk && g_costumeResetDlc2)       // 0.9
+        Log(1, "costume reset into DLC 2: a level load of another costume in a DLC 2 unit (default \"%s\") after a load "
+               "outside DLC 2 zeroes the chosen costume and takes the unit default, as the TU's DLC 2 start", kFromName);
+    else if (!g_costumeResetDlc2)
+        Log(1, "costume reset into DLC 2: off ([Dlc2Player] CostumeResetIntoDlc2=0) - Continue DLC 2 after DLC 1 keeps "
+               "the DLC 1 outfit");
     return true;
 }
 
@@ -1106,6 +1166,7 @@ void ReadOptions(const char *dir) {
     g_typeRecord = GetPrivateProfileIntA("Dlc2Player", "TypeRecord", 1, ini);
     g_costumeReset = GetPrivateProfileIntA("Dlc2Player", "CostumeReset", 1, ini);
     g_trackerFlag = GetPrivateProfileIntA("Dlc2Player", "TrackerFlag", 1, ini);
+    g_costumeResetDlc2 = GetPrivateProfileIntA("Dlc2Player", "CostumeResetIntoDlc2", 1, ini);   // 0.9, 0 = as 0.8.1
     g_tuMapping = GetPrivateProfileIntA("Costume", "TuMapping", 0, ini);      // 0.5, default 0 = as 0.4
     g_dialogStart = GetPrivateProfileIntA("Mission", "DialogStart", 1, ini);  // 0.6, 0 = as 0.5
     g_dialogDifficulty = GetPrivateProfileIntA("Mission", "DialogDifficulty", 0, ini);  // 0.7, 0 = as 0.6
@@ -1119,11 +1180,11 @@ void Start(HMODULE self) {
     dir[len] = 0;
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruDlc2Player.log", dir);
     ReadOptions(dir);
-    Log(1, "TruDlc2Player 0.8.1 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
-           "reset %d, tracker flag %d, [Costume] TU mapping %d, [Mission] dialog start %d, dialog difficulty %d, dialog "
-           "hold clear %d)",
-        g_enabled, g_logLevel, g_costume, g_typeRecord, g_flagReset, g_costumeReset, g_trackerFlag, g_tuMapping,
-        g_dialogStart, g_dialogDifficulty, g_dialogHoldClear);
+    Log(1, "TruDlc2Player 0.9 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
+           "reset %d, costume reset into DLC 2 %d, tracker flag %d, [Costume] TU mapping %d, [Mission] dialog start %d, "
+           "dialog difficulty %d, dialog hold clear %d)",
+        g_enabled, g_logLevel, g_costume, g_typeRecord, g_flagReset, g_costumeReset, g_costumeResetDlc2, g_trackerFlag,
+        g_tuMapping, g_dialogStart, g_dialogDifficulty, g_dialogHoldClear);
     if (!g_enabled) { Log(1, "disabled by TruDlc2Player.ini - nothing patched"); return; }
     DWORD base = static_cast<DWORD>(reinterpret_cast<DWORD_PTR>(GetModuleHandleA(nullptr)));
     if (base != kImageBase) { Log(0, "image base 0x%08lx, expected 0x%08lx - not patched", base, kImageBase); return; }
@@ -1180,11 +1241,12 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported: plugin identification, and the TU's gameTracker+0x1244 for other plugins (1 after DoppelgangerInit)
 extern "C" __declspec(dllexport) const char *TruDlc2PlayerVersion() {
-    return "TruDlc2Player 0.8.1 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
+    return "TruDlc2Player 0.9 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
            "reset outside DLC 2, game tracker +0x1244 as the TU, [Costume] TuMapping 857 <-> 11 in save / load / "
            "spawns, [Mission] DialogStart: DLC 2 from the game without the outfit selection as the TU, [Mission] "
            "DialogDifficulty: that start also resets the player tailoring to Medium as the TU, [Mission] "
-           "DialogHoldClear: dialog cases 4 / 6 clear the render hold as the TU; 0.8.1: dated log lines)";
+           "DialogHoldClear: dialog cases 4 / 6 clear the render hold as the TU; 0.8.1: dated log lines; 0.9: "
+           "CostumeResetIntoDlc2 - a DLC 1 / base-game outfit left in the session is reset in a DLC 2 unit)";
 }
 
 extern "C" __declspec(dllexport) int TruDlc2PlayerDoppelganger() {

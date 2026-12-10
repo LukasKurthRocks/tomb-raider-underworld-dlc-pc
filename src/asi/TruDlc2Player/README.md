@@ -5,6 +5,25 @@ DLC 2 *Lara's Shadow*: the doppelganger as the player object, as the Xbox title 
 addresses; the findings are in docs/WINDOWS_REBUILD.md (finding 43) and the workspace notes (Befund-Felsrinne,
 Befund-TU-Funktionen L4, Befund-Kostuem-Reset-DLC1).
 
+## 0.9: the DLC 1 outfit is not carried into DLC 2 (CPX1, 2026-12-10)
+
+Built 2026-12-10 into the workspace folder `local_results\cpx1_1012\build`, not installed, not played. Why (the owner,
+build test 2026-12-09 20:35 - 20:38): "Continue DLC 2" loaded the normal Lara, also from the untouched `Autosave_DLC2`
+that had loaded the doppelganger the night before; this plugin's log: costume `lara_casual`, chosen +0x20c 10 = the
+outfit chosen at the DLC 1 start of the same session. The chosen costume words are session state; only a mission start
+zeroes them (the new-game block), and the TU starts DLC 2 without an outfit selection - the continue path and a direct
+level change skip that block. New key `CostumeResetIntoDlc2` (default 1): a level load of a costume that is not the DLC
+2 player in a DLC 2 unit (unit default `lara_doppelganger`), when the previous level load of the session was not in a
+DLC 2 unit (or there was none), zeroes +0x210 / +0x20e / +0x20c and loads the unit default (-> `doppelganger_casual`).
+After a level load inside DLC 2 a chosen costume is kept (TruMenu `costume.setreload` there still works). 0 = as 0.8.1.
+
+| # | TO TEST 0.9 | expected |
+|---|---|---|
+| 1 | DLC 1 from the main menu with an outfit (e.g. "Legeres Outfit"), play a minute, back to the main menu, "Continue DLC 2" | Lara is the doppelganger; log `level load n: costume "lara_casual" (chosen +0x20c 10 ...) in DLC 2 unit .., previous level load outside DLC 2: chosen costume ... = 0` and then `costume "lara_casual" -> doppelganger_casual` |
+| 2 | in DLC 2 TruMenu `costume.setreload 2` (chosen costume + level.load of the unit) | the outfit loads (log `... after a level load in DLC 2 - kept`) |
+| 3 | `CostumeResetIntoDlc2=0`, repeat 1 | the normal Lara as on 2026-12-09 (no reset line) |
+| 4 | a fresh game start, "Continue DLC 2" | the doppelganger as before (no reset line needed: the save's costume is the DLC 2 one) |
+
 ## 0.8.1: dated log lines (Q107, 2026-11-12)
 
 Built 2026-11-12 into `work\asi\i_1211\TruDlc2Player`, not installed, not played. Only the log format changed (shared
@@ -152,6 +171,7 @@ DLC 2 (TruMenu `costume.choose doppelganger_casual`) is reset as well; `CostumeR
 | `TypeRecord` | 1 | the type record `doppelganger_casual` |
 | `FlagReset` | 1 | 0.2: flag = 0 with every new game tracker |
 | `CostumeReset` | 1 | 0.3: chosen-costume reset outside DLC 2 (needs `Costume=1`, same detour) |
+| `CostumeResetIntoDlc2` | 1 | 0.9: chosen-costume reset in a DLC 2 unit when the previous level load was not in DLC 2 (the DLC 1 outfit left in the session; needs `Costume=1`, same detour; 0 = as 0.8.1) |
 | `TrackerFlag` | 1 | 0.4: DoppelgangerInit also stores game tracker +0x1244 = 1 (TU 0x82412c84) |
 | `[Costume] TuMapping` | 0 | 0.5: the TU's 857 <-> 11 mapping in state save / load / both spawns (needs `TypeRecord=1`, `Costume=1`; 0 = nothing patched, as 0.4) |
 | `[Mission] DialogStart` | 1 | 0.6: a level started from the game (pause menu -> DLC, dialog accept case 8) as the TU: `dlc_level2..6_start` without the outfit selection, every level with the new-game reset (independent of the other keys; 0 = nothing patched, as 0.5) |
