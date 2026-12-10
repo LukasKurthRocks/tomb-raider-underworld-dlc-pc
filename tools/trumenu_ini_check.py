@@ -271,7 +271,8 @@ QB_TABLES = ('kQbSettings', 'kQbRescue', 'kQbLara', 'kQbEnemies', 'kQbLevel', 'k
              'kQbTests', 'kQbChapters', 'kQbAccess',
              'kQbCoop',                                                          # 0.21 Koop (planned rows only)
              'kQbSaves',                                                         # 0.22.79 page Saves: group Autosaves
-             'kQbTm')                                                            # 0.23.12 (TMS1) page TruMenu
+             'kQbTm',                                                            # 0.23.12 (TMS1) page TruMenu
+             'kQbStory')                                                         # 0.23.35 (TRV1) page Story (module)
 QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'cheat.speed', 'dbg.flatpasses', 'quick.lang',
                   'time.scale', 'ai.mode',                                       # 0.19 ai.mode
                   'snd.pos', 'snd.lines', 'snd.sort',                            # 0.20.1 sound list
@@ -305,10 +306,11 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
 # 0.18: the new items, the 0 / 1 keys, the bar pages (QbPage rows of kQbPages: 10 pages, special ones without a table)
 Q18_ITEMS = {'overlay.larain': 'bool', 'pos.goload': 'action', 'save.load': 'action'}
 Q18_KEYS = (('Menu', 'OverlayLaraIn'), ('Debug', 'LegendLaraIn'), ('Saves', 'DirectLoad'), ('Shot', 'OnCineSegments'))
-QB_PAGES_MAX = 20                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
+QB_PAGES_MAX = 21                            # 0.21: + Koop; 0.21.1: + Favoriten / Zuletzt, Tests; 0.21.5: + Render-Details, Fixes;
                                              # 0.21.6: + Kostueme (16); 0.21.11: + Rettung (17);
                                              # 0.22.74: + Exe patches (18); 0.23.12: + TruMenu (19);
-                                             # 0.23.14 (ST2B): + Gesetzt / Configured (= g_qbRow[20], the limit)
+                                             # 0.23.14 (ST2B): + Gesetzt / Configured (20);
+                                             # 0.23.35 (TRV1): + Story (= g_qbRow[21], the limit)
 # 0.21.6 (2026-11-07): bar page Kostueme, flight key line ([Cheat] FlightHint), quick command line
 Q216_COS_NAMES = ('Classic Lara', 'Blue Bikini', 'Black and White Bikini', 'Red Bikini', 'Camo Bikini', 'Casual Explorer',
                   'Grey Jungle Shorts', 'Legend Lara', 'Bright Blue Bikini', 'Gold Bikini', 'Red Drysuit',
@@ -5411,6 +5413,7 @@ KOPTS_CHANGES = (
     ('0.23.32', ('Menu:MouseHoverSelects',), ()),   # (CUR2), version set by MRG3
     ('0.23.34', ('Golden:UnlockBoxLayout', 'Golden:UnlockBoxImagePos', 'Golden:UnlockBoxImageSize',
                  'Golden:UnlockBoxImageAlpha', 'Golden:UnlockBoxImageLayer'), ()),   # (GSU1d) the picture's layout
+    ('0.23.35', ('Story:OutsideGap', 'Story:StepFrames', 'Story:WatchMs', 'Story:Backup', 'Story:PortalDepth'), ()),   # (TRV1)
 )
 
 
@@ -12962,8 +12965,10 @@ def check_02334():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.34 (build GSU1d' not in ver or '0.23.33 RNG3 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.34 (build GSU1d" and keep the 0.23.33 RNG3 part')
+    if ('TruMenu 0.23.34 (build GSU1d' not in ver and '0.23.34 GSU1d ' not in ver) or '0.23.33 RNG3 ' not in ver:
+        # 0.23.35 (TRV1): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.34 (build GSU1d" or keep its part, and keep '
+                        'the 0.23.33 RNG3 part')
     gold = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
     hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
     show = fn_body(gold, 'bool HbImageShow(')
@@ -13016,6 +13021,88 @@ def check_02334():
         for need in ('GSU1c T1', 'GSU1d T1'):
             if need not in test: problems.append('README.md: TO TEST 0.23.34 must name %s' % need)
     return problems, 'GSU1c + GSU1d (golden box picture from the first frame; layout 1 - 6, default 3; AcceptClosesTimed 1)'
+
+
+def check_02335():
+    """0.23.35 (TRV1, workspace docs/Befund-TRV1-0912.md): module Story - triggers with an entry, portals, story chain;
+    save.restore skips read-only saves.
+    1 kVersion starts with 0.23.35 TRV1 and keeps the 0.23.34 GSU1d part.
+    2 module Story: TruMenu_Story.cpp registers "Story" with its four tables; kTmKnown row; marker rows OPTS / ITEMS /
+      HELP in the core and ROWS on page Story (kQbStory, 21 pages).
+    3 core reads: TmTriggers through DvTrigRead (the debug view's world centre / rows / extents), TmPortals (+0xb0 quad),
+      TmLaraSet through SetPlayerPosition; all declared in TruMenu_Module.h.
+    4 trigger.go: outside point on Lara's side (StTrigPoints), held 2 frames, then the step in (StLerp over StepFrames),
+      watch for a cinematic, flight off only when it was off.
+    5 portal.go: before / through the portal, success only when Lara's own unit is the target, watchdog 30 s.
+    6 story chain: every story.go row names a point of kStPoints; D2 19 = trigger 11448; backup label story_d<dlc>_<n>.
+    7 save.restore: SaveCopyIn asks SaveTargetReadOnly before CopyFileW and never changes attributes.
+    8 KOPTS_CHANGES 0.23.35 (5 [Story] keys); README section with TO TEST TRV1."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.35 (build TRV1' not in ver or '0.23.34 GSU1d ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.35 (build TRV1" and keep the 0.23.34 GSU1d part')
+    path = os.path.join(os.path.dirname(CPP), 'TruMenu_Story.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Story.cpp missing'], 'TRV1'
+    story = open(path, encoding='utf-8').read()
+    hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('TRUMENU_MODULE_TABLE(Story, OPTS)', 'TRUMENU_MODULE_TABLE(Story, ITEMS)',
+                 'TRUMENU_MODULE_TABLE(Story, ROWS)', 'TRUMENU_MODULE_TABLE(Story, HELP)',
+                 'TmRegistrar g_storyRegistrar(kStoryModule);', '"Story", "Story", "Story",'):
+        if need not in story: problems.append('TruMenu_Story.cpp: %r missing' % need)
+    raw = open(CPP, encoding='utf-8').read()   # the marker rows themselves (read_cpp() splices the tables in)
+    for need in ('{"Story", "trigger.", "TruMenu_Story.cpp"}', 'TRUMENU_MODULE_OPTS("Story")', 'TRUMENU_MODULE_ITEMS("Story")',
+                 'TRUMENU_MODULE_HELP("Story")', 'TRUMENU_MODULE_ROWS("Story")', 'QB_PAGE("Story", "Story", kQbStory, kQsNone)'):
+        if need not in raw: problems.append('TruMenu.cpp: %r missing (module Story)' % need)
+    for need in ('int TmTriggers(TmTrig *out, int max, char *why, size_t wn);',
+                 'int TmPortals(TmPortal *out, int max, char *why, size_t wn);', 'bool TmLaraSet(const float *p, const char *why);',
+                 'void TmLaraUnit(char *o, size_t n);', 'bool TmFlightOn();', 'bool TmUnitLoaded(const char *unit);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (TRV1)' % need)
+    if 'DvTrigRead(planes, i, &t, &known, &haveData)' not in fn_body(src, 'int TmTriggers('):
+        problems.append('TruMenu.cpp: TmTriggers must read through DvTrigRead (the drawer\'s world geometry)')
+    if 'ReadFloats(p + 0xb0, &q[0][0], 16)' not in fn_body(src, 'int TmPortals('):
+        problems.append('TruMenu.cpp: TmPortals must read the portal quad at +0xb0')
+    if 'SetPlayerPosition(player, p, why)' not in fn_body(src, 'bool TmLaraSet('):
+        problems.append('TruMenu.cpp: TmLaraSet must write through SetPlayerPosition')
+    tick = fn_body(story, 'void StTrigTick(')
+    for need in ('if (++g_run.step < 2) return;', 'StLerp(g_run.from, g_run.to, ', 'CinematicNow()',
+                 'if (g_run.flightSet && !g_run.flightWas) { StFlight(false); g_run.flightSet = false; }'):
+        if need not in tick: problems.append('TruMenu_Story.cpp: StTrigTick must hold %r (trigger.go entry)' % need)
+    if 'tpOut[k] = tpIn[k] + d[k] * s;' not in fn_body(story, 'void StTrigPoints('):
+        problems.append('TruMenu_Story.cpp: StTrigPoints must put the outside point on Lara\'s side')
+    ptick = fn_body(story, 'void StPortalTick(')
+    for need in ('!_stricmp(unit, g_run.target)', 'now - g_run.start > 30000'):
+        if need not in ptick: problems.append('TruMenu_Story.cpp: StPortalTick must hold %r (portal.go)' % need)
+    points = set((int(d), int(n)) for d, n in re.findall(r'\n    \{(\d), (\d+), \'[ctp]\', ', story))
+    rows = re.findall(r'"story\.go", "(\d) (\d+)", kQbAction', story)
+    if len(rows) != len(points):
+        problems.append('TruMenu_Story.cpp: %d story.go rows for %d story points' % (len(rows), len(points)))
+    for d, n in rows:
+        if (int(d), int(n)) not in points: problems.append('TruMenu_Story.cpp: row story.go %s %s names no story point' % (d, n))
+    if '{2, 19, \'t\', "dlc_yggdrasil_end", 11448, ' not in story:
+        problems.append('TruMenu_Story.cpp: D2 19 must be trigger 11448 (live 2026-12-10, not 10026)')
+    if '"story_d%d_%d"' not in story:
+        problems.append('TruMenu_Story.cpp: the backup label story_d<dlc>_<n> missing')
+    copy = fn_body(src, 'bool SaveCopyIn(')
+    ro, cp = copy.find('SaveTargetReadOnly(dst, label)'), copy.find('CopyFileW(files[i], dst, FALSE)')
+    if ro < 0 or cp < 0 or ro > cp:
+        problems.append('TruMenu.cpp: SaveCopyIn must skip read-only targets (SaveTargetReadOnly) before CopyFileW')
+    if 'SetFileAttributes' in copy or 'SetFileAttributes' in fn_body(src, 'bool SaveTargetReadOnly('):
+        problems.append('TruMenu.cpp: save.restore must not change the write protection')
+    want = {'Story:OutsideGap', 'Story:StepFrames', 'Story:WatchMs', 'Story:Backup', 'Story:PortalDepth'}
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.35' for k in add}
+    if got != want:
+        problems.append('KOPTS_CHANGES: 0.23.35 must add %s (has %s)' % (sorted(want), sorted(got)))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.35 - TRV1' not in readme or '\n### TO TEST 0.23.35' not in readme:
+        problems.append('README.md: section "## 0.23.35 - TRV1 ..." with "### TO TEST 0.23.35" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.35', '\n## ')
+        for need in ('TRV1 T1', 'TRV1 T2', 'TRV1 T3', 'TRV1 T4'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.35 must name %s' % need)
+    return problems, 'TRV1 (module Story: trigger.go with an entry, portal.go to the unit change, story chain %d points; ' \
+                     'save.restore skips read-only saves)' % len(points)
 
 
 def check_02283():
@@ -15141,6 +15228,10 @@ def main(argv):
     for p in cproblems334: print('Q02334 %s' % p)
     if not cproblems334: print('ok: 0.23.34 %s' % csummary334)
     problems += cproblems334
+    cproblems335, csummary335 = check_02335()   # 0.23.35 (TRV1)
+    for p in cproblems335: print('Q02335 %s' % p)
+    if not cproblems335: print('ok: 0.23.35 %s' % csummary335)
+    problems += cproblems335
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

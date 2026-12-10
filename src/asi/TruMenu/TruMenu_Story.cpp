@@ -108,7 +108,7 @@ void StAppend(char *o, size_t n, size_t *used, _Printf_format_string_ const char
 void (*g_stPrevLine)(const char *line) = nullptr;
 char g_stLastLine[160] = "";
 volatile LONG g_stLineSeq = 0;
-void StScriptLine(const char *line) {
+void StoryScriptLine(const char *line) {
     if (line && (strstr(line, "OBJECTIVES") || strstr(line, "visit") || strstr(line, "objective"))) {
         strncpy_s(g_stLastLine, sizeof(g_stLastLine), line, _TRUNCATE);
         InterlockedIncrement(&g_stLineSeq);
@@ -828,7 +828,7 @@ void StReadOptions(const char *ini) {
 }
 void StStart() {
     g_stPrevLine = g_scriptLine;             // module Pad's reader (if any) stays: chained
-    g_scriptLine = StScriptLine;
+    g_scriptLine = StoryScriptLine;
     char why[160];
     const int t = TmTriggers(g_stTrig, 0, why, sizeof(why));
     const int p = TmPortals(g_stPortal, 0, why, sizeof(why));
@@ -836,14 +836,14 @@ void StStart() {
         "%ld, Backup %ld, PortalDepth %ld", t < 0 ? "off" : "ok", p < 0 ? "off" : "ok", kStPointN, g_stGap, g_stStepFrames,
         g_stWatchMs, g_stBackup, g_stDepth);
 }
-void StTick() {
+void StoryTick() {
     const DWORD now = GetTickCount();
     StChainTick(now);
     if (g_run.job == kStTrigger) StTrigTick(now);
     else if (g_run.job == kStPortal) StPortalTick(now);
 }
 void StShutdown() {
-    if (g_scriptLine == StScriptLine) g_scriptLine = g_stPrevLine;
+    if (g_scriptLine == StoryScriptLine) g_scriptLine = g_stPrevLine;
 }
 bool StItemWhy(const char *id, char *why, size_t n) {
     char w[160];
@@ -1027,7 +1027,7 @@ const TmModule kStoryModule = {
     kStoryItems, static_cast<int>(_countof(kStoryItems)),
     kStoryRows, static_cast<int>(_countof(kStoryRows)),
     kStoryHelp, static_cast<int>(_countof(kStoryHelp)),
-    StReadOptions, StStart, StTick, StShutdown, nullptr, StItemWhy, StModuleState,
+    StReadOptions, StStart, StoryTick, StShutdown, nullptr, StItemWhy, StModuleState,
 };
 TmRegistrar g_storyRegistrar(kStoryModule);
 

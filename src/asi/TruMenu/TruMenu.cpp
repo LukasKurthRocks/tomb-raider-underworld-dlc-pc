@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.34 (build GSU1d 2026-12-09, the golden box picture from its first frame - "
+const char *const kVersion = "TruMenu 0.23.35 (build TRV1 2026-12-10, module Story: trigger.list / trigger.go (just "
+    "outside, then a step in, so the enter fires), portal.list / portal.go (through the portal until the unit changes), "
+    "story chain per DLC on page Story (story.go / .next / .step with save.backup story_d<dlc>_<n>); save.restore skips "
+    "read-only saves; before: 0.23.34 GSU1d 2026-12-09, the golden box picture from its first frame - "
     "texture before f10, veiled until a Present shows it (GSU1c) - and its layout 1 - 6, default 3 above ([Golden] "
     "UnlockBoxLayout / ImagePos / ImageSize / ImageAlpha / ImageLayer, golden.box.layout); [Hints] AcceptClosesTimed "
     "default 1; before: 0.23.33 RNG3 2026-12-09, the Continue ring glow in the picked DLC's label "

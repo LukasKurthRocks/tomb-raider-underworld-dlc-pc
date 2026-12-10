@@ -2973,6 +2973,41 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.35 - TRV1: module Story - triggers with an entry, portals through to the unit change, story chain per DLC; save.restore skips read-only saves (2026-12-10)
+
+Built into the workspace folder `local_results/trv1_0912/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-TRV1-0912.md`). New module
+**Story** (`TruMenu_Story.cpp`, sub-modules Triggers / Portals / Chain, new bar page **Story** after Chapters) plus
+read-only core exports (`TmTriggers`, `TmPortals`, `TmLaraPos` / `TmLaraSet`, `TmLaraUnit`, `TmFlightOn`,
+`TmUnitLoaded` in `TruMenu_Module.h`).
+
+| Part | What it does |
+|---|---|
+| `trigger.list [n] [all]` (Story -> Triggers -> "Triggers nearby (8)") | Every trigger plane / volume of the loaded units from the debug view's own lists (DvTrigRead): intro id, kind (layer, object name, the story role of the known ones), **world** centre and size exactly as `dbg.triggers` draws them, distance to Lara's test point, Lara in. The n nearest in the answer, all of them in TruMenu.log (`[Story]`). The kind of a plain volume (scene / counter / hint) is not read from its script yet: "other (script not read)" unless the trigger is in the known table |
+| `trigger.go <id>` (Story -> Triggers -> "Trigger jump ...") | Flight on (only when it was off), Lara's test point (+200 z) just **outside** the volume on the side she comes from (`[Story] OutsideGap`, default 150), held 2 frames, then a short step **in** over `[Story] StepFrames` frames (default 3) - the engine tests old against new position every frame (0x5cd1b0: 2 = enter), a teleport into the middle gives no enter. Planes: through the plane along its normal. Then `[Story] WatchMs` (6000) for a cinematic and objective / visit script lines (those need `log.script 1`); flight off at once when a cinematic starts. One `[Story] done trigger.go <id>: Lara in: yes; cinematic: ...` line |
+| `portal.list`, `portal.go <unit>` (Story -> Portals) | The stream portals of every loaded unit (owner -> target, quad centre). `portal.go`: flight on, `[Story] PortalDepth` (300) before the portal of Lara's unit towards `<unit>` on her side, 2 frames, through it in 8 frames, then waits until **her own unit** is `<unit>` (one retry after 3 s, watchdog 30 s); flight off again when it was off. `unit.go` only puts her into the portal |
+| Story chain: `story.list [1/2]`, `story.go <dlc> <n>`, `story.step`, `story.next`, `story.stop`, `story.state` (page Story, one row per point) | 26 DLC 1 and 56 DLC 2 points in play order (checkpoint / trigger / portal; sources in the module head). Per point: `save.backup story_d<dlc>_<n>` (`[Story] Backup`), Lara's unit first (waits for loading, `unit.go` once when nothing loads by itself), then `player.goto` (refused -> `force`) / `trigger.go` / `portal.go`. `story.next` = checkpoint -> checkpoint -> up to and including the next trigger or portal; waits only until the unit is streamed, watchdog 60 s per point; every step in TruMenu.log |
+| `save.restore` / `save.import` | A read-only save in the save folder is skipped with one log line (`'<file>' is read-only in the save folder - skipped, write protection left as it is`) instead of stopping with error 5 at the first file; nothing changes the write protection |
+
+Not proven (live test): that the outside -> in step fires the enter for every trigger kind (planes, player bit), that a
+teleport across a portal switches Lara's unit like walking, the DLC 1 second-visit order and the DLC 2 ring halls of
+round 1 (portal.go answers "no loaded unit has a stream portal towards ..." when a hall is not on the way).
+
+### TO TEST 0.23.35
+
+- [ ] TRV1 T1 Yggdrasil end (DLC 2, Lara near CP 9608): `menu trigger.list 8` - 11448 in the list with its centre in
+      front of Lara (not -2207 1270 -2721), `menu trigger.go 11448` -> log `outside ... -> in ...`, scene 9611 starts,
+      `[Story] done trigger.go 11448: Lara in: yes; cinematic: yes`; flight off after the scene
+- [ ] TRV1 T2 `menu portal.list` in dlc_level2_start, then `menu portal.go dlc_yggdrasil_hall01`: Lara goes through,
+      `[Story] done ...: Lara's unit is dlc_yggdrasil_hall01 now`, flight off
+- [ ] TRV1 T3 DLC 2 ring from the ceremony room: `menu story.next` repeated up to point 36 (portal into the ceremony
+      room, visit 2): every point with `save.backup story_d2_<n>`, the scene of visit 2 (V2) comes; time per point in
+      the log
+- [ ] TRV1 T4 `save.restore <backup>` with one save in the save folder set read-only by hand: the others are copied,
+      one line `... is read-only in the save folder - skipped`, the file stays read-only
+- [ ] TRV1 T5 page Story: rows grey with the reason when the trigger / portal reads are off; `[Modules]` / menu.modules
+      lists Story with Triggers / Portals / Chain
+
 ## 0.23.34 - GSU1d: golden box picture from its first frame, picture layout 1 - 6, AcceptClosesTimed 1 (2026-12-09)
 
 Built into the workspace folder `local_results/gsu1d_0912/build` (not installed, not played; md5 and size in the
