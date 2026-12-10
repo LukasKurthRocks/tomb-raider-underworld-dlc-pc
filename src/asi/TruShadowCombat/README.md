@@ -1,4 +1,31 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.25)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.26)
+
+0.6.26 (2026-12-11, CMB3, offline build `local_results\cmb3_1012\build` in the workspace, not installed, not played).
+Origin: the owner asked to prepare the combat parts that run only in this plugin as exe stage PRs ("Auch als PR
+vorbereiten."). The death chain became the proposed exe stage 43 `death` (branch `lukas/stage-death-43`,
+`work/ws/stage_combat/README_death.md` there). **Recognition and log only** - nothing new is translated:
+
+- each part of stage 43 is recognised at its own site: the call / jump target or vtable entry starts with `test byte
+  ptr [<.tucmb mask + 1>], <bit>` (bits 8..13 of the mask). With that proof the plugin's own part is not placed and
+  logs `0.6.26 <part>: in the exe (stage 43, bit n, on / off) - ... goes into .tucmb, this plugin steps back`:
+  notification 33 (`0.6.26 death`, call 0x6203fb), 34 (`0.6.26 H6`, 0x85b104), finisher kind 7 + 38 (`0.6.26 H7 /
+  H8`, 0x85b0fc / 0x85b15c), regeneration list (`0.6.26 H1`, calls 0x6203e4 / 0x6824b9 / 0x6826d3), Land (`0.6.26
+  H3 / H4`, jump 0x65b181 + 0x858c90), T5 (`0.6.26 T5`, jump 0x63ad82). The `[Death]` / `[Companion]` switches of
+  these parts have no effect then - the exe's mask bit is the switch.
+- start lines `0.6.26 stage part 43/bitN <name>: <who> - events: <line>`; the 0.6.5 / 0.6.6 summary lines say `in the
+  exe (stage 43)` for those parts; L7 says `in the exe (stage 43, bit 10, ...)`; the stage poll names bits 8..13.
+- Not changed: H5 (T-M3), the Vaulted chain, the hit structures and every part on an exe without stage 43 (our exe and
+  the chain up to stage 42: all six parts placed as in 0.6.25; offline twin `local_results\cmb3_1012\tmp_cmb3_s43probe.py`).
+
+| # | TO TEST CMB3 (0.6.26), A = our exe, D = stage 43 `fd939dde` | expected log line |
+|---|---|---|
+| 1 | start A | as 0.6.25: `0.6.3 death: tru+0x2203fb ... -> plugin`, `0.6.5: H6 notification 34 on, H7 / H8 finisher 38 on / on, H1 regeneration list on (3 of 3 calls), H4 Land slot 13 on, H3 T2 Land on, H3b Land exception on`, `0.6.6: T5 on`; six `0.6.26 stage part 43/bitN ...: this plugin` lines |
+| 2 | start D | `0.6.26 death: notification 33 ...: in the exe (stage 43, bit 8, on)`, `0.6.26 H6 ...bit 9, on`, `0.6.26 H7 / H8 ...bit 10, on`, `0.6.26 H1 ...bit 11, on`, `0.6.26 H3 / H4 ...bit 12, on`, `0.6.26 T5 ...bit 13, on`; `0.6.5: H6 notification 34 in the exe (stage 43), ...`; no `does not match` / `holds neither` line for these parts; `0.6.26 .tucmb mask 0x3ffc` |
+| 3 | D, DLC 2 hall02: finisher on a lying thrall | `0.6.9 death switch: ... kind 7 ... from tru+0xe438a0`; hint closes |
+| 4 | D: lethal kick at LP <= 130 | `0.6.9 death switch: ... kind 7 ... from tru+0xe4383c` |
+| 5 | D: TruLink `write 0x01243000 fc000000 force`, then back `fc3f0000` | `0.6.25 stage mask .tucmb 0x1243000 0x3ffc -> 0xfc ...: bit 8 notification 33 (stage 43) off, ... bit 13 T5 (stage 43) off`, back `... ON` |
+
+Full list with sources: workspace `docs\Testliste-CMB3-1112.md`.
 
 0.6.25 (2026-12-10, LOG1, offline build `local_results\log1_1012\build` in the workspace, not installed, not played).
 Origin: the owner asked for log texts that match the chain exe and for every exe stage part to show in the logs.

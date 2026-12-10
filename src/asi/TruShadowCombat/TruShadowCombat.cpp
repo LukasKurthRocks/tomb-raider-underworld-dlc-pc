@@ -151,6 +151,12 @@
 //    enemy switch verdict against the exe's bound (F2), 0.6.2 / 0.6.8 / 0.6.10 say "in the exe (stage 41, bit n)" (F3),
 //    the 0.6.7 hit line names who sets the hit speed and predicts the impulse 0x91 (F4), L3 (F5). [Conditions] Exe538
 //    and the 0.6.23 doppelganger branch on the chain exe removed (dead in DLC 2); the main-game path is unchanged.
+// 32. 0.6.26 (CMB3, recognition and log only - nothing new is translated): the proposed exe stage 43 `death` (death
+//    chain in .tucmb, bits 8..13 of the mask) is recognised per site by its entry `test byte ptr [<mask + 1>], <bit>` at
+//    the call / jump target or vtable entry: notification 33 (0x6203fb), 34 (0x85b104), finisher 38 (0x85b0fc /
+//    0x85b15c), regeneration list (0x6203e4 / 0x6824b9 / 0x6826d3), Land (0x65b181 + 0x858c90), T5 (0x63ad82). With
+//    that proof the plugin's own hook of the part is not placed and the part logs "in the exe (stage 43, bit n, on /
+//    off)" (no "does not match" lines); start lines "0.6.26 stage part 43/bitN", the stage poll names bits 8..13.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -168,7 +174,8 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.25 (LOG1: every exe stage part visible - start line per stage part, "
+const char kVersion[] = "TruShadowCombat 0.6.26 (CMB3: exe stage 43 death recognised per part - 33 / 34 / 38 / "
+                        "regeneration list / Land / T5 step back with proof; 0.6.25 LOG1: every exe stage part visible - start line per stage part, "
                         "read-only poll of the stage masks / cells, damage probe on up.dmg, chain log texts fixed, "
                         "[Conditions] Exe538 removed; 0.6.24 RGN1: death hook reads the brain as the game (Land exception H3b "
                         "runs), death check regenerate answer + EnemyHP step logged; 0.6.22 THR1: MeleeAttack hit-gate log, log only; 0.6.21 CHB: on the upstream chain exe the target list is the exe's - up.s4.tm10 "
@@ -4130,6 +4137,53 @@ bool ExeStageJumpAt(DWORD at) {
     const DWORD to = JumpTargetAt(at);
     return to >= g_stageFin1008.va && to < g_stageFin1008.va + 0x1000;
 }
+
+// 0.6.26 (CMB3): the proposed exe stage 43 `death` (work/ws/stage_combat/patch_death.py, README_death.md) holds the TU's
+// death chain in .tucmb behind bits 8..13 of the mask, tested in its second byte: every entry starts with `test byte ptr
+// [<.tucmb mask + 1>], <bit>` (f6 05 <va + 1> <bit>). Positive proof per site: the call / jump target or the vtable entry
+// is such an entry with the part's own bit - never a mere byte difference. Bits: 0x01 notification 33 (call 0x6203fb),
+// 0x02 notification 34 (slot 0x85b104), 0x04 finisher 38 (slots 0x85b0fc / 0x85b15c), 0x08 regeneration list (calls
+// 0x6203e4 / 0x6824b9 / 0x6826d3), 0x10 Land (jump 0x65b181, slot 0x858c90), 0x20 T5 (jump 0x63ad82).
+const BYTE kS43N33 = 0x01, kS43N34 = 0x02, kS43F38 = 0x04, kS43Regen = 0x08, kS43Land = 0x10, kS43T5 = 0x20;
+bool IsStage43Entry(DWORD fn, BYTE bit) {
+    if (!g_stageFin1008.found || !fn) return false;
+    __try {
+        const BYTE *p = reinterpret_cast<const BYTE *>(fn);
+        return p[0] == 0xf6 && p[1] == 0x05 && *reinterpret_cast<const DWORD *>(p + 2) == g_stageFin1008.va + 1 &&
+               p[6] == bit;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool Stage43Branch(DWORD site, BYTE bit) {
+    return IsStage43Entry(JumpTargetAt(site), bit);
+}
+
+bool Stage43Slot(DWORD slot, BYTE bit) {
+    return IsStage43Entry(Rd(reinterpret_cast<const void *>(slot)), bit);
+}
+
+// "in the exe (stage 43, bit n, on / off)"; bit = the part's bit in the mask's second byte
+void Stage43Verdict(BYTE bit, char *out, size_t size) {
+    int n = 8;
+    for (BYTE b = bit; b > 1; b >>= 1) ++n;
+    _snprintf_s(out, size, _TRUNCATE, "in the exe (stage 43, bit %d, %s)", n,
+                (ExeStageMask() & (static_cast<DWORD>(bit) << 8)) ? "on" : "off");
+}
+
+// one line per stage 43 part that made this plugin step back
+void Stage43Line(const char *ver, BYTE bit, const char *part, const char *where) {
+    char v[64];
+    Stage43Verdict(bit, v, sizeof(v));
+    Log(1, "%s %s: %s - %s goes into .tucmb, this plugin steps back (the exe's mask bit is the switch, not the .ini)", ver,
+        part, v, where);
+}
+bool g_s43N33 = false, g_s43N34 = false, g_s43F38 = false, g_s43Regen = false, g_s43Land = false, g_s43T5 = false;
+
+const char *PartState(bool placed, bool stage43) {
+    return stage43 ? "in the exe (stage 43)" : placed ? "on" : "OFF";
+}
 const char *ExeBitText(DWORD bit);   // section "0.6.20 (PLG1)" below: "on" / "off" of a .tucmb mask bit
 DWORD g_splashSwitchTick = 0;
 volatile DWORD g_splashTarget = 0; // main target of the running splash call (0 = none); read by AreaLoopStub
@@ -4566,6 +4620,12 @@ DWORD __cdecl LethalRegen(BYTE *inst, DWORD a1, DWORD a2) {
 }
 
 void SetupDeath() {
+    if (Stage43Branch(kLethalRegenCall, kS43N33)) {      // 0.6.26 (CMB3): 33 + T3 Land exception in the exe
+        g_s43N33 = true;
+        Stage43Line("0.6.26 death", kS43N33, "notification 33 at the death check (TU 0x822f6578; the T3 Land exception "
+                    "with bit 12)", "the call tru+0x2203fb");
+        return;
+    }
     struct { DWORD at; const char *hex; const char *what; } const facts[] = {
         {kLethalFn,
          "56 8b742408 8b86d0020000 85c0 0f84a3000000 8b08 8b89ec020000 85c9 0f8493000000 8b510c d1ea f6d2 f6c201 "
@@ -5603,19 +5663,28 @@ void SetupCompanion() {
                     "6a00 50 56 e80d2efaff 83c410 5e c21000",
          "RegenerateDeath Exit tru+0x27eeb0 (= retail 0x8235ea38 / TU 0x8235e338 body, ret 0x10)"},
     };
-    if (notifyOk && statesOk && FactsOk(h6, sizeof(h6) / sizeof(h6[0]), "H6") &&
-        WriteSlot(kRdExitSlot, reinterpret_cast<const void *>(&RdExitHook)))
+    g_s43N34 = Stage43Slot(kRdExitSlot, kS43N34);        // 0.6.26 (CMB3)
+    if (g_s43N34)
+        Stage43Line("0.6.26 H6", kS43N34, "notification 34 at the RegenerateDeath exit (TU 0x8235e338)",
+                    "the vtable entry 0x85b104");
+    else if (notifyOk && statesOk && FactsOk(h6, sizeof(h6) / sizeof(h6[0]), "H6") &&
+             WriteSlot(kRdExitSlot, reinterpret_cast<const void *>(&RdExitHook)))
         g_h6 = true;
 
     // H7 / H8
     // 0.6.20 (PLG1, KET1 L7): the slots 0x85b0fc / 0x85b15c (PC 90246800 / 80266800) may hold an upstream wrapper of
     // the PC function (SlotNextFn); the PC functions themselves are checked below as before
-    g_rdMsgNext = SlotNextFn(kRdMsgSlot, kRdMsgFn, &g_h7Up);
-    g_rgMsgNext = SlotNextFn(kRgMsgSlot, kRgMsgFn, &g_h8Up);
-    if (!g_rdMsgNext)
+    // 0.6.26 (CMB3): both slots hold the stage 43 entry (finisher block + 38 first, then the upstream wrapper) -> step back
+    g_s43F38 = Stage43Slot(kRdMsgSlot, kS43F38) && Stage43Slot(kRgMsgSlot, kS43F38);
+    if (g_s43F38)
+        Stage43Line("0.6.26 H7 / H8", kS43F38, "finisher hit -> death kind 7 + notification 38 (TU 0x8235e3a8 / "
+                    "0x8235e998; not taken = the slot's previous wrapper)", "the vtable entries 0x85b0fc / 0x85b15c");
+    g_rdMsgNext = g_s43F38 ? 0 : SlotNextFn(kRdMsgSlot, kRdMsgFn, &g_h7Up);
+    g_rgMsgNext = g_s43F38 ? 0 : SlotNextFn(kRgMsgSlot, kRgMsgFn, &g_h8Up);
+    if (!g_rdMsgNext && !g_s43F38)
         Log(0, "0.6.5 H7: RegenerateDeath vtable slot 10 0x%08lx holds neither tru+0x282490 nor an upstream wrapper of it - "
                "not placed (PC)", kRdMsgSlot);
-    if (!g_rgMsgNext)
+    if (!g_rgMsgNext && !g_s43F38)
         Log(0, "0.6.5 H8: Regenerate vtable slot 10 0x%08lx holds neither tru+0x282680 nor an upstream wrapper of it - not "
                "placed (PC)", kRgMsgSlot);
     const Fact h7[] = {
@@ -5662,7 +5731,12 @@ void SetupCompanion() {
         {0x006826c2, "807e6e00 8b5664 8b4650 0f95c1 51 52 50 57 e868c9ffff 83c410 84c0 7420",
          "Regenerate slot 10: call ShouldRegenerate tru+0x2826d3"},
     };
-    if (FactsOk(h1, sizeof(h1) / sizeof(h1[0]), "H1")) {
+    g_s43Regen = Stage43Branch(kRegenCalls[0], kS43Regen) && Stage43Branch(kRegenCalls[1], kS43Regen) &&
+                 Stage43Branch(kRegenCalls[2], kS43Regen);   // 0.6.26 (CMB3): all three calls
+    if (g_s43Regen)
+        Stage43Line("0.6.26 H1", kS43Regen, "companion regeneration list before the tune list (TU 0x8235ece8; "
+                    "ShouldRegenerate tru+0x27f040 itself unchanged)", "each of the calls tru+0x2203e4 / +0x2824b9 / +0x2826d3");
+    else if (FactsOk(h1, sizeof(h1) / sizeof(h1[0]), "H1")) {
         int placed = 0;
         for (int i = 0; i < 3; ++i)
             if (WriteCall(kRegenCalls[i], reinterpret_cast<const void *>(&RegenListHook))) ++placed;
@@ -5699,8 +5773,12 @@ void SetupCompanion() {
         {0x00620350, "8b442404 8b80d0020000 85c0 7408 8b08 8b81ec020000 d980642c0000",
          "IsDead tru+0x220350: LP brain+0x2c64"},
     };
-    if (statesOk && FactsOk(h4, sizeof(h4) / sizeof(h4[0]), "H4") &&
-        WriteSlot(kLandIntSlot, reinterpret_cast<const void *>(&LandIntHook))) {
+    g_s43Land = Stage43Slot(kLandIntSlot, kS43Land) && Stage43Branch(kLandSite, kS43Land);   // 0.6.26 (CMB3)
+    if (g_s43Land)
+        Stage43Line("0.6.26 H3 / H4", kS43Land, "Land: T2 at the landing, slot 13 answers 6, T3 Land exception (TU "
+                    "0x82328aa0 / 0x82329060 / 0x822f6654)", "the jump tru+0x25b181 and the vtable entry 0x858c90");
+    else if (statesOk && FactsOk(h4, sizeof(h4) / sizeof(h4[0]), "H4") &&
+             WriteSlot(kLandIntSlot, reinterpret_cast<const void *>(&LandIntHook))) {
         g_h4 = true;
         if (notifyOk && FactsOk(h3, sizeof(h3) / sizeof(h3[0]), "H3")) {
             BYTE j[6] = {0xe9, 0, 0, 0, 0, 0x90};
@@ -5731,9 +5809,10 @@ void SetupCompanion() {
            "H4 Land slot 13 %s, H3 T2 Land %s, H3b Land exception %s, H5 T-M3 %s - switches [Death] TranslateNotify34 %d, "
            "TranslateNotify38 %d, TranslateRegenList %d, TranslateLand %d (T2's 33 also needs TranslateNotify33, now %d), "
            "[Melee] TranslateInterrupt %d; read again at run time at most once per second",
-        g_h6 ? "on" : "OFF", g_h7 ? "on" : "OFF", g_h8 ? "on" : "OFF", g_h1 ? "on" : "OFF", g_h1, g_h4 ? "on" : "OFF",
-        g_landHooked ? "on" : "OFF",
-        g_landHooked && g_deathHooked ? "on" : "OFF (needs T2 and the 0.6.3 death hook)", g_h5 ? "on" : "OFF",
+        PartState(g_h6, g_s43N34), PartState(g_h7, g_s43F38), PartState(g_h8, g_s43F38), PartState(g_h1 != 0, g_s43Regen),
+        g_h1, PartState(g_h4, g_s43Land), PartState(g_landHooked, g_s43Land),
+        g_s43Land ? "in the exe (stage 43)"
+                  : g_landHooked && g_deathHooked ? "on" : "OFF (needs T2 and the 0.6.3 death hook)", g_h5 ? "on" : "OFF",
         g_notify34, g_notify38, g_regenList, g_translateLand, g_notify33, g_meleeInterrupt);
 }
 
@@ -6264,7 +6343,11 @@ void SetupN4c() {
          "PC hit vector tru+0x23cad4: +0x70 -> +0x10 / [+0x30]+0x20, then +0x72"},
         {0x0063cb08, "7506 8b4d0c 83c120", "PC hit vector tru+0x23cb08: +0x72 = 0 -> inst+0x20"},
     };
-    if (g_compOk && deathOk && regenOk && FactsOk66(t5, sizeof(t5) / sizeof(t5[0]), "T5")) {
+    g_s43T5 = Stage43Branch(kT5Site, kS43T5);            // 0.6.26 (CMB3)
+    if (g_s43T5)
+        Stage43Line("0.6.26 T5", kS43T5, "lethal hit with a companion and no regeneration -> death kind 7 (TU "
+                    "0x823038d8)", "the jump tru+0x23ad82");
+    else if (g_compOk && deathOk && regenOk && FactsOk66(t5, sizeof(t5) / sizeof(t5[0]), "T5")) {
         BYTE j[7] = {0xe9, 0, 0, 0, 0, 0x90, 0x90};
         const DWORD rel = reinterpret_cast<DWORD>(&T5Stub) - (kT5Site + 5);
         memcpy(j + 1, &rel, 4);
@@ -6382,7 +6465,7 @@ void SetupN4c() {
            "fixed extension data), clock %s (tru+0x238d6f / +0x238e76 / +0x238efb; [Death] TranslateVaultedClock %d); "
            "read again at run time at most once per second. Not in 0.6.6: Vaulted 0xbe next step, step queries "
            "0x165..0x167, the clock's script commands",
-        g_t5 ? "on" : "OFF", g_translateT5, g_vaultChain ? "on" : "OFF", g_translateVaulted,
+        PartState(g_t5, g_s43T5), g_translateT5, g_vaultChain ? "on" : "OFF", g_translateVaulted,
         g_clockPlaced ? "on" : "OFF", g_translateClock);
 }
 
@@ -8057,22 +8140,26 @@ struct StagePollState {
 };
 StagePollState g_sp;
 
-const char *const kCmbBitName[8] = {"reserved", "reserved", "Limit8 (stage 38)", "splash (a) main target (stage 41)",
-                                    "impulse gate (stage 41)", "hit speed (stage 41)", "state1004 (stage 40)",
-                                    "difmedium (stage 42, TruDlc2Player)"};
+const char *const kCmbBitName[16] = {"reserved", "reserved", "Limit8 (stage 38)", "splash (a) main target (stage 41)",
+                                     "impulse gate (stage 41)", "hit speed (stage 41)", "state1004 (stage 40)",
+                                     "difmedium (stage 42, TruDlc2Player)", "notification 33 (stage 43)",
+                                     "notification 34 (stage 43)", "finisher kind 7 + 38 (stage 43)",
+                                     "regeneration list (stage 43)", "Land (stage 43)", "T5 (stage 43)", "free", "free"};
 const char *const kFinBitName[8] = {"fin F1 (up.fin)", "fin F2 (up.fin)", "fin F3 (up.fin)", "fin F4 (up.fin)",
                                     "fin F5 (up.fin)", "chunk guard (up.chunk)", "fin1008 + 1015 exit (#64, stage 39)", "free"};
 
-void StageMaskLine(const char *what, const char *const *names, DWORD before, DWORD now) {
-    char text[400];
+// bits = 8 (fin mask) or 16 (.tucmb mask, 0.6.26: stage 43 uses bits 8..13)
+void StageMaskLine(const char *what, const char *const *names, int bits, DWORD before, DWORD now) {
+    char text[600];
     int w = 0;
-    const DWORD changed = (before ^ now) & 0xff;
-    for (int bit = 0; bit < 8 && w >= 0 && w < static_cast<int>(sizeof(text)) - 60; ++bit)
+    const DWORD all = (1u << bits) - 1;
+    const DWORD changed = (before ^ now) & all;
+    for (int bit = 0; bit < bits && w >= 0 && w < static_cast<int>(sizeof(text)) - 60; ++bit)
         if (changed & (1u << bit))
             w += _snprintf_s(text + w, sizeof(text) - w, _TRUNCATE, "%sbit %d %s %s", w ? ", " : "", bit, names[bit],
                              (now & (1u << bit)) ? "ON" : "off");
-    Log(1, "0.6.25 stage mask %s 0x%02lx -> 0x%02lx (changed at run time, e.g. TruLink write): %s", what, before & 0xff,
-        now & 0xff, text);
+    Log(1, "0.6.25 stage mask %s 0x%02lx -> 0x%02lx (changed at run time, e.g. TruLink write): %s", what, before & all,
+        now & all, text);
 }
 
 void StagePollCell(const StagePollState &prev, DWORD cell, DWORD now) {
@@ -8117,8 +8204,9 @@ void StagePoll(DWORD now) {
         g_sp.cmb = cmb; g_sp.fin = fin; g_sp.cell = cell; g_sp.clears = clears; g_sp.clearsLogged = clears;
         return;
     }
-    if (g_stageFin1008.found && ((cmb ^ prev.cmb) & 0xff)) StageMaskLine(".tucmb 0x1243000", kCmbBitName, prev.cmb, cmb);
-    if (g_finFound && ((fin ^ prev.fin) & 0xff)) StageMaskLine("fin 0x1242020", kFinBitName, prev.fin, fin);
+    if (g_stageFin1008.found && ((cmb ^ prev.cmb) & 0xffff))
+        StageMaskLine(".tucmb 0x1243000", kCmbBitName, 16, prev.cmb, cmb);
+    if (g_finFound && ((fin ^ prev.fin) & 0xff)) StageMaskLine("fin 0x1242020", kFinBitName, 8, prev.fin, fin);
     g_sp.cmb = cmb;
     g_sp.fin = fin;
     if (g_stage41Splash) StagePollCell(prev, cell, now);
@@ -8425,9 +8513,13 @@ void LogPlg1Parts() {
     LogStagePart("L6", "splash (a) main target", g_splashHooked, kSplashCall, 0x08, 3,
                  g_splashExeRemap ? "call / loop test patched; remap (b) in the exe (upstream up.splash)"
                                   : "call / loop test patched; remap (b) by this plugin");
-    LogPart("L7", "notification 38 (H7 / H8)", (g_h7 && g_h8) ? "active" : (g_h7 || g_h8) ? "active (one of two)" : "MISSING",
-            (g_h7Up || g_h8Up) ? "slot 10 wrapped in front of upstream's kind-7 wrapper"
-                               : (g_h7 || g_h8) ? "slot 10 wrapped (PC functions)" : "see the 0.6.5 H7 / H8 lines");
+    char v43[64];
+    Stage43Verdict(kS43F38, v43, sizeof(v43));
+    LogPart("L7", "notification 38 (H7 / H8)",
+            g_s43F38 ? v43 : (g_h7 && g_h8) ? "active" : (g_h7 || g_h8) ? "active (one of two)" : "MISSING",
+            g_s43F38 ? "both slot 10 entries hold the stage 43 entry (0.6.26) - this plugin steps back"
+            : (g_h7Up || g_h8Up) ? "slot 10 wrapped in front of upstream's kind-7 wrapper"
+                                 : (g_h7 || g_h8) ? "slot 10 wrapped (PC functions)" : "see the 0.6.5 H7 / H8 lines");
     LogPart("L8", "state 1007 slots 4 / 5", (g_statesOn && g_statesOk && g_listOk) ? "active" : "MISSING",
             (g_statesOn && g_statesOk && g_listOk) ? "registered at Lara's registration"
                                                    : "needs this plugin's target list - PLG1 F1 (never reached in play, KET1 L8)");
@@ -8448,6 +8540,41 @@ void LogStagePartLine(const char *stage, const char *name, const char *who, cons
 // stage 40 state1004: record 1004 slot 0 code 0x1243300 (`test byte ptr [0x1243000], 0x40`) and its counter store
 // 0x1243359 (`add dword ptr [0x124300c], 1`); stage 41 part (a): the store of the main target 0x1243257 (`mov
 // [0x1243008], eax`) behind the call at tru+0x2e692d
+// 0.6.26 (CMB3): one start line per part of the proposed exe stage 43 `death` (bits 8..13 of the .tucmb mask). The
+// stage keeps no counter: its kind 7 deaths show in the 0.6.9 death switch line with a caller in .tucmb (finisher block
+// tru+0xe438a0, T5 tru+0xe4383c in the stage 43 layout), the notifications in the level (hall02 hint_17) and in
+// TruMenu's enemy state log.
+void LogStage43Part(BYTE bit, bool stage, bool plugin, const char *name, const char *events) {
+    char who[96];
+    if (stage)
+        Stage43Verdict(bit, who, sizeof(who));
+    else
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", plugin ? "this plugin" : "PC (not in this exe, plugin part off)");
+    char id[16];
+    int n = 8;
+    for (BYTE b = bit; b > 1; b >>= 1) ++n;
+    _snprintf_s(id, sizeof(id), _TRUNCATE, "43/bit%d", n);
+    Log(1, "0.6.26 stage part %s %s: %s - events: %s", id, name, who, events);
+}
+
+void LogStage43Parts() {
+    LogStage43Part(kS43N33, g_s43N33, g_deathHooked, "notification 33 at the death check (TU 0x822f6578)",
+                   g_s43N33 ? "hall02 hint_17 when a thrall goes down (no plugin line)" : "'0.6.3 death: ... notification 33 sent'");
+    LogStage43Part(kS43N34, g_s43N34, g_h6, "notification 34 after the RegenerateDeath exit (TU 0x8235e338)",
+                   g_s43N34 ? "the finisher hint closes when the thrall gets up (no plugin line)"
+                            : "'0.6.5 death: ... leaves RegenerateDeath: notification 34 sent'");
+    LogStage43Part(kS43F38, g_s43F38, g_h7 || g_h8, "finisher hit -> kind 7 + notification 38 (TU 0x8235e3a8 / 0x8235e998)",
+                   g_s43F38 ? "'0.6.9 death switch: ... kind 7 ... from tru+0xe438a0' (caller in .tucmb)"
+                            : "'0.6.5 death: ... -> death switch kind 7 and notification 38'");
+    LogStage43Part(kS43Regen, g_s43Regen, g_h1 != 0, "companion regeneration list (TU 0x8235ece8)",
+                   g_s43Regen ? "a heavy last hit lets the thrall regenerate (RegenerateDeath in the enemy state log)"
+                              : "'0.6.5 regen: ... companion regeneration list entry n'");
+    LogStage43Part(kS43Land, g_s43Land, g_landHooked, "Land: T2 at the landing, slot 13, T3 exception (TU 0x82328aa0)",
+                   g_s43Land ? "RegenerateDeath after Land in the enemy state log (no plugin line)" : "'0.6.5 land: ...'");
+    LogStage43Part(kS43T5, g_s43T5, g_t5, "T5: lethal hit without regeneration -> kind 7 (TU 0x823038d8)",
+                   g_s43T5 ? "'0.6.9 death switch: ... kind 7 ... from tru+0xe4383c' (caller in .tucmb)" : "'0.6.6 T5: ...'");
+}
+
 bool FindExeStage40() {
     return g_stageFin1008.found && HexAt(0x01243300, "f6050030240140") && HexAt(0x01243359, "83050c30240101");
 }
@@ -8514,6 +8641,7 @@ void LogStageParts() {
                                                  : g_hitSpeedPlaced ? "this plugin (0.6.10)" : "PC (0 / 0)");
     LogStagePartLine("41/3c", "hit speed (msg+0x44 / +0x48, TU 0x823e169c)", who,
                      "'0.6.7 hit: ... msg+0x44 n msg+0x48 n ... hit speed ...'");
+    LogStage43Parts();                // 0.6.26 (CMB3)
     // upstream chain parts this plugin recognises
     LogStagePartLine("up.dmg", "damage types 18..27 (TU 0x822f61e4)",
                      g_dmgExe ? "in the exe (bound 0x1b)" : g_dmgApplied ? "this plugin (0.6 switch)" : "PC (0..16)",
@@ -8588,6 +8716,10 @@ void Start(HMODULE self) {
             g_stageFin1008.va, g_stageFin1008.mask, (g_stageFin1008.mask & 4) ? "on" : "off",
             (g_stageFin1008.mask & 8) ? "on" : "off", (g_stageFin1008.mask & 0x10) ? "on" : "off",
             (g_stageFin1008.mask & 0x20) ? "on" : "off", (g_stageFin1008.mask & 0x40) ? "on" : "off");
+    if (tucmb)
+        Log(1, "0.6.26 .tucmb mask 0x%04lx: bit 7 difmedium (stage 42) %s; bits 8..13 (stage 43 death: 33 / 34 / 38 / "
+               "regeneration list / Land / T5) 0x%02lx - whether this exe has stage 43: the 0.6.26 lines of each part",
+            g_stageFin1008.mask & 0xffff, (g_stageFin1008.mask & 0x80) ? "on" : "off", (g_stageFin1008.mask >> 8) & 0x3f);
     if (stage)
         Log(1, "0.6.25 exe stage fin1008 (upstream #64, stage 39): code at 0x%08lx / 0x%08lx / 0x%08lx starts with `test byte "
                "ptr [0x1242020], 0x40`, fin mask 0x%02lx, bit 6 %s - the exe translates 1008 enter / tick and the 1015 exit, "
