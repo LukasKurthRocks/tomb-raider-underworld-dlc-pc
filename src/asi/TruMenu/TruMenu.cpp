@@ -521,6 +521,7 @@ const OptDef kOpts[] = {
     {"Pad", "BlockInput", "1", "1 = the game gets a neutral pad while the menu is open; 0 = the game sees the pad as well"},
     TRUMENU_MODULE_OPTS("Pad"),              // 0.23.5 (PAD1): [Pad] LogReal - TruMenu_Pad.cpp kPadOpts
     TRUMENU_MODULE_OPTS("Sound"),            // 0.23.10 (SND1): [SoundCompare] GapMs - TruMenu_Sound.cpp kSoundOpts
+    TRUMENU_MODULE_OPTS("Story"),            // 0.23.35 (TRV1): [Story] (5 keys) - TruMenu_Story.cpp kStoryOpts
     {"Cheat", "Experimental", "1", "1 = show the experimental actions (cheat / flight, camera mode, level load, costumes, "
                                    "developer menu rows, time /\nplayer / instance / video items); 0 = read-only"},
     {"Cheat", "FlightSpeed", "20", "flight: units per 30 fps frame at full trigger (RT up, LT down) while cheat mode is on"},
@@ -50707,6 +50708,9 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Pad"),
     // 0.23.10 (SND1): snd.dsp, snd.dsp.77, snd.dsp.78, snd.ab, snd.dsp.state - TruMenu_Sound.cpp kSoundItems
     TRUMENU_MODULE_ITEMS("Sound"),
+    // 0.23.35 (TRV1): trigger.list / .go, portal.list / .go, story.list / .go / .next / .step / .state / .stop -
+    // TruMenu_Story.cpp kStoryItems
+    TRUMENU_MODULE_ITEMS("Story"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -58449,6 +58453,11 @@ const QbRow kQbTm[] = {
     {"Symbol in DLC-Farbe", "Symbol in DLC colour", "save.conticon", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // (RNG2)
     {"Ring in DLC-Farbe", "Ring in DLC colour", "save.contringgold", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // (RNG3)
 };
+// 0.23.35 (TRV1, owner 2026-12-10 00:0x "alle Punkte fuer Story teleportieren koennen. Uebergaenge, SV fuer die
+// Triggers"): page Story - module Story's rows (story chain per DLC, triggers, portals; TruMenu_Story.cpp kStoryRows)
+const QbRow kQbStory[] = {
+    TRUMENU_MODULE_ROWS("Story"),
+};
 #define QB_PAGE(de, en, rows, special) {de, en, rows, static_cast<int>(sizeof(rows) / sizeof(rows[0])), special}
 const QbPage kQbPages[] = {
     {"Favoriten / Zuletzt", "Favourites / recent", nullptr, 0, kQsFav},   // 0.21.1 page 0 (TODO 0.21.1 item 4)
@@ -58470,6 +58479,7 @@ const QbPage kQbPages[] = {
     QB_PAGE("Saves", "Saves", kQbSaves, kQsSaves),                 // 0.22.79: + group Autosaves above the list
     // 0.21.7: + units per chapter; 0.22.48 (owner 2026-11-14: it works): the name without "(debug)"
     QB_PAGE("Kapitel", "Chapters", kQbChapters, kQsChapters),
+    QB_PAGE("Story", "Story", kQbStory, kQsNone),                  // 0.23.35 (TRV1): module Story
     QB_PAGE("Barrierefreiheit", "Accessibility", kQbAccess, kQsNone),
     QB_PAGE("Koop", "Co-op", kQbCoop, kQsNone),                     // 0.21 placeholder (planned rows only)
     {"Gesetzt", "Configured", nullptr, 0, kQsSet},                  // 0.23.14 (ST2B): right before page TruMenu
@@ -58853,6 +58863,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Golden"),           // 0.23.1 (MOD1): golden.* (6 rows) - TruMenu_Golden.cpp kGoldenHelp
     TRUMENU_MODULE_HELP("Pad"),              // 0.23.5 (PAD1): pad.*, game.mainmenu - TruMenu_Pad.cpp kPadHelp
     TRUMENU_MODULE_HELP("Sound"),            // 0.23.10 (SND1): snd.dsp.*, snd.ab - TruMenu_Sound.cpp kSoundHelp
+    TRUMENU_MODULE_HELP("Story"),            // 0.23.35 (TRV1): trigger.*, portal.*, story.* - TruMenu_Story.cpp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -58882,6 +58893,8 @@ const TmKnown kTmKnown[] = {
     {"Pad", "pad.", "TruMenu_Pad.cpp"},            // 0.23.5 (PAD1): simulated press, real-press log, game.mainmenu
     {"Sound", "snd.", "TruMenu_Sound.cpp"},        // 0.23.10 (SND1): sub-module Compare (snd.dsp, snd.ab); the other
                                                    // snd.* items are still core items (registered: never "module off")
+    {"Story", "trigger.", "TruMenu_Story.cpp"},    // 0.23.35 (TRV1): sub-modules Triggers, Portals, Chain (story.*,
+                                                   // portal.*; story.values stays a core item)
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)
@@ -59442,10 +59455,10 @@ const int kQbViewMax = 384;                  // rows of one page (static + speci
                                              // group open already cut its Prepare / TO TEST rows at 128); 0.22.48: 320 -
                                              // page Tests 259 static rows (Paket A copies + Paket G; 240 was the limit);
                                              // 0.22.51: 384 - page Tests 306 static rows (Paket G / B2 rows of 0.22.51)
-int g_qbPage = kQbStartPage, g_qbRow[20] = {};  // render thread; kept over a close
-static_assert(kQbPageN <= 20, "g_qbRow holds 20 pages");   // 0.21.5: 15 pages; 0.21.6: 16 (Kostueme); 0.21.11: 17;
+int g_qbPage = kQbStartPage, g_qbRow[21] = {};  // render thread; kept over a close
+static_assert(kQbPageN <= 21, "g_qbRow holds 21 pages");   // 0.21.5: 15 pages; 0.21.6: 16 (Kostueme); 0.21.11: 17;
                                                             // 0.22.74 (M1b): 18 (Exe patches); 0.23.12: 19 (TruMenu);
-                                                            // 0.23.14 (ST2B): 20 (Gesetzt)
+                                                            // 0.23.14 (ST2B): 20 (Gesetzt); 0.23.35 (TRV1): 21 (Story)
                                                             // (Rettung) - full
 // 0.22.19 (owner 2026-11-10, "wieder auf dem zuletzt offenen Reiter"): [Quick] RememberPage / LastPage - the bar opens on
 // the page it showed last, also after a restart. LastPage holds the page's English name (a page moved in a later version
@@ -63673,6 +63686,89 @@ bool PosUnitLoaded(const char *unit) {       // 0.20 wait.unit: the stream unit 
     float shift[3], origin[3];
     return unit && unit[0] && PosUnitFrame(unit, shift, origin);
 }
+// ---- 0.23.35 (TRV1): reads for module Story (TruMenu_Story.cpp, TruMenu_Module.h) ----
+// TmTriggers: both trigger lists of the debug view (planes first, then volumes) with DvTrigRead - the same world centre,
+// rows and extents the drawer uses (dbg.triggers / dbg.trignear; the instance position IS the world centre there, a
+// different instance found by intro id elsewhere is not); TmPortals: every loaded unit's stream portals as PosPortalTo
+// reads them (quad at +0xb0, 4 x 4 floats). Nothing is written.
+int TmTriggers(TmTrig *out, int max, char *why, size_t wn) {
+    if (!g_dvTrgOk) { Out(why, wn, "trigger reads off: %s", g_dvTrgWhy); return -1; }
+    int k = 0;
+    for (int list = 0; list < 2; ++list) {
+        const bool planes = list == 0;
+        DWORD count = 0;
+        if (!ReadDword(planes ? kDvPlaneCount : kDvVolCount, &count) || count > kDvListMax) continue;
+        for (DWORD i = 0; i < count && k < max; ++i) {
+            DvTrig t;
+            bool known = false, haveData = false;
+            if (!DvTrigRead(planes, i, &t, &known, &haveData)) continue;
+            TmTrig &r = out[k++];
+            memset(&r, 0, sizeof(r));
+            DWORD uid = 0;
+            r.inst = t.inst;
+            r.intro = ReadDword(t.inst + 0x58, &uid) ? static_cast<LONG>(uid) : 0;
+            r.kind = t.kind;
+            r.shape = t.shape;
+            r.plane = t.plane;
+            r.enabled = t.enabled;
+            r.player = t.player;
+            r.known = known;
+            r.radius = t.radius;
+            memcpy(r.pos, t.pos, sizeof(r.pos));
+            memcpy(r.rows, t.rows, sizeof(r.rows));
+            memcpy(r.ext, t.ext, sizeof(r.ext));
+            DvNameKind(t.inst, r.name, sizeof(r.name));
+        }
+    }
+    why[0] = 0;
+    return k;
+}
+const char *TmTrigKindName(int kind) {
+    return kind >= 0 && kind < kDvKinds ? kDvLayers[kind].name : "unknown";
+}
+int TmPortals(TmPortal *out, int max, char *why, size_t wn) {
+    if (!g_dvPortalOk || !g_unitOk) { Out(why, wn, "portal reads off: %s", g_dvPortalWhy); return -1; }
+    int k = 0;
+    for (DWORD e = kStreamUnits; e < kStreamUnitsEnd && k < max; e += kStreamUnitSize) {
+        DWORD state = 0, level = 0, terrain = 0, arr = 0;
+        WORD count = 0;
+        char unit[48];
+        if (!ReadDword(e + 4, &state) || (state & 0xff) != 2 || !ReadString(e + 0xc, unit, sizeof(unit))) continue;
+        if (!ReadDword(e + 8, &level) || !level || !ReadDword(level, &terrain) || !terrain ||
+            !ReadWord(terrain + 2, &count) || count > 64 || !ReadDword(terrain + 4, &arr) || !arr)
+            continue;
+        for (DWORD i = 0; i < count && k < max; ++i) {
+            const DWORD p = arr + i * 0x100;
+            float q[4][4];
+            TmPortal &r = out[k];
+            if (!ReadString(p, r.target, sizeof(r.target)) || !r.target[0]) continue;
+            if (!ReadFloats(p + 0xb0, &q[0][0], 16) || !DvFinite(&q[0][0], 16)) continue;
+            strncpy_s(r.owner, sizeof(r.owner), unit, _TRUNCATE);
+            for (int c = 0; c < 4; ++c)
+                for (int b = 0; b < 3; ++b) r.q[c][b] = q[c][b];
+            for (int b = 0; b < 3; ++b) r.centre[b] = (q[0][b] + q[1][b] + q[2][b] + q[3][b]) * 0.25f;
+            ++k;
+        }
+    }
+    why[0] = 0;
+    return k;
+}
+bool TmLaraPos(float *p) {
+    float r[3];
+    DWORD inst = 0;
+    return ReadLara(p, r, &inst) && DvFinite(p, 3);
+}
+bool TmLaraSet(const float *p, const char *why) {
+    DWORD player = 0;
+    if (!ReadDword(kPlayerPtr, &player) || !player || !DvFinite(p, 3)) return false;
+    return SetPlayerPosition(player, p, why);
+}
+void TmLaraUnit(char *o, size_t n) { PosLaraUnit(o, n); }
+bool TmFlightOn() {
+    BYTE cheatMode = 0;
+    return g_flight || (ReadByte(kCheatMode, &cheatMode) && cheatMode != 0);
+}
+bool TmUnitLoaded(const char *unit) { return PosUnitLoaded(unit); }
 // game thread (queued): pos.portal <unit>
 bool RunPosPortal(const char *arg, char *o, size_t n) {
     if (!g_posOk || !g_dvPortalOk) {

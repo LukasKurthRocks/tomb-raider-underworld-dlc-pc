@@ -271,5 +271,25 @@ extern volatile LONG g_scriptLog;
 // 0.23.22 (FRM1): the game.status word and loading screen for a [Frame] slow frame line - render thread, cheap (no ring
 // walk). Set by module Pad (sub-module Status); nullptr = no module, the line leaves the part out.
 extern void (*g_frameStatus)(char *o, size_t n);
+// 0.23.35 (TRV1): module Story - the debug view's trigger and portal reads, Lara's position / unit (read guarded;
+// TmLaraSet = the core's teleport write, game thread)
+struct TmTrig {                               // one entry of the plane / volume trigger lists (DvTrigRead)
+    DWORD inst;                               // the trigger instance
+    LONG intro;                               // its intro id (instance +0x58)
+    int kind;                                 // debug view layer 0 .. 7 (TmTrigKindName)
+    BYTE shape;                               // 1 box, 2 sphere, 0 plane / unknown
+    bool plane, enabled, player, known;       // plane list, +0x24 bit 31, +0x24 bit 30, geometry read
+    float pos[3], rows[3][3], ext[3], radius; // world centre, local axes (rows), half extents, sphere radius
+    char name[48];                            // object name ("triggervolume", ...)
+};
+int TmTriggers(TmTrig *out, int max, char *why, size_t wn);   // -1 = not readable (why)
+const char *TmTrigKindName(int kind);
+struct TmPortal { char owner[48], target[48]; float q[4][3], centre[3]; };   // a loaded unit's stream portal
+int TmPortals(TmPortal *out, int max, char *why, size_t wn);  // -1 = not readable (why)
+bool TmLaraPos(float *p);                     // Lara's position (player +0x20)
+bool TmLaraSet(const float *p, const char *why);   // Lara to p (SetPlayerPosition)
+void TmLaraUnit(char *o, size_t n);           // Lara's own stream unit ("" = none)
+bool TmFlightOn();                            // flight (cheatMode) is on
+bool TmUnitLoaded(const char *unit);          // the stream unit table has it loaded (state 2)
 
 }  // namespace trumenu
