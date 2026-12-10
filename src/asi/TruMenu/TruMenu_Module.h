@@ -330,5 +330,8 @@ extern void (*g_memViewDraw)(void *device);
 // on for 2 s (it runs otherwise only with the position overlay or unit.follow). false = no reading yet (not in a level,
 // B1 byte checks failed)
 bool TmUnitHere(char *main, size_t mn, char *here, size_t hn);
+// 0.23.47 (CAM2b): the camera as the position overlay's "Cam" line shows it (position, facing, pitch; FcCameraText) -
+// read only, any thread; "camera not read" when the camera is not readable
+void TmCamText(char *o, size_t n);
 
 }  // namespace trumenu

@@ -5424,6 +5424,7 @@ KOPTS_CHANGES = (
     ('0.23.44', ('Story:Fast', 'Story:SettleMs', 'Story:MemWarnMB'), ()),   # (TRV1d) story chain fast / loading / memory
     ('0.23.45', ('Story:Gates',), ()),   # (TRV1e) story gates from the sticky values
     ('0.23.46', ('Mem:View', 'Mem:ViewPosition', 'Mem:ViewRefreshMs', 'Mem:ViewParts'), ()),   # (MEMO1) window
+    ('0.23.47', ('CamScene:Log', 'CamScene:Repair'), ()),   # (CAM2b) module Camera: camera after a scene (gamebase f54)
 )
 
 

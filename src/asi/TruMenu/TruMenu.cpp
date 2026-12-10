@@ -562,6 +562,7 @@ const OptDef kOpts[] = {
     TRUMENU_MODULE_OPTS("Story"),            // 0.23.35 (TRV1): [Story] (5 keys) - TruMenu_Story.cpp kStoryOpts
     TRUMENU_MODULE_OPTS("Mem"),              // 0.23.38 (MEM1): [Mem] Log / DelayMs / WarnMB - TruMenu_Mem.cpp kMemOpts
     TRUMENU_MODULE_OPTS("Loading"),          // 0.23.41 (LDB1): [Loading] (5 keys) - TruMenu_Loading.cpp kLoadingOpts
+    TRUMENU_MODULE_OPTS("Camera"),           // 0.23.47 (CAM2b): [CamScene] Log / Repair - TruMenu_Camera.cpp kCameraOpts
     {"Cheat", "Experimental", "1", "1 = show the experimental actions (cheat / flight, camera mode, level load, costumes, "
                                    "developer menu rows, time /\nplayer / instance / video items); 0 = read-only"},
     {"Cheat", "FlightSpeed", "20", "flight: units per 30 fps frame at full trigger (RT up, LT down) while cheat mode is on"},
@@ -50793,6 +50794,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Mem"),
     // 0.23.41 (LDB1): loading.bar / .style / .files / .filelog / .last / .state - TruMenu_Loading.cpp kLoadingItems
     TRUMENU_MODULE_ITEMS("Loading"),
+    // 0.23.47 (CAM2b): cam.scene.log / .repair / .state - TruMenu_Camera.cpp kCameraItems
+    TRUMENU_MODULE_ITEMS("Camera"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -57589,6 +57592,7 @@ const QbRow kQbTimeTest[] = {                // 0.18 Zeit / Test
     TRUMENU_MODULE_ROWS("Pad"),              // 0.23.5 (PAD1): group "Pad (Claude)" - TruMenu_Pad.cpp kPadRows
     TRUMENU_MODULE_ROWS("Mem"),              // 0.23.38 (MEM1): group "Game memory (heap)" - TruMenu_Mem.cpp kMemRows
     TRUMENU_MODULE_ROWS("Loading"),          // 0.23.41 (LDB1): group "Loading bar" - TruMenu_Loading.cpp kLoadingRows
+    TRUMENU_MODULE_ROWS("Camera"),           // 0.23.47 (CAM2b): group "Camera after a scene" - TruMenu_Camera.cpp
 };
 // 0.18 Kapitel (coordinator, stage 1 - debug: only level.load, no story value is set): the start units the game's own
 // level select uses (generalbank script (8, 119), tools/script_dis.py pp 119, logs r18_levelselect_script119.txt:
@@ -58960,6 +58964,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Story"),            // 0.23.35 (TRV1): trigger.*, portal.*, story.* - TruMenu_Story.cpp
     TRUMENU_MODULE_HELP("Mem"),              // 0.23.38 (MEM1): mem.heap, mem.log - TruMenu_Mem.cpp kMemHelp
     TRUMENU_MODULE_HELP("Loading"),          // 0.23.41 (LDB1): loading.* - TruMenu_Loading.cpp kLoadingHelp
+    TRUMENU_MODULE_HELP("Camera"),           // 0.23.47 (CAM2b): cam.scene.* - TruMenu_Camera.cpp kCameraHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -58993,6 +58998,8 @@ const TmKnown kTmKnown[] = {
                                                    // portal.*; story.values stays a core item)
     {"Mem", "mem.", "TruMenu_Mem.cpp"},            // 0.23.38 (MEM1): sub-module Heap (mem.heap, mem.log; read-only)
     {"Loading", "loading.", "TruMenu_Loading.cpp"},   // 0.23.41 (LDB1): sub-module Bar (loading bar, a line per load)
+    {"Camera", "cam.scene.", "TruMenu_Camera.cpp"},   // 0.23.47 (CAM2b): sub-module SceneEnd (gamebase f54 line /
+                                                      // repaired copy); the other cam.* items are still core items
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)
@@ -63916,6 +63923,9 @@ bool TmCamAxes(float *fwd, float *right) {
     right[2] = 0.0f;
     return true;
 }
+// 0.23.47 (CAM2b): the camera line of 0.22.83 (FcCameraText: position, facing, pitch = asin of the forward's z) for module
+// Camera's [CamScene] lines - the same pitch the position overlay shows
+void TmCamText(char *o, size_t n) { FcCameraText(o, n); }
 // game thread (queued): pos.portal <unit>
 bool RunPosPortal(const char *arg, char *o, size_t n) {
     if (!g_posOk || !g_dvPortalOk) {
