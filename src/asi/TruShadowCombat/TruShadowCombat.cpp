@@ -518,24 +518,25 @@ const char *const kExeParamCallerHex = "56 e8bd45b200 83c404 50 56 8bcf e892fcff
 const DWORD kExeParamFn = 0x0124221f;
 const char *const kExeParamFnHex = "ff742404 e8f9c1ffff 83c404 85c0 7524 807c240409 751d";
 
-bool ListSiteHasExeForm(const Patch &p) {
-    BYTE expect[32], with[8];
-    const size_t n = ParseHex(p.expect, expect, sizeof(expect));
-    const size_t w = ParseHex(p.with, with, sizeof(with));
-    const size_t off = p.write - p.at;
-    if (!n || !w || off + w > n) return false;
-    memcpy(expect + off, with, w);
-    __try {
-        return memcmp(reinterpret_cast<const void *>(p.at), expect, n) == 0;
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        return false;
-    }
-}
+// the rows of kListPatches as up.s4.tm10 leaves them: the PC instruction with this plugin's own write in place (written
+// out, so an offline reader such as the stage regression sees the exe form next to the PC row)
+const struct { DWORD at; const char *hex; const char *what; } kListExeForms[] = {
+    {0x00722630, "6a28 ffd0 3bc3 740e 8bc8 e8f1b5ffff", "up.s4.tm10 player init array 0x28"},
+    {0x0071dc78, "83fe0a 7cc3", "up.s4.tm10 list ctor 10"},
+    {0x00716915, "bdf1030000", "up.s4.tm10 candidate mask 0x3f1"},
+    {0x00716946, "83fe0a 7ce6", "up.s4.tm10 marker loop 10"},
+    {0x007169a2, "bff1030000", "up.s4.tm10 mask 0x3f1"},
+    {0x007169d0, "83fe0a 7ceb", "up.s4.tm10 loop 10"},
+    {0x0071aca9, "83fe0a 7ce9", "up.s4.tm10 all targeters 10"},
+    {0x0071dcce, "83fe0a 7ced", "up.s4.tm10 all targeters 10 (remove)"},
+    {0x00716843, "83f80a 89442410 7c95", "up.s4.tm10 list destroy 10"},
+    {0x007228a3, "83fe0a 7ce8", "up.s4.tm10 per-frame loop 10"},
+};
 
 bool ExeOwnsTargetList(char *why, size_t size) {
     int sites = 0;
-    for (const Patch &p : kListPatches)
-        if (ListSiteHasExeForm(p)) ++sites;
+    for (const auto &f : kListExeForms)
+        if (HexAt(f.at, f.hex)) ++sites;
     int sevens = 0;
     __try {
         for (DWORD at : kExeSlot7Push)
@@ -545,7 +546,7 @@ bool ExeOwnsTargetList(char *why, size_t size) {
     }
     const bool caller = HexAt(kParamFnCaller, kExeParamCallerHex);
     const bool fn = caller && HexAt(kExeParamFn, kExeParamFnHex);
-    const int total = static_cast<int>(sizeof(kListPatches) / sizeof(kListPatches[0]));
+    const int total = static_cast<int>(sizeof(kListExeForms) / sizeof(kListExeForms[0]));
     _snprintf_s(why, size, _TRUNCATE, "up.s4.tm10 %d of %d sites, up.s4.slot7 %d of 4 pushes = 7, up.fin parameter call "
                 "0x71dc5d -> 0x124221f %s", sites, total, sevens, fn ? "ok" : caller ? "call ok, function differs" : "no");
     return sites == total && sevens == 4 && fn;
