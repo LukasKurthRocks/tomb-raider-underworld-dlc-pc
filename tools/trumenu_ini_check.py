@@ -12626,7 +12626,7 @@ def check_hn5c():
     HxFrameTick runs in HjTick and writes one line per press after kHxWindowMs."""
     problems = []
     src = read_cpp()
-    for need in ('{0x007820e0, "8b4c2404 668139e803 0fbf4104"},',
+    for need in ('const char *const kHjValuePc = "8b4c2404 668139e803 0fbf4104";',   # (CHF1) out of kHjChecks
                  '{0x00760a30, "8b44240c 8b4c2408 8b542404 6a34 50 51 52 e87afdffff"},',
                  '{0x00760883, "8b4118 8b00 8d347f c1e604 8b0406 2410 3c10"},',
                  '{0x006ee3a0, "53 56 be01000000 57 8d7e2f b304"},',
@@ -14468,6 +14468,50 @@ def check_02283():
                      'after LpTick; toast: B246 form, stream state, sound solo, clipped accent / bar, gamerscore, the ' \
                      'saved look as defaults; end target 9459 -19197 9912 -5000, 3 tries; facing + camera; 7 INI ' \
                      'keys, 8 items, bar and help rows)'
+
+
+def check_chf1():
+    """0.23.58 (CHF1, workspace docs/Befund-CHF1-1012.md; live B3 / C3 2026-12-10: "[Hints] AcceptNoJump / JumpTrace:
+    bytes differ at 0x007820e0 - not all readers wrapped", Lara jumped on hint accept on the chain exe).
+    1 kVersion starts with 0.23.58 CHF1 and keeps the 0.23.57 CHB part.
+    2 the value function 0x7820e0 is out of kHjChecks; HjPlace asks HjValueOk after the table and before the detours;
+      HjValueOk = PC bytes (HjValueOrigOk) or the walked K8 cave chain (HjValueChainOk: key-150 caves, PC tail ->
+      0x7820e9, at most 4 hops); a failed walk is a MISSING refusal.
+    3 ai.why names its distance through AwDistanceText (units, metres by kUnitsPerMetre, flat, height).
+    4 README section 0.23.58 with TO TEST CHF1 T1 - T4."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.58 (build CHF1' not in ver and '0.23.58 CHF1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.58 (build CHF1" or keep its part')
+    if '0.23.57 CHB ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.57 CHB part')
+    table = section(src, 'const ChCheck kHjChecks[] = {', '};')
+    if '0x007820e0' in table:
+        problems.append('TruMenu.cpp: kHjChecks must not hold 0x7820e0 any more (CHF1: HjValueOk)')
+    place = fn_body(src, 'bool HjPlace(')
+    if 'HjValueOk()' not in place or not (place.find('HexBytesAt(c.at, c.hex)') < place.find('HjValueOk()') <
+                                          place.find('B1Detour(kHjCond, 6, ')):
+        problems.append('TruMenu.cpp: HjPlace must ask HjValueOk() after the table and before the detours')
+    chain = fn_body(src, 'bool HjValueChainOk(')
+    for need in ('kHjValueTail', 'kHjValueKey150', '== 0x007820e9', 'hop < 4', '"90909090 0fbf4104"'):
+        if need not in chain: problems.append('TruMenu.cpp: HjValueChainOk must hold %r' % need)
+    for need in ('const char *const kHjValueKey150 = "8b4c2404 6681399600 75";',
+                 'const char *const kHjValueTail = "8b4c2404 668139e803 e9";'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (CHF1)' % need)
+    if 'AwDistanceText(pick, lara, best, where, sizeof(where));' not in fn_body(src, 'bool RunAw('):
+        problems.append('TruMenu.cpp: RunAw must print its distance through AwDistanceText')
+    if 'kUnitsPerMetre' not in fn_body(src, 'void AwDistanceText('):
+        problems.append('TruMenu.cpp: AwDistanceText must convert with kUnitsPerMetre (the label\'s unit)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.58 - CHF1' not in readme or '\n### TO TEST 0.23.58' not in readme:
+        problems.append('README.md: section "## 0.23.58 - CHF1 ..." with "### TO TEST 0.23.58" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.58', '\n## ')
+        for k in range(1, 5):
+            if 'CHF1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.58 must name CHF1 T%d' % k)
+    return problems, 'CHF1 (value function 0x7820e0 out of kHjChecks: PC bytes or the K8 cave chain walked to the PC ' \
+                     'tail before the three detours; ai.why distance in units / metres / flat / height; README T1 - T4)'
 
 
 def section(src, start, end):
@@ -16533,6 +16577,10 @@ def main(argv):
     for p in cproblems355: print('Q02355 %s' % p)
     if not cproblems355: print('ok: 0.23.55 %s' % csummary355)
     problems += cproblems355
+    cproblemschf1, csummarychf1 = check_chf1()   # 0.23.58 (CHF1)
+    for p in cproblemschf1: print('QCHF1 %s' % p)
+    if not cproblemschf1: print('ok: 0.23.58 %s' % csummarychf1)
+    problems += cproblemschf1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

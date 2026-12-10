@@ -2974,6 +2974,35 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.58 - CHF1: hint accept without a jump on the upstream chain exe, ai.why distance in metres (2026-12-10)
+
+Built on 0.23.57 into the workspace folder `local_results/chf1_1012/build` (not installed, not played). Origin: proof
+runs B3 / C3 (chain `58129c14`, stage 41 `1148411a`) logged `[Hints] AcceptNoJump / JumpTrace: bytes differ at
+0x007820e0 - not all readers wrapped`, and Lara jumped when a hint was accepted with `hints.nofreeze` on; our exe (A3)
+wrapped all three readers.
+
+* 0x7820e0 is the condition value function (s16 cond+4 unless the key is 1000). It is only checked, never wrapped
+  (`HjCondValue` reads cond+4 itself). The chain puts K8 `up.btnmap` there: `jmp` (+4 nops, PC `movsx` at 0x7820e9 kept)
+  into stage fin's cave 0x1242452, which jumps on to stage loge's cave 0x1240ec0, which ends with the PC head and `jmp
+  0x7820e9`. Each cave starts `mov ecx,[esp+4]; cmp word [ecx],0x96; jne` - it acts only on key 150 and leaves the value
+  alone. `HjValueOk` accepts the PC bytes or exactly that walk (at most 4 key-150 caves, then the PC tail back to
+  0x7820e9); then the three detours (0x760c40, 0x760a30, 0x6ee3a0) go in as on our exe. Anything else: `MISSING: value
+  function neither the PC bytes nor the known K8 cave chain at 0x007820e0 - not all readers wrapped`.
+* `ai.why`: the distance said `920 units` while the label said `3.2m` - the same 3D distance (enemy +0x20 to Lara +0x20;
+  the label divides by 290 units per metre). The line now reads `<units> units = <m> m from Lara (3D ..., flat <m> m,
+  height <m> m; AI hit range = G4 0x631220 in the enemy's frame ...)`; the short answer shows the metres. The enemy's
+  own hit test is not a radius (ENGINE "Enemy hit chain": G4 0x631220 tests the target point in the enemy's frame
+  against the attack record's limits); its result per attack is in TruShadowCombat's `0.6.22 hitgate` G4 lines.
+
+### TO TEST 0.23.58
+
+| # | Test (our exe A / chain B / stage 41 C) | expected |
+|---|---|---|
+| CHF1 T1 | start, Character -> Movement / display -> Hints without stopping the game on | A: `AcceptNoJump: 7 byte checks ok + value function 0x007820e0 (PC bytes)`; B / C: `... (chain: 2 key-150 cave(s), PC tail 0x01240f3e -> 0x007820e9) ... wrapped` |
+| CHF1 T2 | B / C: DLC 2 hint box, Lara standing, accept with pad A | box closes, no jump; `kept from Lara - cond 101 (0x760a30) asked` or `poster` |
+| CHF1 T3 | B / C: pad A without a hint | normal jump (`jump pressed in 248`) |
+| CHF1 T4 | Enemies (AI) -> Enemy diagnosis -> Why no attack? near the hall02 tutorial thrall | `... units = x.x m from Lara (3D ...)` equals the label's `x.xm` |
+
 ## 0.23.57 - CHB: ai.kill / fix.hall02 / cam.shake / physics bodies / [Fall] on the upstream chain exe (2026-12-10)
 
 Built on 0.23.56 into the workspace folder `local_results/chb_1012/build` (not installed, not played). Origin: on the

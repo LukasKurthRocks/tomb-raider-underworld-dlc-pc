@@ -109,12 +109,16 @@ TruShadowPower | States | Enabled | bool | TU-Zustände 243/245/1018 | TU states
 TruShadowPower | States | State2102 | bool | Wandlauf 2102 | Wall run 2102 | restart | 1 | Wandlauf-Zustand 2102 (Kamera-Übergang beim Sprung) // Wall-run state 2102 (camera blend jump)
 TruShadowPower | ShadowPower | Enabled | bool | TruShadowPower an | TruShadowPower on | restart | 1 | 0 = laden, aber nichts einhaken // 0 = load but hook nothing
 TruShadowPower | ShadowPower | LogLevel | int:0..3 | Log-Stufe | Log level | restart | 1 | 0 Fehler, 1 Info, 2 jeder Start / Stopp, 3 Debug // 0 errors, 1 info, 2 every start / stop, 3 debug
+TruShadowPower | ShadowPower | ExePad | bool | Kette: Kraft auch per Pad | Chain exe: power from the pad | restart | 1 | Ketten-Exe: Schattenkraft mit LB/RB, nicht nur Shift // Chain exe: shadow power with LB/RB, not only Shift | TruShadowPower 0.27.7
 
 group | kampfbasis | Kampf: Grundschalter / Diagnose | Combat: base switches / diagnosis
 TruShadowCombat | ShadowCombat | Enabled | bool | TruShadowCombat an | TruShadowCombat on | restart | 1 | 0 = nichts patchen // 0 = patch nothing
 TruShadowCombat | ShadowCombat | LogLevel | int:0..3 | Log-Stufe | Log level | restart | 1 | 0 Fehler .. 3 eine Zeile je 2 s und Bedingung // 0 errors .. 3 a line every 2 s per condition
 TruShadowCombat | TargetList | Enabled | bool | 10 Zielsucher (TU) | 10 targeters (TU) | restart | 1 | 10 Zielsucher wie TU statt 7 // TU's 10 targeters instead of 7
 TruShadowCombat | Conditions | Enabled | bool | Bedingungen 2005/2006/2013 | Conditions 2005/2006/2013 | restart | 1 | Bedingungen 2005 / 2006 / 2013, Doppel-Zweig 2011 / 538 // Conditions 2005 / 2006 / 2013, doppel branch 2011 / 538
+TruShadowCombat | Conditions | Exe538 | bool | Kette: Bedingung 538 aus S' | Chain exe: condition 538 from S' | restart | 1 | Ketten-Exe: Schlag-Bedingung 538 liest die Schattenleiste // Chain exe: strike condition 538 reads the shadow meter | TruShadowCombat 0.6.23
+TruShadowCombat | Melee | HitGateLog | bool | Log: Gegner-Trefferschritte | Log: enemy hit steps | restart | 1 | MeleeAttack-Schritte G1-G4 / D1 / D2 ins Log // MeleeAttack steps G1-G4 / D1 / D2 into the log | TruShadowCombat 0.6.22
+TruShadowCombat | Melee | HitGateMaxLines | int:0..5000:100 | Log: Trefferschritte max. Zeilen | Log: hit steps max lines | restart | 600 | Höchstens so viele hitgate-Zeilen je Start // At most this many hitgate lines per start | TruShadowCombat 0.6.22
 TruShadowCombat | States | Enabled | bool | TU-Zustände 1017/244/1007 | TU states 1017/244/1007 | restart | 1 | TU-Zustände 1017, 244, 1007 in Slot 4 / 5 // TU states 1017, 244, 1007 slots 4 / 5
 TruShadowCombat | Probe | State1013 | bool | Probe: Finisher 1013 | Probe: finisher 1013 | restart | 1 | Ziel von Finisher 1013 PC gegen TU ins Log // Log PC vs TU target of finisher 1013
 TruShadowCombat | Probe | States1019 | bool | Probe: Zustände 1019/1020 | Probe: states 1019/1020 | restart | 1 | Zustände 1019 / 1020 überhaupt anmelden // Register states 1019 / 1020 at all

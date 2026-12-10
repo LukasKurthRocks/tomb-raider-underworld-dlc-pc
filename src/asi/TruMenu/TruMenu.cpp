@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.57 (build CHB 2026-12-10, upstream chain exe: camera shake (up.cs), ai.remove "
+const char *const kVersion = "TruMenu 0.23.58 (build CHF1 2026-12-10, [Hints] AcceptNoJump on the upstream chain exe: the "
+    "value function 0x7820e0 accepted as the K8 up.btnmap cave chain (fin 0x1242452 -> loge 0x1240ec0 -> PC tail, each "
+    "cave only for key 150), so the three readers are wrapped there too; ai.why names its distance in units and metres "
+    "(the label's formula) plus flat / height; before: 0.23.57 CHB 2026-12-10, upstream chain exe: camera shake (up.cs), ai.remove "
     "(up.s4.tm10), physics bodies (exe stage combat .tucmb) and the [Fall] type test (up.s8n) accept the exe's own code "
     "when it is recognised byte for byte (start line 'in the exe (...)'), so ai.kill / fix.hall02 / thrall.scriptval / "
     "cam.shake work on the chain; any other difference stays a failed check; before: 0.23.56 KOB1 2026-12-10, "
@@ -20842,6 +20845,26 @@ void AwLabelText(DWORD inst, DWORD brain, char *o, size_t n) {
     Out(o + len, n - len, "%s%s", stx, tr);
 }
 bool AdCandidate(DWORD inst, DWORD player, DWORD *brain);   // 0.21 ai.remove, section "0.21 ai.remove"
+// (CHF1, 2026-12-10, workspace docs\Befund-CHF1-1012.md) ai.why printed "920 units" while the label said "3.2m": the same
+// distance (both enemy +0x20 to Lara +0x20, 3D; the label divides by kUnitsPerMetre 290). The line now names both units
+// plus flat distance and height. The enemy AI's own hit test is no radius: G4 0x631220(inst+0x20, inst+0x30, point,
+// record+0x28) puts the target point into the enemy's frame and tests it against the attack record's limits (ENGINE
+// "Enemy hit chain"); its result per attack is in TruShadowCombat's 0.6.22 hitgate G4 lines.
+void AwDistanceText(DWORD inst, const float *lara, float d2, char *o, size_t n) {
+    float p[3] = {0.0f, 0.0f, 0.0f};
+    if (!ReadFloats(inst + kInstancePosition, p, 3)) {
+        Out(o, n, "%.0f units (%.1f m) from Lara", static_cast<double>(sqrtf(d2)),
+            static_cast<double>(sqrtf(d2) / kUnitsPerMetre));
+        return;
+    }
+    const float dx = p[0] - lara[0], dy = p[1] - lara[1], dz = p[2] - lara[2];
+    const float flat = sqrtf(dx * dx + dy * dy);
+    Out(o, n, "%.0f units = %.1f m from Lara (3D, enemy +0x20 to Lara +0x20 as the label, %.0f units per m; flat %.1f m, "
+              "height %+.1f m; AI hit range = G4 0x631220 in the enemy's frame, see TruShadowCombat hitgate G4)",
+        static_cast<double>(sqrtf(d2)), static_cast<double>(sqrtf(d2) / kUnitsPerMetre),
+        static_cast<double>(kUnitsPerMetre), static_cast<double>(flat / kUnitsPerMetre),
+        static_cast<double>(dz / kUnitsPerMetre));
+}
 // ai.why [intro id|0xINSTANCE]: one full diagnosis of the nearest AI enemy (or the given one) into TruMenu.log
 bool RunAw(const char *arg, char *o, size_t n) {
     if (!g_awOk) { Out(o, n, "disabled: pre-check failed (%s)", g_awWhy); return false; }
@@ -20907,21 +20930,24 @@ bool RunAw(const char *arg, char *o, size_t n) {
     char rn[32] = "-", hs[32] = "-";
     if (w && w->reaction) AwStateName(w->reaction, rn, sizeof(rn));
     if (w && w->hitState) AwStateName(w->hitState, hs, sizeof(hs));
-    Log(1, "ai.why: %s intro %ld instance 0x%08lx brain 0x%08lx, %.0f units from Lara | states L0 %s, L1 %s, requested "
+    char where[200];
+    AwDistanceText(pick, lara, best, where, sizeof(where));
+    Log(1, "ai.why: %s intro %ld instance 0x%08lx brain 0x%08lx, %s | states L0 %s, L1 %s, requested "
            "%s / %s | brain+8 0x%08lx (Attack off %d, Melee off %d, no damage %d), +0xc 0x%08lx | target slot mode %ld -> "
            "%s0x%08lx, override mode %ld -> %s0x%08lx | senses %d used, %d on Lara | attack slots (0x67d780) %s: %lu "
            "calls, %lu granted, last %s %.1f s ago | health LP %.1f, taken %.1f, stamina %.1f | hits seen %ld, last -%.1f "
            "in %s -> reaction %s",
-        name, static_cast<LONG>(intro), pick, pickBrain, static_cast<double>(sqrtf(best)), sl0, sl1, sr0, sr1, b8,
+        name, static_cast<LONG>(intro), pick, pickBrain, where, sl0, sl1, sr0, sr1, b8,
         (b8 & 0x20) ? 1 : 0, (b8 & 0x100000) ? 1 : 0, (b8 & 0x800) ? 1 : 0, bc, m0, t0 == player ? "Lara " : "", t0, m1,
         t1 == player ? "Lara " : "", t1, senses, sensesLara, g_awCoOn ? "counted" : "not counted yet (next frame)",
         w ? w->calls : 0, w ? w->grants : 0, w && w->calls ? (w->last ? "granted" : "refused") : "-",
         w && w->lastTick ? static_cast<double>(GetTickCount() - w->lastTick) / 1000.0 : 0.0,
         static_cast<double>(hc[1]), static_cast<double>(hc[2]), static_cast<double>(hc[3]), w ? w->hits : 0,
         w ? static_cast<double>(w->hitAmount) : 0.0, hs, rn);
-    Out(o, n, "ai.why: %s %ld - %s / %s, target %s, attack slots %lu/%lu, senses on Lara %d (full line in TruMenu.log)",
-        name, static_cast<LONG>(intro), sl0, sr0, t0 == player ? "Lara" : t0 ? "other" : "none", w ? w->grants : 0,
-        w ? w->calls : 0, sensesLara);
+    Out(o, n, "ai.why: %s %ld - %.1f m, %s / %s, target %s, attack slots %lu/%lu, senses on Lara %d (full line in "
+              "TruMenu.log)",
+        name, static_cast<LONG>(intro), static_cast<double>(sqrtf(best) / kUnitsPerMetre), sl0, sr0,
+        t0 == player ? "Lara" : t0 ? "other" : "none", w ? w->grants : 0, w ? w->calls : 0, sensesLara);
     return true;
 }
 void ValAw(char *o, size_t n) {
@@ -68447,7 +68473,7 @@ const DWORD kHjPost = 0x006ee3a0;                // (HN5c) actions -> player mes
 const ChCheck kHjChecks[] = {
     {0x00760c40, "8b442404 53 56 8b742414 50 56 e88f140200"},             // entry: action, context, the note call
     {0x00760c6f, "8b0d682ba000 8b5118 8b0a 8d0440 c1e004 8b1408 80e210"},  // record [[[0xa02b68]+0x18]] + a * 0x30, 0x10
-    {0x007820e0, "8b4c2404 668139e803 0fbf4104"},                          // (HN5c) value = s16 cond+4 (key 1000: param)
+    // (CHF1) the value function 0x7820e0 moved to HjValueOrigOk / HjValueChainOk (the chain exe hooks its head)
     {0x00760a30, "8b44240c 8b4c2408 8b542404 6a34 50 51 52 e87afdffff"},   // (HN5c) condition 101: 0x7607c0(.., 52)
     {0x00760883, "8b4118 8b00 8d347f c1e604 8b0406 2410 3c10"},           // (HN5c) 0x7607c0 tests bit 0x10
     {0x006ee3a0, "53 56 be01000000 57 8d7e2f b304"},                       // (HN5c) the poster, actions 1 .. 144
@@ -68658,9 +68684,51 @@ bool HjRefuse(const char *why, DWORD at) {
     Log(0, "[Hints] AcceptNoJump / JumpTrace: %s - not all readers wrapped, Lara may jump on accept (as before)", g_hjWhy);
     return false;
 }
+// (CHF1, 2026-12-10, workspace docs\Befund-CHF1-1012.md) the value function 0x7820e0 (s16 cond+4 unless the key is
+// 1000) is only read, never wrapped: HjCondValue reads cond+4 itself, so the check proves that the game's value is that
+// word. Our exe: the PC bytes. The upstream chain exe (B289 .. stage 41, live B3 / C3 10.12.: "bytes differ at
+// 0x007820e0") puts K8 `up.btnmap` there: `jmp` (+4 nops, then the PC `movsx eax, word [ecx+4]` at 0x7820e9) into stage
+// fin's cave 0x1242452 -> stage loge's cave 0x1240ec0 -> the PC head `mov ecx,[esp+4]; cmp word [ecx],0x3e8` and
+// `jmp 0x7820e9`. Each cave starts `mov ecx,[esp+4]; cmp word [ecx],0x96; jne` - only condition key 150 (its records
+// 141 .. 147 / 32 in doppelganger mode) does more than pass through, the return value stays s16 cond+4. Positive proof:
+// that chain walked to the PC tail (at most 4 caves, each with the key-150 filter); else MISSING.
+const char *const kHjValuePc = "8b4c2404 668139e803 0fbf4104";
+const char *const kHjValueKey150 = "8b4c2404 6681399600 75";   // mov ecx,[esp+4]; cmp word [ecx],0x96; jne rel8
+const char *const kHjValueTail = "8b4c2404 668139e803 e9";     // the PC head, then jmp 0x7820e9
+char g_hjValueHow[96] = "not checked";
+bool HjValueOrigOk() {
+    return HexBytesAt(0x007820e0, kHjValuePc);
+}
+DWORD HjRel32(DWORD at) {                        // target of the e9 / e8 at `at`, 0 when unreadable
+    DWORD rel = 0;
+    return ReadDword(at + 1, &rel) ? at + 5 + rel : 0;
+}
+bool HjValueChainOk() {
+    if (!HexBytesAt(0x007820e0, "e9") || !HexBytesAt(0x007820e5, "90909090 0fbf4104")) return false;
+    DWORD at = HjRel32(0x007820e0);
+    for (int hop = 0; at && hop < 4; ++hop) {
+        if (HexBytesAt(at, kHjValueTail) && HjRel32(at + 9) == 0x007820e9) {
+            Out(g_hjValueHow, sizeof(g_hjValueHow), "chain: %d key-150 cave(s), PC tail 0x%08lx -> 0x007820e9", hop, at);
+            return true;
+        }
+        BYTE rel8 = 0;
+        if (!HexBytesAt(at, kHjValueKey150) || !ReadByte(at + 10, &rel8)) return false;
+        const DWORD next = at + 11 + static_cast<DWORD>(static_cast<signed char>(rel8));
+        at = HexBytesAt(next, "e9") ? HjRel32(next) : next;
+    }
+    return false;
+}
+bool HjValueOk() {
+    if (HjValueOrigOk()) {
+        Out(g_hjValueHow, sizeof(g_hjValueHow), "PC bytes");
+        return true;
+    }
+    return HjValueChainOk();
+}
 bool HjPlace() {
     for (const ChCheck &c : kHjChecks)
         if (!HexBytesAt(c.at, c.hex)) return HjRefuse("bytes differ", c.at);
+    if (!HjValueOk()) return HjRefuse("MISSING: value function neither the PC bytes nor the known K8 cave chain", 0x007820e0);
     B1ActOk();                                   // its one-time check reads 0x760c40 before our jmp goes in ([Press])
     g_hjCond = reinterpret_cast<HjCondFn>(B1Detour(kHjCond, 6, reinterpret_cast<void *>(&HjCondHook)));
     if (!g_hjCond) return HjRefuse("detour failed", kHjCond);
@@ -68686,9 +68754,10 @@ void HjTick() {
     g_hjTried = true;
     if (!HjPlace()) return;
     Out(g_hjWhy, sizeof(g_hjWhy), "ok");
-    Log(1, "[Hints] AcceptNoJump: %d byte checks ok, condition 152 0x%08lx (value 52), condition 101 0x%08lx and the "
-           "poster 0x%08lx wrapped (pass through unless an A on a hint prompt is held; mode %ld, JumpTrace %ld)",
-        static_cast<int>(sizeof(kHjChecks) / sizeof(kHjChecks[0])), kHjCond, kHjCond101, kHjPost,
+    Log(1, "[Hints] AcceptNoJump: %d byte checks ok + value function 0x007820e0 (%s), condition 152 0x%08lx (value 52), "
+           "condition 101 0x%08lx and the poster 0x%08lx wrapped (pass through unless an A on a hint prompt is held; mode "
+           "%ld, JumpTrace %ld)",
+        static_cast<int>(sizeof(kHjChecks) / sizeof(kHjChecks[0])), g_hjValueHow, kHjCond, kHjCond101, kHjPost,
         static_cast<LONG>(g_hjMode), static_cast<LONG>(g_hxTrace));
 }
 // the first popup node that shows its prompt (8:9 flag +0x50 == 1); 0 = none
