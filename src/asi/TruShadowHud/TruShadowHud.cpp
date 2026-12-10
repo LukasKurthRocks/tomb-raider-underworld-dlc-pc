@@ -57,7 +57,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowHud 0.2.1";     // 0.2.1: dated log lines (Q107)
+const char kVersion[] = "TruShadowHud 0.3";       // 0.2.1: dated log lines (Q107); 0.3: chain exe (CHA)
 const DWORD kImageBase = 0x00400000;
 
 // ---- larabase binder (TU 0x824a7d28 / PC tru+0x3b5490) ----
@@ -324,6 +324,22 @@ bool FreeNative(DWORD table, int index) {
            native == 0 && code == 0;
 }
 
+DWORD NativeAt(DWORD table, int index) {
+    DWORD native = 0;
+    ReadDword(table + index * 0x1c + 0x14, &native);
+    return native;
+}
+
+// 0.3 (CHA): the upstream dlc2data stage (patch_exe_wall.py, "versione CONSERVATIVA") binds larabase 70..73 itself with
+// placeholders: 70 `ret`, 71 / 72 `*(u8*)result = 0`, 73 `*(f32*)result = 0.0` (result null = no write)
+bool ExeStubNative(DWORD table, int index) {
+    const DWORD native = NativeAt(table, index);
+    if (!native) return false;
+    if (index == kPcLaraCount) return HexBytesAt(native, "c3");
+    if (index == kPcLaraCount + 3) return HexBytesAt(native, "8b4c2410 85c9 7406 c70100000000 c3");
+    return HexBytesAt(native, "8b4c2410 85c9 7403 c60100 c3");
+}
+
 extern "C" void __cdecl LaraBound(void *type) {
     LONG n = InterlockedIncrement(&g_laraBinds);
     DWORD table = 0, count = 0;
@@ -342,16 +358,24 @@ extern "C" void __cdecl LaraBound(void *type) {
             kPcLaraCount, kTuLaraCount);
         return;
     }
+    int stubs = 0;
     for (int k = kPcLaraCount; k < kTuLaraCount; ++k) {
-        if (!FreeNative(table, k)) {
-            Log(0, "larabase bind %ld: entry %d is not a free native - f70-f73 not bound", n, k);
-            return;
-        }
+        if (FreeNative(table, k)) continue;
+        if (ExeStubNative(table, k)) { ++stubs; continue; }      // 0.3: the exe stage's placeholder
+        Log(0, "larabase bind %ld: MISSING - entry %d holds native 0x%08lx that is neither free nor the known exe "
+               "placeholder - f70-f73 not bound", n, k, NativeAt(table, k));
+        return;
     }
     const void *fns[4] = {&NativeF70, &NativeF71, &NativeF72, &NativeF73};
     for (int k = 0; k < 4; ++k) Bind(type, kPcLaraCount + k, fns[k]);
-    Log(1, "larabase bind %ld: %lu functions (TU type script) - f70-f73 bound (TU 0x824aa060 / 0x824aa0a0 / 0x824aa120 / "
-           "0x824aa150; function table 0x%08lx)", n, count, table);
+    if (stubs)
+        Log(1, "larabase bind %ld: %lu functions (TU type script) - %d of f70-f73 held the exe's placeholders (upstream "
+               "dlc2data stage, binder jump 0x007b5d23: no-op / strikeReady 0 / canStart 0 / delayLeft 0.0, not the TU "
+               "bodies) - replaced: f70-f73 active (TU 0x824aa060 / 0x824aa0a0 / 0x824aa120 / 0x824aa150; function "
+               "table 0x%08lx)", n, count, stubs, table);
+    else
+        Log(1, "larabase bind %ld: %lu functions (TU type script) - f70-f73 bound (TU 0x824aa060 / 0x824aa0a0 / "
+               "0x824aa120 / 0x824aa150; function table 0x%08lx)", n, count, table);
 }
 
 // vtable slot 3 of the larabase type: thiscall(type; script), ret 4, al = result of the PC binder
@@ -508,7 +532,40 @@ bool PatchLarabase() {
     return true;
 }
 
+// 0.3 (CHA): the upstream dlc2data stage (patch_exe_dlc2data.py) registers the native class "dlc2data" itself: the last
+// `call 0x57ed00` of the native-class init at 0x7ab6a3 becomes `jmp cave`, the cave replays that call first and pushes
+// the name "dlc2data"; its native 0 = byte [[0xfadb58]+0x1244] (= TU 0x824a1188), native 1 = a private byte. Returns
+// the cave, 0 if not exactly that.
+DWORD ExeDlc2DataCave() {
+    BYTE op = 0;
+    DWORD rel = 0;
+    __try {
+        op = *reinterpret_cast<const BYTE *>(0x007ab6a3);
+        rel = *reinterpret_cast<const DWORD *>(0x007ab6a4);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    if (op != 0xe9) return 0;
+    const DWORD cave = 0x007ab6a8 + rel;
+    if (!HexBytesAt(cave, "e8")) return 0;
+    DWORD crel = 0;
+    if (!ReadDword(cave + 1, &crel) || cave + 5 + crel != 0x0057ed00) return 0;
+    for (DWORD k = 5; k < 0x80; ++k) {
+        DWORD p = 0;
+        if (!HexBytesAt(cave + k, "68") || !ReadDword(cave + k + 1, &p) || !p) continue;
+        if (BytesAt(p, reinterpret_cast<const BYTE *>(kDlc2Name), sizeof(kDlc2Name))) return cave;
+    }
+    return 0;
+}
+
 bool PatchDlc2Data() {
+    const DWORD exeCave = ExeDlc2DataCave();
+    if (exeCave) {
+        Log(1, "dlc2data: in the exe (upstream dlc2data stage: 0x007ab6a3 jumps to 0x%08lx, which replays call 0x0057ed00 "
+               "and registers \"%s\"; its f0 = byte [[0xfadb58]+0x1244] as TU 0x824a1188) - not registered a second time",
+            exeCave, kDlc2Name);
+        return false;
+    }
     if (!HexBytesAt(kLaraRegister, kLaraRegisterHex) || !HexBytesAt(kRegister, kRegisterHex) ||
         !HexBytesAt(kTypeCtor, kTypeCtorHex) || !HexBytesAt(kEffectRegister, kEffectRegisterHex) ||
         !HexBytesAt(kBaseBind, kBaseBindHex) || !HexBytesAt(kBind, kBindHex) ||
@@ -578,9 +635,10 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 }
 
 extern "C" __declspec(dllexport) const char *TruShadowHudVersion() {
-    return "TruShadowHud 0.2.1 (TU larabase natives f70-f73 and dlc2data f0 for the TU HUD script, bodies from "
+    return "TruShadowHud 0.3 (TU larabase natives f70-f73 and dlc2data f0 for the TU HUD script, bodies from "
            "TruShadowPowerMeterApi v2 / TruDlc2PlayerDoppelganger; dlc2data f1 = the TU's hint-box byte 0x829ca67c; "
-           "0.2.1: dated log lines)";
+           "0.2.1: dated log lines; 0.3: on the upstream chain exe its f70-f73 placeholders are replaced, its own "
+           "dlc2data class is recognised and kept)";
 }
 
 // 0.2: the value dlc2data f1 last stored (TU byte 0x829ca67c: 1 while the TU hint-box script's modal DLC 2 box is

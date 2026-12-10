@@ -11,6 +11,28 @@ generalbank **must not be used without this plugin**: its HUD script calls f71-f
 which are null natives without it. The plugin alone (with the normal generalbank) only logs that the `larabase`
 script has 70 entries and binds nothing there.
 
+## 0.3: the upstream chain exe (CHA, 2026-12-10)
+
+Built 2026-12-10 into the workspace folder `local_results\cha_1012\build`, not installed, not played. On the chain exe
+`58129c14` (session 2026-12-10 15:52:19) the plugin logged `larabase bind 1: entry 70 is not a free native - f70-f73 not
+bound` and registered a second native class `dlc2data` next to the exe's. The chain's dlc2data stage (upstream
+`patch_exe_dlc2data.py` with `patch_exe_wall.py`) binds larabase 70..73 itself, but only with placeholders ("versione
+CONSERVATIVA": 70 `ret`, 71 / 72 result 0, 73 result 0.0) - strike ready, can start and refill delay are never the TU's
+answers there; it also registers `dlc2data` itself (0x7ab6a3 -> 0x83dd10; its f0 reads the doppelganger byte +0x1244 as the
+TU's 0x824a1188).
+
+- larabase: an entry that holds exactly one of those placeholders is replaced by this plugin's TU body (meter interface of
+  TruShadowPower, which on the chain mirrors the exe's meter S' since 0.27.5). Any other non-free native: `MISSING - ...`
+  with its address.
+- dlc2data: the exe's registration is recognised (jump at 0x7ab6a3, cave replays `call 0x57ed00`, pushes "dlc2data") -
+  `dlc2data: in the exe (...) - not registered a second time`.
+
+| # | TO TEST CHA (TruShadowHud 0.3) | expected log line |
+|---|---|---|
+| T10 | start on our exe `ba0568fb`, DLC 2 | `larabase bind 1: 74 functions (TU type script) - f70-f73 bound ...`, `dlc2data bind 1: ... f0 bound` - as before |
+| T11 | start on the chain `58129c14`, DLC 2 | `dlc2data: in the exe (upstream dlc2data stage: 0x007ab6a3 jumps to 0x0083dd10 ...)`, `larabase bind 1: ... 4 of f70-f73 held the exe's placeholders ... replaced: f70-f73 active`, later `TruShadowPower meter interface found` and `larabase f72 ... first call -> 1 (can start)` |
+| T12 | chain, power used until empty | the meter turns red while it cannot start (f72 0), pulses when the strike is ready (f71 1) - as on our exe |
+
 ## 0.2.1: dated log lines (Q107, 2026-11-12)
 
 Built 2026-11-12 into `work\asi\i_1211\TruShadowHud`, not installed, not played. Only the log format changed (shared
