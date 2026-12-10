@@ -2973,6 +2973,61 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.41 - LDB1: module Loading, a loading bar on the loading screen and a line per load (2026-12-10)
+
+Built into the workspace folder `local_results/ldb1_1012/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-LDB1-1012.md`). New module **Loading** (`TruMenu_Loading.cpp`, sub-module Bar). Core: the
+`kTmKnown` row and the four marker rows, two pointers `g_loadWant` / `g_loadDraw` (TruMenu_Module.h) in the render path
+(drawn after the other overlays, before the menu), and voice.lang's byte check now covers only the MultiFS slots it
+calls (+0x10 / +0x14 / +0x18) instead of the first eight.
+
+How the game loads (ENGINE "Level load loop (Q102)", "Loading bar data (LDB1)"): a level load, a `level.load`, the start
+of a DLC and the death reload run **synchronously on the main thread** in six wait loops L0 - L5 of one shape (one file
+system Update, `Sleep(5)`, one loading-screen frame with Present). Every file is a request of the MultiFS `[0x9ce278]`
+(slot +0 RequestRead); the file system reads at most one piece of <= 512 KiB per Update and hands the previous one to the
+section reader in the same call. The sound streams open their `.mul` files synchronously (slot +4 OpenFile), not as
+requests.
+
+| Part | What it does |
+|---|---|
+| Hooks | Pass-throughs in the MultiFS vtable 0x8440ec: slot +0 RequestRead 0x473600 (name, the request object's size +0x13c), slot +0x1c Update 0x473680 (which wait loop called - by the return address, 0x5d28d7 for L0, through 0x5c1da0 for L1 - L5; ms spent; after it the requests that left the MultiFS list are done, the open ones report the bytes handed on +0x130), slot +4 OpenFile 0x4735c0 (sound stream opens, counted). Each calls the game's function with the same arguments and returns its result; the slots are the module's only writes, they go back at the unload; a slot that holds neither the game's function nor ours is left alone (one line). The lock is never held while the game's function runs |
+| A load | From the first Update of a wait loop until 750 ms without one and main state not 2. Requests still open at the start belong to it. Sound files (`.mul`, `audio\`, `cinstream\`, `music\`, `.fsb`) are counted apart and not in the percent |
+| Bar | `[Loading] Bar` (default 1, `loading.bar`): while loop passes come, "Lade <file> · 12.3 / ~48.0 MB · 25 % · 8.1 s · noch ~24 s"; the percent = bytes handed on / the bytes of the last load of the same target in `TruMenu.loadhistory.txt` (capped at 99 % until the end); without a history entry "Lade <file> · 12.3 MB von 30.1 MB angefordert · 214 Dateien · 8.1 s" (no percent). Rest = time so far x bytes left / bytes done. Under it the last `[Loading] Files` (default 3) files with MB and "liest" / "fertig". German / English by the bar language |
+| Style | `[Loading] Style` 1 (default) = bar at the bottom, 60 % wide, 16 px above the edge - below the loading screen's lower band (~878 px at 1080p, workspace `docs\Befund-LS1-0712.md` row 7: no game bar or button hint there); 2 = small window bottom right; 3 = text only bottom left (no background) |
+| Line per load | `[Loading] load #n (level load / death reload): unit <u> (was <v>, key <k>), 18.4 s, 52.30 MB in 214 files (0 without a size, 0 untracked); sound 3 files 1.20 MB, 5 stream opens; 552 passes (30.0 / s; L0 120, L1 3, L2 400, L3 29, L4 0, L5 0), fs Update 812 ms (4.4 % of the time), at most 12 requests open; expected 50.1 MB from the history (+4.4 %)` - also with the bar off |
+| History | `[Loading] History` (default 1): every load appends `key TAB bytes TAB files TAB ms TAB date` to `TruMenu.loadhistory.txt` next to TruMenu.asi; key = the unit after the load (its main DRM name matches during the next load) or `reload:<unit>` for a death reload |
+| `loading.filelog` | `[Loading] FileLog` (default 0, session only): one line per file requested while loading |
+| `loading.last` / `loading.state` | The last 8 load lines into the log / hooks, the load now, open requests, reads / updates, files while playing, history size |
+| Bar rows | Page Time / Test, group "Loading bar" (after "Game memory (heap)"): bar on / off, style 1 / 2 / 3, files 0 / 1 / 3 / 5 / 8, line per file, last loads, state |
+
+Without the hooks (byte checks differ, a foreign slot): the bar shows only the time while main state is 2 and the log
+line says "time only". Nothing of the load itself is changed: no extra Update, no AddRef, no wait.
+
+Not proven (live test): the hooks in a running game, the loop return addresses at run time, the bytes handed on per
+request, drawing over the loading screen without flicker (drawn in the same Present as the game's frame, after it), the
+names of the unit DRMs (history key match).
+
+### TO TEST 0.23.41
+
+- [ ] LDB1 T1 start: `[Loading] byte checks ok (21 rows ...)`, three `[Loading] slot 0x... written: our pass-through`
+      lines, `0.23.41 module Loading: hooks ready (RequestRead in, Update in, OpenFile in) ...`; `menu loading.state`:
+      reads / updates growing while playing; voice.lang still works (`menu voice.lang`, its byte check ok)
+- [ ] LDB1 T2 Continue DLC 2 from the main menu: bar at the bottom of the loading screen with file names and MB, no
+      percent on the first load (no history); at the end one `[Loading] load #1 (level load): unit dlc2_...` line;
+      `TruMenu.loadhistory.txt` next to TruMenu.asi has one line; screenshot of the loading screen
+- [ ] LDB1 T3 `level.load <the same unit>`: now with percent and "noch ~.. s"; compare the expected MB with the line
+      (+- %), the percent should not jump back; the loop counts (L0 .. L4) in the line
+- [ ] LDB1 T4 `portal.go` without a loading screen (streaming in play): no bar, no `[Loading] load` line;
+      `loading.state` "while playing" files / MB grow
+- [ ] LDB1 T5 death reload (`player.die`): a short load (>= 3 s, L5) with the bar (time, MB if files come), line
+      `(death reload)`, key `reload:<unit>`; a second death shows a percent
+- [ ] LDB1 T6 styles: `menu loading.style 2` and `3` during the next load (or set before): corner / text only; no
+      flicker, the bar above the loading picture, the menu above the bar; `menu loading.files 0` / `8`
+- [ ] LDB1 T7 switch off: `menu loading.bar 0` -> no bar on the next load, the `[Loading] load` line still comes;
+      `[Modules] Loading=0` + restart -> no `[Loading]` lines, slots untouched (`menu menu.modules`), voice.lang ok
+- [ ] LDB1 T8 `menu loading.filelog 1` + one `level.load`: one `[Loading] load #n file at ..` line per file - how many
+      files a load has (Q102 open point 4); `menu loading.last`
+
 ## 0.23.40 - MEM1b: module Mem, a [Mem] line at every big request of the main heap (2026-12-10)
 
 Built into the workspace folder `local_results/mem1b_1012/build` (not installed, not played; md5 and size in the

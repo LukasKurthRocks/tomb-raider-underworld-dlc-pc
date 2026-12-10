@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.40 (build MEM1b 2026-12-10, module Mem sub-module BigAlloc: a [Mem] line "
+const char *const kVersion = "TruMenu 0.23.41 (build LDB1 2026-12-10, module Loading: a loading bar on the loading "
+    "screen - file, MB, percent from TruMenu.loadhistory.txt, time, rest ([Loading] Bar / Style / Files) and a [Loading] "
+    "line per load, pass-throughs in the MultiFS slots +0 / +4 / +0x1c; before: "
+    "0.23.40 MEM1b 2026-12-10, module Mem sub-module BigAlloc: a [Mem] line "
     "before / after every main-heap request >= [Mem] BigAllocMB (pass-through in slot 0x851a6c: terrain section, unit, "
     "checkpoint, loading screen, largest block before), mem.bigallocs; before: "
     "0.23.39 HN5c 2026-12-10, accept without a jump: conditions 101 / 152 and "
@@ -538,6 +541,7 @@ const OptDef kOpts[] = {
     TRUMENU_MODULE_OPTS("Sound"),            // 0.23.10 (SND1): [SoundCompare] GapMs - TruMenu_Sound.cpp kSoundOpts
     TRUMENU_MODULE_OPTS("Story"),            // 0.23.35 (TRV1): [Story] (5 keys) - TruMenu_Story.cpp kStoryOpts
     TRUMENU_MODULE_OPTS("Mem"),              // 0.23.38 (MEM1): [Mem] Log / DelayMs / WarnMB - TruMenu_Mem.cpp kMemOpts
+    TRUMENU_MODULE_OPTS("Loading"),          // 0.23.41 (LDB1): [Loading] (5 keys) - TruMenu_Loading.cpp kLoadingOpts
     {"Cheat", "Experimental", "1", "1 = show the experimental actions (cheat / flight, camera mode, level load, costumes, "
                                    "developer menu rows, time /\nplayer / instance / video items); 0 = read-only"},
     {"Cheat", "FlightSpeed", "20", "flight: units per 30 fps frame at full trigger (RT up, LT down) while cheat mode is on"},
@@ -22444,7 +22448,9 @@ const VlChoice kVlChoices[] = {
 const int kVlChoiceN = static_cast<int>(sizeof(kVlChoices) / sizeof(kVlChoices[0]));
 const DvCheck kVlChecks[] = {
     {0x00472b50, "a178e29c00 c3"},                                                          // GetFS
-    {0x008440ec, "00364700 c0354700 c02b4700 e0354700 802d4700 c02d4700 e02b4700 80364700"},   // MultiFS vtable
+    // MultiFS vtable: only the three slots voice.lang calls (+0x10 SetMask, +0x14 GetMask, +0x18 IsBusy) - 0.23.41
+    // (LDB1): module Loading puts pass-throughs into slots +0 / +4 / +0x1c
+    {0x008440fc, "802d4700 c02d4700 e02b4700"},
     {0x00472d80, "53 56 8bd9 33f6 39b37c050000 7623 55 8b6c2410 57 8d7b04 8b0f 8b01 8b5010 55 ffd2 83c601 83c728"},
     {0x00472db3, "c20400"},                                                                 // SetMask: thiscall, 1 arg
     {0x00472be0, "53 56 8bd9 33f6 39b37c050000 57 761f 8d7b04 8b0f 8b01 8b5018 ffd2 83f801"},   // IsBusy
@@ -50765,6 +50771,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Story"),
     // 0.23.38 (MEM1): mem.heap, mem.log - TruMenu_Mem.cpp kMemItems
     TRUMENU_MODULE_ITEMS("Mem"),
+    // 0.23.41 (LDB1): loading.bar / .style / .files / .filelog / .last / .state - TruMenu_Loading.cpp kLoadingItems
+    TRUMENU_MODULE_ITEMS("Loading"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -57560,6 +57568,7 @@ const QbRow kQbTimeTest[] = {                // 0.18 Zeit / Test
     {"Skript-Log", "Script log", "log.script", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
     TRUMENU_MODULE_ROWS("Pad"),              // 0.23.5 (PAD1): group "Pad (Claude)" - TruMenu_Pad.cpp kPadRows
     TRUMENU_MODULE_ROWS("Mem"),              // 0.23.38 (MEM1): group "Game memory (heap)" - TruMenu_Mem.cpp kMemRows
+    TRUMENU_MODULE_ROWS("Loading"),          // 0.23.41 (LDB1): group "Loading bar" - TruMenu_Loading.cpp kLoadingRows
 };
 // 0.18 Kapitel (coordinator, stage 1 - debug: only level.load, no story value is set): the start units the game's own
 // level select uses (generalbank script (8, 119), tools/script_dis.py pp 119, logs r18_levelselect_script119.txt:
@@ -58930,6 +58939,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Sound"),            // 0.23.10 (SND1): snd.dsp.*, snd.ab - TruMenu_Sound.cpp kSoundHelp
     TRUMENU_MODULE_HELP("Story"),            // 0.23.35 (TRV1): trigger.*, portal.*, story.* - TruMenu_Story.cpp
     TRUMENU_MODULE_HELP("Mem"),              // 0.23.38 (MEM1): mem.heap, mem.log - TruMenu_Mem.cpp kMemHelp
+    TRUMENU_MODULE_HELP("Loading"),          // 0.23.41 (LDB1): loading.* - TruMenu_Loading.cpp kLoadingHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -58962,6 +58972,7 @@ const TmKnown kTmKnown[] = {
     {"Story", "trigger.", "TruMenu_Story.cpp"},    // 0.23.35 (TRV1): sub-modules Triggers, Portals, Chain (story.*,
                                                    // portal.*; story.values stays a core item)
     {"Mem", "mem.", "TruMenu_Mem.cpp"},            // 0.23.38 (MEM1): sub-module Heap (mem.heap, mem.log; read-only)
+    {"Loading", "loading.", "TruMenu_Loading.cpp"},   // 0.23.41 (LDB1): sub-module Bar (loading bar, a line per load)
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)
@@ -84753,6 +84764,8 @@ volatile LONG g_ftSpikeLog = 1;              // [Frame] SpikeLog
 volatile LONG g_ftSpikeMax = 2;              // [Frame] SpikeMaxPerSecond (1 .. 30)
 volatile LONG g_ftSpikeLines = 0;            // slow frame lines written this session (frame.spikes)
 void (*g_frameStatus)(char *o, size_t n) = nullptr;   // TruMenu_Module.h; set by module Pad (nullptr = no module)
+bool (*g_loadWant)() = nullptr;              // 0.23.41 (LDB1): TruMenu_Module.h; set by module Loading
+void (*g_loadDraw)() = nullptr;
 struct FtSpikeWin { LONG frames, slow, logged, skipped, pauses; double sumMs, slowSumMs, maxMs, ownMs; };
 FtSpikeWin g_ftSp = {};                      // the running 10 s window (render thread only)
 DWORD g_ftSpWinTick = 0, g_ftSpSecTick = 0;
@@ -85033,10 +85046,13 @@ void Render(IDirect3DDevice9 *device) {
     const bool b7Draw = B7WantsDraw();           // 0.22.72 (B7 M21 / M24): input overlay, red guard notice
     const bool toastDraw = ToastWantsDraw();     // 0.22.80 (ER0): the achievement toast (queue not empty)
     const bool hintCd = HcWantsDraw();           // 0.23.24 (HN4): the time left of a hint that hides itself
-    if (!toastDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
+    bool (*const loadWant)() = g_loadWant;       // 0.23.41 (LDB1): module Loading's bar on the loading screen
+    void (*const loadDrawFn)() = g_loadDraw;
+    const bool loadDraw = loadWant && loadDrawFn && loadWant();
+    if (!loadDraw && !toastDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
         !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4): hintCd
-        return;
+        return;                                                     // 0.23.41 (LDB1): + loadDraw (first)
     if (g_imguiFailed) return;
     if (!g_imguiReady) {
         g_imguiReady = InitImGui(device);
@@ -85103,6 +85119,7 @@ void Render(IDirect3DDevice9 *device) {
     if (hintCd) DrawHintCountdown();             // 0.23.24 (HN4): "Hinweis: noch 4.2 s" + bar, top centre below it
     if (ntDraw) DrawNt();                        // 0.22.21: teaser timer line ([Menu] AttractTimerPosition corner)
     if (atDraw) DrawAt(ntDraw);                  // 0.22.39: attract icon top right (below the timer box when that is tr)
+    if (loadDraw) loadDrawFn();                  // 0.23.41 (LDB1): the loading bar (module Loading), below the menu
     if (g_menuOpen) DrawMenu();
     if (g_menuOpen) TraceEnd();
     if (toastDraw) DrawToast(device);            // 0.22.80 (ER0): foreground draw list, above the menu

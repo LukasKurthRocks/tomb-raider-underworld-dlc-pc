@@ -5419,6 +5419,7 @@ KOPTS_CHANGES = (
     ('0.23.38', ('Mem:Log', 'Mem:DelayMs', 'Mem:WarnMB'), ()),   # (MEM1) module Mem: the heap meter
     ('0.23.39', ('Hints:AcceptNoJumpMode', 'Hints:JumpTrace'), ()),   # (HN5c) the jump readers, the trace
     ('0.23.40', ('Mem:BigAllocLog', 'Mem:BigAllocMB'), ()),   # (MEM1b) module Mem: big requests of the main heap
+    ('0.23.41', ('Loading:Bar', 'Loading:Style', 'Loading:Files', 'Loading:FileLog', 'Loading:History'), ()),   # (LDB1)
 )
 
 
@@ -13383,8 +13384,10 @@ def check_02340():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.40 (build MEM1b' not in ver or '0.23.39 HN5c ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.40 (build MEM1b" and keep the 0.23.39 HN5c part')
+    if ('TruMenu 0.23.40 (build MEM1b' not in ver and '0.23.40 MEM1b ' not in ver) or '0.23.39 HN5c ' not in ver:
+        # 0.23.41 (LDB1): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.40 (build MEM1b" or keep its part, and keep '
+                        'the 0.23.39 HN5c part')
     path = os.path.join(os.path.dirname(CPP), 'TruMenu_Mem.cpp')
     if not os.path.isfile(path):
         return problems + ['TruMenu_Mem.cpp missing'], 'MEM1b'
@@ -13424,6 +13427,70 @@ def check_02340():
         for need in ('MEM1b T1', 'MEM1b T2', 'MEM1b T3', 'MEM1b T4', 'MEM1b T5', 'MEM1b T6', 'MEM1b T7'):
             if need not in test: problems.append('README.md: TO TEST 0.23.40 must name %s' % need)
     return problems, 'MEM1b (module Mem sub-module BigAlloc: a [Mem] line at every big request, the slot 0x851a6c)'
+
+
+def check_02341():
+    """0.23.41 (LDB1, workspace docs/Befund-LDB1-1012.md): module Loading, the loading bar.
+    1 kVersion starts with 0.23.41 LDB1 and keeps the 0.23.40 MEM1b part.
+    2 TruMenu_Loading.cpp: the byte checks of the three MultiFS slots, RequestRead / OpenFile / Update, the request fields
+      and the six wait loops; each hook calls the game's function with the same arguments and returns its result; the
+      only WriteBytes in LdSlot, which leaves a foreign slot alone; the slots go back at the unload.
+    3 core: kTmKnown row, the four marker rows, g_loadWant / g_loadDraw in the render path; voice.lang checks only the
+      MultiFS slots it calls (+0x10 .. +0x18), not the hooked ones.
+    4 KOPTS_CHANGES 0.23.41 ([Loading] 5 keys); README section with TO TEST LDB1 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.41 (build LDB1' not in ver or '0.23.40 MEM1b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.41 (build LDB1" and keep the 0.23.40 MEM1b part')
+    path = os.path.join(os.path.dirname(CPP), 'TruMenu_Loading.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Loading.cpp missing'], 'LDB1'
+    ld = open(path, encoding='utf-8').read()
+    for need in ('{0x008440ec, "00364700 c0354700"}', '{0x00844108, "80364700"}',
+                 '{0x00473600, "83ec08 53 8b5c2414 56 57 53 8bf9 e84effffff"}', '{0x00473677, "c20c00"}',
+                 '{0x004735c0, "56 8b742408 56 e895ffffff"}', '{0x004735d6, "c20400"}',
+                 '{0x00473680, "51 53 56 57 8bf9 33f6 39b77c050000"}', '{0x0047375a, "5d 5f 5e 5b 59 c3"}',
+                 '{0x00473631, "8db780050000"}', '{0x004736d0, "8b8788050000 8b0cd8"}', '{0x004743b0, "8b8124010000 c3"}',
+                 '{0x004746ce, "8b963c010000"}', '{0x004740c7, "01af30010000"}', '{0x00473ce8, "8d7114"}',
+                 '{0x005c1da0, "56 e8aa0debff 8b10 8bc8 8b4218 ffd0 8bf0 e89a0debff 8b10 8bc8 8b421c ffd0 83fe01"}',
+                 '{0x005d28d2, "8b421c ffd0 83fe01"}', '{0x005ddff9, "e8a23dfeff"}', '{0x005de14b, "e8503cfeff"}',
+                 '{0x005de1e0, "e8bb3bfeff"}', '{0x005de430, "e86b39feff"}', '{0x005de6c1, "e8da36feff"}',
+                 'kLdLoopRet[6] = {0x005d28d7, 0x005ddffe, 0x005de150, 0x005de1e5, 0x005de435, 0x005de6c6}'):
+        if need not in ld: problems.append('TruMenu_Loading.cpp: %s missing' % need)
+    for fn, call, ret in (('DWORD __fastcall LdReadHook(', 'reinterpret_cast<LdReadFn>(kLdRead)(fs, receiver, name, offset);',
+                           'return req;'),
+                          ('DWORD __fastcall LdOpenHook(', 'reinterpret_cast<LdOpenFn>(kLdOpen)(fs, name);', 'return f;'),
+                          ('void __fastcall LdUpdateHook(', 'reinterpret_cast<LdUpdateFn>(kLdUpdate)(fs);', '')):
+        body = fn_body(ld, fn)
+        if call not in body or (ret and ret not in body):
+            problems.append('TruMenu_Loading.cpp: %s must call the game with the same arguments and return its result' % fn)
+        if 'AcquireSRWLockExclusive' in body and body.find('AcquireSRWLockExclusive') < body.find(call):
+            problems.append('TruMenu_Loading.cpp: %s must not hold the lock while the game runs (nested requests)' % fn)
+    slot = fn_body(ld, 'bool LdSlot(')
+    if ld.count('WriteBytes') != 1 or 'WriteBytes(slot, &want, 4)' not in slot or 'if (now != other) {' not in slot:
+        problems.append('TruMenu_Loading.cpp: WriteBytes only in LdSlot, a foreign slot left alone')
+    if 'LdHooks(false);' not in fn_body(ld, 'void LdShutdown(') or 'LdReadOptions, LdStartModule, nullptr, LdShutdown,' not in ld:
+        problems.append('TruMenu_Loading.cpp: the slots must go back at the unload (LdShutdown)')
+    raw = open(CPP, encoding='utf-8').read()   # read_cpp() splices the module tables in place of the marker rows
+    for need in ('{"Loading", "loading.", "TruMenu_Loading.cpp"}', 'TRUMENU_MODULE_OPTS("Loading")',
+                 'TRUMENU_MODULE_ITEMS("Loading")', 'TRUMENU_MODULE_ROWS("Loading")', 'TRUMENU_MODULE_HELP("Loading")',
+                 'bool (*g_loadWant)() = nullptr;', 'if (!loadDraw && !toastDraw', 'if (loadDraw) loadDrawFn();',
+                 '{0x008440fc, "802d4700 c02d4700 e02b4700"}'):
+        if need not in raw: problems.append('TruMenu.cpp: %s missing' % need)
+    if '00364700 c0354700 c02b4700 e0354700' in raw:
+        problems.append('TruMenu.cpp: voice.lang must not check the hooked MultiFS slots +0 / +4 / +0x1c')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.41' for k in add}
+    if got != {'Loading:Bar', 'Loading:Style', 'Loading:Files', 'Loading:FileLog', 'Loading:History'}:
+        problems.append('KOPTS_CHANGES: 0.23.41 must add the five [Loading] keys (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.41 - LDB1' not in readme or '\n### TO TEST 0.23.41' not in readme:
+        problems.append('README.md: section "## 0.23.41 - LDB1 ..." with "### TO TEST 0.23.41" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.41', '\n## ')
+        for k in range(1, 9):
+            if 'LDB1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.41 must name LDB1 T%d' % k)
+    return problems, 'LDB1 (module Loading: the loading bar, pass-throughs in the MultiFS slots +0 / +4 / +0x1c)'
 
 
 def check_02283():
@@ -15577,6 +15644,10 @@ def main(argv):
     for p in cproblems340: print('Q02340 %s' % p)
     if not cproblems340: print('ok: 0.23.40 %s' % csummary340)
     problems += cproblems340
+    cproblems341, csummary341 = check_02341()   # 0.23.41 (LDB1)
+    for p in cproblems341: print('Q02341 %s' % p)
+    if not cproblems341: print('ok: 0.23.41 %s' % csummary341)
+    problems += cproblems341
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

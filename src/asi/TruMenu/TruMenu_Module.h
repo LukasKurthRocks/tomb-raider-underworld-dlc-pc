@@ -302,5 +302,10 @@ bool TmCamAxes(float *fwd, float *right);     // the camera's forward / right in
 // releases it; polls = the pad polls with it so far. Released by module Pad when no call came for 400 ms. false + why
 // = refused (no pad polled, TruMenu open, loading). Set by module Pad (nullptr = no module).
 extern bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n);
+// 0.23.41 (LDB1): module Loading - the loading bar. g_loadWant: render thread, every Present before the core decides
+// whether it draws (cheap; true = draw this frame); g_loadDraw: inside the ImGui frame, after the other overlays and
+// before the menu. Set by module Loading (nullptr = no module).
+extern bool (*g_loadWant)();
+extern void (*g_loadDraw)();
 
 }  // namespace trumenu
