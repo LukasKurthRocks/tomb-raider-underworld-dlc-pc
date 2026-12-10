@@ -73,7 +73,7 @@ only words whose PC bytes are another byte order of the wanted word unless noted
 | D.costumedtp | `dlc_costume_*` model u16 arrays, list counts | count remapped like an id | `costumedtp`, `tools/costume_dtp_fix.py` | 2026-11-07 | 2026-11-08 | DLCs | offline |
 | D.dspkind | `dlc_caverns_hall` DTP 23469 +0x74 | SoundPlex DSP kind u16 copied raw (no DSP) | `dspkind`, `tools/soundplex_dsp_kind_fix.py` | 2026-11-07 | 2026-11-08 | DLC 1 | offline |
 | D.playerblock | player data block (0x1034 B) | LT lock time u32-swapped = no lock-on | `playerblock`, `tools/player_block_fix.py` | 2026-11-10 | 2026-11-10 | DLC 2 | offline |
-| D.waveid | SoundPlex Wave leaves | wave id from the DTP-id map: silent / wrong body sounds | `waveid`, `tools/soundplex_wave_id_fix.py` | 2026-11-11 | 2026-11-11 | DLC 2 | offline |
+| D.waveid | SoundPlex Wave leaves | wave id from the DTP-id map: silent / wrong body sounds | `waveid`, `tools/soundplex_wave_id_fix.py` | 2026-11-11 | 2026-11-11 | DLC 2 | in game (Steam; data step `waveid` in every build since 2026-11-11: shadow-power swish and DLC handgun audible, DLC 2 played up to 2026-12-10; GOG confirmed by upstream #67) |
 | D.objfield | unit gear lists, chunkdoll D+8 | u16 object ids left as Xbox ids | `objfield`, `tools/object_id_field_fix.py` | 2026-11-12 | 2026-11-12 | DLC 2 | offline |
 | D.fadecard | fade-record DTPs (cards, flash, key glow) | header + records {s16, s16, raw} | `fadecard`, `tools/typed_family_fix.py` | 2026-11-08 | 2026-11-08 | DLC 2 | offline |
 | D.uberanim | uber play-anim words | u16 pair (crash goo cannonball DTP 25328) | `uberanim`, `tools/typed_family_fix.py` | 2026-11-08 | 2026-11-08 | DLC 2 | offline |
