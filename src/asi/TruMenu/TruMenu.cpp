@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.41 (build LDB1 2026-12-10, module Loading: a loading bar on the loading "
+const char *const kVersion = "TruMenu 0.23.42 (build MEM1c 2026-12-10, module Mem sub-module BigOutside: terrain "
+    "requests >= [Mem] BigAllocMB from VirtualAlloc outside the game heap, given back by a pass-through in the free slot "
+    "0x851a44 ([Mem] BigOutside, default 0); sub-module Heap accepts the exe patch A1 reserve (512 MB); before: "
+    "0.23.41 LDB1 2026-12-10, module Loading: a loading bar on the loading "
     "screen - file, MB, percent from TruMenu.loadhistory.txt, time, rest ([Loading] Bar / Style / Files) and a [Loading] "
     "line per load, pass-throughs in the MultiFS slots +0 / +4 / +0x1c; before: "
     "0.23.40 MEM1b 2026-12-10, module Mem sub-module BigAlloc: a [Mem] line "

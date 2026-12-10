@@ -5420,6 +5420,7 @@ KOPTS_CHANGES = (
     ('0.23.39', ('Hints:AcceptNoJumpMode', 'Hints:JumpTrace'), ()),   # (HN5c) the jump readers, the trace
     ('0.23.40', ('Mem:BigAllocLog', 'Mem:BigAllocMB'), ()),   # (MEM1b) module Mem: big requests of the main heap
     ('0.23.41', ('Loading:Bar', 'Loading:Style', 'Loading:Files', 'Loading:FileLog', 'Loading:History'), ()),   # (LDB1)
+    ('0.23.42', ('Mem:BigOutside',), ()),   # (MEM1c) module Mem: terrain pieces outside the game heap
 )
 
 
@@ -13319,9 +13320,11 @@ def check_02338():
                  '{0x005973b0, "8b4124 8b4c2404 3b8818040000 720d 3b480c"}', '{0x00597411, "8b42fc 56 8bf0 83e6fc f64416fc01"}',
                  '{0x0055db30, "8b4120 c3"}', '{0x005972c0, "8b8138040000 c3"}', '{0x00599810, "a1ac9ccd00 3b704c"}'):
         if need not in mem: problems.append('TruMenu_Mem.cpp: byte check %s missing' % need)
-    # 0.23.40 (MEM1b): the one write allowed is the vtable slot in BaSlot (sub-module BigAlloc, check_02340)
-    if mem.count('WriteBytes') != fn_body(mem, 'bool BaSlot(').count('WriteBytes'):
-        problems.append('TruMenu_Mem.cpp: the module must not write game memory (WriteBytes outside BaSlot)')
+    # 0.23.40 (MEM1b): the one write allowed is the vtable slot in BaSlot (sub-module BigAlloc, check_02340);
+    # 0.23.42 (MEM1c): and the free slot in BoFreeSlot (sub-module BigOutside, check_02342)
+    if mem.count('WriteBytes') != (fn_body(mem, 'bool BaSlot(').count('WriteBytes') +
+                                   fn_body(mem, 'bool BoFreeSlot(').count('WriteBytes')):
+        problems.append('TruMenu_Mem.cpp: the module must not write game memory (WriteBytes outside BaSlot / BoFreeSlot)')
     hdr = fn_body(mem, 'bool MmHeader(')
     for need in ('ReadDword(mgr + 0x4c, &s->heap)', 'vt != kMmHeapVt', 'ReadDword(s->heap + 0x24, &s->state)',
                  'vt != kMmStateVt', 's->top >= s->resEnd'):
@@ -13406,7 +13409,8 @@ def check_02340():
     if hook.find('BaLogBefore(e);') > hook.find('void *p = alloc('):
         problems.append('TruMenu_Mem.cpp: BaHook must write the line before the call (the box ends inside 0x5997b0)')
     slot = fn_body(mem, 'bool BaSlot(')
-    if slot.count('WriteBytes(kBaSlot, &want, 4)') != 1 or mem.count('WriteBytes') != 1:
+    # 0.23.42 (MEM1c): a second WriteBytes in BoFreeSlot (the free slot 0x851a44), pinned by check_02342
+    if slot.count('WriteBytes(kBaSlot, &want, 4)') != 1 or mem.count('WriteBytes') - mem.count('WriteBytes(kBoFreeSlot') != 1:
         problems.append('TruMenu_Mem.cpp: WriteBytes only once, in BaSlot (the slot 0x851a6c)')
     if 'if (now != other) {' not in slot:
         problems.append('TruMenu_Mem.cpp: BaSlot must leave a slot alone that holds neither 0x5997b0 nor ours')
@@ -13441,8 +13445,10 @@ def check_02341():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.41 (build LDB1' not in ver or '0.23.40 MEM1b ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.41 (build LDB1" and keep the 0.23.40 MEM1b part')
+    if ('TruMenu 0.23.41 (build LDB1' not in ver and '0.23.41 LDB1 ' not in ver) or '0.23.40 MEM1b ' not in ver:
+        # 0.23.42 (MEM1c): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.41 (build LDB1" or keep its part, and keep the '
+                        '0.23.40 MEM1b part')
     path = os.path.join(os.path.dirname(CPP), 'TruMenu_Loading.cpp')
     if not os.path.isfile(path):
         return problems + ['TruMenu_Loading.cpp missing'], 'LDB1'
@@ -13491,6 +13497,64 @@ def check_02341():
         for k in range(1, 9):
             if 'LDB1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.41 must name LDB1 T%d' % k)
     return problems, 'LDB1 (module Loading: the loading bar, pass-throughs in the MultiFS slots +0 / +4 / +0x1c)'
+
+
+def check_02342():
+    """0.23.42 (MEM1c, workspace docs/Befund-MEM1c-1012.md): module Mem sub-module BigOutside.
+    1 kVersion starts with 0.23.42 MEM1c and keeps the 0.23.41 LDB1 part.
+    2 TruMenu_Mem.cpp: the 7 BigOutside byte checks (free slot 0x851a44, 0x598490 head / ret 4, device vf+0x90, the
+      terrain dtor's free, manager +0x48); only terrain-chain requests go outside (BoRefusal: section < 0 refused); the
+      free hook passes every unlisted pointer to 0x598490 with the same arguments; VirtualFree only for a listed pointer;
+      the free slot goes back only while nothing is outside (BoSwitch / MmShutdown); WriteBytes once in BoFreeSlot;
+      sub-module Heap also accepts the reserve row of the exe patch A1 (512 MB, kMmCheckA1).
+    3 [Mem] BigOutside default 0; KOPTS_CHANGES 0.23.42 (Mem:BigOutside); README section with TO TEST MEM1c T1 - T6."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.42 (build MEM1c' not in ver or '0.23.41 LDB1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.42 (build MEM1c" and keep the 0.23.41 LDB1 part')
+    path = os.path.join(os.path.dirname(CPP), 'TruMenu_Mem.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Mem.cpp missing'], 'MEM1c'
+    mem = open(path, encoding='utf-8').read()
+    for need in ('{0x00851a44, "90845900"}', '{0x00598490, "53 56 57 8b7c2410 8bd9 33f6"}', '{0x00598500, "c20400"}',
+                 '{0x0084935c, "80745000"}', '{0x00507480, "a1ac9ccd00 8b4848 8b11 8b5238 ffe2"}',
+                 '{0x00510ac4, "8b4e14 8b11 8b461c 8b9290000000 50 ffd2"}', '{0x0059a288, "83784800 750b 8b484c 894848"}',
+                 'const DWORD kBoFreeSlot = 0x00851a44;', 'const DWORD kBoFree = 0x00598490;',
+                 'kMmCheckA1 = {0x0059a08d, "6800200000 6800000020 6a00 c7068c198500 c78638040000 00000020"}'):
+        if need not in mem: problems.append('TruMenu_Mem.cpp: BigOutside %s missing' % need)
+    ref = fn_body(mem, 'void BoRefusal(')
+    if 'if (e.section < 0)' not in ref or 'if (!g_boFreeIn)' not in ref or 'BoFreeHeapOk()' not in ref:
+        problems.append('TruMenu_Mem.cpp: BoRefusal must refuse non-terrain requests, a foreign free slot and a foreign +0x48')
+    take = fn_body(mem, 'void *BoTake(')
+    if 'if (!g_boOn || !g_boOk) return nullptr;' not in take or 'BoRemember(' not in take or 'VirtualFree(p, 0, MEM_RELEASE)' not in take:
+        problems.append('TruMenu_Mem.cpp: BoTake must start with the switch, list every block and give it back when the list is full')
+    free = fn_body(mem, 'void *__fastcall BoFreeHook(')
+    if 'return reinterpret_cast<BoFreeFn>(kBoFree)(heap, p);' not in free or 'BoForget(' not in free:
+        problems.append('TruMenu_Mem.cpp: BoFreeHook must pass every unlisted pointer to 0x598490')
+    if mem.count('VirtualFree(') != 2:
+        problems.append('TruMenu_Mem.cpp: VirtualFree only in BoTake (list full) and BoFreeHook (a listed pointer)')
+    fslot = fn_body(mem, 'bool BoFreeSlot(')
+    if mem.count('WriteBytes(kBoFreeSlot, &want, 4)') != 1 or 'WriteBytes(kBoFreeSlot' not in fslot or 'if (now != other) {' not in fslot:
+        problems.append('TruMenu_Mem.cpp: WriteBytes of the free slot only in BoFreeSlot, a foreign slot left alone')
+    sw = fn_body(mem, 'bool BoSwitch(')
+    if 'if (g_boFreeIn && !g_boLive) BoFreeSlot(false);' not in sw or sw.find('BoFreeSlot(true)') > sw.find('BaSlot(true)'):
+        problems.append('TruMenu_Mem.cpp: BoSwitch must put the free slot in before the alloc slot and back only when empty')
+    if 'if (!g_boLive) { BoFreeSlot(false); return; }' not in fn_body(mem, 'void MmShutdown('):
+        problems.append('TruMenu_Mem.cpp: MmShutdown must keep the free slot while blocks are outside')
+    if '{"Mem", "BigOutside", "0",' not in mem:
+        problems.append('TruMenu_Mem.cpp: [Mem] BigOutside must default to 0')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.42' for k in add}
+    if got != {'Mem:BigOutside'}:
+        problems.append('KOPTS_CHANGES: 0.23.42 must add Mem:BigOutside (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.42 - MEM1c' not in readme or '\n### TO TEST 0.23.42' not in readme:
+        problems.append('README.md: section "## 0.23.42 - MEM1c ..." with "### TO TEST 0.23.42" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.42', '\n## ')
+        for k in range(1, 7):
+            if 'MEM1c T%d' % k not in test: problems.append('README.md: TO TEST 0.23.42 must name MEM1c T%d' % k)
+    return problems, 'MEM1c (module Mem sub-module BigOutside: terrain pieces outside the heap, the free slot 0x851a44)'
 
 
 def check_02283():
@@ -15648,6 +15712,10 @@ def main(argv):
     for p in cproblems341: print('Q02341 %s' % p)
     if not cproblems341: print('ok: 0.23.41 %s' % csummary341)
     problems += cproblems341
+    cproblems342, csummary342 = check_02342()   # 0.23.42 (MEM1c)
+    for p in cproblems342: print('Q02342 %s' % p)
+    if not cproblems342: print('ok: 0.23.42 %s' % csummary342)
+    problems += cproblems342
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

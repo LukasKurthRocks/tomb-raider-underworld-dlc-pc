@@ -2973,6 +2973,71 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.42 - MEM1c: module Mem, big terrain pieces outside the game heap (switch, default 0) (2026-12-10)
+
+Why: the DLC 2 "Out of memory requesting 18576752 bytes" crash comes on demand (0.23.40 live run): the game's main heap
+is one fixed 256 MB region; the terrain piece of a room stream group (`goo_room_all` 17.39 MB, `machine_room_all`
+17.72 MB, `ceremony_room_all` 11.45 MB) is asked again whenever the hall next to the room is entered and the group was
+unloaded before; after about 15 changes around the ring of halls no gap is that large. Two ways were prepared, the owner
+decides: **A1** an exe patch (reserve 512 MB, two 4-byte values, not applied, workspace) and **B** this sub-module.
+
+What (sub-module **BigOutside** of module Mem):
+- `[Mem] BigOutside` (default **0**), item `mem.bigoutside`, bar row Time / Test -> "Game memory (heap)" -> "Terrain
+  outside the heap". On: a request through the BigAlloc pass-through (slot 0x851a6c) of at least `[Mem] BigAllocMB`
+  (8) whose stack shows the full terrain chain (the five return addresses and the size; the same test that names the
+  section in the 0.23.40 line) is taken with `VirtualAlloc(size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE)` (64 KB
+  aligned, the game asks 16) and listed (32 at most). The game heap is not asked, its counters stay as they are.
+- The free path (ENGINE 4.2a "Terrain buffer free path"): the terrain dtor gives the buffer back through device vf+0x90
+  -> manager +0x48 (= the main heap) vf+0x38 = slot **0x851a44** -> 0x598490. A pass-through in that slot frees a
+  listed pointer with `VirtualFree` and passes every other pointer to 0x598490 unchanged (one compare while nothing is
+  outside).
+- Lines: the 0.23.40 line ends with `-> outside the game heap ([Mem] BigOutside; it would have fit)` or `...; the heap
+  could NOT have given it)` instead of `DOES NOT FIT`, then `[Mem] big alloc #n -> 0x........ (outside: VirtualAlloc,
+  17.39 MB, 2 outside now, 28.84 MB)`; at the free `[Mem] outside block of big alloc #n freed: 0x........, 17.39 MB,
+  section 25113, 41.2 s after the request, unit .. - VirtualFree ok; 1 still outside`. A request left to the heap names
+  why (`BigOutside: not the terrain chain / not the main heap / align .. / free slot not ours / list full / VirtualAlloc
+  error ..`). `mem.bigallocs` adds `[Mem] mem.bigallocs outside: BigOutside on (checks ok), free slot ours, n taken
+  outside, n freed, n outside now (.. MB)`.
+- Switch: on = the free slot first, then the alloc slot; off = no new block outside, the free slot stays ours until the
+  last listed block came back (a listed block freed by the game's 0x598490 would break the heap); at the unload the
+  free slot goes back only when nothing is outside, else a line and it stays (process exit).
+- Byte checks (7, else the switch is grey with the reason): slot 0x851a44 = 0x598490; 0x598490 head
+  `53 56 57 8b7c2410 8bd9 33f6` and `ret 4` at 0x598500; device vtable 0x84935c = 0x507480 and its bytes (`jmp` to
+  manager +0x48 vf+0x38); the terrain dtor's free at 0x510ac4; 0x59a288 (+0x48 = +0x4c when empty); plus the four
+  BigAlloc hook rows and the four terrain chain rows. Each time a block would go outside: manager +0x48 must be a heap
+  with vtable 0x851a0c (the hooked one).
+- Sub-module Heap also accepts the reserve row of the exe patch A1 (`6800000020 .. 00000020` at 0x59a08d) and names
+  the reserve in its start line (`exe reserve 256 MB (as shipped)` / `512 MB (exe patch A1, MEM1c)`).
+
+What it does not do: smaller pieces (halls 7 - 8 MB, everything else) stay in the heap; the gaps in the heap still grow
+as before, they only no longer have to hold the 11 - 18 MB pieces. Nothing changes with `[Mem] BigOutside=0`.
+
+### TO TEST 0.23.42
+
+Route and steps as the 0.23.40 live script (portal.go round the DLC 2 ring, `ai.kill all`, `[Mem]` lines since a mark).
+Before the start `[Mem] BigOutside=1` in the game folder's TruMenu.ini (or `menu mem.bigoutside 1` after the start).
+
+- **MEM1c T1** start: `[Mem] BigOutside byte checks ok (7 rows ...)`, `[Mem] free slot 0x851a44 written: our
+  pass-through`, `[Mem] slot 0x851a6c written`, start line `... 0.23.42 BigOutside on (checks ok), free slot ours, 0
+  taken outside ...`; `menu get mem.bigoutside` = 1.
+- **MEM1c T2** DLC 2 continue / `level.load dlc2_hall_ceremony_goo`: the `ceremony_room_all` request (section 25795)
+  ends with `-> outside the game heap`, then `-> 0x........ (outside: VirtualAlloc ...)`; the game loads and plays on
+  (Lara, hall, no box).
+- **MEM1c T3** ring forward (goo room, hall goo machine, machine room, hall machine ceremony, ceremony room): every
+  `_all` group (25113, 26684, 25795) gets an outside line; `outside block ... freed` lines when a group unloads; "still
+  outside" stays at 3 or less; the rooms look right (ground present, no holes) - screenshot per room.
+- **MEM1c T4** three ring rounds (the 0.23.40 T5 route): **no** `DOES NOT FIT`, no "Out of memory" box after 3 rounds;
+  `menu mem.bigallocs` outside counts taken = freed + now; `menu mem.heap` every round (largest possible block may still
+  shrink - only below ~8 MB would a hall piece fail).
+- **MEM1c T5** `menu mem.bigoutside 0` in a room: answer names the blocks still outside; the next `_all` request goes to
+  the heap again (`fits` / `DOES NOT FIT` line); the free slot stays ours (no `0x598490 again` line while outside > 0);
+  `menu mem.bigoutside 1` again.
+- **MEM1c T6** `player.die` (restart in place) and `level.load dlc2_hall_ceremony_goo`: the level load frees every
+  outside block (`freed` lines, `0 still outside`), then new outside lines; quit the game from the menu: no box, no hang
+  (the unload line names the blocks still outside, if any).
+- **MEM1c T7** (only with exe patch A1 applied, owner's decision): start line `exe reserve 512 MB (exe patch A1, MEM1c)`,
+  `menu mem.heap` = `reserve 512.0 MB`; with `[Mem] BigOutside=0` the 0.23.40 T5 route runs 3 rounds without the box.
+
 ## 0.23.41 - LDB1: module Loading, a loading bar on the loading screen and a line per load (2026-12-10)
 
 Built into the workspace folder `local_results/ldb1_1012/build` (not installed, not played; md5 and size in the
