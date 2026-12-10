@@ -5422,6 +5422,7 @@ KOPTS_CHANGES = (
     ('0.23.41', ('Loading:Bar', 'Loading:Style', 'Loading:Files', 'Loading:FileLog', 'Loading:History'), ()),   # (LDB1)
     ('0.23.42', ('Mem:BigOutside',), ()),   # (MEM1c) module Mem: terrain pieces outside the game heap
     ('0.23.44', ('Story:Fast', 'Story:SettleMs', 'Story:MemWarnMB'), ()),   # (TRV1d) story chain fast / loading / memory
+    ('0.23.45', ('Story:Gates',), ()),   # (TRV1e) story gates from the sticky values
 )
 
 
@@ -13646,8 +13647,10 @@ def check_02344():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.44 (build TRV1d' not in ver or '0.23.43 LDB1b ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.44 (build TRV1d" and keep the 0.23.43 LDB1b part')
+    if ('TruMenu 0.23.44 (build TRV1d' not in ver and '0.23.44 TRV1d ' not in ver) or '0.23.43 LDB1b ' not in ver:
+        # 0.23.45 (TRV1e): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.44 (build TRV1d" or keep its part, and keep the '
+                        '0.23.43 LDB1b part')
     folder = os.path.dirname(CPP)
     story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
     for need in ('{2, 19, \'t\', "dlc_yggdrasil_end", 10026, ', '{2, 29, \'c\', "dlc2_hall_ceremony_goo", 11320, ',
@@ -13704,6 +13707,64 @@ def check_02344():
         for k in range(1, 8):
             if 'TRV1d T%d' % k not in test: problems.append('README.md: TO TEST 0.23.44 must name TRV1d T%d' % k)
     return problems, 'TRV1d (story chain DLC 2: D2 19 = 10026, D2 30 = 10516, fast skips, story.to, waits for loading)'
+
+
+def check_02345():
+    """0.23.45 (TRV1e, workspace docs/Befund-TRV1e-1012.md): story gates from the sticky values (read only).
+    1 kVersion starts with 0.23.45 TRV1e and keeps the 0.23.44 TRV1d part.
+    2 kStSticky holds the seven gate stickies (9611:5968, 10026:1724, 10516:1724, 11425:18550, 11425:19385, 11913:19317,
+      10107:17520); StStickyRead goes through the core's sticky.get (ItemRunNow) and never through sticky.set.
+    3 StGateCheck gates D2 19 (10026), D2 30 (10516), D2 37 / 53 (visit 2 / 3: power 1 + visits 1 / power 0 + visits 2).
+    4 StChainTick calls StGateApply in phase 2 before StMemCheck / the arm; StGateApply skips through StChainPointDone,
+      stops only with Gates 2; StChainStart and RunStTrigGo add the note.
+    5 [Story] Gates option (default 1, read in StReadOptions, clamped 0 .. 2), story.gates item, bar row, help row;
+      KOPTS_CHANGES 0.23.45 (Story:Gates); README section with TO TEST TRV1e T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.45 (build TRV1e' not in ver or '0.23.44 TRV1d ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.45 (build TRV1e" and keep the 0.23.44 TRV1d part')
+    folder = os.path.dirname(CPP)
+    story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
+    for need in ('{9611, 5968, ', '{10026, 1724, ', '{10516, 1724, ', '{11425, 18550, ', '{11425, 19385, ',
+                 '{11913, 19317, ', '{10107, 17520, '):
+        if need not in story: problems.append('TruMenu_Story.cpp: kStSticky lacks %s' % need)
+    read = fn_body(story, 'bool StStickyRead(')
+    if 'ItemRunNow("sticky.get"' not in read:
+        problems.append('TruMenu_Story.cpp: StStickyRead must read through sticky.get')
+    if '"sticky.set"' in story:
+        problems.append('TruMenu_Story.cpp: the story gates must never write a sticky (sticky.set found)')
+    check = fn_body(story, 'int StGateCheck(')
+    for need in ('p.id == 10026', 'p.id == 10516', 'p.nr == 37', 'p.nr == 53', 'StStickyAll(v, have);'):
+        if need not in check: problems.append('TruMenu_Story.cpp: StGateCheck must hold %r' % need)
+    visit = fn_body(story, 'int StGateVisit(')
+    if 'visit == 2 ? 1 : 0' not in visit or 'visit - 1' not in visit:
+        problems.append('TruMenu_Story.cpp: StGateVisit must want power 1 / visits 1 for visit 2, power 0 / visits 2 for 3')
+    tick = fn_body(story, 'void StChainTick(')
+    gi, mi = tick.find('if (StGateApply(p, t)) return;'), tick.find('StMemCheck(p, nullptr, 0)')
+    if gi < 0 or mi < 0 or gi > mi:
+        problems.append('TruMenu_Story.cpp: StChainTick must call StGateApply before StMemCheck / the arm')
+    apply = fn_body(story, 'bool StGateApply(')
+    for need in ('if (!g_stGates) return false;', 'StChainPointDone(p, ', 'if (g_stGates < 2) return false;'):
+        if need not in apply: problems.append('TruMenu_Story.cpp: StGateApply must hold %r' % need)
+    if 'StGateNote(' not in fn_body(story, 'bool StChainStart(') or 'StGateTrigNote(id, ' not in fn_body(story, 'bool RunStTrigGo('):
+        problems.append('TruMenu_Story.cpp: StChainStart / RunStTrigGo must add the gate note')
+    if 'OptInt(ini, "Story", "Gates")' not in fn_body(story, 'void StReadOptions('):
+        problems.append('TruMenu_Story.cpp: StReadOptions must read [Story] Gates')
+    for need in ('{"Story", "Gates", "1", ', '{"story.gates", "action"', '"story.gates", "", kQbAction',
+                 '{"story.gates", "", '):
+        if need not in story: problems.append('TruMenu_Story.cpp: %s missing (option / item / row / help)' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.45' for k in add}
+    if got != {'Story:Gates'}:
+        problems.append('KOPTS_CHANGES: 0.23.45 must add Story:Gates (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.45 - TRV1e' not in readme or '\n### TO TEST 0.23.45' not in readme:
+        problems.append('README.md: section "## 0.23.45 - TRV1e ..." with "### TO TEST 0.23.45" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.45', '\n## ')
+        for k in range(1, 9):
+            if 'TRV1e T%d' % k not in test: problems.append('README.md: TO TEST 0.23.45 must name TRV1e T%d' % k)
+    return problems, 'TRV1e (story gates: D2 19 / 30 skipped when done in the save, D2 37 / 53 warn, story.gates)'
 
 
 def check_02283():
@@ -15873,6 +15934,10 @@ def main(argv):
     for p in cproblems344: print('Q02344 %s' % p)
     if not cproblems344: print('ok: 0.23.44 %s' % csummary344)
     problems += cproblems344
+    cproblems345, csummary345 = check_02345()   # 0.23.45 (TRV1e)
+    for p in cproblems345: print('Q02345 %s' % p)
+    if not cproblems345: print('ok: 0.23.45 %s' % csummary345)
+    problems += cproblems345
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

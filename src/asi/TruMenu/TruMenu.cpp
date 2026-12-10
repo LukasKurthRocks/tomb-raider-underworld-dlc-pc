@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.44 (build TRV1d 2026-12-10, module Story: D2 19 = trigger 10026 (scene 9611), "
+const char *const kVersion = "TruMenu 0.23.45 (build TRV1e 2026-12-10, module Story: [Story] Gates - the chain reads the "
+    "sticky values the DLC 2 story scripts test (scene 9611 played, trigger 10516 first entry, machine power, ceremony "
+    "visits), skips a trigger point whose effect is already in the save, warns before a ceremony portal whose 'prep "
+    "visit' cannot come; story.gates; before: "
+    "0.23.44 TRV1d 2026-12-10, module Story: D2 19 = trigger 10026 (scene 9611), "
     "new D2 30 = trigger 10516 (counter 6 for ceremony visit 2); [Story] Fast skips a checkpoint followed by another of "
     "the same unit and the Yggdrasil front, story.to <dlc> <n> across triggers / portals; waits only for loading (module "
     "Loading's g_loadState), stops on a death reload; [Story] memory line / warning in the DLC 2 ring without [Mem] "

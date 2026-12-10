@@ -2973,6 +2973,72 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.45 - TRV1e: story gates - the chain reads what the DLC 2 story scripts test (2026-12-10)
+
+Built into the workspace folder `local_results/trv1e_1012/build` (not installed, not played; md5 in the workspace
+`docs\Befund-TRV1e-1012.md`).
+
+Why: live 2026-12-10 07:31 (0.23.44) the chain brought Lara to every point, but from the continue save `trigger.go
+10026` started no scene, `trigger.go 10516` gave no "count of 6" and ceremony visit 2 gave no "prep visit 2". Read from
+the scripts (`tools/intro_script_read.py`) and the saves (`tools/trusave_diff.py get`), ENGINE "DLC 2 story gates
+(TRV1e)":
+- 10026 calls PlayCinematic of scene 9611, which plays only while the sticky int 9611:5968 is 0; the continue save had
+  1 - the log line `Cine already played, but PlayCinematic function was called again.  Cine will not play again.`
+- 10516's script runs only on the first entry (bool 10516:1724, 1 in that save) and only while the machine power bools
+  11425:18550 / 19385 are 0.
+- "prep visit 2" (dispatcher 11913, on every load of the ceremony room) needs its visit counter 11913:19317 = 1 **and**
+  machine power on (11425:18550 = 1) - set only by the third weight switch 11687 in `dlc2_machine_room` (counter 13).
+  Not counter 6 (0.23.44 said so wrongly). Every save of the 07:31 chain: power 0, visits 1, count 6.
+
+What changed (module Story):
+- **`[Story] Gates`** (default 1; `story.gates 0|1|2`): before the trigger points D2 19 (10026) / D2 30 (10516) the chain
+  reads the sticky values through the core's `sticky.get` (read only, nothing written) and skips a point whose effect is
+  already in the save: `[Story] gate: D2 19 trigger 10026 ... - scene 9611 already played in this save (sticky int
+  9611:5968 = 1) ... - skipped ([Story] Gates 1)`, then `point done: ... - skipped: already done in this save`. Before
+  the portals into the ceremony room D2 37 (visit 2) / D2 53 (visit 3): `[Story] gate WARNING: ... 'prep visit 2' cannot
+  come: machine power 0 (needs 1 - the third weight switch 11687 in dlc2_machine_room turns it on, counter 13), ceremony
+  visits 1 (needs 1) ...`; the portal still runs (Lara gets there), with Gates 2 the chain stops before it. 0 = off.
+- The answer of `story.to` / `story.next` / `story.go` adds ` - NOTE: D2 n ...` when its target point is gated;
+  `trigger.go 10026` / `10516` by hand add the same note (and a `[Story] trigger.go` line).
+- **`story.gates`** (bar row Story chain -> "Story state (sticky values)"): scene 9611 played, triggers 10026 / 10516
+  entered, machine power on, machine power turned off, ceremony visits, objective count (`-` = no entry yet) and
+  `D2 19 / 30 / 37 / 53 runs | done | no visit`; one `[Story] gates:` line per point with the reason.
+- Point notes D2 30 ("counter 6 (first entry, before the machine ran)") and D2 37 ("ceremony visit 2 (needs machine
+  power on)").
+- New key `[Story] Gates=1`. Default 1 because it only reads, saves the 6 - 8 s a futile trigger watch took and says
+  why; 2 would stop a chain the owner uses to teleport.
+
+Not built (the owner decides, workspace Befund TRV1e section 2): a story point that switches the machine on (the weight
+switch 11687 through the game's own path - not proven which cheat fires its uber event), setting the stickies with
+`sticky.set`, a chain that starts only from a saved state per stage.
+
+### TO TEST 0.23.45
+
+Before: `menu save.backup trv1e`, `menu log.script 1`, a pad connected. Saves: the continue save of the 07:31 test
+(`TruMenu.saves\20261210_073142_story_d2_18`: 9611 played 1, 10516 entered 1, power 0, visits 1, count 6) and the DLC 2
+start save `TruMenu.saves\20261209_224602_vor_route_dlc2` (all 0, count 1).
+
+- [ ] TRV1e T1 values: continue DLC 2 (the 07:31 save), `menu story.gates` -> `[Story] Gates 1; scene 9611 played 1;
+      trigger 10026 entered 1; trigger 10516 entered 1; machine power on 0; machine power turned off 0; ceremony visits
+      1; objective count 6; D2 19 done; D2 30 done; D2 37 no visit; D2 53 no visit;` and four `[Story] gates:` lines
+- [ ] TRV1e T2 scene gate: `menu story.go 2 19` -> `[Story] gate: D2 19 trigger 10026 ... scene 9611 already played ...
+      - skipped`, `point done: ... skipped: already done in this save` within about 1 s, no `trigger.go` walk
+- [ ] TRV1e T3 by hand: `menu trigger.go 10026` -> the walk as before, answer and a `[Story] trigger.go 10026 - NOTE: D2
+      19 already done: scene 9611 already played ...` line; then the script line `Cine already played` (log.script 1)
+- [ ] TRV1e T4 counter-6 gate: in `dlc2_hall_ceremony_goo` `menu story.go 2 30` -> `[Story] gate: D2 30 trigger 10516
+      ... already entered in this save (bool 10516:1724 = 1 ...) ... - skipped`
+- [ ] TRV1e T5 visit warning: in the ceremony room `menu story.to 2 37` -> answer ` - NOTE: D2 37 gate: 'prep visit 2'
+      cannot come: machine power 0 ...`; at D2 37 `[Story] gate WARNING: ...`, the portal runs, no "prep visit 2"
+- [ ] TRV1e T6 Gates 2 / 0: `menu story.gates 2`, from `dlc2_hall_machine_ceremony` `menu story.go 2 37` -> `chain
+      stopped: D2 37 ...: [Story] Gates 2 - 'prep visit 2' cannot come ...`, Lara stays; `menu story.gates 0` -> no gate
+      line, D2 19 walks again (0.23.44 way); `menu story.gates 1` back
+- [ ] TRV1e T7 counter test from the DLC 2 start save (load `20261209_224602_vor_route_dlc2` with save.restore / by
+      hand): `menu story.gates` -> `D2 19 runs; D2 30 runs`; `menu story.next` twice -> D2 18 CP 9608, D2 19 `trigger.go
+      10026` -> scene 9611, level change into the ceremony room (no gate line)
+- [ ] TRV1e T8 the machine (for variant b, owner's go): in `dlc2_machine_room` round 1 the third weight switch 11687
+      (by hand) -> script line `Machine power turned on`, `count of 13`; `menu story.gates` -> machine power on 1, D2
+      37 runs; then `menu story.to 2 37` -> no WARNING, "prep visit 2" in the script lines
+
 ## 0.23.44 - TRV1d: story chain DLC 2 set right (10026, counter 6), faster, waits only for loading (2026-12-10)
 
 Built into the workspace folder `local_results/trv1d_1012/build` (not installed, not played; md5 in the workspace
