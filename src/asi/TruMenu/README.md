@@ -2973,6 +2973,46 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.37 - TRV1c: portal.go / trigger.go walk Lara through with the left stick (2026-12-10)
+
+Built into the workspace folder `local_results/trv1c_1012/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-TRV1c-1012.md`). Modules Story and Pad, one new core pointer (`g_padSteer`) and one read-only core
+export (`TmCamAxes`) in `TruMenu_Module.h`.
+
+Why: live 2026-12-10 02:42 the 0.23.36 switch after the walk (`unit.enter`, 0x5b3a20) changed the unit, but "prep visit
+2" did not come; when the owner walked / flew through himself (2026-12-09 23:07, 2026-12-10 00:12) the scene came. A
+position write is no movement for the engine (0.23.36); the stick is. The extra call 0x5c2170 that 0x5d2aa0 makes after
+the switch (0x5d2c8b) contains no call - it writes a 4-slot blend record at 0xe498d0 (with the player's position) and
+starts no script, so it is not the missing piece (ENGINE row "0x5c2170 = a 4-slot table write").
+
+| Part | What it does |
+|---|---|
+| Stick walk (`[Story] Walk` 1, default) | `portal.go` / `trigger.go`: flight off (back on at the end when it was on), Lara `[Story] WalkStart` units (default 200) before the portal quad / at the trigger's outside point, 600 ms to land, then the left stick towards the target point (portal: as far behind the quad; trigger: the inside point) at `[Story] WalkPct` %, aimed every frame from Lara -> target in the camera's frame (stick 0 = the camera's forward, 90 = its right; `TmCamAxes` from the matrix 0xe804a0), every 250 ms one line `[Story] portal.go <unit>: walk step n at t ms: Lara .., .. u to the target, .. u behind the portal; moved .. u, heading asked .. / moved .., error .. (camera frame), camera bearing ..; stick .. (correction ..), polls n` and half the heading error into the correction (two steps over 120 degrees: mapping taken as mirrored, logged) |
+| End of the walk | Portal: Lara 60 units behind the quad -> `walked with the stick - .. u behind the portal (.. s, .., stick polls n, correction ..)`, then the 0.23.36 wait (the unit change ends the job `... by the stick walk`; none in 1 s -> `unit.enter`, `[Story] PortalSwitch`). The unit change during the walk ends the job at once. Trigger: test point inside the volume, at the target point or a cinematic -> the 0.23.36 watch (`[Story] WatchMs`) |
+| Fallback (the 0.23.36 way) | `[Story] Walk 0`, module Pad off, no pad polled in the last 2 s, camera matrix not readable, a flat portal quad (normal z > 0.7), a way under 30 units across, no stick poll in 1 s, stuck (under 10 units in 1.5 s), `[Story] WalkMs` (default 8000) -> one line `the stick walk gives up (<why>; n step(s), stick polls n) - the 0.23.36 way: ...` and the old position walk / step with flight |
+| Module Pad: `PadSteer` (`g_padSteer`) | The left stick held on the picked pad index with an angle the caller turns every frame; mixed first in PadHook (pad.seq / pad.stick win); released by the caller, `pad.stop`, the bar / menu / ring opening or 400 ms without a call. `[Pad] steer (module Story) starts ...` / `... ended: <why> - ms, polls n (game n), ...` |
+
+New keys `[Story] Walk`, `WalkStart` (80 .. 1500), `WalkMs` (1000 .. 15000), `WalkPct` (20 .. 100).
+
+Not proven (live test): that the game moves Lara by the stick relative to the camera as assumed (the correction and the
+mirror test cover a wrong guess), that PadHook's state reaches Lara's movement in a level (pad.stick was used in game
+before), that the walk through the portal brings "prep visit 2" / scene 11869 and that the walk into 11448 brings scene
+9611.
+
+### TO TEST 0.23.37
+
+- [ ] TRV1c T1 DLC 2 `dlc2_hall_machine_ceremony` (story point 35 done, `menu story.go 2 35`, a pad connected, `menu
+      log.script 1`): `menu portal.go dlc2_ceremony_room` -> `[Story] portal.go ...: ... stick walk (0.23.37)`, `walk
+      start`, `walk step` lines with falling distance, `walked with the stick - .. u behind the portal`, `[Story] done
+      portal.go dlc2_ceremony_room: Lara's unit is dlc2_ceremony_room now (.., by the stick walk)`; script line "prep
+      visit 2", scene 11869
+- [ ] TRV1c T2 Yggdrasil end from CP 9608 (`menu story.go 2 18`): `menu trigger.go 11448` -> `stick walk (0.23.37) from
+      the outside point`, `walked with the stick - the test point is inside the trigger` (or a cinematic), scene 9611
+- [ ] TRV1c T3 fallback: `[Story] Walk=0` -> `no stick walk: [Story] Walk 0` and the 0.23.36 lines; with the pad
+      unplugged (Walk 1) -> `no stick walk: ...` or `the stick walk gives up (...)`, then the 0.23.36 way; `menu pad.stop`
+      during a walk -> `[Pad] steer ... ended: stopped by pad.stop`, then `[Pad] steer ... starts` again in the next
+      frame (the walk goes on); `menu story.stop` during a walk -> `[Pad] steer ... ended: released by module Story`
+
 ## 0.23.36 - TRV1b: portal.go really through (the game's own switch after the walk), trigger.go takes the story point's copy (2026-12-10)
 
 Built into the workspace folder `local_results/trv1b_1012/build` (not installed, not played; md5 and size in the

@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.36 (build TRV1b 2026-12-10, module Story: portal.go - no unit change 1 s "
+const char *const kVersion = "TruMenu 0.23.37 (build TRV1c 2026-12-10, module Story: portal.go / trigger.go walk Lara "
+    "through with the left stick (module Pad, aimed by the camera every frame, flight off; [Story] Walk*), the 0.23.36 way "
+    "as fallback; before: 0.23.36 TRV1b 2026-12-10, module Story: portal.go - no unit change 1 s "
     "after the walk -> the game's own switch unit.enter ([Story] PortalSwitch); trigger.go takes the story point's copy of "
     "an id (its unit, nearest to the checkpoint before it; trigger.go <id> <copy>, trigger.list id <id>); before: "
     "0.23.35 TRV1 2026-12-10, module Story: trigger.list / trigger.go (just "

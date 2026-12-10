@@ -5415,6 +5415,7 @@ KOPTS_CHANGES = (
                  'Golden:UnlockBoxImageAlpha', 'Golden:UnlockBoxImageLayer'), ()),   # (GSU1d) the picture's layout
     ('0.23.35', ('Story:OutsideGap', 'Story:StepFrames', 'Story:WatchMs', 'Story:Backup', 'Story:PortalDepth'), ()),   # (TRV1)
     ('0.23.36', ('Story:PortalSwitch',), ()),   # (TRV1b) portal.go: the game's own switch after the walk
+    ('0.23.37', ('Story:Walk', 'Story:WalkStart', 'Story:WalkMs', 'Story:WalkPct'), ()),   # (TRV1c) the stick walk
 )
 
 
@@ -13121,8 +13122,10 @@ def check_02336():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.36 (build TRV1b' not in ver or '0.23.35 TRV1 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.36 (build TRV1b" and keep the 0.23.35 TRV1 part')
+    if ('TruMenu 0.23.36 (build TRV1b' not in ver and '0.23.36 TRV1b ' not in ver) or '0.23.35 TRV1 ' not in ver:
+        # 0.23.37 (TRV1c): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.36 (build TRV1b" or keep its part, and keep the '
+                        '0.23.35 TRV1 part')
     path = os.path.join(os.path.dirname(CPP), 'TruMenu_Story.cpp')
     if not os.path.isfile(path):
         return problems + ['TruMenu_Story.cpp missing'], 'TRV1b'
@@ -13162,6 +13165,81 @@ def check_02336():
         for need in ('TRV1b T1', 'TRV1b T2', 'TRV1b T3'):
             if need not in test: problems.append('README.md: TO TEST 0.23.36 must name %s' % need)
     return problems, 'TRV1b (portal.go: the game\'s own switch after the walk; trigger.go: the story point\'s copy)'
+
+
+def check_02337():
+    """0.23.37 (TRV1c, workspace docs/Befund-TRV1c-1012.md): portal.go / trigger.go walk Lara with the left stick.
+    1 kVersion starts with 0.23.37 TRV1c and keeps the 0.23.36 TRV1b part.
+    2 module Story: both ticks run StWalkTick first while g_run.walk; the arms ask StWalkArm (portal: not for a flat
+      quad); StWalkTick turns flight off, puts Lara, settles, aims with TmCamAxes and calls g_padSteer every frame,
+      falls back (StWalkFallback -> phase 0 = the 0.23.36 way) on watchdog, stuck, no poll, refusal; StJobEnd releases
+      the stick and gives flight back.
+    3 module Pad: PadSteer behind g_padSteer (set in PadStart, cleared in PadShutdown), mixed in PadMix, released after
+      kSteerStaleMs without a call and by pad.stop.
+    4 core: g_padSteer defined, TmCamAxes reads kLblMatrix only with g_lblProjOk; both declared in TruMenu_Module.h.
+    5 KOPTS_CHANGES 0.23.37 (Story:Walk / WalkStart / WalkMs / WalkPct); README section with TO TEST TRV1c T1 - T3."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.37 (build TRV1c' not in ver or '0.23.36 TRV1b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.37 (build TRV1c" and keep the 0.23.36 TRV1b part')
+    base = os.path.dirname(CPP)
+    paths = {k: os.path.join(base, k) for k in ('TruMenu_Story.cpp', 'TruMenu_Pad.cpp', 'TruMenu_Module.h')}
+    missing = [k for k, p in paths.items() if not os.path.isfile(p)]
+    if missing:
+        return problems + ['%s missing' % m for m in missing], 'TRV1c'
+    story = open(paths['TruMenu_Story.cpp'], encoding='utf-8').read()
+    pad = open(paths['TruMenu_Pad.cpp'], encoding='utf-8').read()
+    hdr = open(paths['TruMenu_Module.h'], encoding='utf-8').read()
+    for fn in ('void StTrigTick(', 'void StPortalTick('):
+        if 'if (g_run.walk) { StWalkTick(now); return; }' not in fn_body(story, fn):
+            problems.append('TruMenu_Story.cpp: %s..) must run StWalkTick first while g_run.walk' % fn)
+    if 'StWalkArm(g_run.from, g_run.to)' not in fn_body(story, 'bool StTriggerArm('):
+        problems.append('TruMenu_Story.cpp: StTriggerArm must ask StWalkArm')
+    parm = fn_body(story, 'bool StPortalArm(')
+    if 'fabsf(nrm[2]) > 0.7f ? "the portal quad lies flat" : StWalkArm(wFrom, wTo)' not in parm:
+        problems.append('TruMenu_Story.cpp: StPortalArm must ask StWalkArm (not for a flat quad)')
+    arm = fn_body(story, 'const char *StWalkArm(')
+    for need in ('if (!g_stWalk) return', 'if (!g_padSteer) return', 'if (!TmCamAxes(f, r)) return', 'g_run.phase = 10;'):
+        if need not in arm: problems.append('TruMenu_Story.cpp: StWalkArm must hold %r' % need)
+    wt = fn_body(story, 'void StWalkTick(')
+    for need in ('if (!StFlight(false))', 'g_run.walkFlightOff = true;', 'TmLaraSet(g_run.walkFrom,', 'kStSettleMs',
+                 'g_stWalkMs', 'kStStuckMs', 'TmCamAxes(f, r)', 'g_padSteer(stick, static_cast<int>(g_stWalkPct), &polls, why, sizeof(why))',
+                 'kStNoPollMs', 'StWalkStep(now, lara, f, r, want, stick);'):
+        if need not in wt: problems.append('TruMenu_Story.cpp: StWalkTick must hold %r' % need)
+    fb = fn_body(story, 'void StWalkFallback(')
+    for need in ('StSteerOff();', 'StWalkFlightBack();', 'g_run.walk = false;', 'g_run.phase = 0;'):
+        if need not in fb: problems.append('TruMenu_Story.cpp: StWalkFallback must hold %r (back to the 0.23.36 way)' % need)
+    end = fn_body(story, 'void StJobEnd(')
+    if 'StSteerOff();' not in end or 'StWalkFlightBack();' not in end:
+        problems.append('TruMenu_Story.cpp: StJobEnd must release the stick and give flight back')
+    if 'g_padSteer = PadSteer;' not in fn_body(pad, 'void PadStart(') or 'g_padSteer = nullptr;' not in fn_body(pad, 'void PadShutdown('):
+        problems.append('TruMenu_Pad.cpp: PadStart / PadShutdown must set / clear g_padSteer')
+    if 'if (g_steerActive) SteerMixRun(index, state, byGame, now);' not in fn_body(pad, 'void PadMix('):
+        problems.append('TruMenu_Pad.cpp: PadMix must mix the steer stick')
+    if 'now - g_steer.last > kSteerStaleMs' not in fn_body(pad, 'void SteerMixRun('):
+        problems.append('TruMenu_Pad.cpp: SteerMixRun must release the stick without a call for kSteerStaleMs')
+    if 'SteerEndLocked("stopped by pad.stop"' not in fn_body(pad, 'bool RunPadStop('):
+        problems.append('TruMenu_Pad.cpp: pad.stop must end the steer stick')
+    for need in ('bool TmCamAxes(float *fwd, float *right);',
+                 'extern bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (TRV1c)' % need)
+    if 'bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n) = nullptr;' not in src:
+        problems.append('TruMenu.cpp: g_padSteer must be defined (nullptr)')
+    cam = fn_body(src, 'bool TmCamAxes(')
+    if '!g_lblProjOk || !ReadFloats(kLblMatrix, m, 16)' not in cam:
+        problems.append('TruMenu.cpp: TmCamAxes must read kLblMatrix only with g_lblProjOk')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.37' for k in add}
+    if got != {'Story:Walk', 'Story:WalkStart', 'Story:WalkMs', 'Story:WalkPct'}:
+        problems.append('KOPTS_CHANGES: 0.23.37 must add Story:Walk / WalkStart / WalkMs / WalkPct (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.37 - TRV1c' not in readme or '\n### TO TEST 0.23.37' not in readme:
+        problems.append('README.md: section "## 0.23.37 - TRV1c ..." with "### TO TEST 0.23.37" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.37', '\n## ')
+        for need in ('TRV1c T1', 'TRV1c T2', 'TRV1c T3'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.37 must name %s' % need)
+    return problems, 'TRV1c (portal.go / trigger.go: the stick walk, the 0.23.36 way as fallback)'
 
 
 def check_02283():
@@ -15295,6 +15373,10 @@ def main(argv):
     for p in cproblems336: print('Q02336 %s' % p)
     if not cproblems336: print('ok: 0.23.36 %s' % csummary336)
     problems += cproblems336
+    cproblems337, csummary337 = check_02337()   # 0.23.37 (TRV1c)
+    for p in cproblems337: print('Q02337 %s' % p)
+    if not cproblems337: print('ok: 0.23.37 %s' % csummary337)
+    problems += cproblems337
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
