@@ -893,7 +893,8 @@ void StChainBegin(int idx, bool untilEvent) {
     g_ch.start = g_ch.phaseAt = GetTickCount();
     g_ch.frames = 0;
     g_ch.why[0] = 0;
-    g_ch.loadsAt = StLoadNumber();            // 0.23.44 (TRV1d)
+    g_ch.loadsAt = StLoadNumber();            // 0.23.44 (TRV1d): a load running now counts as one of this point
+    if (g_ch.loadsAt > 0 && g_loadState && g_loadState(nullptr, nullptr, nullptr, 0)) --g_ch.loadsAt;
 }
 void StChainPointDone(const StPoint &p, const char *how) {
     char t[160];
@@ -926,7 +927,10 @@ void StChainTick(const DWORD now) {
     StPointText(p, t, sizeof(t));
     ++g_ch.frames;
     if (now - g_ch.phaseAt > 60000) { StChainStop("watchdog 60 s at %s (phase %d)", t, g_ch.phase); return; }
-    if (g_ch.phase != 4 && StChainWaits(now)) return;   // 0.23.44 (TRV1d): only loading / a cinematic is waited for
+    // 0.23.44 (TRV1d): only loading / a cinematic is waited for (a running job ticks on by itself); a death reload since
+    // the point began stops the chain
+    if (StChainWaits(now)) return;
+    if (StDeathSince(o, sizeof(o))) { StChainStop("%s: %.200s", t, o); return; }
     if (g_ch.phase == 0) {                   // backup
         if (g_stBackup) {
             char label[32];
@@ -1002,14 +1006,12 @@ void StChainTick(const DWORD now) {
     }
     if (g_ch.phase == 3) {                   // after a checkpoint: only until the unit streams (no fixed pause)
         if (g_ch.frames < (g_loadState ? 2 : 10) || !TmUnitLoaded(p.unit)) return;   // 0.23.44: 2 frames with Loading
-        if (StDeathSince(o, sizeof(o))) { StChainStop("%s: %.200s", t, o); return; }
         StChainPointDone(p, "player.goto");
         return;
     }
-    // phase 4: the job runs
+    // phase 4: the job runs (0.23.44: the point is done after the job and after the load / cinematic it caused)
     if (StJobBusy()) return;
     if (!g_run.ok) { StChainStop("%s: %.150s", t, g_run.result); return; }
-    if (StDeathSince(o, sizeof(o))) { StChainStop("%s: %.200s (job: %.150s)", t, o, g_run.result); return; }
     StChainPointDone(p, g_run.result);
 }
 
