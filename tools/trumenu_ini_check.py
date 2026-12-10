@@ -193,7 +193,8 @@ def read_cpp():
 REGRESS = {'dlc1.txt': 'Regression-DLC1.md', 'dlc2.txt': 'Regression-DLC2.md'}
 RADIAL = os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.radial.txt')
 TOUR = os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'TruMenu.tour.txt')
-RADIAL_FORBIDDEN = ['game.quit', 'cmd.run', 'save.delete', 'save.restore', 'save.import', 'settings.reset', 'save.load']
+RADIAL_FORBIDDEN = ['game.quit', 'cmd.run', 'save.delete', 'save.restore', 'save.import', 'settings.reset', 'save.load',
+                    'restart.now']
 RADIAL_VALUES = {'Mode': ('menu', 'wheel'), 'Freeze': ('world', 'player', '0', '1', '2'), 'QuitSector': ('0', '1'),
                  'TestsLevel': ('0', '1'), 'FreezeSound': ('0', '1'), 'FreezeShaderClock': ('0', '1')}
 SHOT_VALUES = {'Enabled': ('0', '1'), 'Clean': ('0', '1')}       # 0.10.5; Hotkey / MaxPerMinute / Folder in check_shot
@@ -5431,6 +5432,7 @@ KOPTS_CHANGES = (
     ('0.23.51', ('Cine:HoldBSkip', 'Cine:HoldBMs'), ()),   # (CSK1) module Pad HoldSkip: hold B in a cutscene
     ('0.23.53', ('Costume:IntroGuard', 'Costume:HoldRef'), ()),   # (CS2) module Costume: fix 4.1 guard, costume reference
     ('0.23.54', ('Cine:UnlockSkip',), ()),   # (CSK3) module Pad SkipUnlock: locked cutscenes skippable after loading
+    ('0.23.55', ('Restart:BackupSaves', 'Restart:WaitMs'), ()),   # (RS3) module Restart: restart.now
 )
 
 
@@ -11125,8 +11127,11 @@ def check_02312():
     for need in ('TmKeyClass(section, key)', 'TmWriteNow(cls)', 'TmSessPut(section, key, value, cls == kTmSet)'):
         if need not in w: problems.append('TruMenu.cpp: TmIniWrite must hold %r' % need)
     q = fn_body(src, 'DWORD QuitNow(')
-    if not (0 <= q.find('SettingsFlush("game.quit", true);') < q.rfind('TerminateProcess(GetCurrentProcess(), kQuitExitCode);')):
-        problems.append('TruMenu.cpp: QuitNow must call SettingsFlush("game.quit", true) before TerminateProcess')
+    # 0.23.55 (RS3): the flush moved into ExitFlush (game.quit and module Restart share it)
+    if not (0 <= q.find('ExitFlush("game.quit");') < q.rfind('TerminateProcess(GetCurrentProcess(), kQuitExitCode);')):
+        problems.append('TruMenu.cpp: QuitNow must call ExitFlush("game.quit") before TerminateProcess')
+    if 'SettingsFlush(why, true);' not in fn_body(src, 'void ExitFlush('):
+        problems.append('TruMenu.cpp: ExitFlush must call SettingsFlush(why, true)')
     detach = src[src.find('case DLL_PROCESS_DETACH'):]
     if 'SettingsFlush' in detach[:detach.find('break;')]:
         problems.append('TruMenu.cpp: no SettingsFlush in DLL_PROCESS_DETACH (loader lock)')
@@ -14260,6 +14265,67 @@ def check_02354():
     return problems, 'CSK3 (module Pad SkipUnlock: locked cutscenes skippable after the loading screen)'
 
 
+def check_02355():
+    """0.23.55 (RS3, workspace docs/Befund-RS3-1012.md, draft docs/Befund-RS2-0712.md): module Restart - restart.now.
+    1 kVersion starts with 0.23.55 RS3 and keeps the 0.23.54 CSK3 part.
+    2 TruMenu_Module.h declares ExitFlush / ExitBusyWhy; QuitNow uses ExitFlush; ExitBusyWhy asks the save system and the
+      level change guards (without [Quit] AllowTruLink).
+    3 Core: kTmKnown row Restart, the four marker kinds (rows on Rescue / cheats, Graphics from next start, TruTrace
+      (next start)); restart.now refused over TruLink, as a toggle, in a shortcut and in the ring.
+    4 TruMenu_Restart.cpp: two presses (10 s, 0.3 s gap), the guards before the backup and again before CreateProcessW,
+      CREATE_SUSPENDED with the marker, ExitFlush before ResumeThread, exit code 0x5253, the early wait before WinMain,
+      [Restart] BackupSaves (default 1) / WaitMs (default 30000).
+    5 KOPTS_CHANGES 0.23.55; README TO TEST RS3 T1 - T10."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.55 (build RS3' not in ver and '0.23.55 RS3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.55 (build RS3" or keep its part')
+    if '0.23.54 CSK3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.54 CSK3 part')
+    head = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('void ExitFlush(const char *why);', 'const char *ExitBusyWhy(char *o, size_t n);'):
+        if need not in head: problems.append('TruMenu_Module.h: %r missing (RS3)' % need)
+    core = open(CPP, encoding='utf-8').read()
+    for need in ('{"Restart", "restart.", "TruMenu_Restart.cpp"}', 'TRUMENU_MODULE_OPTS("Restart")',
+                 'TRUMENU_MODULE_ITEMS("Restart")', 'TRUMENU_MODULE_HELP("Restart")',
+                 'if (item && wait && !_stricmp(item->id, "restart.now")) {',
+                 'if (!_stricmp(target, "restart.now")) {', '"restart.now is never run by a shortcut"'):
+        if need not in core: problems.append('TruMenu.cpp: %r missing (RS3)' % need[:60])
+    if core.count('TRUMENU_MODULE_ROWS("Restart")') != 3:
+        problems.append('TruMenu.cpp: TRUMENU_MODULE_ROWS("Restart") must stand on 3 places (F4: Rescue, Graphics from '
+                        'next start, TruTrace (next start)) - has %d' % core.count('TRUMENU_MODULE_ROWS("Restart")'))
+    busy = fn_body(core, 'const char *ExitBusyWhy(')
+    for need in ('g_pendingOk', 'QuitSaveBusyWhy(o, n)', 'LevelChangePending(o, n);'):
+        if need not in busy: problems.append('TruMenu.cpp: ExitBusyWhy must hold %r' % need)
+    if 'g_quitTruLink' in busy:
+        problems.append('TruMenu.cpp: ExitBusyWhy must not depend on [Quit] AllowTruLink')
+    rs = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Restart.cpp'), encoding='utf-8').read()
+    for need in ('const UINT kRsExitCode = 0x5253;', 'const DWORD kRsWindowMs = 10000, kRsMinGapMs = 300;',
+                 'CREATE_SUSPENDED', 'L"TRUMENU_RESTART_WAIT"', 'RsEarly g_rsEarly;', 'WaitForSingleObject(old, m.waitMs)',
+                 'ItemRunNow("save.backup", "before_restart"', '{"Restart", "BackupSaves", "1", ',
+                 '{"Restart", "WaitMs", "30000", ', 'TmRegistrar g_restartRegistrar(kRestartModule);'):
+        if need not in rs: problems.append('TruMenu_Restart.cpp: %r missing (RS3)' % need[:60])
+    now = fn_body(rs, 'void RsRestartNow(')
+    order = [now.find(k) for k in ('ExitBusyWhy(', 'RsBackupSaves();', 'RsStartSuspended(', 'ExitFlush(',
+                                   'ResumeThread(', 'TerminateProcess(GetCurrentProcess(), kRsExitCode);')]
+    second = now.find('ExitBusyWhy(', order[0] + 1)
+    if min(order) < 0 or order != sorted(order) or not order[1] < second < order[2]:
+        problems.append('TruMenu_Restart.cpp: RsRestartNow must run guards -> backup -> guards -> CreateProcessW -> '
+                        'ExitFlush -> ResumeThread -> TerminateProcess')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.55' for k in add}
+    if got != {'Restart:BackupSaves', 'Restart:WaitMs'}:
+        problems.append('KOPTS_CHANGES: 0.23.55 must add Restart:BackupSaves / WaitMs (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.55 - RS3' not in readme or '\n### TO TEST 0.23.55' not in readme:
+        problems.append('README.md: section "## 0.23.55 - RS3 ..." with "### TO TEST 0.23.55" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.55', '\n## ')
+        for k in range(1, 11):
+            if 'RS3 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.55 must name RS3 T%d' % k)
+    return problems, 'RS3 (module Restart: restart.now - backup, tru.exe again suspended, exit code 0x5253)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -16463,6 +16529,10 @@ def main(argv):
     for p in cproblems354: print('Q02354 %s' % p)
     if not cproblems354: print('ok: 0.23.54 %s' % csummary354)
     problems += cproblems354
+    cproblems355, csummary355 = check_02355()   # 0.23.55 (RS3)
+    for p in cproblems355: print('Q02355 %s' % p)
+    if not cproblems355: print('ok: 0.23.55 %s' % csummary355)
+    problems += cproblems355
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

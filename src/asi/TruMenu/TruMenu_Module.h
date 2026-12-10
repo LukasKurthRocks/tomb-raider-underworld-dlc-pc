@@ -347,5 +347,10 @@ bool TmUnitHere(char *main, size_t mn, char *here, size_t hn);
 // 0.23.47 (CAM2b): the camera as the position overlay's "Cam" line shows it (position, facing, pitch; FcCameraText) -
 // read only, any thread; "camera not read" when the camera is not readable
 void TmCamText(char *o, size_t n);
+// 0.23.55 (RS3): module Restart - the end of the process as game.quit does it
+void ExitFlush(const char *why);              // game.quit's flush: flow line, TO TEST rows, history, pending settings,
+                                              // TruMenu.log to the disk (no waits for a lock a hung thread may hold)
+const char *ExitBusyWhy(char *o, size_t n);   // why ending the process now could cut a save write or a level load
+                                              // (game.quit over TruLink's guards); "" = it may end
 
 }  // namespace trumenu

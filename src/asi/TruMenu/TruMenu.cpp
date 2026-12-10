@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.54 (build CSK3 2026-12-10, module Pad: sub-module SkipUnlock - a cutscene "
+const char *const kVersion = "TruMenu 0.23.55 (build RS3 2026-12-10, module Restart: restart.now - pressed twice, the "
+    "saves copied (save.backup before_restart, [Restart] BackupSaves 1), tru.exe started again suspended with the same "
+    "command line, this process ends (exit code 0x5253), the new one waits for it before WinMain; refused while a save is "
+    "written or a level loads, never over TruLink / a shortcut / the ring; before: "
+    "0.23.54 CSK3 2026-12-10, module Pad: sub-module SkipUnlock - a cutscene "
     "locked by +0x98 (001 prologue corridor, 052 ship approach) gets the game's skip once the loading screen is gone and "
     "no unit loads, relocked at its end ([Cine] UnlockSkip default 0); before: "
     "0.23.53 CS2 2026-12-10, module Costume: IntroReset = fix 4.1, the player "
@@ -1600,6 +1604,7 @@ const OptDef kOpts[] = {
                                   "0x544D); refused while the save system writes or a level change / level\nstart / "
                                   "save.load runs. 0 = menu, command bar and favourites only (as 0.7.2 .. 0.23.8). "
                                   "Read at the start"},
+    TRUMENU_MODULE_OPTS("Restart"),          // 0.23.55 (RS3): [Restart] BackupSaves / WaitMs - TruMenu_Restart.cpp kRestartOpts
 };
 const char *const kIniHeader = "TruMenu.asi options - put next to tru.exe together with TruMenu.asi (optional; defaults below)";
 
@@ -16239,6 +16244,7 @@ bool TestToggleApply(const char *target, bool on, char *o, size_t n) {
     }
     if (!ItemUsable(target)) { Out(o, n, "unknown or todo item '%s'", target); return false; }
     if (!_stricmp(target, "game.quit")) { Out(o, n, "game.quit is no toggle (owner only, menu)"); return false; }   // 0.7.2
+    if (!_stricmp(target, "restart.now")) { Out(o, n, "restart.now is no toggle (owner only, menu)"); return false; }   // RS3
     QueueItem(target, on ? "1" : "0");
     Out(o, n, "%s %d run (%s)", target, on ? 1 : 0, g_lastAction);
     return true;
@@ -16751,6 +16757,10 @@ bool ShortcutParse(const char *text, char *title, size_t titleSize, char (*steps
         if (part[0] == '#') { if (!title[0]) strncpy_s(title, titleSize, part + 1, _TRUNCATE); continue; }
         if (!_strnicmp(part, "game.quit", 9) && (!part[9] || part[9] == ' ')) {
             Out(o, n, "game.quit is never run by a shortcut");
+            return false;
+        }
+        if (!_strnicmp(part, "restart.now", 11) && (!part[11] || part[11] == ' ')) {   // 0.23.55 (RS3)
+            Out(o, n, "restart.now is never run by a shortcut");
             return false;
         }
         if (*count >= kScMaxSteps) { Out(o, n, "more than %d commands", kScMaxSteps); return false; }
@@ -50865,6 +50875,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Camera"),
     // 0.23.53 (CS2): costume.introreset / .introguard / .repair / .stalescan / .fixstate - TruMenu_Costume.cpp
     TRUMENU_MODULE_ITEMS("Costume"),
+    // 0.23.55 (RS3): restart.now / .state / .backup - TruMenu_Restart.cpp kRestartItems
+    TRUMENU_MODULE_ITEMS("Restart"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -52908,6 +52920,12 @@ const char *InvokeCore(const char *id, const char *arg, bool wait) {
     // 0.7.2: never over TruLink / cmd.run. 0.23.9 (GQ1, owner 2026-12-08): allowed over TruLink with guards
     // ([Quit] AllowTruLink, QuitOverTruLink: one call, no arming; refused while a save is written or a level changes)
     if (item && wait && !_stricmp(item->id, "game.quit")) return QuitOverTruLink();
+    if (item && wait && !_stricmp(item->id, "restart.now")) {  // 0.23.55 (RS3): module Restart - owner only, never TruLink
+        Log(1, "[Restart] restart.now refused: TruLink / cmd.run (owner only: menu, bar, command bar)");
+        _snprintf_s(t_answer, sizeof(t_answer), _TRUNCATE, "err restart.now only from the menu, the bar or the command "
+                    "bar (owner) - never over TruLink");
+        return t_answer;
+    }
     if (item && wait && SaveOwnerOnly(item->id)) {             // 0.9: save folder changes only by the owner
         Log(1, "%s refused: TruLink / cmd.run (owner only: menu, command bar)", item->id);
         _snprintf_s(t_answer, sizeof(t_answer), _TRUNCATE, "err %s only from the menu or the command bar (owner) - never "
@@ -53221,14 +53239,14 @@ void ValGameQuit(char *o, size_t n) {
     if (QuitArmed(&left)) Out(o, n, "ARMED - run again within %lu ms to quit", left);
     else Out(o, n, "not armed (run twice within 10 s)");
 }
-DWORD QuitNow(const char *who) {             // returns only when TerminateProcess failed (its error)
-    Log(0, "game.quit by %s - logs flushed next, then TerminateProcess(GetCurrentProcess(), 0x%x)", who, kQuitExitCode);
-    FlowFinal("game.quit");                  // 0.11: the flow's last summary line
+// 0.23.55 (RS3, TruMenu_Module.h): the flush before the process ends - game.quit and module Restart (restart.now)
+void ExitFlush(const char *why) {
+    FlowFinal(why);                          // 0.11: the flow's last summary line
     // TO TEST rows and the history are written on every change already; once more, without waiting for a lock a
     // hung thread may hold, and only when there is something to write
     if (g_testCount > 0 && TryEnterCriticalSection(&g_testLock)) { TestSaveLocked(); LeaveCriticalSection(&g_testLock); }
     if (g_cmdHistCount > 0 && TryEnterCriticalSection(&g_cmdLock)) { CmdHistSaveLocked(); LeaveCriticalSection(&g_cmdLock); }
-    SettingsFlush("game.quit", true);        // 0.23.12 (TMS1): only what is pending, never in DLL_PROCESS_DETACH
+    SettingsFlush(why, true);                // 0.23.12 (TMS1): only what is pending, never in DLL_PROCESS_DETACH
     _flushall();
     // TruMenu.log is opened / closed per line; commit it to the disk as well
     HANDLE h = CreateFileA(g_logPath, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr,
@@ -53237,6 +53255,10 @@ DWORD QuitNow(const char *who) {             // returns only when TerminateProce
         FlushFileBuffers(h);
         CloseHandle(h);
     }
+}
+DWORD QuitNow(const char *who) {             // returns only when TerminateProcess failed (its error)
+    Log(0, "game.quit by %s - logs flushed next, then TerminateProcess(GetCurrentProcess(), 0x%x)", who, kQuitExitCode);
+    ExitFlush("game.quit");                  // 0.23.55 (RS3): flow line, TO TEST, history, SettingsFlush, log
     // on success TerminateProcess on the own process does not return
     TerminateProcess(GetCurrentProcess(), kQuitExitCode);
     DWORD error = GetLastError();
@@ -53312,6 +53334,15 @@ const char *QuitSaveBusyWhy(char *o, size_t n) {
 const char *QuitTruLinkWhy(char *o, size_t n) {
     o[0] = 0;
     if (!g_quitTruLink) { Out(o, n, "[Quit] AllowTruLink=0 (menu, command bar or favourite only)"); return o; }
+    if (!g_pendingOk) { Out(o, n, "level change guard not verified (pending check failed at the start)"); return o; }
+    if (QuitSaveBusyWhy(o, n)[0]) return o;
+    LevelChangePending(o, n);
+    return o;
+}
+// 0.23.55 (RS3, TruMenu_Module.h): the same guards without [Quit] AllowTruLink - module Restart asks before restart.now
+// ends the process ("" = no save is written, no level change / level start / save.load runs)
+const char *ExitBusyWhy(char *o, size_t n) {
+    o[0] = 0;
     if (!g_pendingOk) { Out(o, n, "level change guard not verified (pending check failed at the start)"); return o; }
     if (QuitSaveBusyWhy(o, n)[0]) return o;
     LevelChangePending(o, n);
@@ -54571,7 +54602,7 @@ float g_radMouseDx = 0.0f, g_radMouseDy = 0.0f;
 // never offered in the ring (owner rule: game.quit is button-only; the others need the owner's second press or would
 // chain other commands); tools/trumenu_ini_check.py has the same list
 const char *const kRadForbidden[] = {"game.quit", "cmd.run", "save.delete", "save.restore", "save.import",
-                                     "settings.reset", "save.load"};
+                                     "settings.reset", "save.load", "restart.now"};
 // 0.10.1 built-in quit sector: armed by the first confirm press (render thread only - RadialTick, from the real pad /
 // keyboard / mouse; no item, no TruLink command, no list reaches it), own arm time (the Status page button keeps
 // g_quitArmedAt). The ring has no ImGui widgets, so the 0.8.1 id lesson (fixed "###" ids) is kept the other way round:
@@ -57051,6 +57082,7 @@ const QbRow kQbSettings[] = {
      kQcNone, 0, kQbBlue, 0},
     {"Null-Render-Ziele aus", "Null render targets off", "gfx.next", "DisableNullRenderTargets", kQbBool, -1, kQcNone, 0,
      kQbBlue, 0},
+    TRUMENU_MODULE_ROWS("Restart"),          // 0.23.55 (RS3): "Restart game now (2x)" under the next-start switches
     {"Ger\303\244t (Diagnose)", "Device (diagnosis)", "-", "set_gfxdev", kQbGroup, -1, kQcNone, 0, kQbGrey, kQfSub},
     {"Hardware-VP aus", "Hardware VP off", "gfx.next", "DisableHardwareVP", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
     {"Pure Device aus", "Pure device off", "gfx.next", "DisablePureDevice", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
@@ -57298,6 +57330,7 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Geladene T\303\266ne", "Loaded sounds", "snd.monitor", "loaded", kQbSndMon, -1, kQcNone, 0, kQbSound, 0},
     {"TruTrace (n\303\244chster Start)", "TruTrace (next start)", "trace.enabled", "", kQbBool, -1, kQcNone, 0, kQbWhite,
      0},                                                                                                       // 0.22.86
+    TRUMENU_MODULE_ROWS("Restart"),          // 0.23.55 (RS3): "Restart game now (2x)" under TruTrace (next start)
     {"TruTrace jetzt (Status)", "TruTrace now (status)", "trace.now", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},   // 0.22.86
     {"Gamerscore", "Gamerscore", "toast.score", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},                       // 0.22.83
     {"Gamerscore: Farbe", "Gamerscore: colour", "toast.scorecol", "", kQbValue, -1, kQcNone, kQvToast, kQbWhite, 0},
@@ -57897,6 +57930,8 @@ const QbRow kQbRescue[] = {
     {"Gegner-Gesundheit", "Enemy health", "cheat.enemyhealth", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
     {"Spiel", "Game", "-", "rc_game", kQbGroup, -1, kQcNone, 0, kQbRed, 0},
     {"Sterben", "Die", "player.die", "", kQbAction, -1, kQcNone, 0, kQbRed, kQfConfirm},
+    TRUMENU_MODULE_ROWS("Restart"),          // 0.23.55 (RS3): "Restart game now (2x)" - TruMenu_Restart.cpp kRestartRows
+                                             // (before game.quit: game.quit stays the last row, trumenu_ini_check)
     // 0.20 (coordinator): game.quit as the ring's top sector - the item arms itself (right), a second right within 10 s
     // quits (TerminateProcess 0x544D); the row is an owner action (InvokeCore wait=false, keeps the arming; TruLink:
     // 0.23.9 QuitOverTruLink)
@@ -59036,6 +59071,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Loading"),          // 0.23.41 (LDB1): loading.* - TruMenu_Loading.cpp kLoadingHelp
     TRUMENU_MODULE_HELP("Camera"),           // 0.23.47 (CAM2b): cam.scene.* - TruMenu_Camera.cpp kCameraHelp
     TRUMENU_MODULE_HELP("Costume"),          // 0.23.53 (CS2): costume.introreset / ... - TruMenu_Costume.cpp kCostumeHelp
+    TRUMENU_MODULE_HELP("Restart"),          // 0.23.55 (RS3): restart.now - TruMenu_Restart.cpp kRestartHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -59073,6 +59109,8 @@ const TmKnown kTmKnown[] = {
                                                       // repaired copy); the other cam.* items are still core items
     {"Costume", "costume.fix", "TruMenu_Costume.cpp"},   // 0.23.53 (CS2): sub-modules IntroReset (fix 4.1), Repair (A17
                                                          // way a); costume.set / live / next ... are still core items
+    {"Restart", "restart.", "TruMenu_Restart.cpp"},   // 0.23.55 (RS3): sub-module Direct (restart.now: tru.exe again,
+                                                      // exit code 0x5253); game.quit stays a core item
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)

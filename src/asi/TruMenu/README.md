@@ -2939,6 +2939,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 | `TruMenu_Module.h` | the module interface: the shared tables (`OptDef`, `Item`, `QbRow` with its kinds, `QbHelp`), `TmModule`, `TmRegistrar`, the marker macros, and every core function / value a module may use - nothing else of the core is visible to a module |
 | `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes; 0.23.7 closes the style-1 box after accept and lets `golden.hold 0` reach 23339 |
 | `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it (0.23.6: then B on the player-status screen up to the ring main menu); **Stick** (0.23.6, PAD2) = `pad.stick`, `pad.seq LS=` / `RS=`, the ring's selection in `pad.state` |
+| `TruMenu_Restart.cpp` | module **Restart** (0.23.55, RS3): sub-module **Direct** = `restart.now` (twice: saves copied, tru.exe again suspended with the same command line, this process ends with exit code 0x5253, the new one waits before WinMain), `restart.state`, `restart.backup` |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2972,6 +2973,60 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.55 - RS3: module Restart - restart the game from TruMenu (2026-12-10)
+
+Built on 0.23.54 into the workspace folder `local_results/rs3_1012/build` (not installed, not played; md5 in the
+workspace `docs\Befund-RS3-1012.md`, the static draft and its questions in `docs\Befund-RS2-0712.md`). New module
+**Restart** (`TruMenu_Restart.cpp`), sub-module **Direct**. The defaults are the draft's recommendations (way A, backup
+on, places 1 / 3 / 6, no ring sector, allowed in a level with a loss text) - start values, not decided.
+
+Why: about 180 switches (page Fixes `when = restart`, Graphics from next start, TruTrace, button prompts) take effect
+only at the next game start; so far that meant game.quit and a new start by hand.
+
+What changed:
+- **`restart.now`** (action, row "Restart game now (2x)" on Rescue / cheats -> Game (before "Quit game"), Game settings
+  -> Graphics from next start (before Device (diagnosis)) and Character -> TruTrace (next start)): the first press arms
+  it for 10 s (value column: "ARMED - n s left", the loss text: no level = nothing lost, in a level = the progress since
+  the last save, with `save.parts`); a second press 0.3 .. 10 s later restarts.
+- The restart: guards (no save written, no level change / level start / save.load - the guards of game.quit over
+  TruLink, `ExitBusyWhy`; busy = refused, still armed), `save.backup before_restart` (**`[Restart] BackupSaves`**,
+  default 1), the guards again, tru.exe started **suspended** with the same exe, command line and environment plus the
+  marker `TRUMENU_RESTART_WAIT=<pid> <creation time> <ms>`, working folder = the exe's folder; the flush of game.quit
+  (`ExitFlush`: flow line, TO TEST, history, pending settings, log), `ResumeThread`, `TerminateProcess` exit code
+  **0x5253** (21075; game.quit stays 0x544D).
+- The new process: a static object of the module reads the marker before DllMain's Start / WinMain and waits for the old
+  process (**`[Restart] WaitMs`**, default 30000, 1000 .. 120000; the creation time guards against a reused pid); a
+  wait that runs out leaves it to the game's single-instance test (the new process ends).
+- Owner only: refused over TruLink / `cmd.run`, as a toggle, in a shortcut and in the ring (`kRadForbidden`).
+- `restart.state` (info: normal start / after a restart with the wait, backup, wait, the last attempt), `restart.backup`
+  (bool, writes `[Restart] BackupSaves`), `menu.modules` line "Direct: ...".
+- Core: `ExitFlush` (the flush part of `QuitNow`, now shared) and `ExitBusyWhy` in `TruMenu_Module.h`.
+- Not here: the hint "n switches wait for a restart" (draft sub-module Pending: needs the start values of every restart
+  row in the core), the row on the special page Fixes (place 2: a core row in `QbSwRows`), game settings saved first
+  (`gfx.save`), the exit code 0x5253 in `Invoke-TruTestRun.ps1` - open questions in the workspace finding.
+
+### TO TEST 0.23.55
+
+Start the game as usual (`Start-TruWithOverlay.ps1`). Read TruMenu.log after the session's "loaded" line.
+
+- [ ] RS3 T1 main menu: Rescue / cheats -> Game -> "Restart game now (2x)" once, wait 11 s: "armed ...", then the loss
+      text again; log `[Restart] armed by the owner`
+- [ ] RS3 T2 main menu: twice: the game closes and starts again, one tru.exe; old log `confirmed`, `save.backup
+      before_restart`, `new tru.exe pid`, `ends now`; new log `started by a TruMenu restart: waited n ms`
+- [ ] RS3 T3 the new tru.exe's command line and folder (Task Manager column Command line): as before (Steam launch
+      options)
+- [ ] RS3 T4 TruLink after the restart: `menu restart.state` answers; TruLink.log (copy) without a port / bind error
+- [ ] RS3 T5 Shift+Tab after the restart; then `Start-TruWithOverlay.ps1`: overlay there or not - note it
+- [ ] RS3 T6 in a level: arm it: the loss text with the autosave time; restart; folder
+      `TruMenu.saves\<time>_before_restart`
+- [ ] RS3 T7 Bitdefender during T2: no message (report one at once, never work around it)
+- [ ] RS3 T8 Fixes: change a restart switch (e.g. TruTrace -> Channel ground), restart via Character -> TruTrace (next
+      start) -> "Restart game now (2x)": the value is active after the restart
+- [ ] RS3 T9 TruLink `menu restart.now`: `err restart.now only from the menu ...`; a shortcut with restart.now is
+      refused; the ring file cannot hold it
+- [ ] RS3 T10 `[Modules] Restart=0`: the three rows greyed with the reason, `menu restart.now` -> `module Restart off`;
+      `menu menu.modules` names Restart / Direct
 
 ## 0.23.54 - CSK3: locked cutscenes get the game's skip once the loading is over (2026-12-10)
 
