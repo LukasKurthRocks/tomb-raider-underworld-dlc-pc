@@ -5423,6 +5423,7 @@ KOPTS_CHANGES = (
     ('0.23.42', ('Mem:BigOutside',), ()),   # (MEM1c) module Mem: terrain pieces outside the game heap
     ('0.23.44', ('Story:Fast', 'Story:SettleMs', 'Story:MemWarnMB'), ()),   # (TRV1d) story chain fast / loading / memory
     ('0.23.45', ('Story:Gates',), ()),   # (TRV1e) story gates from the sticky values
+    ('0.23.46', ('Mem:View', 'Mem:ViewPosition', 'Mem:ViewRefreshMs', 'Mem:ViewParts'), ()),   # (MEMO1) window
 )
 
 
@@ -13722,8 +13723,10 @@ def check_02345():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.45 (build TRV1e' not in ver or '0.23.44 TRV1d ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.45 (build TRV1e" and keep the 0.23.44 TRV1d part')
+    if ('TruMenu 0.23.45 (build TRV1e' not in ver and '0.23.45 TRV1e ' not in ver) or '0.23.44 TRV1d ' not in ver:
+        # 0.23.46 (MEMO1): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.45 (build TRV1e" or keep its part, and keep the '
+                        '0.23.44 TRV1d part')
     folder = os.path.dirname(CPP)
     story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
     for need in ('{9611, 5968, ', '{10026, 1724, ', '{10516, 1724, ', '{11425, 18550, ', '{11425, 19385, ',
@@ -13765,6 +13768,88 @@ def check_02345():
         for k in range(1, 9):
             if 'TRV1e T%d' % k not in test: problems.append('README.md: TO TEST 0.23.45 must name TRV1e T%d' % k)
     return problems, 'TRV1e (story gates: D2 19 / 30 skipped when done in the save, D2 37 / 53 warn, story.gates)'
+
+
+def check_02346():
+    """0.23.46 (MEMO1, workspace docs/Befund-MEMO1-1012.md): module Mem sub-module View - the window Memory / graphics.
+    1 kVersion starts with 0.23.46 MEMO1 and keeps the 0.23.45 TRV1e part.
+    2 TruMenu_Module.h declares g_memViewWant / g_memViewDraw and TmUnitHere; the core defines them, Render draws the
+      window after the sound list and keeps drawing while mvDraw, UnFollowTick reads unit.here while UnHereAsked.
+    3 TruMenu_Mem.cpp: kMvUnitChecks (0x5c1b50, 0x5dfc88) and kMvGroupChecks (10 rows) with the bytes read on the PC exe;
+      MvTick runs before the heap gate in MmTick, MvHistAdd at the unit change; MvVaStep walks at most kMvVaStep regions;
+      MvTexTick (GetAvailableTextureMem) only from MvDraw (render thread); no WriteBytes / VirtualAlloc / VirtualFree in
+      the View part; MmShutdown takes the window hooks back.
+    4 [Mem] View / ViewPosition / ViewRefreshMs / ViewParts (defaults 0 / 2 / 500 / 15, read in MmReadOptions), items
+      mem.view / .viewpos / .viewparts / .viewlog / .viewstate, bar group + 5 rows, 4 help rows, sub-module View;
+      KOPTS_CHANGES 0.23.46; README section with TO TEST MEMO1 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.46 (build MEMO1' not in ver or '0.23.45 TRV1e ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.46 (build MEMO1" and keep the 0.23.45 TRV1e part')
+    folder = os.path.dirname(CPP)
+    header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('extern bool (*g_memViewWant)();', 'extern void (*g_memViewDraw)(void *device);',
+                 'bool TmUnitHere(char *main, size_t mn, char *here, size_t hn);'):
+        if need not in header: problems.append('TruMenu_Module.h: %s missing' % need)
+    for need in ('bool (*g_memViewWant)() = nullptr;', 'void (*g_memViewDraw)(void *) = nullptr;',
+                 'bool TmUnitHere(char *main, size_t mn, char *here, size_t hn) {'):
+        if need not in src: problems.append('TruMenu.cpp: %s missing' % need)
+    render = fn_body(src, 'void Render(')
+    si, mi = render.find('if (g_snOn) DrawSoundList();'), render.find('if (mvDraw) mvDrawFn(device);')
+    if si < 0 or mi < 0 or mi < si:
+        problems.append('TruMenu.cpp: Render must draw the window (mvDrawFn(device)) after the sound list')
+    if '!mvDraw && !flightHint' not in render:
+        problems.append('TruMenu.cpp: Render must keep drawing while the window is on (!mvDraw in the early return)')
+    if '!UnHereAsked(now)' not in fn_body(src, 'void UnFollowTick('):
+        problems.append('TruMenu.cpp: UnFollowTick must read unit.here while the window asks (UnHereAsked)')
+    mem = open(os.path.join(folder, 'TruMenu_Mem.cpp'), encoding='utf-8').read()
+    for need in ('{0x005c1b50, "56 8b742408 33c0 33d2 b940abdb00 8bff 80790402 7504 3931 7413 81c1d8000000 83c201 '
+                 '81f940c6db00"}', '{0x005dfc88, "8b1548f1e700 3b90e0000000"}', '{0x005b8ddc, "8b35d4a58a00 8b0dcca58a00"}',
+                 '{0x005b8e54, "8938 894804 895008"}', '{0x005b8dc0, "8b470c"}',
+                 '{0x005b8f3e, "8b9790000000 85d2 7455 8b6a08"}', '{0x005b8f5a, "8b12 3b4a0c"}',
+                 '{0x005b8f67, "8d4c8905 8d7c8d00"}', '{0x005b909c, "893580cccd00 e8d9fdffff"}', '{0x0084df78, "009d5500"}',
+                 '{0x00559d00, "8b8198000000 85c0 7406 8b00 83c050"}', '{0x005b9014, "8b06 8b5014 8bce ffd2 8b00 8b00"}'):
+        if need not in mem: problems.append('TruMenu_Mem.cpp: View byte check row %s missing' % need[:12])
+    tick = fn_body(mem, 'void MmTick(')
+    ti, gi = tick.find('MvTick(now);'), tick.find('if (!g_mmOk) return;')
+    if ti < 0 or gi < 0 or ti > gi:
+        problems.append('TruMenu_Mem.cpp: MmTick must call MvTick before the heap gate')
+    if 'MvHistAdd(g_mmUnit, unit, now);' not in tick:
+        problems.append('TruMenu_Mem.cpp: MmTick must add the unit change to the window history')
+    if 'k < kMvVaStep' not in fn_body(mem, 'void MvVaStep('):
+        problems.append('TruMenu_Mem.cpp: MvVaStep must walk at most kMvVaStep regions per call')
+    if 'MvTexTick(device);' not in fn_body(mem, 'void MvDraw(') or 'MvTexTick' in fn_body(mem, 'void MvBuild('):
+        problems.append('TruMenu_Mem.cpp: texture memory only on the render thread (MvDraw -> MvTexTick)')
+    view = section(mem, '// ---- sub-module View', '// ---- items ----')
+    if not view: problems.append('TruMenu_Mem.cpp: section "sub-module View" missing')
+    for bad in ('WriteBytes(', 'VirtualAlloc(', 'VirtualFree('):
+        if bad in view: problems.append('TruMenu_Mem.cpp: the View part must not call %s' % bad)
+    shut = fn_body(mem, 'void MmShutdown(')
+    if 'g_memViewWant = nullptr;' not in shut or 'g_memViewDraw = nullptr;' not in shut:
+        problems.append('TruMenu_Mem.cpp: MmShutdown must take the window hooks back')
+    opts = fn_body(mem, 'void MmReadOptions(')
+    for key in ('View', 'ViewPosition', 'ViewRefreshMs', 'ViewParts'):
+        if 'OptInt(ini, "Mem", "%s")' % key not in opts: problems.append('TruMenu_Mem.cpp: MmReadOptions must read [Mem] %s' % key)
+    for need in ('{"Mem", "View", "0", ', '{"Mem", "ViewPosition", "2", ', '{"Mem", "ViewRefreshMs", "500", ',
+                 '{"Mem", "ViewParts", "15", ', '{"mem.view", "bool"', '{"mem.viewpos", "action"',
+                 '{"mem.viewparts", "action"', '{"mem.viewlog", "action"', '{"mem.viewstate", "info"',
+                 '"mem_view", kQbGroup', '"mem.view", "", kQbBool', '"mem.viewpos", "", kQbAction',
+                 '"mem.viewparts", "", kQbAction', '"mem.viewlog", "", kQbAction', '"mem.viewstate", "", kQbInfo',
+                 '{"mem.view", "", ', '{"mem.viewpos", "", ', '{"mem.viewparts", "", ', '{"mem.viewlog", "", ',
+                 '{"View", "Fenster Speicher / Grafik'):
+        if need not in mem: problems.append('TruMenu_Mem.cpp: %s missing (option / item / row / help / sub-module)' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.46' for k in add}
+    if got != {'Mem:View', 'Mem:ViewPosition', 'Mem:ViewRefreshMs', 'Mem:ViewParts'}:
+        problems.append('KOPTS_CHANGES: 0.23.46 must add the four [Mem] View keys (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.46 - MEMO1' not in readme or '\n### TO TEST 0.23.46' not in readme:
+        problems.append('README.md: section "## 0.23.46 - MEMO1 ..." with "### TO TEST 0.23.46" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.46', '\n## ')
+        for k in range(1, 9):
+            if 'MEMO1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.46 must name MEMO1 T%d' % k)
+    return problems, 'MEMO1 (module Mem sub-module View: the window Memory / graphics, read only)'
 
 
 def check_02283():
@@ -15938,6 +16023,10 @@ def main(argv):
     for p in cproblems345: print('Q02345 %s' % p)
     if not cproblems345: print('ok: 0.23.45 %s' % csummary345)
     problems += cproblems345
+    cproblems346, csummary346 = check_02346()   # 0.23.46 (MEMO1)
+    for p in cproblems346: print('Q02346 %s' % p)
+    if not cproblems346: print('ok: 0.23.46 %s' % csummary346)
+    problems += cproblems346
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

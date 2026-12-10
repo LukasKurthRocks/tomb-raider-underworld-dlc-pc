@@ -2973,6 +2973,79 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.46 - MEMO1: window "Memory / graphics" - loaded units, heap, stream groups, texture memory (2026-12-10)
+
+Built into the workspace folder `local_results/memo1_1012/build` (not installed, not played; md5 in the workspace
+`docs\Befund-MEMO1-1012.md`).
+
+Why (the owner, 2026-12-10): flying through a wall shows units Lara has not entered - the game loads them beside the
+main unit; a window like the log / sound overlay should show everything graphics-related: loaded units, memory in use,
+and so on. Background: the DLC 2 "Out of memory" crash (fixed 256 MB heap cut into pieces; the room stream groups are
+requested already from the neighbour unit, ENGINE "Cell stream lists").
+
+What changed (module Mem, new sub-module **View**, read only; the drawing is a window of its own like the sound list):
+- **`mem.view`** / `[Mem] View` (default 0; bar group "Window memory / graphics" -> "Show the window"); corner
+  **`mem.viewpos`** / `[Mem] ViewPosition` (0 bottom left, 1 top left, 2 top right = default, 3 bottom right; no argument
+  = the next); **`mem.viewparts`** / `[Mem] ViewParts` (1 units, 2 memory, 4 graphics, 8 history, added up; no argument =
+  all, units, memory, graphics, history in turn); `[Mem] ViewRefreshMs` (500, 100 .. 5000) between two snapshots.
+- **Units:** every used entry of the stream unit table (0xdbab40, 32 entries) with its state (loaded, loading, dumping;
+  the free count in the head line), tags main, Lara here (the unit Lara stands in by the portal planes - the position
+  overlay's "(here: ...)"; new core function `TmUnitHere`, which keeps that 500 ms reading on while the window asks),
+  Lara +0xe0 (her own unit when it is not the main one), neighbour (a stream portal of the main unit leads there),
+  Overlay, resident; violet "not entered in this level" for a loaded unit Lara has not been in since module Loading's
+  last level load ("never entered" = not in this session). Below: the main unit's portal targets that are not loaded.
+  Order: main, Lara's unit, neighbours, loading, the rest; colours: main white, here orange, neighbour cyan, loading
+  yellow, dumping / overlay / resident grey.
+- **Memory:** the game heap as `mem.heap` walks it (reserve, in use and blocks, free and gaps), the largest possible block
+  (largest gap / room at the top) with a traffic light - red below 17.72 MB (the largest DLC 2 terrain piece,
+  `machine_room_all`), yellow below `[Mem] WarnMB`, else green; BigOutside blocks; the last 3 big requests of BigAlloc
+  (size, stream group, the largest possible block before, fitted / did NOT fit / outside); the process: free address
+  space and its largest free range (VirtualQuery, 256 regions per game frame, a full pass at most every 2 s), working set,
+  private bytes, free system memory.
+- **Graphics:** Lara's cell `[0xcdcc80]` by name and unit (SceneCell record), the loaded stream groups (vector 0x8aa5cc,
+  at most 12 lines) with their unit, the terrain piece of the DLC 2 halls and the size of a loose
+  `mods\streamgroups\<name>.drm` next to tru.exe; free texture memory as D3D9 `GetAvailableTextureMem` estimates it (render
+  thread, read every `ViewRefreshMs`, the lowest value kept); the load state of module Loading.
+- **History:** the last 8 unit changes (the `[Mem]` line's change) with the largest possible block at the change and
+  `[Mem] DelayMs` after it.
+- **`mem.viewlog`** writes the last snapshot as `[Mem] view` lines (every unit, the heap, the process and texture memory,
+  Lara's cell and every stream group, the unit changes); **`mem.viewstate`** (bar row "Window state") shows update and
+  drawing time (last / mean / max) and the byte checks. The window's last line shows both times live.
+- Byte checks: 2 rows for the units (unit lookup 0x5c1b50, main id 0x5dfc88), 10 rows for cell / stream groups (vector
+  0x5b8ddc / 0x5b8e54, name 0x5b8dc0, unit records 0x5b8f3e / 0x5b8f5a / 0x5b8f67, cell write 0x5b909c, SceneCell slot
+  0x84df78 / 0x559d00, cell name 0x5b9014); a part whose checks failed says so in the window, the others go on. The heap
+  part follows sub-module Heap's checks.
+- Cost (static estimate, not measured in the game): one snapshot = one heap walk (0.5 - 0.8 ms in every `[Mem]` line of
+  the 2026-12-10 logs) plus the unit table, the portals of the loaded units, at most 512 vector words; the instance walk
+  of unit.here runs every 500 ms as with the position overlay on. The window shows the real numbers.
+
+### TO TEST 0.23.46
+
+Before: `menu mem.view 1` (or the bar row), DLC 2 ring (`dlc2_goo_room` and its halls), `[Mem] BigOutside 0`.
+
+- [ ] MEMO1 T1 window: `menu mem.view 1` -> a window top right with "Units: n loaded, k loading, f free (of 32)", "Game
+      heap ...", "Lara's cell ...", "Stream groups loaded: n", "Unit changes ..." and the time line; `menu mem.viewpos`
+      four times walks the corners, `menu mem.viewparts` the parts; `menu mem.view 0` closes it
+- [ ] MEMO1 T2 neighbours before entering: stand in `dlc2_goo_room` -> the halls behind its doors listed cyan
+      "neighbour" and violet "not entered in this level" before Lara walks in; after walking in the tag goes, the main
+      unit and "Lara here" move with her
+- [ ] MEMO1 T3 heap equal: `menu mem.heap` -> the `[Mem] mem.heap:` line's free MB / largest free block / room at the
+      top / largest possible block equal the window's (within one snapshot, 0.5 s)
+- [ ] MEMO1 T4 flying through the wall: `cheat.flight 1`, fly from the goo room into a hall without a door ->
+      "Lara here" turns orange on the hall while main stays; expected (static): cell and stream groups stay those of the
+      last cell in the main unit until the main unit changes (ENGINE "Textures follow the MAIN unit's cell") - note what
+      the window shows
+- [ ] MEMO1 T5 traffic light and history: walk the ring once -> one history line per unit change "before -> after"; the
+      largest possible block yellow / red when it drops below 20 / 17.72 MB; `menu mem.bigallocs` lists the same
+      requests as the window's "last big requests"
+- [ ] MEMO1 T6 cell and groups: in `dlc2_goo_room` "Lara's cell: <name> [dlc2_goo_room]" and `goo_room_all` among the
+      stream groups with "terrain 17.39 MB"; `menu mem.viewlog` -> `[Mem] view units`, `heap`, `process`, `cell`,
+      `unit change` lines
+- [ ] MEMO1 T7 cost: `menu mem.viewstate` -> update mean / max ms (expected about 1 ms, below 3), drawing ms; no slow
+      frame lines (`[Frame] slow frame`) caused by the window (compare with mem.view 0)
+- [ ] MEMO1 T8 texture memory: the window's "Texture memory free (D3D9 estimate)" shows a value and its lowest; with a
+      graphics card above 4 GB the value may stand at about 4095 MB (UINT, a D3D9 limit) - note the value
+
 ## 0.23.45 - TRV1e: story gates - the chain reads what the DLC 2 story scripts test (2026-12-10)
 
 Built into the workspace folder `local_results/trv1e_1012/build` (not installed, not played; md5 in the workspace
