@@ -5425,6 +5425,7 @@ KOPTS_CHANGES = (
     ('0.23.45', ('Story:Gates',), ()),   # (TRV1e) story gates from the sticky values
     ('0.23.46', ('Mem:View', 'Mem:ViewPosition', 'Mem:ViewRefreshMs', 'Mem:ViewParts'), ()),   # (MEMO1) window
     ('0.23.47', ('CamScene:Log', 'CamScene:Repair'), ()),   # (CAM2b) module Camera: camera after a scene (gamebase f54)
+    ('0.23.48', ('Chapter:CrossDlcStart',), ()),   # (CPX1) cross-DLC cp.jump / ccp.go through the DLC start
 )
 
 
@@ -12134,8 +12135,9 @@ def check_02323():
     if not (0 <= i_find < i_pend < i_steps < i_start):
         problems.append('TruMenu.cpp: RunCcpGo must find the entry, check a pending level change, build the steps, start')
     st = fn_body(src, 'bool CcpGoSteps(')
-    order = [st.find(x) for x in ('"save.backup kapitel;%s %s%s;wait.unit %s"', '";player.goto %ld"', '";pos.go %s"',
-                                  '";cheat.flight 0 ifon"')]
+    first = '"save.backup kapitel;%s%s %s%s;wait.unit %s"'   # 0.23.48 (CPX1): the cross-DLC text after the backup
+    if first not in st: first = '"save.backup kapitel;%s %s%s;wait.unit %s"'
+    order = [st.find(x) for x in (first, '";player.goto %ld"', '";pos.go %s"', '";cheat.flight 0 ifon"')]
     if not all(0 <= a < b for a, b in zip(order, order[1:])):
         problems.append('TruMenu.cpp: CcpGoSteps must chain backup, unit.go / level.start, wait.unit, player.goto, pos.go, '
                         'flight off')
@@ -13869,8 +13871,10 @@ def check_02347():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.47 (build CAM2b' not in ver or '0.23.46 MEMO1 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.47 (build CAM2b" and keep the 0.23.46 MEMO1 part')
+    if ('TruMenu 0.23.47 (build CAM2b' not in ver and '0.23.47 CAM2b ' not in ver) or '0.23.46 MEMO1 ' not in ver:
+        # 0.23.48 (CPX1): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.47 (build CAM2b" or keep its part, and keep the '
+                        '0.23.46 MEMO1 part')
     folder = os.path.dirname(CPP)
     header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
     if 'void TmCamText(char *o, size_t n);' not in header:
@@ -13925,6 +13929,56 @@ def check_02347():
         for k in range(1, 10):
             if 'CAM2b T%d' % k not in test: problems.append('README.md: TO TEST 0.23.47 must name CAM2b T%d' % k)
     return problems, 'CAM2b (module Camera sub-module SceneEnd: a [CamScene] line per gamebase f54, repaired copy)'
+
+
+def check_02348():
+    """0.23.48 (CPX1, workspace docs/Befund-CPX1-1012.md): cross-DLC cp.jump / ccp.go through the DLC start.
+    1 kVersion starts with 0.23.48 CPX1 and keeps the 0.23.47 CAM2b part.
+    2 [Chapter] CrossDlcStart (default 1, read into g_chCrossDlc); CrossDlcSteps adds "level.start dlcN 0;wait.nocine;"
+      only in a level, not from the main menu, for a DLC target of another part, and only after the DLC start checks.
+    3 RunCpJump and CcpGoSteps put its text right after save.backup.
+    4 the runner step wait.nocine (no item): at least 4 s, 2 s without CinematicNow() in a level, at most 180 s; reset in
+      ShortcutStart.
+    5 KOPTS_CHANGES 0.23.48; README section with TO TEST CPX1 T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.48 (build CPX1' not in ver and '0.23.48 CPX1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.48 (build CPX1" or keep its part')
+    if '0.23.47 CAM2b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.47 CAM2b part')
+    if '{"Chapter", "CrossDlcStart", "1", ' not in src:
+        problems.append('TruMenu.cpp: kOpts row [Chapter] CrossDlcStart (default 1) missing')
+    if 'OptInt(ini, "Chapter", "CrossDlcStart")' not in src or 'volatile LONG g_chCrossDlc = 1;' not in src:
+        problems.append('TruMenu.cpp: g_chCrossDlc (default 1) must be read from [Chapter] CrossDlcStart')
+    cross = fn_body(src, 'void CrossDlcSteps(')
+    for need in ('if (menu || !InLevel()) return;', 'if (to == 0 || from < 0 || from == to) return;',
+                 'if (!g_chCrossDlc) {',
+                 'if (!g_missionOk || !g_experimental || !g_outfitRuleOk || !LevelStartInGameOk()) {',
+                 'Out(pre, n, "level.start dlc%d 0;wait.nocine;", to);'):
+        if need not in cross: problems.append('TruMenu.cpp: CrossDlcSteps lacks %s' % need)
+    if 'CrossDlcSteps(unit, menu, pre, sizeof(pre));' not in fn_body(src, 'bool RunCpJump(') or \
+            '"save.backup kapitel;%s%s;wait.unit %s;player.goto %ld%s", pre, go' not in fn_body(src, 'bool RunCpJump('):
+        problems.append('TruMenu.cpp: RunCpJump must put the CrossDlcSteps text after save.backup')
+    if 'CrossDlcSteps(r.unit, menu, pre, sizeof(pre));' not in fn_body(src, 'bool CcpGoSteps('):
+        problems.append('TruMenu.cpp: CcpGoSteps must use CrossDlcSteps')
+    tick = fn_body(src, 'void ShortcutTick(')
+    for need in ('if (!_stricmp(step, "wait.nocine")) {', 'if (now - g_scWaitStart > 180000)', 'if (now - g_scWaitStart < 4000) break;',
+                 'if (CinematicNow() || !InLevel()) { g_scReadySince = 0; break; }', 'if (now - g_scReadySince < 2000) break;'):
+        if need not in tick: problems.append('TruMenu.cpp: ShortcutTick lacks %s (wait.nocine)' % need)
+    if 'g_scWaitCine = false;' not in fn_body(src, 'bool ShortcutStart('):
+        problems.append('TruMenu.cpp: ShortcutStart must reset g_scWaitCine')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.48' for k in add}
+    if got != {'Chapter:CrossDlcStart'}:
+        problems.append('KOPTS_CHANGES: 0.23.48 must add Chapter:CrossDlcStart (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.48 - CPX1' not in readme or '\n### TO TEST 0.23.48' not in readme:
+        problems.append('README.md: section "## 0.23.48 - CPX1 ..." with "### TO TEST 0.23.48" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.48', '\n## ')
+        for k in range(1, 8):
+            if 'CPX1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.48 must name CPX1 T%d' % k)
+    return problems, 'CPX1 (cross-DLC jump through the DLC start, wait.nocine)'
 
 
 def check_02283():
@@ -16106,6 +16160,10 @@ def main(argv):
     for p in cproblems347: print('Q02347 %s' % p)
     if not cproblems347: print('ok: 0.23.47 %s' % csummary347)
     problems += cproblems347
+    cproblems348, csummary348 = check_02348()   # 0.23.48 (CPX1)
+    for p in cproblems348: print('Q02348 %s' % p)
+    if not cproblems348: print('ok: 0.23.48 %s' % csummary348)
+    problems += cproblems348
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

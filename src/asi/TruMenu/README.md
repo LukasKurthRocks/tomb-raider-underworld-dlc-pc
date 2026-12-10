@@ -2973,6 +2973,53 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.48 - CPX1: cp.jump / ccp.go into another DLC through that DLC's own start (2026-12-10)
+
+Built into the workspace folder `local_results/cpx1_1012/build` (not installed, not played; md5 in the workspace
+`docs\Befund-CPX1-1012.md`). Goes together with TruDlc2Player 0.9 (the costume of "Continue DLC 2", see its own row in
+CHANGELOG.md).
+
+Why (the owner, build test 2026-12-09 20:23 - 20:38): `cp.jump dlc2_goo_room 11433` from DLC 1 (`dlc_dungeon`) left the
+game at 4 - 6 fps with the normal Lara instead of the doppelganger ("Das Spiel ruckelt etwas"); `cp.reload` gave 29 fps
+back. Cause (log, static): the jump was a plain `level.load` (unit.go), which keeps the game data - the chosen costume
+words +0x20c / +0x20e / +0x210 (10 = the DLC 1 outfit) and the rest of DLC 1's new-game state; the game's own DLC start
+(f27 with the new-game block) never ran. The very same jump from inside DLC 2 (2026-12-06 15:30, from
+`dlc_level2_start`) ran at 28 - 30 fps for 13 minutes; the DLC 1 jumps with level.load + player.goto of the same evening
+kept 29 fps. Which part of the missing DLC start costs the frames is not measured (costume, DLC 1 state).
+
+What changed:
+- **`[Chapter] CrossDlcStart`** (default 1): a `cp.jump` / `ccp.go` from a level into a unit of the other DLC (or from
+  the base game into a DLC; `AsPartOf`) first runs `level.start dlc1 0` / `level.start dlc2 0` - the pause menu's DLC
+  start (`LevelStartInGame`, new-game block: costume words 0, in DLC 2 the doppelganger) - then waits its intro out
+  (`wait.nocine`), then the jump as before (`unit.go`, `wait.unit`, `player.goto`). One log line names the two parts.
+  0 = the 0.23.47 way. Into the base game: unchanged (TruDlc2Player 0.3 resets the DLC 2 costume there). From the main
+  menu: unchanged (the jump is a mission start already). When the DLC start checks failed: a log line, plain level.load.
+- **Runner step `wait.nocine`** (shortcuts only, no item): waits at least 4 s, then until 2 s in a level without a
+  cinematic (tru+0x53f00; the DLC 2 intro begins ~1.3 s after the level is up), at most 180 s (then the run stops).
+- The DLC 1 start runs with selection 0 (no outfit / weapon screen): DLC 1 then starts in the unit's default outfit.
+
+### TO TEST 0.23.48
+
+Before: TruDlc2Player 0.9 installed with it (`[Dlc2Player] CostumeResetIntoDlc2=1`). Read TruMenu.log and
+TruDlc2Player.log after the session's "loaded" line.
+
+- [ ] CPX1 T1 DLC 1 -> DLC 2: in `dlc_dungeon` `menu cp.jump dlc2_goo_room 11433` -> TruMenu.log "0.23.48 cross-DLC jump
+      dlc_dungeon (part 1) -> dlc2_goo_room (part 2): first the DLC start 'level.start dlc2 0'", the DLC 2 start loads
+      (`dlc_level2_start`), "wait.nocine -> waits", "no intro / cutscene (... s after wait.nocine)", then level.load
+      dlc2_goo_room and player.goto 11433; Lara is the **doppelganger**; TruDlc2Player.log "costume ... doppelganger_casual"
+- [ ] CPX1 T2 the frame rate after T1: `[Frame] 60 s` lines in dlc2_goo_room for 3 minutes at about 29 fps (09.12.: 4 - 5
+      fps); if it drops again: note the time, then `menu cp.reload` and compare (that is the next lead)
+- [ ] CPX1 T3 DLC 2 -> DLC 1: in DLC 2 `menu cp.jump dlc_dungeon 10659` -> "level.start dlc1 0" first, no outfit screen,
+      Lara in the DLC 1 default outfit (no doppelganger; TruDlc2Player 0.3 line not needed)
+- [ ] CPX1 T4 same DLC: in DLC 1 `menu cp.jump dlc_caverns 9847` -> no "cross-DLC" line, the 0.23.47 steps (one
+      level.load), as before
+- [ ] CPX1 T5 ccp.go: a custom checkpoint saved in DLC 2 (`ccp.save x` there), from DLC 1 `menu ccp.go x` -> the same
+      DLC start first, then the position
+- [ ] CPX1 T6 switch off: `[Chapter] CrossDlcStart=0` (INI, restart) -> T1 gives "CrossDlcStart=0 - level.load keeps
+      the game data" and the 0.23.47 jump; back to 1 after the test
+- [ ] CPX1 T7 the intro wait: during T1 let the DLC 2 intro run without skipping -> the jump waits until it ends (at most
+      180 s); skipping it with the game's key continues the jump 2 s later
+
 ## 0.23.47 - CAM2b: module Camera - the camera after a scene (gamebase f54), log line and repaired copy (2026-12-10)
 
 Built into the workspace folder `local_results/cam2b_1012/build` (not installed, not played; md5 in the workspace

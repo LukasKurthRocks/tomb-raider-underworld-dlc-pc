@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.47 (build CAM2b 2026-12-10, module Camera: sub-module SceneEnd - a [CamScene] "
+const char *const kVersion = "TruMenu 0.23.48 (build CPX1 2026-12-10, cp.jump / ccp.go into another DLC first run that "
+    "DLC's own start (level.start dlcN 0: new game data, costume words 0, DLC 2 = the doppelganger) and wait its intro out "
+    "(runner step wait.nocine), then the jump; [Chapter] CrossDlcStart (default 1); before: "
+    "0.23.47 CAM2b 2026-12-10, module Camera: sub-module SceneEnd - a [CamScene] "
     "line per gamebase f54 call (camera after a scene: record, flag bytes, gameplay camera current, camera and trackers "
     "before / after, 30 frames later) and cam.scene.repair (a copy of the record in Xbox order; default 0); core "
     "TmCamText; before: "
@@ -588,6 +591,12 @@ const OptDef kOpts[] = {
                                   "(level.load, the state stays;\nan intro's own unit gets the intro's played mark 0 first); "
                                   "1 = experimental: new game data (f27) and the played marks of\nthe loaded level-start "
                                   "intros kept at 1 on the loading screen (needs TruMenu.unitintros.txt)"},
+    {"Chapter", "CrossDlcStart", "1", "0.23.48 (CPX1): cp.jump / ccp.go from a level into a unit of the other DLC (or from "
+                                      "the base game into a DLC) -\n1 = first the game's DLC start of the target DLC "
+                                      "(level.start dlc1 0 / dlc2 0: new game data, chosen costume words 0,\nDLC 2 = the "
+                                      "doppelganger), its intro waited out (wait.nocine), then the jump; 0 = the 0.23.47 way "
+                                      "(level.load\nkeeps the old DLC's game data: DLC 2 with the normal Lara and 4 - 6 fps, "
+                                      "live 09.12.)"},
     {"Costume", "DoppelLive", "0", "0.22.58 (costume.doppellive): the live switch to doppelganger_casual outside DLC 2 - 0 = "
                                    "its clone dlc_doppel_costume_a\n(no shadow power); 1 = experimental: the real 857, game "
                                    "data +0x390 = 0 before message 35, slot 0 checked\ntwo frames later (empty = back to "
@@ -16692,6 +16701,7 @@ char g_scSteps[kScMaxSteps][kScStepLen];
 int g_scCount = 0, g_scIndex = 0;
 bool g_scWaitLevel = false;
 bool g_scWaitStream = false;                   // 0.20 "wait.unit <unit>": until the stream unit table has it loaded
+bool g_scWaitCine = false;                     // 0.23.48 (CPX1) "wait.nocine": until no intro / cutscene plays
 bool PosUnitLoaded(const char *unit);          // 0.20, section "0.17 position bookmarks"
 char g_scWaitUnit[64] = "";
 char g_scQueued[64] = "";                      // id of the last step that went to the game thread
@@ -16733,6 +16743,7 @@ bool ShortcutStart(const char *text, const char *fallbackTitle, char *o, size_t 
     g_scIndex = 0;
     g_scWaitLevel = false;
     g_scWaitStream = false;
+    g_scWaitCine = false;                    // 0.23.48 (CPX1)
     g_scQueued[0] = 0;
     g_scWaitUnit[0] = 0;
     _snprintf_s(g_scState, sizeof(g_scState), _TRUNCATE, "%s: step 1 of %d next", g_scTitle, count);
@@ -16811,6 +16822,18 @@ void ShortcutTick() {
             Log(1, "shortcut '%s': unit %s streamed (%.1f s after the portal)", g_scTitle, g_scWaitUnit,
                 static_cast<double>(now - g_scWaitStart) / 1000.0);
         }
+        // 0.23.48 (CPX1) wait.nocine: the DLC start's intro begins ~1.3 s after the level is up (live 09.12. 20:51:43) -
+        // at least 4 s, then 2 s in a level without a cinematic (tru+0x53f00), at most 180 s
+        if (g_scWaitCine) {
+            if (now - g_scWaitStart > 180000) { ShortcutStopLocked("stopped: an intro / cutscene still plays after 180 s"); break; }
+            if (now - g_scWaitStart < 4000) break;
+            if (CinematicNow() || !InLevel()) { g_scReadySince = 0; break; }
+            if (!g_scReadySince) { g_scReadySince = now; break; }
+            if (now - g_scReadySince < 2000) break;
+            g_scWaitCine = false;
+            Log(1, "shortcut '%s': no intro / cutscene (%.1f s after wait.nocine)", g_scTitle,
+                static_cast<double>(now - g_scWaitStart) / 1000.0);
+        }
         if (g_scIndex >= g_scCount) { ShortcutStopLocked("done"); break; }
         const char *step = g_scSteps[g_scIndex++];
         if (!_strnicmp(step, "unit.go ", 8)) {        // 0.21.1: decided now (portal when loaded, else level.load)
@@ -16860,6 +16883,16 @@ void ShortcutTick() {
                 step);
             _snprintf_s(g_scState, sizeof(g_scState), _TRUNCATE, "%s: %d of %d - waits for unit %s", g_scTitle, g_scIndex,
                         g_scCount, g_scWaitUnit);
+            break;
+        }
+        if (!_stricmp(step, "wait.nocine")) {         // 0.23.48 (CPX1): a runner step, no item
+            g_scWaitCine = true;
+            g_scWaitStart = now;
+            g_scReadySince = 0;
+            Log(1, "shortcut '%s' %d/%d: wait.nocine -> waits until no intro / cutscene plays (at most 180 s)", g_scTitle,
+                g_scIndex, g_scCount);
+            _snprintf_s(g_scState, sizeof(g_scState), _TRUNCATE, "%s: %d of %d - waits for the intro to end", g_scTitle,
+                        g_scIndex, g_scCount);
             break;
         }
         const char *answer = CmdRunLine(step, false, "shortcut");
@@ -34612,6 +34645,7 @@ UiIntro g_ui[kUiMax];
 int g_uiN = -1;                              // -1 = no file
 char g_uiPath[MAX_PATH] = "";
 volatile LONG g_chUnitFresh = 0;             // [Chapter] UnitFresh (chapter.unitfresh)
+volatile LONG g_chCrossDlc = 1;              // 0.23.48 (CPX1): [Chapter] CrossDlcStart - a cross-DLC jump via the DLC start
 void UiLoad() {
     const char *dirs[2] = {g_exeDir, g_asiDir};
     for (int d = 0; d < 2 && g_uiN < 0; ++d) {
@@ -62427,6 +62461,35 @@ bool RunDvCpGo(const char *arg, char *o, size_t n) {
 // 0.22.31 (Q105 base-game table on page Kapitel): an optional third word "force" ends the shortcut with
 // "cheat.flight 1;player.goto <id> force" (as arena.go) instead of dbg.cpgo - after a debug load the room check may refuse
 // a checkpoint of a unit the game has not drawn yet; the 0.21.9 two-word form is unchanged.
+// 0.23.48 (CPX1, workspace docs\Befund-CPX1-1012.md): a jump from a level into a unit of another DLC. level.load keeps
+// the game data (chosen costume words +0x20c / +0x20e / +0x210, the old DLC's new-game state): 09.12. 20:22:58
+// cp.jump dlc2_goo_room 11433 from dlc_dungeon loaded the normal Lara (TruDlc2Player: lara_casual, chosen 10) and ran at
+// 4 - 6 fps until cp.reload; the same jump from inside DLC 2 (06.12. 15:30, from dlc_level2_start) ran at 28 - 30 fps.
+// So with [Chapter] CrossDlcStart the jump first runs the target DLC's own start (level.start dlcN 0 = the pause menu's
+// DLC start, RunLevelStart -> LevelStartInGame: new-game block, costume words 0, DLC 2 = the doppelganger), waits its
+// intro out (wait.nocine), and only then goes to the unit. Into the base game: no start (unchanged, TruDlc2Player 0.3
+// resets the DLC 2 costume there). pre = "" when nothing is added; the log line names why.
+void CrossDlcSteps(const char *unit, bool menu, char *pre, size_t n) {
+    pre[0] = 0;
+    if (menu || !InLevel()) return;          // from the main menu the jump is a mission start already
+    char here[64];
+    CurrentUnit(here, sizeof(here));
+    const int to = AsPartOf(unit), from = here[0] ? AsPartOf(here) : -1;
+    if (to == 0 || from < 0 || from == to) return;
+    if (!g_chCrossDlc) {
+        Log(1, "0.23.48 cross-DLC jump %s (part %d) -> %s (part %d): [Chapter] CrossDlcStart=0 - level.load keeps the game "
+               "data (old costume, old DLC state)", here, from, unit, to);
+        return;
+    }
+    if (!g_missionOk || !g_experimental || !g_outfitRuleOk || !LevelStartInGameOk()) {   // "level.start .. 0" needs all
+        Log(0, "0.23.48 cross-DLC jump %s -> %s: the DLC start is not verified (experimental / bytes) - plain level.load, "
+               "the old costume stays", here, unit);
+        return;
+    }
+    Out(pre, n, "level.start dlc%d 0;wait.nocine;", to);
+    Log(1, "0.23.48 cross-DLC jump %s (part %d) -> %s (part %d): first the DLC start 'level.start dlc%d 0' (new game data, "
+           "costume words 0), its intro waited out, then the jump ([Chapter] CrossDlcStart=1)", here, from, unit, to, to);
+}
 bool RunCpJump(const char *arg, char *o, size_t n) {
     char unit[64] = "", rest[16] = "", mode[16] = "";
     const int words = arg ? sscanf_s(arg, "%63s %15s %15s", unit, static_cast<unsigned>(sizeof(unit)), rest,
@@ -62460,10 +62523,13 @@ bool RunCpJump(const char *arg, char *o, size_t n) {
     BYTE cheatMode = 0;
     const bool flying = g_flight || (ReadByte(kCheatMode, &cheatMode) && cheatMode != 0);
     const char *off = flying ? "" : ";cheat.flight 0 ifon";   // 0.22.98 (GS6): only when unit.go turned flight on
+    char pre[48];
+    CrossDlcSteps(unit, menu, pre, sizeof(pre));   // 0.23.48 (CPX1): "" or "level.start dlcN 0;wait.nocine;"
     if (force)                               // 0.22.31
-        Out(steps, sizeof(steps), "save.backup kapitel;%s;wait.unit %s;player.goto %ld force%s", go, unit, intro, off);
+        Out(steps, sizeof(steps), "save.backup kapitel;%s%s;wait.unit %s;player.goto %ld force%s", pre, go, unit, intro,
+            off);
     else
-        Out(steps, sizeof(steps), "save.backup kapitel;%s;wait.unit %s;player.goto %ld%s", go, unit, intro, off);
+        Out(steps, sizeof(steps), "save.backup kapitel;%s%s;wait.unit %s;player.goto %ld%s", pre, go, unit, intro, off);
     Out(title, sizeof(title), "CP %ld (%s)", intro, unit);
     Log(1, "cp.jump %s %ld: %s (src=%s)", unit, intro, steps, ShotSource("cp.jump"));
     return ShortcutStart(steps, title, o, n);
@@ -64137,7 +64203,9 @@ bool CcpGoSteps(const CcpRow &r, bool viaCp, char *steps, size_t stepsSize, char
     }
     BYTE cheatMode = 0;
     const bool flying = g_flight || (ReadByte(kCheatMode, &cheatMode) && cheatMode != 0);
-    Out(steps, stepsSize, "save.backup kapitel;%s %s%s;wait.unit %s", menu ? "level.start" : "unit.go", r.unit,
+    char pre[48];
+    CrossDlcSteps(r.unit, menu, pre, sizeof(pre));   // 0.23.48 (CPX1): the cp.jump rule
+    Out(steps, stepsSize, "save.backup kapitel;%s%s %s%s;wait.unit %s", pre, menu ? "level.start" : "unit.go", r.unit,
         menu ? " 0" : "", r.unit);
     size_t used = strlen(steps);
     if ((viaCp || !havePos) && r.cp > 0) {
@@ -85533,6 +85601,7 @@ void ReadOptions(const char *dir) {
     g_flgGuard = OptInt(ini, "Cheat", "FlightLockGuard") != 0 ? 1 : 0;              // 0.22.80 (AB1a): default 1
     g_flgDrawGuard = OptInt(ini, "Cheat", "FlightDrawGuard") != 0 ? 1 : 0;          // 0.22.81 (AB1b): default 1
     InterlockedExchange(&g_chUnitFresh, OptInt(ini, "Chapter", "UnitFresh") != 0 ? 1 : 0);   // 0.22.58 (S1): default 0
+    InterlockedExchange(&g_chCrossDlc, OptInt(ini, "Chapter", "CrossDlcStart") != 0 ? 1 : 0);   // 0.23.48 (CPX1): default 1
     {                                        // 0.22.59 (R1 point 4): HintFile; 0.22.62 (S1 b): Hints / Actions
         const int hints = static_cast<int>(GetPrivateProfileIntA("Puzzle", "Hints", -1, ini));
         const int acts = static_cast<int>(GetPrivateProfileIntA("Puzzle", "Actions", -1, ini));
