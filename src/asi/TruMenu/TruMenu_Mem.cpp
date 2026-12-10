@@ -14,6 +14,10 @@
 //          chain of BigAlloc) of at least BigAllocMB is taken with VirtualAlloc outside the game heap and listed; a
 //          pass-through in the heap's free slot 0x851a44 (-> 0x598490) gives a listed pointer back with VirtualFree and
 //          passes every other pointer on. The two slots are the module's only writes.
+//   View (0.23.46, MEMO1) - mem.view / [Mem] View: a window "Memory / graphics" like the log / sound overlays (read only):
+//          stream units with state, main unit, Lara here, neighbours and "not entered yet", the heap and the largest
+//          possible block (traffic light), outside blocks, big requests, process memory, Lara's cell, the loaded stream
+//          groups, texture memory (D3D9 GetAvailableTextureMem), the load state (module Loading), the last unit changes.
 // Facts (static, tru.exe 6905b046, and two full dumps of the "Out of memory requesting" box, 2026-12-09 22:59 /
 // 2026-12-10 04:12; ENGINE "Main game heap", workspace docs\Befund-MEM1-1012.md):
 //   * the box comes from the main heap only: 0x5997b0 (aligned alloc, heap vtable 0x851a0c slot +0x60) and 0x597430
@@ -33,7 +37,11 @@
 // The walk runs on the game thread; other threads may allocate meanwhile - a head that does not chain ends the walk
 // ("walk stopped") and the line says so. About 5 000 chunks, two guarded reads each.
 #include "TruMenu_Module.h"
+#include <d3d9.h>                             // 0.23.46 (MEMO1): GetAvailableTextureMem (sub-module View, read only)
+#include <psapi.h>                            // 0.23.46: PROCESS_MEMORY_COUNTERS_EX (K32GetProcessMemoryInfo by name)
 #include <intrin.h>
+#include <ctype.h>
+#include <stdlib.h>
 #include <string.h>
 #include <stdio.h>
 
@@ -231,13 +239,14 @@ const MmCheck kBaChecks[] = {
 };
 const int kBaHookRows = 4;
 // terrain sections of the DLC 2 stream groups (converted PC DRMs, type 12 terrain; ids as in both dumps)
-struct BaKnown { DWORD id; const char *what; };
+// 0.23.46 (MEMO1): + group (the stream group's name) and mb (the terrain piece) for sub-module View
+struct BaKnown { DWORD id; const char *group; double mb; const char *what; };
 const BaKnown kBaKnown[] = {
-    {25113, "dlc2_goo_room stream group goo_room_all (17.39 MB, dump 2026-12-10 04:12)"},
-    {26684, "dlc2_machine_room stream group machine_room_all (17.72 MB, dump 2026-12-09 22:59)"},
-    {25795, "dlc2_ceremony_room stream group ceremony_room_all (11.45 MB)"},
-    {22735, "dlc2_hall_ceremony_goo stream group ceremony_goo_end (7.93 MB)"},
-    {22769, "dlc2_hall_machine_ceremony stream group machine_ceremony_end (7.01 MB)"},
+    {25113, "goo_room_all", 17.39, "dlc2_goo_room stream group goo_room_all (17.39 MB, dump 2026-12-10 04:12)"},
+    {26684, "machine_room_all", 17.72, "dlc2_machine_room stream group machine_room_all (17.72 MB, dump 2026-12-09 22:59)"},
+    {25795, "ceremony_room_all", 11.45, "dlc2_ceremony_room stream group ceremony_room_all (11.45 MB)"},
+    {22735, "ceremony_goo_end", 7.93, "dlc2_hall_ceremony_goo stream group ceremony_goo_end (7.93 MB)"},
+    {22769, "machine_ceremony_end", 7.01, "dlc2_hall_machine_ceremony stream group machine_ceremony_end (7.01 MB)"},
 };
 struct BaEntry {
     DWORD n, tick, heap, align, size, flags, result, cp, mainState;
@@ -660,6 +669,731 @@ void BaShort(const BaEntry &e, DWORD now, char *o, size_t n) {
         e.walked ? (e.fits ? "fits" : "does not fit") : "not walked", res, e.boWhy[0] ? "; BigOutside: " : "", e.boWhy);
 }
 
+// ---- sub-module View (0.23.46, MEMO1; workspace docs\Befund-MEMO1-1012.md) ----
+// The window "Speicher / Grafik" / "Memory / graphics" (mem.view, [Mem] View): read only. The game thread (MmTick) builds
+// a snapshot every [Mem] ViewRefreshMs - the stream unit table, the main unit's portal targets (core TmPortals), the
+// unit Lara stands in (core TmUnitHere, the position overlay's "(here: ...)") and her own unit (+0xe0, TmInstUnit), the
+// heap walk of sub-module Heap, BigOutside, the last big requests of BigAlloc, Lara's cell and the loaded stream groups,
+// the load state of module Loading; the process address space is walked with VirtualQuery in steps of 256 regions a
+// game frame (no hitch). The render thread draws the last snapshot and asks the device for GetAvailableTextureMem.
+// Facts (static, tru.exe 6905b046; ENGINE 4.1 "Stream unit table", "Cell stream lists", "Textures follow the MAIN
+// unit's cell"):
+//   * unit table 0xdbab40, 32 x 0xd8: +0 id, +4 state (0 free, 1 loading, 2 loaded, 4 dumping), +5 overlay, +6 flags
+//     (bit 0 resident), +0xc name; the main unit's id [0xe7f148] (game loop 0x5dfc88 compares it with player +0xe0).
+//   * loaded stream groups: vector {count [0x8aa5cc], entries [0x8aa5d4]} of 12-byte entries {record, scene, keep}
+//     (0x5b8e54); record +0xc = the group's name (0x5b8dc0). A unit's records: Level [e+8] +0x90 = T, [T+8] = records
+//     of 0x14 bytes, [[T]+0xc] = their count incl. record 0 (0x5b8f3e .. 0x5b8f6b) - a record's unit is the loaded unit
+//     whose range holds it.
+//   * Lara's cell [0xcdcc80] (written at 0x5b909c, only in the main unit's scene): SceneCell vtable 0x84df64, its record
+//     [[[cell+0x98]] + 0x50] (vf+0x14 = 0x559d00), its name [record] (0x5b9014 .. 0x5b901f).
+const DWORD kMvMainId = 0x00e7f148;           // GameTracker +0xc0: the main unit's id
+const DWORD kMvUnits = 0x00dbab40, kMvUnitsEnd = 0x00dbc640, kMvUnitStride = 0xd8;
+const DWORD kMvCell = 0x00cdcc80, kMvCellVt = 0x0084df64;
+const DWORD kMvSgCount = 0x008aa5cc, kMvSgEntries = 0x008aa5d4;
+const MmCheck kMvUnitChecks[] = {
+    {0x005c1b50, "56 8b742408 33c0 33d2 b940abdb00 8bff 80790402 7504 3931 7413 81c1d8000000 83c201 81f940c6db00"},
+    {0x005dfc88, "8b1548f1e700 3b90e0000000"},                // [0xe7f148] (main unit id) vs player +0xe0
+};
+const MmCheck kMvGroupChecks[] = {
+    {0x005b8ddc, "8b35d4a58a00 8b0dcca58a00"},                // vector entries [0x8aa5d4], count [0x8aa5cc]
+    {0x005b8e54, "8938 894804 895008"},                       // entry {record, scene, keep}, 12 bytes
+    {0x005b8dc0, "8b470c"},                                   // record +0xc = the group's name
+    {0x005b8f3e, "8b9790000000 85d2 7455 8b6a08"},            // Level +0x90 = T, [T+8] = records
+    {0x005b8f5a, "8b12 3b4a0c"},                              // [T] = header, +0xc = record count
+    {0x005b8f67, "8d4c8905 8d7c8d00"},                        // record = [T+8] + 0x14 * (index + 1)
+    {0x005b909c, "893580cccd00 e8d9fdffff"},                  // [0xcdcc80] = the cell, then collect 0x5b8e80
+    {0x0084df78, "009d5500"},                                 // SceneCell vtable 0x84df64 +0x14 = 0x559d00
+    {0x00559d00, "8b8198000000 85c0 7406 8b00 83c050"},       // its record [[[cell+0x98]] + 0x50]
+    {0x005b9014, "8b06 8b5014 8bce ffd2 8b00 8b00"},          // the cell's name = [record]
+};
+const int kMvUnitMax = 32, kMvMissMax = 8, kMvGroupMax = 48, kMvBigMax = 3, kMvHistMax = 8, kMvSeenMax = 128;
+const int kMvPortalMax = 256, kMvFileMax = 64, kMvVaStep = 256, kMvGroupLines = 12;
+struct MvUnit {
+    DWORD id;
+    int state, overlay;
+    WORD flags;
+    bool main, lara, here, neighbour, seenLevel, seenSession;
+    char name[48];
+};
+struct MvGroup { char name[64], unit[48]; double terrMb, fileMb; bool keep; };
+struct MvBig { DWORD n, tick, size; LONG section; bool walked, fits, outside, done; double before; };
+struct MvProc { bool ok; double vaFree, vaLargest, ws, priv, physFree; };
+struct MvSnap {
+    DWORD tick;
+    bool inLevel, unitsOk, hereOk, heapOk, walkOk, boOn, groupsOk, levelKnown, loadKnown;
+    MvUnit units[kMvUnitMax];
+    int unitN, freeN, missN, groupN, groupAll, bigN, loadOn;
+    char miss[kMvMissMax][48], mainName[48], here[48], lara[48], heapWhy[96], groupWhy[96];
+    double reserveMb, usedMb, freeMb, largestFree, room, possible, outsideMb, walkMs;
+    DWORD freeBlocks, blocks;
+    LONG outsideN, loads;
+    MvBig big[kMvBigMax];
+    MvProc proc;
+    DWORD cell, cellVt, loadEnd;
+    char cellName[64], cellUnit[48], cellGroup[64], loadKind[32];
+    MvGroup groups[kMvGroupMax];
+};
+struct MvHist { DWORD tick; char at[12], from[48], to[48]; double before, after; bool done; };
+struct MvSeen { char name[48]; bool level; };
+struct MvFile { char name[64]; double mb; };
+
+SRWLOCK g_mvLock = SRWLOCK_INIT;
+MvSnap g_mvSnap = {};                         // guarded by g_mvLock (game thread writes, render thread / items read)
+MvHist g_mvHist[kMvHistMax];                  // guarded by g_mvLock
+LONG g_mvHistN = 0;                           // guarded by g_mvLock
+volatile LONG g_mvOn = 0, g_mvPos = 2, g_mvRefresh = 500, g_mvParts = 15;   // [Mem] View / ViewPosition / ...
+bool g_mvUnitsOk = false, g_mvGroupsOk = false;
+char g_mvUnitsWhy[96] = "not checked", g_mvGroupsWhy[96] = "not checked";
+// game thread only
+MvSnap g_mvWork = {};
+DWORD g_mvAt = 0;
+MvSeen g_mvSeen[kMvSeenMax];
+int g_mvSeenN = 0;
+LONG g_mvLoadsSeen = -1;
+MvFile g_mvFiles[kMvFileMax];
+int g_mvFileN = 0;
+char g_mvExeDir[MAX_PATH] = "";
+DWORD g_mvVaAt = 0, g_mvVaDone = 0, g_mvVaMin = 0, g_mvVaMax = 0;
+double g_mvVaFree = 0.0, g_mvVaLargest = 0.0;
+MvProc g_mvProc = {};
+typedef BOOL (WINAPI *MvPmiFn)(HANDLE, PROCESS_MEMORY_COUNTERS *, DWORD);
+MvPmiFn g_mvPmi = nullptr;
+// statistics (build: game thread; draw / texture: render thread; read by mem.viewstate without a lock)
+volatile LONG g_mvBuilds = 0, g_mvDraws = 0;
+double g_mvBuildLast = 0.0, g_mvBuildMax = 0.0, g_mvBuildSum = 0.0, g_mvDrawLast = 0.0, g_mvDrawMax = 0.0;
+double g_mvTexMb = -1.0, g_mvTexMin = -1.0;
+DWORD g_mvTexAt = 0;
+LARGE_INTEGER g_mvFreq = {};
+
+double MvMsSince(const LARGE_INTEGER &t0) {
+    LARGE_INTEGER t1;
+    QueryPerformanceCounter(&t1);
+    return g_mvFreq.QuadPart ? 1000.0 * static_cast<double>(t1.QuadPart - t0.QuadPart) /
+                               static_cast<double>(g_mvFreq.QuadPart) : 0.0;
+}
+
+bool MvRowsOk(const MmCheck *rows, int n, char *why, size_t wn) {
+    int bad = 0;
+    DWORD firstBad = 0;
+    for (int i = 0; i < n; ++i) {
+        if (HexBytesAt(rows[i].at, rows[i].hex)) continue;
+        if (!bad) firstBad = rows[i].at;
+        ++bad;
+    }
+    if (bad) Out(why, wn, "%d of %d rows differ, first 0x%08lx", bad, n, firstBad);
+    else Out(why, wn, "ok");
+    return bad == 0;
+}
+
+void MvChecks() {
+    g_mvUnitsOk = MvRowsOk(kMvUnitChecks, static_cast<int>(_countof(kMvUnitChecks)), g_mvUnitsWhy, sizeof(g_mvUnitsWhy));
+    g_mvGroupsOk = MvRowsOk(kMvGroupChecks, static_cast<int>(_countof(kMvGroupChecks)), g_mvGroupsWhy,
+                            sizeof(g_mvGroupsWhy));
+    Log(g_mvUnitsOk && g_mvGroupsOk ? 1 : 0, "[Mem] View byte checks: units %s (unit table 0x5c1b50, main id 0x5dfc88), "
+        "stream groups / cell %s (10 rows: vector 0x5b8ddc / 0x5b8e54, name 0x5b8dc0, unit records 0x5b8f3e .. 0x5b8f67, "
+        "cell 0x5b909c, SceneCell 0x84df78 / 0x559d00, cell name 0x5b9014)", g_mvUnitsWhy, g_mvGroupsWhy);
+}
+
+// a name for the window: printable ASCII only
+void MvClean(char *s) {
+    for (; *s; ++s)
+        if (static_cast<unsigned char>(*s) < 32 || static_cast<unsigned char>(*s) > 126) *s = '?';
+}
+
+// ---- "entered" lists (game thread) ----
+int MvSeenFind(const char *name) {
+    for (int i = 0; i < g_mvSeenN; ++i)
+        if (!_stricmp(g_mvSeen[i].name, name)) return i;
+    return -1;
+}
+void MvSeenAdd(const char *name) {
+    if (!name || !name[0]) return;
+    int i = MvSeenFind(name);
+    if (i < 0) {
+        if (g_mvSeenN >= kMvSeenMax) return;
+        i = g_mvSeenN++;
+        strncpy_s(g_mvSeen[i].name, sizeof(g_mvSeen[i].name), name, _TRUNCATE);
+    }
+    g_mvSeen[i].level = true;
+}
+// a finished level load (module Loading) starts a new "entered in this level" list; false = module Loading is off
+bool MvLevelTick() {
+    int (*const state)(LONG *, DWORD *, char *, size_t) = g_loadState;
+    if (!state) return false;
+    LONG loads = 0;
+    DWORD endAt = 0;
+    char kind[32] = "";
+    if (state(&loads, &endAt, kind, sizeof(kind)) || loads == g_mvLoadsSeen) return true;
+    g_mvLoadsSeen = loads;
+    if (strcmp(kind, "level load")) return true;
+    for (int i = 0; i < g_mvSeenN; ++i) g_mvSeen[i].level = false;
+    return true;
+}
+
+// ---- units ----
+int MvUnitFind(const MvSnap &s, const char *name) {
+    for (int i = 0; i < s.unitN; ++i)
+        if (!_stricmp(s.units[i].name, name)) return i;
+    return -1;
+}
+void MvMissAdd(MvSnap *s, const char *name) {
+    for (int i = 0; i < s->missN; ++i)
+        if (!_stricmp(s->miss[i], name)) return;
+    if (s->missN < kMvMissMax) strncpy_s(s->miss[s->missN++], sizeof(s->miss[0]), name, _TRUNCATE);
+}
+// the main unit's stream portals: a loaded / loading target = neighbour, any other = listed as not loaded
+void MvNeighbours(MvSnap *s) {
+    static TmPortal ps[kMvPortalMax];
+    char why[96];
+    const int n = s->mainName[0] ? TmPortals(ps, kMvPortalMax, why, sizeof(why)) : -1;
+    for (int i = 0; i < n; ++i) {
+        if (_stricmp(ps[i].owner, s->mainName)) continue;
+        const int k = MvUnitFind(*s, ps[i].target);
+        if (k >= 0) s->units[k].neighbour = true;
+        else MvMissAdd(s, ps[i].target);
+    }
+}
+void MvMarks(MvSnap *s) {
+    if (s->inLevel) {
+        MvSeenAdd(s->mainName);
+        MvSeenAdd(s->lara);
+        if (s->hereOk) MvSeenAdd(s->here);
+    }
+    for (int i = 0; i < s->unitN; ++i) {
+        MvUnit &u = s->units[i];
+        u.lara = s->lara[0] && !_stricmp(u.name, s->lara);
+        u.here = s->hereOk && !_stricmp(u.name, s->here);
+        const int k = MvSeenFind(u.name);
+        u.seenSession = k >= 0;
+        u.seenLevel = k >= 0 && g_mvSeen[k].level;
+    }
+}
+void MvUnitsRead(MvSnap *s) {
+    s->unitsOk = g_mvUnitsOk;
+    if (!g_mvUnitsOk) return;
+    DWORD mainId = 0xffffffff, player = 0;
+    ReadDword(kMvMainId, &mainId);
+    if (s->inLevel && ReadDword(kPlayerPtr, &player) && player) TmInstUnit(player, s->lara, sizeof(s->lara));
+    char hereMain[48];
+    s->hereOk = s->inLevel && TmUnitHere(hereMain, sizeof(hereMain), s->here, sizeof(s->here)) && s->here[0];
+    for (DWORD e = kMvUnits; e < kMvUnitsEnd && s->unitN < kMvUnitMax; e += kMvUnitStride) {
+        DWORD id = 0, w = 0;
+        if (!ReadDword(e, &id) || !ReadDword(e + 4, &w)) continue;
+        const int state = static_cast<int>(w & 0xff);
+        if (!state) { ++s->freeN; continue; }
+        MvUnit &u = s->units[s->unitN++];
+        u.id = id;
+        u.state = state;
+        u.overlay = static_cast<int>((w >> 8) & 0xff);
+        u.flags = static_cast<WORD>(w >> 16);
+        if (!ReadString(e + 0xc, u.name, sizeof(u.name)) || !u.name[0]) Out(u.name, sizeof(u.name), "#%lu", id);
+        MvClean(u.name);
+        u.main = state == 2 && id == mainId;
+        if (u.main) strncpy_s(s->mainName, sizeof(s->mainName), u.name, _TRUNCATE);
+    }
+    MvNeighbours(s);
+    MvMarks(s);
+}
+
+// ---- heap, outside blocks, big requests (sub-modules Heap / BigOutside / BigAlloc) ----
+void MvHeapRead(MvSnap *s) {
+    s->boOn = g_boOn != 0;
+    s->outsideN = g_boLive;
+    s->outsideMb = BoLiveMb();
+    if (!g_mmOk) { Out(s->heapWhy, sizeof(s->heapWhy), "sub-module Heap: byte checks %s", g_mmWhy); return; }
+    MmStat st;
+    if (!MmHeader(&st, s->heapWhy, sizeof(s->heapWhy))) return;
+    MmWalk(&st);
+    s->heapOk = true;
+    s->walkOk = st.walkOk;
+    s->walkMs = st.ms;
+    s->reserveMb = Mb(static_cast<double>(st.resEnd - st.base));
+    s->usedMb = Mb(st.usedCtr);
+    s->freeMb = Mb(st.freeB);
+    s->freeBlocks = st.freeN;
+    s->blocks = st.blocks;
+    s->largestFree = Mb(st.largestFree);
+    s->room = Mb(st.room);
+    s->possible = s->largestFree > s->room ? s->largestFree : s->room;
+}
+void MvBigRead(MvSnap *s) {
+    AcquireSRWLockShared(&g_baLock);
+    const LONG count = g_baCount;
+    for (LONG k = 0; k < kMvBigMax && k < count && k < kBaRing; ++k) {
+        const BaEntry &e = g_baRing[(count - 1 - k) % kBaRing];
+        MvBig &b = s->big[s->bigN++];
+        b = MvBig{e.n, e.tick, e.size, e.section, e.walked, e.fits, e.outside, e.done, e.largestPossible};
+    }
+    ReleaseSRWLockShared(&g_baLock);
+}
+double MvPossibleNow() {                      // the largest block the heap can give now, MB; -1 = not readable
+    MmStat st;
+    char why[160];
+    if (!g_mmOk || !MmHeader(&st, why, sizeof(why))) return -1.0;
+    MmWalk(&st);
+    return Mb(st.largestFree > st.room ? st.largestFree : st.room);
+}
+
+// ---- process: address space in steps (VirtualQuery never faults), working set ----
+void MvVaPublish(DWORD now) {
+    MEMORYSTATUSEX ms = {};
+    ms.dwLength = sizeof(ms);
+    PROCESS_MEMORY_COUNTERS_EX pc = {};
+    pc.cb = sizeof(pc);
+    const bool pmi = g_mvPmi && g_mvPmi(GetCurrentProcess(), reinterpret_cast<PROCESS_MEMORY_COUNTERS *>(&pc), sizeof(pc));
+    g_mvProc.ok = true;
+    g_mvProc.vaFree = Mb(g_mvVaFree);
+    g_mvProc.vaLargest = Mb(g_mvVaLargest);
+    g_mvProc.ws = pmi ? Mb(static_cast<double>(pc.WorkingSetSize)) : -1.0;
+    g_mvProc.priv = pmi ? Mb(static_cast<double>(pc.PrivateUsage)) : -1.0;
+    g_mvProc.physFree = GlobalMemoryStatusEx(&ms) ? Mb(static_cast<double>(ms.ullAvailPhys)) : -1.0;
+    g_mvVaAt = 0;
+    g_mvVaDone = now | 1;
+}
+void MvVaStep(DWORD now) {
+    if (!g_mvVaAt) {
+        if (g_mvVaDone && now - g_mvVaDone < 2000) return;
+        g_mvVaAt = g_mvVaMin;
+        g_mvVaFree = g_mvVaLargest = 0.0;
+    }
+    for (int k = 0; k < kMvVaStep; ++k) {
+        MEMORY_BASIC_INFORMATION mbi;
+        if (g_mvVaAt >= g_mvVaMax || !VirtualQuery(reinterpret_cast<void *>(g_mvVaAt), &mbi, sizeof(mbi))) {
+            MvVaPublish(now);
+            return;
+        }
+        const DWORD next = reinterpret_cast<DWORD>(mbi.BaseAddress) + static_cast<DWORD>(mbi.RegionSize);
+        if (mbi.State == MEM_FREE) {
+            const double size = static_cast<double>(mbi.RegionSize);
+            g_mvVaFree += size;
+            if (size > g_mvVaLargest) g_mvVaLargest = size;
+        }
+        if (next <= g_mvVaAt) { MvVaPublish(now); return; }   // the top of the address space
+        g_mvVaAt = next;
+    }
+}
+
+// ---- cell and stream groups ----
+// the loaded unit whose stream-group records hold rec ("" = none)
+void MvRecordUnit(DWORD rec, char *o, size_t n) {
+    o[0] = 0;
+    for (DWORD e = kMvUnits; e < kMvUnitsEnd; e += kMvUnitStride) {
+        DWORD w = 0, level = 0, t = 0, recs = 0, hdr = 0, count = 0;
+        if (!ReadDword(e + 4, &w) || (w & 0xff) != 2 || !ReadDword(e + 8, &level) || !level ||
+            !ReadDword(level + 0x90, &t) || !t || !ReadDword(t + 8, &recs) || !recs || !ReadDword(t, &hdr) || !hdr ||
+            !ReadDword(hdr + 0xc, &count) || count > 4096)
+            continue;
+        if (rec < recs || (rec - recs) % 0x14 || (rec - recs) / 0x14 > count) continue;
+        if (ReadString(e + 0xc, o, n)) MvClean(o);
+        return;
+    }
+}
+void MvCellRead(MvSnap *s) {
+    if (!g_mvGroupsOk || !ReadDword(kMvCell, &s->cell) || !s->cell) return;
+    DWORD p = 0, q = 0, rec = 0, np = 0, gp = 0;
+    if (!ReadDword(s->cell, &s->cellVt) || s->cellVt != kMvCellVt) return;
+    if (!ReadDword(s->cell + 0x98, &p) || !p || !ReadDword(p, &q) || !q || !ReadDword(q + 0x50, &rec) || !rec) return;
+    if (ReadDword(rec, &np) && np && ReadString(np, s->cellName, sizeof(s->cellName))) MvClean(s->cellName);
+    if (ReadDword(rec + 0xc, &gp) && gp && ReadString(gp, s->cellGroup, sizeof(s->cellGroup))) MvClean(s->cellGroup);
+    MvRecordUnit(rec, s->cellUnit, sizeof(s->cellUnit));
+}
+// a stream group's terrain piece (kBaKnown, the DLC 2 halls), 0 = not known
+double MvTerrainMb(const char *group) {
+    for (const BaKnown &k : kBaKnown)
+        if (strstr(group, k.group)) return k.mb;
+    return 0.0;
+}
+// the DRM of a loose stream group (mods\streamgroups\<name>.drm next to tru.exe), MB; -1 = no file (bigfile / other
+// path); asked once per name
+double MvFileMb(const char *group) {
+    for (int i = 0; i < g_mvFileN; ++i)
+        if (!_stricmp(g_mvFiles[i].name, group)) return g_mvFiles[i].mb;
+    double mb = -1.0;
+    bool plain = group[0] != 0;
+    for (const char *c = group; *c; ++c)
+        if (!isalnum(static_cast<unsigned char>(*c)) && *c != '_' && *c != '-') plain = false;
+    char path[MAX_PATH];
+    WIN32_FILE_ATTRIBUTE_DATA fa;
+    Out(path, sizeof(path), "%smods\\streamgroups\\%s.drm", g_mvExeDir, group);
+    if (plain && g_mvExeDir[0] && GetFileAttributesExA(path, GetFileExInfoStandard, &fa))
+        mb = Mb(static_cast<double>(fa.nFileSizeLow) + 4294967296.0 * fa.nFileSizeHigh);
+    if (g_mvFileN < kMvFileMax) {
+        strncpy_s(g_mvFiles[g_mvFileN].name, sizeof(g_mvFiles[0].name), group, _TRUNCATE);
+        g_mvFiles[g_mvFileN++].mb = mb;
+    }
+    return mb;
+}
+void MvGroupsRead(MvSnap *s) {
+    s->groupsOk = g_mvGroupsOk;
+    if (!g_mvGroupsOk) { Out(s->groupWhy, sizeof(s->groupWhy), "byte checks %s", g_mvGroupsWhy); return; }
+    DWORD count = 0, entries = 0;
+    if (!ReadDword(kMvSgCount, &count) || count > 512 || !ReadDword(kMvSgEntries, &entries) || (count && !entries)) {
+        Out(s->groupWhy, sizeof(s->groupWhy), "vector not readable (count %lu)", count);
+        s->groupsOk = false;
+        return;
+    }
+    s->groupAll = static_cast<int>(count);
+    for (DWORD i = 0; i < count && s->groupN < kMvGroupMax; ++i) {
+        DWORD rec = 0, np = 0;
+        BYTE keep = 0;
+        MvGroup &g = s->groups[s->groupN];
+        if (!ReadDword(entries + 12 * i, &rec) || !rec || !ReadDword(rec + 0xc, &np) || !np ||
+            !ReadString(np, g.name, sizeof(g.name)) || !g.name[0])
+            continue;
+        MvClean(g.name);
+        g.keep = ReadByte(entries + 12 * i + 8, &keep) && keep;
+        MvRecordUnit(rec, g.unit, sizeof(g.unit));
+        g.terrMb = MvTerrainMb(g.name);
+        g.fileMb = MvFileMb(g.name);
+        ++s->groupN;
+    }
+}
+void MvLoadRead(MvSnap *s) {
+    int (*const state)(LONG *, DWORD *, char *, size_t) = g_loadState;
+    s->loadKnown = state != nullptr;
+    if (state) s->loadOn = state(&s->loads, &s->loadEnd, s->loadKind, sizeof(s->loadKind));
+}
+
+// ---- the snapshot (game thread) ----
+void MvBuild(DWORD now) {
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
+    MvSnap &s = g_mvWork;
+    memset(&s, 0, sizeof(s));
+    s.tick = now;
+    s.inLevel = InLevel();
+    s.levelKnown = MvLevelTick();
+    MvUnitsRead(&s);
+    MvHeapRead(&s);
+    MvBigRead(&s);
+    s.proc = g_mvProc;
+    MvCellRead(&s);
+    MvGroupsRead(&s);
+    MvLoadRead(&s);
+    AcquireSRWLockExclusive(&g_mvLock);
+    g_mvSnap = s;
+    ReleaseSRWLockExclusive(&g_mvLock);
+    const double ms = MvMsSince(t0);
+    g_mvBuildLast = ms;
+    g_mvBuildSum += ms;
+    if (ms > g_mvBuildMax) g_mvBuildMax = ms;
+    InterlockedIncrement(&g_mvBuilds);
+}
+
+// ---- unit change history (game thread, from MmTick) ----
+void MvHistAdd(const char *from, const char *to, DWORD now) {
+    double before = -1.0;
+    AcquireSRWLockShared(&g_mvLock);
+    if (g_mvOn && g_mvSnap.heapOk && now - g_mvSnap.tick < 1500) before = g_mvSnap.possible;
+    ReleaseSRWLockShared(&g_mvLock);
+    if (before < 0.0) before = MvPossibleNow();
+    SYSTEMTIME t;
+    GetLocalTime(&t);
+    MvHist h = {};
+    h.tick = now;
+    Out(h.at, sizeof(h.at), "%02u:%02u:%02u", t.wHour, t.wMinute, t.wSecond);
+    strncpy_s(h.from, sizeof(h.from), from[0] ? from : "-", _TRUNCATE);
+    strncpy_s(h.to, sizeof(h.to), to, _TRUNCATE);
+    h.before = before;
+    h.after = -1.0;
+    AcquireSRWLockExclusive(&g_mvLock);
+    g_mvHist[g_mvHistN % kMvHistMax] = h;
+    ++g_mvHistN;
+    ReleaseSRWLockExclusive(&g_mvLock);
+}
+// [Mem] DelayMs after a change: the value "after" (the new unit and its neighbours have loaded meanwhile)
+void MvHistTick(DWORD now) {
+    int open = -1;
+    AcquireSRWLockShared(&g_mvLock);
+    for (LONG k = 0; k < kMvHistMax && k < g_mvHistN; ++k) {
+        const MvHist &h = g_mvHist[(g_mvHistN - 1 - k) % kMvHistMax];
+        if (!h.done && now - h.tick >= static_cast<DWORD>(g_mmDelay)) open = (g_mvHistN - 1 - k) % kMvHistMax;
+    }
+    ReleaseSRWLockShared(&g_mvLock);
+    if (open < 0) return;
+    const double after = MvPossibleNow();
+    AcquireSRWLockExclusive(&g_mvLock);
+    g_mvHist[open].after = after;
+    g_mvHist[open].done = true;
+    ReleaseSRWLockExclusive(&g_mvLock);
+}
+
+void MvTick(DWORD now) {
+    if (!g_mvOn) return;
+    MvVaStep(now);
+    if (g_mvAt && now - g_mvAt < static_cast<DWORD>(g_mvRefresh)) return;
+    g_mvAt = now | 1;
+    MvBuild(now);
+}
+
+// ---- drawing (render thread) ----
+const ImVec4 kMvWhite(0.95f, 0.95f, 0.95f, 1.0f), kMvGrey(0.65f, 0.65f, 0.65f, 1.0f), kMvHead(1.0f, 0.85f, 0.55f, 1.0f);
+const ImVec4 kMvRed(1.0f, 0.38f, 0.32f, 1.0f), kMvYellow(1.0f, 0.85f, 0.30f, 1.0f), kMvGreen(0.45f, 0.90f, 0.45f, 1.0f);
+const ImVec4 kMvOrange(1.0f, 0.6f, 0.2f, 1.0f), kMvCyan(0.50f, 0.85f, 1.0f, 1.0f), kMvViolet(0.80f, 0.60f, 1.0f, 1.0f);
+
+double MvRedMb() {                            // the largest known terrain piece (17.72 MB): below = red
+    double mb = 0.0;
+    for (const BaKnown &k : kBaKnown)
+        if (k.mb > mb) mb = k.mb;
+    return mb;
+}
+ImVec4 MvLight(double mb) {
+    if (mb < MvRedMb()) return kMvRed;
+    return mb < static_cast<double>(g_mmWarnMb) ? kMvYellow : kMvGreen;
+}
+const char *MvStateName(int state, bool de) {
+    switch (state) {
+    case 1: return de ? "l\303\244dt" : "loading";
+    case 2: return de ? "geladen" : "loaded";
+    case 4: return de ? "wird entladen" : "dumping";
+    default: return "?";
+    }
+}
+int MvRank(const MvUnit &u) {
+    if (u.main) return 0;
+    if (u.here || u.lara) return 1;
+    if (u.neighbour) return 2;
+    return u.state == 1 ? 3 : 4;
+}
+ImVec4 MvUnitColour(const MvUnit &u) {
+    if (u.here && !u.main) return kMvOrange;
+    if (u.main) return kMvWhite;
+    if (u.state == 1) return kMvYellow;
+    if (u.state == 4 || u.overlay || (u.flags & 1)) return kMvGrey;
+    return u.neighbour ? kMvCyan : kMvWhite;
+}
+void MvTagAdd(char *o, size_t n, const char *tag) {
+    const size_t len = strlen(o);
+    Out(o + len, n - len, "%s%s", len ? ", " : "", tag);
+}
+void MvUnitTags(const MvUnit &u, bool de, char *o, size_t n) {
+    o[0] = 0;
+    if (u.main) MvTagAdd(o, n, de ? "Haupt" : "main");
+    if (u.here) MvTagAdd(o, n, de ? "Lara hier" : "Lara here");
+    if (u.lara && !u.main) MvTagAdd(o, n, "Lara +0xe0");
+    if (u.neighbour) MvTagAdd(o, n, de ? "Nachbar" : "neighbour");
+    if (u.overlay) MvTagAdd(o, n, "Overlay");
+    if (u.flags & 1) MvTagAdd(o, n, "resident");
+}
+void MvDrawUnit(const MvSnap &v, const MvUnit &u, bool de) {
+    char tags[96];
+    MvUnitTags(u, de, tags, sizeof(tags));
+    ImGui::TextColored(MvUnitColour(u), "%s  %s%s%s%s", u.name, MvStateName(u.state, de), tags[0] ? "  (" : "", tags,
+                       tags[0] ? ")" : "");
+    if (u.state != 2 || u.overlay || (u.flags & 1) || u.seenLevel || !v.inLevel) return;
+    ImGui::SameLine(0.0f, 6.0f);
+    if (!u.seenSession) ImGui::TextColored(kMvViolet, de ? "nie betreten" : "never entered");
+    else ImGui::TextColored(kMvViolet, de ? "in diesem Level nicht betreten" : "not entered in this level");
+}
+void MvDrawUnits(const MvSnap &v, bool de) {
+    if (!v.unitsOk) { ImGui::TextColored(kMvGrey, de ? "Bereiche: aus (%s)" : "Units: off (%s)", g_mvUnitsWhy); return; }
+    int loaded = 0, loading = 0;
+    for (int i = 0; i < v.unitN; ++i) {
+        if (v.units[i].state == 2) ++loaded;
+        if (v.units[i].state == 1) ++loading;
+    }
+    ImGui::TextColored(kMvHead, de ? "Bereiche: %d geladen, %d laden, %d frei (von 32)%s" :
+                       "Units: %d loaded, %d loading, %d free (of 32)%s", loaded, loading, v.freeN,
+                       v.levelKnown ? "" : (de ? "  [Level-Start unbekannt: Modul Loading aus]" :
+                                                 "  [level start unknown: module Loading off]"));
+    for (int rank = 0; rank <= 4; ++rank)
+        for (int i = 0; i < v.unitN; ++i)
+            if (MvRank(v.units[i]) == rank) MvDrawUnit(v, v.units[i], de);
+    if (!v.missN) return;
+    char list[400] = "";
+    for (int i = 0; i < v.missN; ++i) MvTagAdd(list, sizeof(list), v.miss[i]);
+    ImGui::TextColored(kMvGrey, de ? "Portal-Ziele nicht geladen: %s" : "Portal targets not loaded: %s", list);
+}
+void MvDrawBig(const MvBig &b, bool de) {
+    char what[64] = "";
+    for (const BaKnown &k : kBaKnown)
+        if (b.section >= 0 && k.id == static_cast<DWORD>(b.section)) Out(what, sizeof(what), " %s", k.group);
+    if (!what[0] && b.section >= 0) Out(what, sizeof(what), de ? " Gel\303\244nde %ld" : " terrain %ld", b.section);
+    const char *verdict = !b.done ? (de ? "offen / Fehler" : "pending / box") :
+                          b.outside ? (de ? "au\303\237erhalb" : "outside") :
+                          !b.walked ? (de ? "gegeben" : "given") :
+                          b.fits ? (de ? "passte" : "fitted") : (de ? "passte NICHT" : "did NOT fit");
+    ImGui::TextColored(b.walked && !b.fits && !b.outside ? kMvRed : kMvWhite, de ?
+                       "  #%lu vor %.0f s: %.2f MB%s, davor %.2f MB -> %s" : "  #%lu %.0f s ago: %.2f MB%s, before %.2f MB -> %s",
+                       b.n, (GetTickCount() - b.tick) / 1000.0, Mb(b.size), what, b.before, verdict);
+}
+void MvDrawProc(const MvProc &p, bool de) {
+    if (!p.ok) { ImGui::TextColored(kMvGrey, de ? "Prozess: Adressraum wird gelesen ..." : "Process: reading the address space ..."); return; }
+    ImGui::TextColored(kMvWhite, de ? "Prozess: Adressraum frei %.0f MB, gr\303\266\303\237ter Bereich %.0f MB; Arbeitsspeicher "
+                       "%.0f MB (privat %.0f MB); System frei %.0f MB" : "Process: address space free %.0f MB, largest range "
+                       "%.0f MB; working set %.0f MB (private %.0f MB); system free %.0f MB", p.vaFree, p.vaLargest, p.ws,
+                       p.priv, p.physFree);
+}
+void MvDrawMemory(const MvSnap &v, bool de) {
+    if (!v.heapOk) {
+        ImGui::TextColored(kMvGrey, de ? "Spiel-Heap: %s" : "Game heap: %s", v.heapWhy);
+    } else {
+        ImGui::TextColored(kMvHead, de ? "Spiel-Heap %.0f MB: belegt %.1f MB in %lu Bl\303\266cken, frei %.1f MB in %lu L\303\274cken%s"
+                           : "Game heap %.0f MB: in use %.1f MB in %lu blocks, free %.1f MB in %lu gaps%s", v.reserveMb,
+                           v.usedMb, v.blocks, v.freeMb, v.freeBlocks, v.walkOk ? "" : (de ? " (Lauf gestoppt)" : " (walk stopped)"));
+        ImGui::TextColored(MvLight(v.possible), de ? "gr\303\266\303\237ter m\303\266glicher Block %.2f MB (L\303\274cke %.2f, oben "
+                           "frei %.2f) - DLC-2-Hallen brauchen bis %.2f MB" : "largest possible block %.2f MB (gap %.2f, top "
+                           "%.2f) - the DLC 2 halls need up to %.2f MB", v.possible, v.largestFree, v.room, MvRedMb());
+    }
+    if (v.boOn || v.outsideN)
+        ImGui::TextColored(kMvWhite, de ? "au\303\237erhalb des Heaps (BigOutside %s): %ld Bl\303\266cke, %.2f MB" :
+                           "outside the heap (BigOutside %s): %ld blocks, %.2f MB", v.boOn ? (de ? "an" : "on") :
+                           (de ? "aus" : "off"), v.outsideN, v.outsideMb);
+    if (v.bigN) ImGui::TextColored(kMvGrey, de ? "letzte gro\303\237e Anforderungen:" : "last big requests:");
+    for (int i = 0; i < v.bigN; ++i) MvDrawBig(v.big[i], de);
+    MvDrawProc(v.proc, de);
+}
+void MvDrawGroup(const MvGroup &g, bool de) {
+    char size[80] = "";
+    if (g.terrMb > 0.0) Out(size, sizeof(size), de ? "  Gel\303\244nde %.2f MB" : "  terrain %.2f MB", g.terrMb);
+    if (g.fileMb >= 0.0) {
+        const size_t len = strlen(size);
+        Out(size + len, sizeof(size) - len, de ? "  Datei %.2f MB" : "  file %.2f MB", g.fileMb);
+    }
+    ImGui::TextColored(g.terrMb >= MvRedMb() ? kMvYellow : kMvWhite, "  %s  [%s]%s", g.name, g.unit[0] ? g.unit : "?", size);
+}
+void MvDrawLoad(const MvSnap &v, bool de) {
+    if (!v.loadKnown) { ImGui::TextColored(kMvGrey, de ? "Laden: Modul Loading aus" : "Loading: module Loading off"); return; }
+    if (v.loadOn) { ImGui::TextColored(kMvYellow, de ? "Laden: l\303\244uft (#%ld)" : "Loading: running (#%ld)", v.loads); return; }
+    if (!v.loads) { ImGui::TextColored(kMvGrey, de ? "Laden: noch keins" : "Loading: none yet"); return; }
+    ImGui::TextColored(kMvGrey, de ? "Laden: zuletzt #%ld %s, vor %.0f s" : "Loading: last #%ld %s, %.0f s ago", v.loads,
+                       v.loadKind, (GetTickCount() - v.loadEnd) / 1000.0);
+}
+void MvDrawGraphics(const MvSnap &v, bool de) {
+    if (!v.cell) ImGui::TextColored(kMvHead, de ? "Laras Zelle: keine" : "Lara's cell: none");
+    else if (v.cellVt != kMvCellVt) ImGui::TextColored(kMvHead, de ? "Laras Zelle: 0x%08lx (Klasse 0x%08lx)" :
+                                                       "Lara's cell: 0x%08lx (class 0x%08lx)", v.cell, v.cellVt);
+    else ImGui::TextColored(kMvHead, de ? "Laras Zelle: %s  [%s]%s%s" : "Lara's cell: %s  [%s]%s%s",
+                            v.cellName[0] ? v.cellName : "?", v.cellUnit[0] ? v.cellUnit : "?", v.cellGroup[0] ? "  -> " : "",
+                            v.cellGroup);
+    if (!v.groupsOk) {
+        ImGui::TextColored(kMvGrey, de ? "Stream-Groups: %s" : "Stream groups: %s", v.groupWhy);
+    } else {
+        ImGui::TextColored(kMvHead, de ? "Stream-Groups geladen: %d" : "Stream groups loaded: %d", v.groupAll);
+        for (int i = 0; i < v.groupN && i < kMvGroupLines; ++i) MvDrawGroup(v.groups[i], de);
+        if (v.groupAll > kMvGroupLines) ImGui::TextColored(kMvGrey, de ? "  ... %d weitere (mem.viewlog)" :
+                                                            "  ... %d more (mem.viewlog)", v.groupAll - kMvGroupLines);
+    }
+    if (g_mvTexMb >= 0.0)
+        ImGui::TextColored(kMvWhite, de ? "Texturspeicher frei (D3D9-Sch\303\244tzung): %.0f MB (kleinster %.0f MB)" :
+                           "Texture memory free (D3D9 estimate): %.0f MB (lowest %.0f MB)", g_mvTexMb, g_mvTexMin);
+    MvDrawLoad(v, de);
+}
+void MvDrawHistory(const MvHist *h, LONG count, bool de) {
+    ImGui::TextColored(kMvHead, de ? "Verlauf Bereichswechsel (gr\303\266\303\237ter m\303\266glicher Block davor -> danach):" :
+                       "Unit changes (largest possible block before -> after):");
+    if (!count) { ImGui::TextColored(kMvGrey, de ? "  noch keiner" : "  none yet"); return; }
+    for (LONG k = 0; k < kMvHistMax && k < count; ++k) {
+        const MvHist &e = h[(count - 1 - k) % kMvHistMax];
+        char after[24] = "...";
+        if (e.done) Out(after, sizeof(after), "%.2f MB", e.after);
+        ImGui::TextColored(e.done ? MvLight(e.after) : kMvGrey, "  %s %s -> %s: %.2f MB -> %s", e.at, e.from, e.to, e.before,
+                           after);
+    }
+}
+// render thread, every RefreshMs: the device's estimate (read only)
+void MvTexTick(void *device) {
+    const DWORD now = GetTickCount();
+    if (!device || (g_mvTexAt && now - g_mvTexAt < static_cast<DWORD>(g_mvRefresh))) return;
+    g_mvTexAt = now | 1;
+    const double mb = static_cast<IDirect3DDevice9 *>(device)->GetAvailableTextureMem() / 1048576.0;
+    g_mvTexMb = mb;
+    if (g_mvTexMin < 0.0 || mb < g_mvTexMin) g_mvTexMin = mb;
+}
+bool MvWant() { return g_mvOn != 0; }
+void MvDraw(void *device) {
+    LARGE_INTEGER t0;
+    QueryPerformanceCounter(&t0);
+    MvTexTick(device);
+    static MvSnap v;
+    static MvHist hist[kMvHistMax];
+    AcquireSRWLockShared(&g_mvLock);
+    v = g_mvSnap;
+    memcpy(hist, g_mvHist, sizeof(hist));
+    const LONG histN = g_mvHistN;
+    ReleaseSRWLockShared(&g_mvLock);
+    const bool de = g_qbLang == 0;
+    const LONG pos = g_mvPos, parts = g_mvParts;
+    ImGuiViewport *vp = ImGui::GetMainViewport();
+    const bool right = pos == 2 || pos == 3, bottom = pos == 0 || pos == 3;
+    ImGui::SetNextWindowPos(ImVec2(right ? vp->WorkPos.x + vp->WorkSize.x - 10.0f : vp->WorkPos.x + 10.0f,
+                                   bottom ? vp->WorkPos.y + vp->WorkSize.y - 10.0f : vp->WorkPos.y + 10.0f),
+                            ImGuiCond_Always, ImVec2(right ? 1.0f : 0.0f, bottom ? 1.0f : 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.45f);
+    ImGui::SetNextWindowSizeConstraints(ImVec2(0.0f, 0.0f), ImVec2(vp->WorkSize.x * 0.6f, vp->WorkSize.y * 0.95f));
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoInputs | ImGuiWindowFlags_NoNav |
+                                   ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoFocusOnAppearing |
+                                   ImGuiWindowFlags_NoSavedSettings;
+    if (ImGui::Begin("##TruMemView", nullptr, flags)) {
+        const DWORD age = v.tick ? (GetTickCount() - v.tick) / 1000 : 0;
+        if (!v.tick) ImGui::TextColored(kMvGrey, de ? "Speicher / Grafik - noch keine Daten (Spiel-Faden)" :
+                                        "Memory / graphics - no data yet (game thread)");
+        else if (age >= 2) ImGui::TextColored(kMvYellow, de ? "Stand vor %lu s (Spiel-Faden steht, z. B. Ladebild)" :
+                                              "%lu s old (game thread stands, e.g. loading screen)", age);
+        if (v.tick && (parts & 1)) MvDrawUnits(v, de);
+        if (v.tick && (parts & 2)) MvDrawMemory(v, de);
+        if (v.tick && (parts & 4)) MvDrawGraphics(v, de);
+        if (parts & 8) MvDrawHistory(hist, histN, de);
+        ImGui::TextColored(kMvGrey, de ? "Aktualisierung %.2f ms (max %.2f) alle %ld ms, Zeichnen %.2f ms" :
+                           "update %.2f ms (max %.2f) every %ld ms, drawing %.2f ms", g_mvBuildLast, g_mvBuildMax,
+                           static_cast<LONG>(g_mvRefresh), g_mvDrawLast);
+    }
+    ImGui::End();
+    const double ms = MvMsSince(t0);
+    g_mvDrawLast = ms;
+    if (ms > g_mvDrawMax) g_mvDrawMax = ms;
+    InterlockedIncrement(&g_mvDraws);
+}
+
+// ---- the same as [Mem] view lines (mem.viewlog) ----
+void MvLogUnits(const MvSnap &v) {
+    char line[1600] = "";
+    for (int i = 0; i < v.unitN; ++i) {
+        const MvUnit &u = v.units[i];
+        char tags[96], one[200];
+        MvUnitTags(u, false, tags, sizeof(tags));
+        Out(one, sizeof(one), "%s %s%s%s%s%s", u.name, MvStateName(u.state, false), tags[0] ? " (" : "", tags,
+            tags[0] ? ")" : "", u.state == 2 && !u.overlay && !(u.flags & 1) && !u.seenLevel && v.inLevel ?
+            (u.seenSession ? " not entered in this level" : " never entered") : "");
+        MvTagAdd(line, sizeof(line), one);
+    }
+    Log(1, "[Mem] view units (%d, %d free; units %s): %s", v.unitN, v.freeN, g_mvUnitsWhy, line[0] ? line : "-");
+    line[0] = 0;
+    for (int i = 0; i < v.missN; ++i) MvTagAdd(line, sizeof(line), v.miss[i]);
+    if (v.missN) Log(1, "[Mem] view portal targets of the main unit not loaded: %s", line);
+}
+void MvLogGroups(const MvSnap &v) {
+    char line[2400] = "";
+    for (int i = 0; i < v.groupN; ++i) {
+        const MvGroup &g = v.groups[i];
+        char one[160];
+        Out(one, sizeof(one), "%s [%s] terrain %.2f MB file %.2f MB%s", g.name, g.unit[0] ? g.unit : "?", g.terrMb,
+            g.fileMb, g.keep ? "" : " (not kept)");
+        MvTagAdd(line, sizeof(line), one);
+    }
+    Log(1, "[Mem] view cell 0x%08lx (class 0x%08lx) %s [%s] group %s; stream groups %d (%s): %s", v.cell, v.cellVt,
+        v.cellName[0] ? v.cellName : "-", v.cellUnit[0] ? v.cellUnit : "-", v.cellGroup[0] ? v.cellGroup : "-", v.groupAll,
+        v.groupsOk ? "ok" : v.groupWhy, line[0] ? line : "-");
+}
+void MvLogAll(const MvSnap &v, const MvHist *h, LONG histN) {
+    MvLogUnits(v);
+    if (v.heapOk)
+        Log(1, "[Mem] view heap %.0f MB: in use %.1f MB in %lu blocks, free %.1f MB in %lu gaps, largest gap %.2f MB, top "
+            "%.2f MB, largest possible %.2f MB (walk %s, %.2f ms); outside %ld blocks %.2f MB (BigOutside %s)", v.reserveMb,
+            v.usedMb, v.blocks, v.freeMb, v.freeBlocks, v.largestFree, v.room, v.possible, v.walkOk ? "ok" : "stopped",
+            v.walkMs, v.outsideN, v.outsideMb, v.boOn ? "on" : "off");
+    else Log(1, "[Mem] view heap: %s", v.heapWhy);
+    Log(1, "[Mem] view process: address space free %.0f MB, largest range %.0f MB, working set %.0f MB, private %.0f MB, "
+        "system free %.0f MB (%s); texture memory free %.0f MB (D3D9 estimate, lowest %.0f MB)", v.proc.vaFree,
+        v.proc.vaLargest, v.proc.ws, v.proc.priv, v.proc.physFree, v.proc.ok ? "read" : "not read yet", g_mvTexMb, g_mvTexMin);
+    MvLogGroups(v);
+    for (LONG k = 0; k < kMvHistMax && k < histN; ++k) {
+        const MvHist &e = h[(histN - 1 - k) % kMvHistMax];
+        Log(1, "[Mem] view unit change %s %s -> %s: largest possible %.2f MB before -> %.2f MB after%s", e.at, e.from, e.to,
+            e.before, e.after, e.done ? "" : " (pending)");
+    }
+}
+
 // ---- items ----
 bool RunMmHeap(const char *arg, char *o, size_t n) {
     (void)arg;
@@ -737,8 +1471,94 @@ bool RunBoOn(const char *arg, char *o, size_t n) {
     return ok;
 }
 void ValBoOn(char *o, size_t n) { Out(o, n, "%d", g_boOn ? 1 : 0); }
+// 0.23.46 (MEMO1): sub-module View
+const char *const kMvPosNames[] = {"bottom left", "top left", "top right", "bottom right"};
+void ValMvView(char *o, size_t n) { Out(o, n, "%d", g_mvOn ? 1 : 0); }
+bool RunMvView(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_mvOn != 0);
+    if (on && !g_mvOn) {                      // fresh numbers for every switch-on
+        g_mvAt = 0;
+        g_mvBuildMax = g_mvDrawMax = 0.0;
+    }
+    InterlockedExchange(&g_mvOn, on ? 1 : 0);
+    IniKeepInt("Mem", "View", on ? 1 : 0);
+    Out(o, n, "mem.view %d: %s", on ? 1 : 0, on ? "the window Memory / graphics (read only)" : "window off");
+    return true;
+}
+void ValMvPos(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_mvPos)); }
+bool RunMvPos(const char *arg, char *o, size_t n) {
+    const LONG v = arg && *arg ? strtol(arg, nullptr, 10) : (g_mvPos + 1) % 4;
+    if (v < 0 || v > 3) { Out(o, n, "err mem.viewpos: 0 bottom left, 1 top left, 2 top right, 3 bottom right"); return false; }
+    InterlockedExchange(&g_mvPos, v);
+    IniKeepInt("Mem", "ViewPosition", v);
+    Out(o, n, "mem.viewpos %ld: %s", v, kMvPosNames[v]);
+    return true;
+}
+void ValMvParts(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_mvParts)); }
+// no argument: all -> units -> memory -> graphics -> history -> all (any other mix -> all)
+LONG MvNextParts(LONG now) {
+    if (now == 15) return 1;
+    return now == 1 || now == 2 || now == 4 ? now * 2 : 15;
+}
+bool RunMvParts(const char *arg, char *o, size_t n) {
+    const LONG v = arg && *arg ? strtol(arg, nullptr, 10) : MvNextParts(g_mvParts);
+    if (v < 1 || v > 15) { Out(o, n, "err mem.viewparts: 1 .. 15 (1 units, 2 memory, 4 graphics, 8 history)"); return false; }
+    InterlockedExchange(&g_mvParts, v);
+    IniKeepInt("Mem", "ViewParts", v);
+    Out(o, n, "mem.viewparts %ld:%s%s%s%s", v, v & 1 ? " units" : "", v & 2 ? " memory" : "", v & 4 ? " graphics" : "",
+        v & 8 ? " history" : "");
+    return true;
+}
+void ValMvState(char *o, size_t n) {
+    const LONG builds = g_mvBuilds;
+    Out(o, n, "window %s (%s, parts %ld, every %ld ms); update %.2f ms (mean %.2f, max %.2f, %ld updates), drawing %.2f ms "
+        "(max %.2f); checks units %s, stream groups / cell %s; texture memory free %.0f MB (lowest %.0f)",
+        g_mvOn ? "on" : "off", kMvPosNames[g_mvPos & 3], static_cast<LONG>(g_mvParts), static_cast<LONG>(g_mvRefresh),
+        g_mvBuildLast, builds ? g_mvBuildSum / builds : 0.0, g_mvBuildMax, builds, g_mvDrawLast, g_mvDrawMax, g_mvUnitsWhy,
+        g_mvGroupsWhy, g_mvTexMb, g_mvTexMin);
+}
+bool RunMvLog(const char *arg, char *o, size_t n) {
+    (void)arg;
+    static MvSnap v;
+    static MvHist hist[kMvHistMax];
+    AcquireSRWLockShared(&g_mvLock);
+    v = g_mvSnap;
+    memcpy(hist, g_mvHist, sizeof(hist));
+    const LONG histN = g_mvHistN;
+    ReleaseSRWLockShared(&g_mvLock);
+    if (!v.tick) { Out(o, n, "mem.viewlog: no snapshot yet (mem.view 1 first)"); return false; }
+    MvLogAll(v, hist, histN);
+    char state[400];
+    ValMvState(state, sizeof(state));
+    Out(o, n, "mem.viewlog: [Mem] view lines written (snapshot %.1f s old); %s", (GetTickCount() - v.tick) / 1000.0, state);
+    return true;
+}
 
 // ---- module hooks ----
+// 0.23.46 (MEMO1): sub-module View - checks, the address-space range, the working-set call, the window hooks
+void MvStart() {
+    QueryPerformanceFrequency(&g_mvFreq);
+    MvChecks();
+    SYSTEM_INFO si;
+    GetSystemInfo(&si);
+    g_mvVaMin = reinterpret_cast<DWORD>(si.lpMinimumApplicationAddress);
+    g_mvVaMax = reinterpret_cast<DWORD>(si.lpMaximumApplicationAddress);
+    HMODULE k32 = GetModuleHandleW(L"kernel32.dll");
+    g_mvPmi = k32 ? reinterpret_cast<MvPmiFn>(GetProcAddress(k32, "K32GetProcessMemoryInfo")) : nullptr;
+    char path[MAX_PATH];
+    const DWORD len = GetModuleFileNameA(nullptr, path, MAX_PATH);
+    char *slash = len && len < MAX_PATH ? strrchr(path, '\\') : nullptr;
+    if (slash) {
+        slash[1] = 0;
+        strncpy_s(g_mvExeDir, sizeof(g_mvExeDir), path, _TRUNCATE);
+    }
+    g_memViewWant = MvWant;
+    g_memViewDraw = MvDraw;
+    Log(1, "0.23.46 module Mem: View %s (mem.view, [Mem] ViewPosition %ld, ViewRefreshMs %ld, ViewParts %ld); address "
+        "space 0x%08lx .. 0x%08lx, working set %s", g_mvOn ? "on" : "off", static_cast<LONG>(g_mvPos),
+        static_cast<LONG>(g_mvRefresh), static_cast<LONG>(g_mvParts), g_mvVaMin, g_mvVaMax,
+        g_mvPmi ? "K32GetProcessMemoryInfo" : "not available");
+}
 void MmReadOptions(const char *ini) {
     InterlockedExchange(&g_mmLog, OptInt(ini, "Mem", "Log") ? 1 : 0);
     LONG v = OptInt(ini, "Mem", "DelayMs");
@@ -749,7 +1569,14 @@ void MmReadOptions(const char *ini) {
     v = OptInt(ini, "Mem", "BigAllocMB");
     g_baMb = v < 1 || v > 256 ? 8 : v;
     g_boReadOn = OptInt(ini, "Mem", "BigOutside") != 0;
-    if (!g_baOk) return;                      // settings.reset after the start (before MmStart: g_baOk still false)
+    InterlockedExchange(&g_mvOn, OptInt(ini, "Mem", "View") ? 1 : 0);   // 0.23.46 (MEMO1): sub-module View
+    v = OptInt(ini, "Mem", "ViewPosition");
+    InterlockedExchange(&g_mvPos, v < 0 || v > 3 ? 2 : v);
+    v = OptInt(ini, "Mem", "ViewRefreshMs");
+    InterlockedExchange(&g_mvRefresh, v < 100 || v > 5000 ? 500 : v);
+    v = OptInt(ini, "Mem", "ViewParts");
+    InterlockedExchange(&g_mvParts, v < 1 || v > 15 ? 15 : v);
+    if (!g_baOk) return;                     // settings.reset after the start (before MmStart: g_baOk still false)
     BaSlot(g_baLog != 0 || g_boOn != 0);
     if (g_boOk) BoSwitch(g_boReadOn);
 }
@@ -760,6 +1587,7 @@ void MmStart() {
     BaTextRange();
     if (g_baOk && g_baLog) BaSlot(true);
     if (g_boOk && g_boReadOn) BoSwitch(true);
+    MvStart();                                // 0.23.46 (MEMO1): sub-module View
     char outside[160];
     BoText(outside, sizeof(outside));
     Log(1, "0.23.38 module Mem: mem.heap %s; [Mem] Log %ld, DelayMs %ld, WarnMB %ld; 0.23.40 BigAlloc %s, hook %s, "
@@ -768,6 +1596,8 @@ void MmStart() {
         g_baMb, g_baTextLo, g_baTextHi, outside);
 }
 void MmShutdown() {
+    g_memViewWant = nullptr;                  // 0.23.46 (MEMO1): no window after the unload
+    g_memViewDraw = nullptr;
     if (g_baIn) BaSlot(false);
     InterlockedExchange(&g_boOn, 0);
     if (!g_boFreeIn) return;
@@ -777,8 +1607,10 @@ void MmShutdown() {
 }
 // game thread: the unit name twice a second; a change arms one line g_mmDelay later
 void MmTick() {
-    if (!g_mmOk) return;
     const DWORD now = GetTickCount();
+    MvTick(now);                              // 0.23.46 (MEMO1): sub-module View, also without the heap checks
+    if (!g_mmOk) return;
+    MvHistTick(now);
     if (g_mmPendAt && static_cast<LONG>(now - g_mmPendAt) >= 0) {
         g_mmPendAt = 0;
         char o[400];
@@ -791,10 +1623,12 @@ void MmTick() {
     CurrentUnit(unit, sizeof(unit));
     if (!unit[0] || !strcmp(unit, g_mmUnit)) return;
     Out(g_mmPendWhy, sizeof(g_mmPendWhy), "unit %s -> %s", g_mmUnit[0] ? g_mmUnit : "-", unit);
+    MvHistAdd(g_mmUnit, unit, now);           // 0.23.46 (MEMO1): the window's history (largest possible block)
     strncpy_s(g_mmUnit, sizeof(g_mmUnit), unit, _TRUNCATE);
     g_mmPendAt = (now + static_cast<DWORD>(g_mmDelay)) | 1;
 }
 bool MmItemWhy(const char *id, char *why, size_t n) {
+    if (!strncmp(id, "mem.view", 8)) return false;   // 0.23.46 (MEMO1): each part of the window names its own state
     if (!strcmp(id, "mem.bigoutside")) {
         if (g_boOk) return false;
         Out(why, n, "sub-module BigOutside: byte checks %s", g_boWhy);
@@ -812,9 +1646,10 @@ bool MmItemWhy(const char *id, char *why, size_t n) {
 void MmModuleState(char *o, size_t n) {
     char outside[160];
     BoText(outside, sizeof(outside));
-    Out(o, n, "Heap %s (log %s, delay %ld ms, warn < %ld MB); BigAlloc %s (hook %s, >= %ld MB, %ld big of %ld calls); %s",
-        g_mmOk ? "ok" : g_mmWhy, g_mmLog ? "on" : "off", g_mmDelay, g_mmWarnMb, g_baOk ? "ok" : g_baWhy,
-        g_baIn ? "in" : "out", g_baMb, static_cast<LONG>(g_baBig), static_cast<LONG>(g_baCalls), outside);
+    Out(o, n, "Heap %s (log %s, delay %ld ms, warn < %ld MB); BigAlloc %s (hook %s, >= %ld MB, %ld big of %ld calls); %s; "
+        "View %s (units %s, stream groups %s)", g_mmOk ? "ok" : g_mmWhy, g_mmLog ? "on" : "off", g_mmDelay, g_mmWarnMb,
+        g_baOk ? "ok" : g_baWhy, g_baIn ? "in" : "out", g_baMb, static_cast<LONG>(g_baBig), static_cast<LONG>(g_baCalls),
+        outside, g_mvOn ? "on" : "off", g_mvUnitsWhy, g_mvGroupsWhy);
 }
 
 }  // namespace
@@ -837,6 +1672,17 @@ const OptDef kMemOpts[] = {   TRUMENU_MODULE_TABLE(Mem, OPTS)
                                "BigAllocMB come from VirtualAlloc outside the game's fixed 256 MB heap, and a pass-through "
                                "in the heap's free slot 0x851a44 gives them back with VirtualFree (a [Mem] line each); 0 = "
                                "every request from the game heap as before"},
+    {"Mem", "View", "0", "0.23.46 (MEMO1, mem.view): 1 = the window Memory / graphics (read only): stream units (loaded / "
+                         "loading, main, Lara here, neighbours, not entered yet),\ngame heap and the largest possible block "
+                         "(traffic light against the DLC 2 halls), outside blocks, big requests, process memory, Lara's "
+                         "cell,\nthe loaded stream groups, texture memory (D3D9 estimate), the load state, the last unit "
+                         "changes; 0 = off"},
+    {"Mem", "ViewPosition", "2", "0.23.46 (MEMO1, mem.viewpos): corner of the window - 0 bottom left, 1 top left, 2 top "
+                                 "right, 3 bottom right"},
+    {"Mem", "ViewRefreshMs", "500", "0.23.46 (MEMO1): ms between two snapshots of the window (100 .. 5000; one heap walk "
+                                    "each, about 0.6 - 0.8 ms)"},
+    {"Mem", "ViewParts", "15", "0.23.46 (MEMO1, mem.viewparts): parts of the window, added up - 1 units, 2 memory, 4 "
+                               "graphics, 8 history (15 = all)"},
 };
 const Item kMemItems[] = {   TRUMENU_MODULE_TABLE(Mem, ITEMS)
     {"mem.heap", "action", "0.23.38: walk the game's main heap now (read-only): in use, free, largest free block, room at "
@@ -852,6 +1698,16 @@ const Item kMemItems[] = {   TRUMENU_MODULE_TABLE(Mem, ITEMS)
     {"mem.bigoutside", "bool", "0.23.42: terrain requests >= [Mem] BigAllocMB from VirtualAlloc outside the game heap, given "
                                "back by our pass-through in the free slot 0x851a44 (0 = new requests from the heap; the "
                                "free slot stays ours until the last outside block is back)", false, ValBoOn, RunBoOn},
+    {"mem.view", "bool", "0.23.46: the window Memory / graphics - units, heap, largest possible block, stream groups, "
+                         "texture memory, unit changes (read only; [Mem] View)", false, ValMvView, RunMvView},
+    {"mem.viewpos", "action", "0.23.46 [Mem] ViewPosition <0 .. 3>: corner of the window - 0 bottom left, 1 top left, 2 top "
+                              "right, 3 bottom right (no argument: the next one)", false, ValMvPos, RunMvPos},
+    {"mem.viewparts", "action", "0.23.46 [Mem] ViewParts <1 .. 15>: 1 units, 2 memory, 4 graphics, 8 history, added up (no "
+                                "argument: all, units, memory, graphics, history in turn)", false, ValMvParts, RunMvParts},
+    {"mem.viewlog", "action", "0.23.46: the window's last snapshot as [Mem] view lines (every unit, the heap, the process, "
+                              "every stream group, the unit changes)", false, nullptr, RunMvLog, kTmReading},
+    {"mem.viewstate", "info", "0.23.46: the window - on / off, corner, parts, update and drawing ms (mean / max), byte "
+                              "checks, texture memory", false, ValMvState, nullptr, kTmReading},
 };
 const QbRow kMemRows[] = {   TRUMENU_MODULE_TABLE(Mem, ROWS)
     {"Spiel-Speicher (Heap)", "Game memory (heap)", "-", "mem_heap", kQbGroup, -1, kQcNone, 0, 0, 0},
@@ -863,6 +1719,12 @@ const QbRow kMemRows[] = {   TRUMENU_MODULE_TABLE(Mem, ROWS)
      0},
     {"Gel\303\244nde au\303\237erhalb des Heaps", "Terrain outside the heap", "mem.bigoutside", "", kQbBool, -1, kQcNone,
      0, kQbWhite, 0},
+    {"Fenster Speicher / Grafik", "Window memory / graphics", "-", "mem_view", kQbGroup, -1, kQcNone, 0, 0, 0},
+    {"Fenster zeigen", "Show the window", "mem.view", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Fenster-Ecke (n\303\244chste)", "Window corner (next)", "mem.viewpos", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Fenster-Teile (n\303\244chste)", "Window parts (next)", "mem.viewparts", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Fenster ins Log", "Window to the log", "mem.viewlog", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Fenster-Stand", "Window state", "mem.viewstate", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
 };
 const QbHelp kMemHelp[] = {   TRUMENU_MODULE_TABLE(Mem, HELP)
     // (help rows hold at most 60 characters per language)
@@ -871,6 +1733,10 @@ const QbHelp kMemHelp[] = {   TRUMENU_MODULE_TABLE(Mem, HELP)
     {"mem.bigallocs", "", "Letzte 16 Anforderungen ab BigAllocMB (Log)|Last 16 requests >= BigAllocMB (log)"},
     {"mem.bigalloclog", "", "Logzeile je Anforderung ab BigAllocMB|Log line per request >= BigAllocMB"},
     {"mem.bigoutside", "", "Gro\303\237es Gel\303\244nde au\303\237erhalb des Heaps|Big terrain outside the game heap"},
+    {"mem.view", "", "Bereiche, Heap, Stream-Groups, Texturen live|Units, heap, stream groups, textures live"},
+    {"mem.viewpos", "", "Ecke: 0 unten li, 1 oben li, 2 oben re, 3 unten re|Corner: 0 bottom l, 1 top l, 2 top r, 3 bottom r"},
+    {"mem.viewparts", "", "1 Bereiche, 2 Speicher, 4 Grafik, 8 Verlauf|1 units, 2 memory, 4 graphics, 8 history"},
+    {"mem.viewlog", "", "Alles aus dem Fenster ins Log ([Mem] view)|All of the window into the log ([Mem] view)"},
 };
 const TmSub kMemSubs[] = {
     {"Heap", "Spiel-Heap messen (mem.heap, mem.log)", "Measure the game heap (mem.heap, mem.log)"},
@@ -878,6 +1744,7 @@ const TmSub kMemSubs[] = {
      "Log big requests (mem.bigallocs, mem.bigalloclog)"},
     {"BigOutside", "Gro\303\237es Gel\303\244nde au\303\237erhalb des Heaps (mem.bigoutside)",
      "Big terrain outside the game heap (mem.bigoutside)"},
+    {"View", "Fenster Speicher / Grafik (mem.view*)", "Window memory / graphics (mem.view*)"},
 };
 const TmModule kMemModule = {
     "Mem", "Speicher", "Memory",

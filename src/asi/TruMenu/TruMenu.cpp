@@ -80811,12 +80811,26 @@ void UnPosGoTick(DWORD now) {
     Out(why, sizeof(why), "pos.go %s", g_unPosGoName);
     UnStartEnter(h.here, why, o, sizeof(o));
 }
+// 0.23.46 (MEMO1): module Mem's window asks for the main / here pair (TruMenu_Module.h TmUnitHere); the reading stays on
+// 2 s after the last call
+volatile LONG g_unHereAsked = 0;             // GetTickCount of the last TmUnitHere call | 1 (0 = never)
+bool UnHereAsked(DWORD now) {
+    const DWORD asked = static_cast<DWORD>(g_unHereAsked);
+    return asked && now - asked < 2000;
+}
+bool TmUnitHere(char *main, size_t mn, char *here, size_t hn) {   // game thread (the writer of g_unOv)
+    InterlockedExchange(&g_unHereAsked, static_cast<LONG>(GetTickCount() | 1));
+    const UnOv &v = g_unOv[g_unOvCur];
+    strncpy_s(main, mn, v.ok ? v.main : "", _TRUNCATE);
+    strncpy_s(here, hn, v.ok ? v.here : "", _TRUNCATE);
+    return v.ok;
+}
 void UnFollowTick(DWORD now) {
     static DWORD last = 0, candId = 0;
     static int same = 0;
     if (now - last < kUnFollowTickMs) return;
     last = now;
-    if (!g_unFollow && !g_overlay) { same = 0; return; }
+    if (!g_unFollow && !g_overlay && !UnHereAsked(now)) { same = 0; return; }
     static UnHere h;
     const bool ok = UnFindHere(&h);
     UnOvStore(h);
@@ -84784,6 +84798,8 @@ bool (*g_loadWant)() = nullptr;              // 0.23.41 (LDB1): TruMenu_Module.h
 void (*g_loadDraw)() = nullptr;
 int (*g_loadScreen)() = nullptr;             // 0.23.43 (LDB1b): TruMenu_Module.h; set by module Pad, read by Loading
 int (*g_loadState)(LONG *, DWORD *, char *, size_t) = nullptr;   // 0.23.44 (TRV1d): set by Loading, read by Story
+bool (*g_memViewWant)() = nullptr;           // 0.23.46 (MEMO1): TruMenu_Module.h; set by module Mem (sub-module View)
+void (*g_memViewDraw)(void *) = nullptr;
 struct FtSpikeWin { LONG frames, slow, logged, skipped, pauses; double sumMs, slowSumMs, maxMs, ownMs; };
 FtSpikeWin g_ftSp = {};                      // the running 10 s window (render thread only)
 DWORD g_ftSpWinTick = 0, g_ftSpSecTick = 0;
@@ -85067,10 +85083,13 @@ void Render(IDirect3DDevice9 *device) {
     bool (*const loadWant)() = g_loadWant;       // 0.23.41 (LDB1): module Loading's bar on the loading screen
     void (*const loadDrawFn)() = g_loadDraw;
     const bool loadDraw = loadWant && loadDrawFn && loadWant();
+    bool (*const mvWant)() = g_memViewWant;      // 0.23.46 (MEMO1): module Mem's window "Memory / graphics"
+    void (*const mvDrawFn)(void *) = g_memViewDraw;
+    const bool mvDraw = mvWant && mvDrawFn && mvWant();
     if (!loadDraw && !toastDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
-        !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4): hintCd
-        return;                                                     // 0.23.41 (LDB1): + loadDraw (first)
+        !mvDraw && !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4):
+        return;                                    // hintCd; 0.23.41 (LDB1): + loadDraw (first); 0.23.46 (MEMO1): + mvDraw
     if (g_imguiFailed) return;
     if (!g_imguiReady) {
         g_imguiReady = InitImGui(device);
@@ -85131,6 +85150,7 @@ void Render(IDirect3DDevice9 *device) {
     if (g_logOverlay) DrawLogOverlay();
     if (g_guardOverlay) DrawGuardOverlay();
     if (g_snOn) DrawSoundList();                 // 0.20.1 sound list ([Sound] Position, default bottom left)
+    if (mvDraw) mvDrawFn(device);                // 0.23.46 (MEMO1): module Mem's window ([Mem] ViewPosition corner)
     if (flowDraw) DrawFlowOverlay();             // 0.11
     if (flightHint) DrawFlightHint();            // 0.21.6: after the sound list / flow line (it keeps above them)
     if (cnBadge) DrawCnBadge();                  // 0.22.1: "|| Szene angehalten" top centre

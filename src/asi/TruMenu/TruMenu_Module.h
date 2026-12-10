@@ -319,5 +319,16 @@ extern int (*g_loadScreen)();
 extern int (*g_loadState)(LONG *loads, DWORD *endAt, char *kind, size_t kn);
 // 0.23.44 (TRV1d): an item's value text as the bar shows it ("1", "0", ...); false = unknown item (core)
 bool ItemValueText(const char *id, char *o, size_t n);
+// 0.23.46 (MEMO1): module Mem's window "Memory / graphics" (sub-module View). g_memViewWant: render thread, every Present
+// before the core decides whether it draws (cheap; true = draw this frame); g_memViewDraw: inside the ImGui frame after
+// the sound list, device = this Present's IDirect3DDevice9 (read only: GetAvailableTextureMem). Set by module Mem
+// (nullptr = no module).
+extern bool (*g_memViewWant)();
+extern void (*g_memViewDraw)(void *device);
+// 0.23.46 (MEMO1): the unit pair of unit.here (game thread): main = the main unit, here = the unit Lara stands in (portal
+// planes and the instances' sides, as the position overlay's "(here: ...)"). A call keeps that 500 ms reading of B1Tick
+// on for 2 s (it runs otherwise only with the position overlay or unit.follow). false = no reading yet (not in a level,
+// B1 byte checks failed)
+bool TmUnitHere(char *main, size_t mn, char *here, size_t hn);
 
 }  // namespace trumenu
