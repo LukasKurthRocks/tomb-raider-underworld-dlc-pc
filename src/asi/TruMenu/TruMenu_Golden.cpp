@@ -101,6 +101,32 @@ bool GoldenGive(const char *why) {
     }
     return true;
 }
+// ---- 0.23.49 (GS8b 1; owner 2026-12-09 21:28 "no ammo = the only reason for the switch is gone"): ammo with the give ----
+// The golden shotgun uses ammo type 1, the shotgun's shells (tuning T+0xa; ENGINE "Golden shotgun: weapon kind 5
+// complete"), and the weapon selector 0x704930 skips a weapon without ammo (0x6f5d00, live 2026-12-06 17:05): a give
+// with an empty type-1 reserve left a weapon the D-pad never reached (owner 21:28, weapon.give in DLC 2: only after
+// ammo.fill). [Golden] GiveAmmo (golden.giveammo): 0 = off, 1 = an empty reserve gets MaxAmmo(1) (default: the rule of
+// GoldenDlc2Ammo since 0.22.98, now at every give of this weapon), 2 = the reserve is filled to MaxAmmo(1) at every give.
+// MaxAmmo(1) is the game's own cap by difficulty (the PDA showed 90 / 90 with golden.pdaammo, 2026-12-09 21:55). Only
+// wp_dlc_gold_shotgun: a give of wp_shotgun stays as before.
+volatile LONG g_gaMode = 1;
+bool GoldenAmmoTopUp(LONG mode, const char *why) {   // game thread
+    const DWORD p = PlayerState();
+    WORD now = 0, max = 0;
+    if (!mode || !g_ammoOk || !g_maxAmmoOk || !p || !ReadWord(p + 0x51c + 2, &now)) return false;
+    if (mode == 1 && now) return false;
+    __try {
+        max = reinterpret_cast<MaxAmmoFn>(kMaxAmmo)(1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+    if (!max || max == 0xffff || now >= max) return false;
+    *reinterpret_cast<volatile WORD *>(p + 0x51c + 2) = max;
+    Log(1, "[Golden] %s: shotgun reserve (ammo type 1) %u -> %u (MaxAmmo 0x%08lx, [Golden] GiveAmmo %ld) - the selector "
+           "skips a weapon without ammo", why, now, max, kMaxAmmo, static_cast<LONG>(mode));
+    return true;
+}
 void GoldenEnsure(const char *why, DWORD now) {
     if (GoldenHas()) {
         if (!g_gd.hasLogged) Log(1, "[Golden] %s: bit %d set, Lara already has %s - nothing given", why, kGoldenIndex,
@@ -119,6 +145,7 @@ void GoldenEnsure(const char *why, DWORD now) {
     g_gd.countTick = now + 5000;
     g_gd.hasLogged = false;
     const bool ok = GoldenGive(why);
+    if (ok) GoldenAmmoTopUp(g_gaMode, why);  // 0.23.49 (GS8b 1): the relic give and the give-back
     Out(g_gd.last, sizeof(g_gd.last), "%s: give #%d %s", why, g_gd.gives, ok ? "done" : "failed");
     Log(1, "[Golden] %s: bit %d set, Lara had no %s -> WM::GiveWeaponByName 0x%08lx (try %d of 3) %s; has it now: %s",
         why, kGoldenIndex, kGoldenWeapon, kGiveWeapon, g_gd.gives, ok ? "done" : "FAILED", GoldenHas() ? "yes" : "no");
@@ -292,7 +319,9 @@ void GoldenWatchChoice(bool has) {
     }
 }
 void GoldenNoteGiven(const char *name) {     // weapon.give (game thread)
-    if (_stricmp(name, kGoldenWeapon) || !g_goldenDeclined) return;
+    if (_stricmp(name, kGoldenWeapon)) return;
+    GoldenAmmoTopUp(g_gaMode, "weapon.give");   // 0.23.49 (GS8b 1)
+    if (!g_goldenDeclined) return;
     InterlockedExchange(&g_goldenDeclined, 0);
     Log(1, "[Golden] weapon.give %s: kept again from now on", kGoldenWeapon);
 }
@@ -308,6 +337,7 @@ void UsAnnounce(const char *why, bool force);
 void UsTick();
 void Wp6Tick();
 void PaTick();                               // 0.23.26 (GS8 B4): PDA ammo of entry 6
+void Wp8Tick();                              // 0.23.49 (GS8b 4, B5): PDA inventory list entry 8
 void LmTick();                               // 0.23.26 (GS8 B6): loading-screen weapon menu 8:6
 void LsWatchTick();                          // 0.23.26 (GS8 B6): loading-screen instance watch (read only)
 void GrNotePause();                          // 0.23.2 (GR1), section "golden.reset" below
@@ -337,24 +367,12 @@ void GoldenPickup() {
     UsAnnounce("pickup", false);             // 0.22.99 (GS7, A14): screen 23339; the toast only as the fallback
 }
 // DLC 2: the selector 0x704930 skips a weapon without ammo (0x6f5d00, live 17:05), and the doppelganger has none of
-// type 1 (the golden shotgun's) - a reserve of 0 gets MaxAmmo(1) once per player instance
+// type 1 (the golden shotgun's) - a reserve of 0 gets MaxAmmo(1) once per player instance. 0.23.49 (GS8b 1): the same
+// write as GoldenAmmoTopUp mode 1 (independent of [Golden] GiveAmmo, as before)
 void GoldenDlc2Ammo() {
-    const DWORD p = PlayerState();
-    WORD now = 0;
-    if (g_gd.dlc2Ammo || !g_ammoOk || !g_maxAmmoOk || !p || !GoldenHas() || !ReadWord(p + 0x51c + 2, &now)) return;
+    if (g_gd.dlc2Ammo || !PlayerState() || !GoldenHas()) return;
     g_gd.dlc2Ammo = true;
-    if (now) return;
-    WORD max = 0;
-    __try {
-        max = reinterpret_cast<MaxAmmoFn>(kMaxAmmo)(1);
-    } __except (EXCEPTION_EXECUTE_HANDLER) {
-        InterlockedIncrement(&g_ownExceptions);
-        return;
-    }
-    if (!max || max == 0xffff) return;
-    *reinterpret_cast<volatile WORD *>(p + 0x51c + 2) = max;
-    Log(1, "[Golden] DLC 2: shotgun reserve (type 1) 0 -> %u (MaxAmmo 0x%08lx) - the selector skips a weapon without ammo",
-        max, kMaxAmmo);
+    GoldenAmmoTopUp(1, "DLC 2");
 }
 // game thread, once per game frame (PadHook); the pause reasons every frame, the bit once per second. MOD1: [DLC2]
 // DPad (DpadTick), [Hints] NoFreeze (HnTick) and the give lists' .drm check (WvDrmTick) are core ticks now
@@ -367,6 +385,7 @@ void GoldenTick() {
     UstBoxTick();                            // 0.23.30 (GSU1): styles 4 / 5 - accept closes the box, gone = forgotten
     Wp6Tick();                              // 0.22.99 (GS7): [Golden] PdaEntry, once a second, PDA closed
     PaTick();                                // 0.23.26 (GS8 B4): [Golden] PdaAmmo, once a second, PDA closed
+    Wp8Tick();                               // 0.23.49 (GS8b 4, B5): [Golden] PdaPage2, once a second, PDA closed
     LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
     LsWatchTick();                           // 0.23.26 (GS8 B6): one line per loading-screen instance
     if (!g_goldenOn || !g_weaponOk || !g_slotsOk || !g_p5Ok) return;
@@ -813,6 +832,14 @@ const DWORD kWp6Marks[7] = {0x6f, 0x70, 0x71, 0x72, 0x73, 0x74, 0x75};
 volatile LONG g_wp6Want = 1, g_wp6On = 0;
 DWORD g_wp6Data = 0, g_wp6Tick = 0;
 int g_wp6Refused = 0;
+// 0.23.49 (GS8b 3; owner 2026-12-09 21:26, DLC 2, weapon.give without the unlock: "if you gave the weapon it should be
+// shown here"): [Golden] PdaOwned (golden.pdaowned, default 1) - the PDA entries of the golden shotgun (weapon page entry
+// 6, inventory list entry 8) also while it is in a weapon slot without the unlock; 0 = only once unlocked (0.22.99). It
+// goes back when the weapon leaves the slots and it is not unlocked (written while the PDA is closed, as before).
+volatile LONG g_wp6Owned = 1;
+bool GoldenPdaOffered() {
+    return RewardBit(kGoldenIndex) == 1 || g_goldenUnlocked || (g_wp6Owned && GoldenHas());
+}
 // the fifth call as expected and the sixth one built from it
 bool Wp6Words(DWORD data, DWORD *ours) {
     for (const S5Word &w : kWp6Fifth) {
@@ -864,8 +891,7 @@ void Wp6Tick() {
             st ? "our sixth entry" : "five entries (original)");
     }
     InterlockedExchange(&g_wp6On, st);
-    const bool unlocked = RewardBit(kGoldenIndex) == 1 || g_goldenUnlocked;
-    const bool want = g_wp6Want && unlocked && !(CosDoppelFlag() && !g_dpad);
+    const bool want = g_wp6Want && GoldenPdaOffered() && !(CosDoppelFlag() && !g_dpad);   // 0.23.49 (GS8b 3): or owned
     if ((st == 1) == want) return;
     if (!WriteBytes(data + kWp6At, want ? ours : kWp6Marks, sizeof(kWp6Marks))) { Wp6Refuse("write failed"); return; }
     InterlockedExchange(&g_wp6On, want ? 1 : 0);
@@ -936,6 +962,113 @@ bool RunGoldenPdaAmmo(const char *arg, char *o, size_t n) {
     InterlockedExchange(&g_paWant, on ? 1 : 0);
     Out(o, n, "golden.pdaammo %d (1 = the PDA weapon page shows the golden shotgun's shells, ammo type 1; 0 = type 5 as "
         "the original; written while the PDA is closed; [Golden] PdaAmmo keeps it)", on ? 1 : 0);
+    return true;
+}
+void ValGoldenPdaOwned(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wp6Owned)); }
+bool RunGoldenPdaOwned(const char *arg, char *o, size_t n) {   // 0.23.49 (GS8b 3)
+    const bool on = BoolArg(arg, g_wp6Owned != 0);
+    InterlockedExchange(&g_wp6Owned, on ? 1 : 0);
+    Out(o, n, "golden.pdaowned %d (1 = the PDA lists the golden shotgun while it is in a slot, also without the unlock; 0 = "
+        "only once unlocked; [Golden] PdaOwned keeps it)", on ? 1 : 0);
+    return true;
+}
+void ValGoldenGiveAmmo(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_gaMode)); }
+bool RunGoldenGiveAmmo(const char *arg, char *o, size_t n) {   // 0.23.49 (GS8b 1)
+    if (!arg || !*arg) {
+        Out(o, n, "golden.giveammo %ld (0 off, 1 an empty shotgun reserve gets MaxAmmo(1), 2 filled at every give)",
+            static_cast<LONG>(g_gaMode));
+        return true;
+    }
+    long mode = atol(arg);
+    mode = mode < 0 ? 0 : (mode > 2 ? 2 : mode);
+    InterlockedExchange(&g_gaMode, mode);
+    IniKeepInt("Golden", "GiveAmmo", mode);
+    Log(1, "[Golden] golden.giveammo %ld ([Golden] GiveAmmo written)", mode);
+    Out(o, n, "golden.giveammo %ld (0 off, 1 an empty shotgun reserve gets MaxAmmo(1), 2 filled at every give of the golden "
+        "shotgun; [Golden] GiveAmmo written to TruMenu.ini)", mode);
+    return true;
+}
+
+// ---- 0.23.49 (GS8b 4, B5; owner decision E25 open, start value "on, switchable", description text 1244 for now) ----
+// The PDA inventory list g_pda 3384 ('view inventory' -> weapons -> A; reachable since g_pda B+ / PD3 2026-12-08). Draft
+// GS8-A (work/gs8a_0612/TruMenu_Golden.cpp, section "PDA inventory list"), words checked on the installed g_pda
+// (snapshot 2026-12-08 01:36: work/gs8_0612/gs8_drm_words.py, 3384 32 / 0). f8 (+0x8b4) adds rows 1 .. 7 (the 7th only
+// when larabase f39 says so, its jump +0x0acc lands on +0x0afc); behind the 7th call 18 empty line markers 117 .. 134
+// (+0x0afc .. +0x0b40). The 8th call (label +296 = text 5240, index 8; f9's case 8 shows +296 / +304 = text 1244, the
+// shotgun's description - E25 "1244 for now" is the file's own value) is 7 words, operands copied from the 7th call in
+// memory. [Golden] PdaPage2 (golden.pda2); the same offer rule as the weapon page (GoldenPdaOffered).
+const DWORD kWp8Script = 3384, kWp8At = 0x0afc, kWp8Op65 = 0x0ae4, kWp8Op68 = 0x0af4;
+const S5Word kWp8Seventh[] = {{0x0acc, 0x6400000b}, {0x0ad8, 0x0f000118}, {0x0adc, 0x0f000020}, {0x0ae0, 0x65000000},
+                              {0x0ae8, 0x00000073}, {0x0aec, 0x03000007}, {0x0af0, 0x68000000}, {0x0af8, 0x00000074},
+                              {0x1018, 0x03000008}, {0x1044, 0x0f000128}, {0x1058, 0x0f000130}};
+const DWORD kWp8Marks[7] = {0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b};
+volatile LONG g_wp8Want = 1, g_wp8On = 0;
+DWORD g_wp8Data = 0, g_wp8Tick = 0;
+int g_wp8Refused = 0;
+bool Wp8Words(DWORD data, DWORD *ours) {
+    for (const S5Word &w : kWp8Seventh) {
+        DWORD v = 0;
+        if (!ReadDword(data + w.off, &v) || v != w.value) return false;
+    }
+    DWORD op65 = 0, op68 = 0;
+    if (!ReadDword(data + kWp8Op65, &op65) || !op65 || !ReadDword(data + kWp8Op68, &op68) || !op68) return false;
+    const DWORD eighth[7] = {0x0f000128, 0x0f000020, 0x65000000, op65, 0x03000008, 0x68000000, op68};
+    memcpy(ours, eighth, sizeof(eighth));
+    return true;
+}
+// 0 = the original markers, 1 = our 8th call, -1 = other words (refused)
+int Wp8State(DWORD data, const DWORD *ours) {
+    for (DWORD i = 7; i < 18; ++i) {
+        DWORD v = 0;
+        if (!ReadDword(data + kWp8At + 4 * i, &v) || v != 0x75 + i) return -1;
+    }
+    bool orig = true, mine = true;
+    for (DWORD i = 0; i < 7; ++i) {
+        DWORD v = 0;
+        if (!ReadDword(data + kWp8At + 4 * i, &v)) return -1;
+        orig = orig && v == kWp8Marks[i];
+        mine = mine && v == ours[i];
+    }
+    return mine ? 1 : (orig ? 0 : -1);
+}
+void Wp8Refuse(const char *why) {
+    if (g_wp8Refused++) return;
+    Log(0, "[Golden] PDA inventory list (g_pda 3384 f8): %s - nothing written", why);
+}
+// game thread, once a second, only while the PDA cannot be open (as Wp6Tick)
+void Wp8Tick() {
+    const DWORD now = GetTickCount();
+    if (g_wp8Tick && now - g_wp8Tick < 1000) return;
+    g_wp8Tick = now ? now : 1;
+    char why[64];
+    if (!S5PdaSafe(why, sizeof(why))) return;
+    const DWORD obj = S5ScriptObject(kWp8Script);
+    DWORD data = 0, ours[7];
+    if (!obj || !ReadDword(obj + 8, &data) || !data) { g_wp8Data = 0; return; }
+    if (data != g_wp8Data) g_wp8Refused = 0;
+    if (!Wp8Words(data, ours)) { Wp8Refuse("the 7th call / focus case 8 is not the expected one"); return; }
+    const int st = Wp8State(data, ours);
+    if (st < 0) { Wp8Refuse("the words behind the 7th call are neither the markers 117 .. 134 nor ours"); return; }
+    if (data != g_wp8Data) {
+        g_wp8Data = data;
+        Log(1, "[Golden] PDA inventory list: script %lu section 0x%08lx, f8 holds %s", kWp8Script, data,
+            st ? "our 8th entry" : "seven entries (original)");
+    }
+    InterlockedExchange(&g_wp8On, st);
+    const bool want = g_wp8Want && GoldenPdaOffered() && !(CosDoppelFlag() && !g_dpad);
+    if ((st == 1) == want) return;
+    if (!WriteBytes(data + kWp8At, want ? ours : kWp8Marks, sizeof(kWp8Marks))) { Wp8Refuse("write failed"); return; }
+    InterlockedExchange(&g_wp8On, want ? 1 : 0);
+    Log(1, "[Golden] PDA inventory list (g_pda 3384 f8 +0x%lx): %s", kWp8At,
+        want ? "8th entry written (label +296 = text 5240, index 8, description +304 = text 1244, operands of the 7th call)" :
+               "back to seven entries (line markers 117 .. 123)");
+}
+void ValGoldenPda2(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_wp8Want)); }
+bool RunGoldenPda2(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_wp8Want != 0);
+    InterlockedExchange(&g_wp8Want, on ? 1 : 0);
+    Out(o, n, "golden.pda2 %d (1 = 'view inventory' -> weapons lists the golden shotgun as entry 8 once it is offered; "
+        "written while the PDA is closed; [Golden] PdaPage2 keeps it)", on ? 1 : 0);
     return true;
 }
 
@@ -3040,7 +3173,17 @@ void ValGoldenStatus(char *o, size_t n) { GoldenStatusText(false, o, n); }
 bool GoldenPdaNote(bool de, char *o, size_t n) {
     if (!g_wp6Want) return false;
     if (g_wp6On == 1) Out(o, n, "%s", de ? "im PDA" : "in the PDA");
-    else if (!GoldenUnlockedNow()) Out(o, n, "%s", de ? "wartet auf Freischaltung" : "waits for unlock");
+    else if (!GoldenPdaOffered()) Out(o, n, "%s", g_wp6Owned ? (de ? "wartet auf Freischaltung / Waffe" : "waits for unlock / "
+                                                                 "weapon") : (de ? "wartet auf Freischaltung" : "waits for unlock"));
+    else Out(o, n, "%s", de ? "wartet: PDA zu / geladen" : "waits: PDA closed / loaded");
+    return true;
+}
+// 0.23.49 (GS8b 4, B5)
+bool GoldenPda2Note(bool de, char *o, size_t n) {
+    if (!g_wp8Want) return false;
+    if (g_wp8Refused) Out(o, n, "%s", de ? "abgelehnt" : "refused");
+    else if (g_wp8On == 1) Out(o, n, "%s", de ? "im Inventar" : "in the inventory");
+    else if (!GoldenPdaOffered()) Out(o, n, "%s", de ? "wartet auf Freischaltung / Waffe" : "waits for unlock / weapon");
     else Out(o, n, "%s", de ? "wartet: PDA zu / geladen" : "waits: PDA closed / loaded");
     return true;
 }
@@ -3083,6 +3226,7 @@ bool GoldenHoldNote(bool de, char *o, size_t n) {
 bool GoldenRowNote(const char *id, bool de, char *o, size_t n) {
     if (!_stricmp(id, "golden.status")) { GoldenStatusText(de, o, n); return true; }
     if (!_stricmp(id, "golden.pda")) return GoldenPdaNote(de, o, n);
+    if (!_stricmp(id, "golden.pda2")) return GoldenPda2Note(de, o, n);   // 0.23.49 (GS8b 4)
     if (!_stricmp(id, "golden.hud")) return GoldenHudNote(de, o, n);
     if (!_stricmp(id, "golden.enabled")) return GoldenEnabledNote(de, o, n);
     if (!_stricmp(id, "golden.hold")) return GoldenHoldNote(de, o, n);
@@ -3108,6 +3252,12 @@ void GoldenReadOptions(const char *ini) {
     InterlockedExchange(&g_lmWant, OptInt(ini, "Golden", "LoadMenu") != 0 ? 1 : 0);           // 0.23.26 (GS8 B6, E18)
     InterlockedExchange(&g_lrWant, OptInt(ini, "Golden", "LoadMenuRows6") != 0 ? 1 : 0);      // 0.23.26 (GS8 B6, E23)
     InterlockedExchange(&g_paWant, OptInt(ini, "Golden", "PdaAmmo") != 0 ? 1 : 0);            // 0.23.26 (GS8 B4, E24)
+    {                                                                                          // 0.23.49 (GS8b 1)
+        const int mode = OptInt(ini, "Golden", "GiveAmmo");
+        InterlockedExchange(&g_gaMode, mode < 0 ? 0 : (mode > 2 ? 2 : mode));
+    }
+    InterlockedExchange(&g_wp6Owned, OptInt(ini, "Golden", "PdaOwned") != 0 ? 1 : 0);         // 0.23.49 (GS8b 3)
+    InterlockedExchange(&g_wp8Want, OptInt(ini, "Golden", "PdaPage2") != 0 ? 1 : 0);          // 0.23.49 (GS8b 4, B5, E25)
     UstReadOptions(ini);                                                                       // 0.23.3 (UX2)
     g_unlockOwner = UstOwner;                // the core's [Hints] pause / auto-hide walk asks the sub-module
     g_qbRowNote = GoldenRowNote;             // 0.23.4 (GR2): the state beside the switch rows, the status row
@@ -3197,6 +3347,18 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
     {"Golden", "PdaAmmo", "1", "0.23.26 (GS8, golden.pdaammo): 1 = the PDA weapon page shows the golden shotgun's shells "
                                "(ammo type 1; the original asks type 5,\nwhich shows 10000); memory only, words checked, "
                                "written while the PDA is closed; 0 = as the original"},
+    // 0.23.49 (GS8b): ammo with the give, the PDA entries while owned, the PDA inventory list
+    {"Golden", "GiveAmmo", "1", "0.23.49 (GS8b, golden.giveammo): ammo with every give of the golden shotgun (relic, "
+                                "give-back, weapon.give) - 0 = off, 1 = an empty\nshotgun reserve (ammo type 1) gets "
+                                "MaxAmmo(1), 2 = the reserve is filled to MaxAmmo(1) at every give; the weapon\nselector "
+                                "skips a weapon without ammo"},
+    {"Golden", "PdaOwned", "1", "0.23.49 (GS8b, golden.pdaowned): 1 = the PDA lists the golden shotgun (weapon page entry "
+                                "6, inventory entry 8) while it is in a\nweapon slot, also without the unlock; 0 = only "
+                                "once unlocked"},
+    {"Golden", "PdaPage2", "1", "0.23.49 (GS8b, golden.pda2): 1 = the PDA inventory list (g_pda 3384, 'view inventory' "
+                                "-> weapons) lists the golden shotgun as\nentry 8 (label 5240, description 1244 = the "
+                                "shotgun's); memory only, words checked, written while the PDA is closed;\n0 = seven "
+                                "entries as the original"},
     // 0.23.3 (UX2): sub-module UnlockStyle
     {"Golden", "UnlockStyle", "0", "0.23.3 (UX2, golden.style): the look of the unlock message - 0 = screen 23339 corrected "
                                    "(weapon name above the sentence, both\ncentred), 1 = like the DLC 2 hint (the game's "
@@ -3282,6 +3444,16 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.pdaammo", "bool", "0.23.26 [Golden] PdaAmmo: 1 = the PDA weapon page (g_pda 3360 f13) asks ammo type 1 for "
                                "entry 6 (the golden shotgun's shells) instead of type 5 (an original error; memory only, "
                                "words checked)", false, ValGoldenPdaAmmo, RunGoldenPdaAmmo, kTmSet, "Golden:PdaAmmo"},
+    // 0.23.49 (GS8b)
+    {"golden.giveammo", "action", "0.23.49 [Golden] GiveAmmo <0 .. 2>: ammo with a give of the golden shotgun - 0 off, 1 "
+                                  "an empty shotgun reserve (type 1) gets MaxAmmo(1), 2 filled to MaxAmmo(1) at every give",
+     false, ValGoldenGiveAmmo, RunGoldenGiveAmmo},
+    {"golden.pdaowned", "bool", "0.23.49 [Golden] PdaOwned: 1 = the PDA entries of the golden shotgun also while it is in a "
+                                "slot without the unlock (weapon.give); 0 = only once unlocked", false, ValGoldenPdaOwned,
+     RunGoldenPdaOwned, kTmSet, "Golden:PdaOwned"},
+    {"golden.pda2", "bool", "0.23.49 [Golden] PdaPage2: 1 = the PDA inventory list (g_pda 3384 f8) adds the golden shotgun "
+                            "as entry 8 (7 words in its empty line markers, memory only, words checked)", false,
+     ValGoldenPda2, RunGoldenPda2, kTmSet, "Golden:PdaPage2"},
     {"golden.loadstate", "info", "0.23.26: loading-screen menu 8:6 - byte checks, section, entries, rows, label binding, "
                                  "manager handle, instances built, [0xe7f204] (884 = golden shotgun chosen)", false,
      ValGoldenLoadState, nullptr},
@@ -3430,6 +3602,13 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     // 0.23.26 (GS8 B4 / B6): the PDA ammo of entry 6, the loading screen's weapon menu
     {"PDA-Waffenseite: Munition der Goldenen", "PDA weapon page: golden shotgun ammo", "golden.pdaammo", "", kQbBool, -1,
      kQcNone, 0, kQbWhite, 0},
+    // 0.23.49 (GS8b): PDA while owned, the PDA inventory list, ammo with the give
+    {"PDA: Goldene schon, wenn im Besitz", "PDA: golden shotgun once owned", "golden.pdaowned", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"PDA-Inventar: Goldene als 8. Eintrag", "PDA inventory: golden shotgun as entry 8", "golden.pda2", "", kQbBool, -1,
+     kQcNone, 0, kQbWhite, 0},
+    {"Goldene: Munition beim Geben (0 - 2)", "Golden shotgun: ammo with the give (0 - 2)", "golden.giveammo", "", kQbAction,
+     -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Ladebildschirm: Goldene als 6. Eintrag", "Loading screen: golden shotgun as entry 6", "golden.loadmenu", "", kQbBool,
      -1, kQcNone, 0, kQbWhite, 0},
     {"Ladebildschirm: 6 Zeilen wie TU (Port)", "Loading screen: 6 rows as the TU (port)", "golden.loadrows", "", kQbBool,
@@ -3495,6 +3674,10 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
                            "10000"},
     {"golden.loadmenu", "", "Nach dem Freischalten 6. Eintrag beim Ladebildschirm|After the unlock entry 6 at the "
                             "loading screen"},
+    // 0.23.49 (GS8b)
+    {"golden.giveammo", "", "0 aus, 1 leerer Vorrat = voll, 2 immer voll|0 off, 1 empty reserve = full, 2 always full"},
+    {"golden.pdaowned", "", "PDA zeigt sie schon, wenn sie im Platz ist|PDA shows it once it is in a slot"},
+    {"golden.pda2", "", "8. Eintrag in PDA-Inventar -> Waffen|Entry 8 in PDA inventory -> weapons"},
     {"golden.loadrows", "", "Zeilen-Wort 6 wie die TU (Port-Fix); aus = Datei|Rows word 6 as the TU (port fix); off = "
                             "file"},
     // 0.23.27 (HB2): sub-module HintBench (at most 60 characters per language)

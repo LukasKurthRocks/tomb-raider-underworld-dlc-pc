@@ -2973,6 +2973,56 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.49 - GS8b: golden shotgun - shells with the give, PDA entries while owned, PDA inventory entry 8 (2026-12-10)
+
+Built on 0.23.48 into the workspace folder `local_results/gs8b_1012/build` (not installed, not played; md5 in the
+workspace `docs\Befund-GS8b-1012.md`). Module Golden, sub-module Unlock.
+
+Why (the owner, build test 2026-12-09 21:26 - 21:55, DLC 2, golden shotgun given with `weapon.give`, not unlocked): the
+D-pad reached it only after `ammo.fill` ("no ammo = the only reason for the switch is gone"), and the PDA did not list
+it ("if you gave the weapon it should be shown here").
+
+What changed:
+- **`[Golden] GiveAmmo`** (`golden.giveammo`, default 1): every give of the golden shotgun (relic, give-back,
+  `weapon.give wp_dlc_gold_shotgun`) brings shells. The weapon uses ammo type 1 (the shotgun's shells; ENGINE "Golden
+  shotgun: weapon kind 5 complete"), and the selector 0x704930 skips a weapon without ammo (0x6f5d00). 1 = an empty
+  type-1 reserve gets MaxAmmo(1) (the game's cap by difficulty; the rule of the DLC 2 fill since 0.22.98, now at every
+  give), 2 = filled to MaxAmmo(1) at every give, 0 = off. A give of `wp_shotgun` is unchanged. One `[Golden] ...:
+  shotgun reserve (ammo type 1) a -> b` line per write.
+- **`[Golden] PdaOwned`** (`golden.pdaowned`, default 1): the PDA entries of the golden shotgun (weapon page entry 6,
+  inventory entry 8) also while it is in a weapon slot without the unlock; they go back when it leaves the slots and it
+  is not unlocked (written while the PDA is closed, as 0.22.99). 0 = only once unlocked.
+- **B5 `[Golden] PdaPage2`** (`golden.pda2`, default 1, start value of the open decision E25): the PDA inventory list
+  (g_pda 3384, "view inventory" -> weapons) adds the golden shotgun as entry 8 - 7 words in the 18 empty line markers
+  behind the 7th call (+0x0afc), operands copied from the 7th call in memory; label text 5240, description = the file's
+  own focus case 8 (+304 = text 1244, the shotgun's description). Eleven context words checked first (the same as
+  `work/gs8_0612/gs8_drm_words.py` 3384, 32 / 0 on the installed g_pda B+); other words = one line, nothing written.
+
+Not built (workspace finding, plan GS8 §6, decisions open): the picture of entry 6 in the loading-screen weapon menu
+(8:6; the items hold no picture, the focus code sets it - not read yet), RegiveMode (E19) with SnapId (E26),
+SaveAfterUnlock (E20, test of E21 first).
+
+### TO TEST 0.23.49
+
+Read TruMenu.log after the session's "loaded" line.
+
+- [ ] GS8b T1 DLC 2 (doppelganger, not unlocked): `menu ammo.set 1 0`, `menu weapon.give wp_dlc_gold_shotgun` -> log
+      `[Golden] weapon.give: shotgun reserve (ammo type 1) 0 -> <MaxAmmo>`; D-pad reaches the golden shotgun without
+      `ammo.fill`
+- [ ] GS8b T2 cross-check: `menu ammo.set 1 0`, `menu weapon.give wp_shotgun` -> no `[Golden]` ammo line, `ammo.show`
+      type 1 stays 0
+- [ ] GS8b T3 mode 1 with shells: `menu ammo.set 1 12`, give the golden shotgun again -> no ammo line, type 1 stays 12;
+      `menu golden.giveammo 2` and give again -> `12 -> <MaxAmmo>`; `menu golden.giveammo 1` back
+- [ ] GS8b T4 relic give / give-back: unlocked, `weapon.take wp_dlc_gold_shotgun` is a choice (no give-back) - instead
+      die or reload a checkpoint with `ammo.set 1 0` before: the give-back line is followed by the ammo line
+- [ ] GS8b T5 PDA while owned (T1 state, PDA closed one second): log `[Golden] PDA weapon page ... sixth entry written`;
+      PDA -> weapons: entry 6 golden shotgun (screenshot); `golden.status` "PDA entry on"
+- [ ] GS8b T6 `menu weapon.take wp_dlc_gold_shotgun`, PDA closed: `back to five entries`; `menu golden.pdaowned 0` +
+      give again: the entry waits for the unlock (row note "waits for unlock")
+- [ ] GS8b T7 B5: PDA -> view inventory -> weapons: entry 8 "GOLDEN SHOTGUN", the description of the shotgun (1244);
+      log `[Golden] PDA inventory list ... 8th entry written`; scroll / layout with 8 rows (screenshot)
+- [ ] GS8b T8 `menu golden.pda2 0`, PDA closed: `back to seven entries`; reopen: seven rows
+
 ## 0.23.48 - CPX1: cp.jump / ccp.go into another DLC through that DLC's own start (2026-12-10)
 
 Built into the workspace folder `local_results/cpx1_1012/build` (not installed, not played; md5 in the workspace

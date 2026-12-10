@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.48 (build CPX1 2026-12-10, cp.jump / ccp.go into another DLC first run that "
+const char *const kVersion = "TruMenu 0.23.49 (build GS8b 2026-12-10, golden shotgun: a give brings shells along "
+    "([Golden] GiveAmmo 1 = an empty type-1 reserve gets MaxAmmo), the PDA lists it once it is in a slot ([Golden] "
+    "PdaOwned), PDA inventory entry 8 ([Golden] PdaPage2, B5); before: "
+    "0.23.48 CPX1 2026-12-10, cp.jump / ccp.go into another DLC first run that "
     "DLC's own start (level.start dlcN 0: new game data, costume words 0, DLC 2 = the doppelganger) and wait its intro out "
     "(runner step wait.nocine), then the jump; [Chapter] CrossDlcStart (default 1); before: "
     "0.23.47 CAM2b 2026-12-10, module Camera: sub-module SceneEnd - a [CamScene] "

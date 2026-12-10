@@ -5426,6 +5426,7 @@ KOPTS_CHANGES = (
     ('0.23.46', ('Mem:View', 'Mem:ViewPosition', 'Mem:ViewRefreshMs', 'Mem:ViewParts'), ()),   # (MEMO1) window
     ('0.23.47', ('CamScene:Log', 'CamScene:Repair'), ()),   # (CAM2b) module Camera: camera after a scene (gamebase f54)
     ('0.23.48', ('Chapter:CrossDlcStart',), ()),   # (CPX1) cross-DLC cp.jump / ccp.go through the DLC start
+    ('0.23.49', ('Golden:GiveAmmo', 'Golden:PdaOwned', 'Golden:PdaPage2'), ()),   # (GS8b) golden: ammo, PDA owned, B5
 )
 
 
@@ -13981,6 +13982,71 @@ def check_02348():
     return problems, 'CPX1 (cross-DLC jump through the DLC start, wait.nocine)'
 
 
+def check_02349():
+    """0.23.49 (GS8b, workspace docs/Befund-GS8b-1012.md): module Golden - ammo with the give, PDA while owned, B5.
+    1 kVersion starts with 0.23.49 GS8b and keeps the 0.23.48 CPX1 part.
+    2 GoldenAmmoTopUp writes only type 1 (P+0x51c+2) after the ammo / MaxAmmo checks, mode 1 only on an empty reserve,
+      inside __try for MaxAmmo; GoldenEnsure calls it after a successful give, GoldenNoteGiven only for the golden name.
+    3 GoldenPdaOffered = relic bit, INI unlock or (PdaOwned and in a slot); Wp6Tick and Wp8Tick use it.
+    4 Wp8Tick (B5): the 11 words of the 7th call / focus case 8, waits for a closed PDA, checks the words before it writes;
+      GoldenTick runs it before the relic part returns.
+    5 [Golden] GiveAmmo / PdaOwned / PdaPage2 (defaults 1), items, bar rows, help rows; KOPTS_CHANGES 0.23.49; README
+      section with TO TEST GS8b T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.49 (build GS8b' not in ver and '0.23.49 GS8b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.49 (build GS8b" or keep its part')
+    if '0.23.48 CPX1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.48 CPX1 part')
+    golden = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    top = fn_body(golden, 'bool GoldenAmmoTopUp(')
+    for need in ('if (!mode || !g_ammoOk || !g_maxAmmoOk || !p || !ReadWord(p + 0x51c + 2, &now)) return false;',
+                 'if (mode == 1 && now) return false;', 'max = reinterpret_cast<MaxAmmoFn>(kMaxAmmo)(1);',
+                 'if (!max || max == 0xffff || now >= max) return false;',
+                 '*reinterpret_cast<volatile WORD *>(p + 0x51c + 2) = max;'):
+        if need not in top: problems.append('TruMenu_Golden.cpp: GoldenAmmoTopUp lacks %r' % need)
+    if top.find('__try') > top.find('kMaxAmmo)(1)') or '__try' not in top:
+        problems.append('TruMenu_Golden.cpp: GoldenAmmoTopUp must call MaxAmmo inside __try')
+    if 'if (ok) GoldenAmmoTopUp(g_gaMode, why);' not in fn_body(golden, 'void GoldenEnsure('):
+        problems.append('TruMenu_Golden.cpp: GoldenEnsure must top up the ammo after a successful give')
+    given = fn_body(golden, 'void GoldenNoteGiven(')
+    if not 0 <= given.find('if (_stricmp(name, kGoldenWeapon)) return;') < given.find('GoldenAmmoTopUp(g_gaMode, "weapon.give");'):
+        problems.append('TruMenu_Golden.cpp: GoldenNoteGiven must top up only for wp_dlc_gold_shotgun')
+    if 'return RewardBit(kGoldenIndex) == 1 || g_goldenUnlocked || (g_wp6Owned && GoldenHas());' not in \
+            fn_body(golden, 'bool GoldenPdaOffered('):
+        problems.append('TruMenu_Golden.cpp: GoldenPdaOffered must be relic bit, INI unlock or (PdaOwned and in a slot)')
+    for name in ('void Wp6Tick(', 'void Wp8Tick('):
+        if 'GoldenPdaOffered()' not in fn_body(golden, name):
+            problems.append('TruMenu_Golden.cpp: %s) must use GoldenPdaOffered' % name[:-1])
+    w8 = fn_body(golden, 'void Wp8Tick(')
+    if not 0 <= w8.find('S5PdaSafe(') < w8.find('Wp8Words(data, ours)') < w8.find('Wp8State(data, ours)') < w8.find('WriteBytes('):
+        problems.append('TruMenu_Golden.cpp: Wp8Tick must wait for a closed PDA and check the words before it writes')
+    for need in ('const DWORD kWp8Script = 3384, kWp8At = 0x0afc, kWp8Op65 = 0x0ae4, kWp8Op68 = 0x0af4;',
+                 '{0x1018, 0x03000008}, {0x1044, 0x0f000128}, {0x1058, 0x0f000130}};',
+                 'const DWORD kWp8Marks[7] = {0x75, 0x76, 0x77, 0x78, 0x79, 0x7a, 0x7b};',
+                 '{"Golden", "GiveAmmo", "1", ', '{"Golden", "PdaOwned", "1", ', '{"Golden", "PdaPage2", "1", ',
+                 'OptInt(ini, "Golden", "GiveAmmo")', 'OptInt(ini, "Golden", "PdaOwned")', 'OptInt(ini, "Golden", "PdaPage2")',
+                 '{"golden.giveammo", "action", ', '{"golden.pdaowned", "bool", ', '{"golden.pda2", "bool", ',
+                 '"golden.giveammo", "", kQbAction', '"golden.pdaowned", "", kQbBool', '"golden.pda2", "", kQbBool',
+                 '{"golden.giveammo", "", ', '{"golden.pdaowned", "", ', '{"golden.pda2", "", '):
+        if need not in golden: problems.append('TruMenu_Golden.cpp: %r missing (GS8b)' % need[:60])
+    tick = fn_body(golden, 'void GoldenTick(')
+    if not 0 <= tick.find('Wp8Tick();') < tick.find('if (!g_goldenOn'):
+        problems.append('TruMenu_Golden.cpp: GoldenTick must run Wp8Tick before the relic part returns')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.49' for k in add}
+    if got != {'Golden:GiveAmmo', 'Golden:PdaOwned', 'Golden:PdaPage2'}:
+        problems.append('KOPTS_CHANGES: 0.23.49 must add Golden:GiveAmmo / PdaOwned / PdaPage2 (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.49 - GS8b' not in readme or '\n### TO TEST 0.23.49' not in readme:
+        problems.append('README.md: section "## 0.23.49 - GS8b ..." with "### TO TEST 0.23.49" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.49', '\n## ')
+        for k in range(1, 9):
+            if 'GS8b T%d' % k not in test: problems.append('README.md: TO TEST 0.23.49 must name GS8b T%d' % k)
+    return problems, 'GS8b (golden: ammo with the give, PDA entries while owned, PDA inventory entry 8)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -16164,6 +16230,10 @@ def main(argv):
     for p in cproblems348: print('Q02348 %s' % p)
     if not cproblems348: print('ok: 0.23.48 %s' % csummary348)
     problems += cproblems348
+    cproblems349, csummary349 = check_02349()   # 0.23.49 (GS8b)
+    for p in cproblems349: print('Q02349 %s' % p)
+    if not cproblems349: print('ok: 0.23.49 %s' % csummary349)
+    problems += cproblems349
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
