@@ -1,4 +1,23 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.16)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.17)
+
+0.6.17 (2026-12-10, EXE2, offline build, not installed, not played; only the start check changes).
+Origin: the finisher Y translation (state 1008 enter / tick, state 1015 exit) is proposed to upstream as an exe chain
+stage (`fin1008`, script `work/ws/stage_fin1008/patch_fin1008.py` on a branch for upstream, built on the B289 exe):
+new section `.tucmb` with the marker `CMB1` at +4 and a mask dword at +0 (bit 0 state 1008, default on; bit 1 state
+1015 exit, default off; a clear bit = the PC behaviour).
+* **Stage recognised**: with `.tucmb` + `CMB1` in the running exe the plugin's state 1008 and 1015-exit parts step back
+  whatever the mask says (the exe's mask is the switch) and one line names the stage: `0.6.17 exe stage fin1008 (EXE2):
+  section .tucmb at 0x01243000, marker CMB1, mask 0x01 (bit 0 state 1008 on, bit 1 state 1015 exit off (PC clear
+  only)) - the exe translates both, ...`; the 1008 / 1015 start lines and the FIN61 "parts by numbering" line say
+  `in the exe (stage fin1008) - stepped back` / `stepped back (exe stage fin1008)`. `Translate1008`,
+  `Translate1015Exit` and `Log1008Gap` are not used then. Without the section nothing changes.
+* **1015 exit check** also covers target-of tru+0x31caf0 and the targeter handle tru+0x31c9a0 (called by the slot 0
+  helper tru+0x31d8c0) - the two sites of upstream #61's `state1008_check.py` that this check did not hold.
+
+| # | TO TEST EXE2 (slot 2; plan only, nothing installed) | expected |
+|---|---|---|
+| T1 | our exe (md5 `ba0568fb`), game start | no `exe stage fin1008` line; 1008 / 1015 lines as 0.6.16 (`building blocks verified ...`) |
+| T2 | B289 exe + stage fin1008 (md5 `e88d6b52`), game start | the `0.6.17 exe stage fin1008` line with mask 0x01; 1008 / 1015 `in the exe (stage fin1008) - stepped back` |
 
 0.6.16 (2026-12-10, FIN61, offline build, not installed, not played; log lines only, nothing in the game changes).
 Origin: upstream issue #60 / draft PR #61 (an outside contributor) report the finisher Y translation on the upstream B289

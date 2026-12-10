@@ -91,6 +91,10 @@
 //    enter, smallest, last reading and end, the measure of upstream #61 ([States] Log1008Gap, default on); one line at the
 //    start with the targeter number the exe pushes at upstream's up.s4.slot7 sites and which parts stepped back
 //    (LogExeNumbering); the state 1015 exit line tells an EMPTY from a STALE CM+0x48 handle.
+// 23. 0.6.17 (EXE2): an exe with the proposed upstream chain stage `fin1008` (section .tucmb, marker CMB1, mask at its
+//    start: bit 0 state 1008, bit 1 state 1015 exit) carries both translations - the 1008 and 1015-exit parts step back
+//    with one line that names the stage and its mask; the 1015 exit check also covers target-of tru+0x31caf0 and the
+//    targeter handle tru+0x31c9a0 (the sites of upstream #61's state1008_check.py).
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -108,7 +112,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.16 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
+const char kVersion[] = "TruShadowCombat 0.6.17 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
                         "finisher 1013 probe + doppelganger translation (Translate1013); 0.4.1: both switches read "
                         "again at run time; 0.5: states 1019 / 1020 (Translate1019 / Translate1020, log only by default); 0.5.1: states 231 / 1004 slots 0 / 1 "
@@ -163,7 +167,9 @@ const char kVersion[] = "TruShadowCombat 0.6.16 (TU target list 7 -> 10, conditi
                         "vault-off strike without pad X (StrikeWithoutButton, condition 150 for the strike entry "
                         "only, off by default); 0.6.16: finisher Y gap line per state 1008 run - enter / smallest / "
                         "last reading Lara -> target ([States] Log1008Gap, on by default), exe targeter numbering line "
-                        "at the start, state 1015 exit line says EMPTY / STALE)";
+                        "at the start, state 1015 exit line says EMPTY / STALE; 0.6.17: exe stage fin1008 (section "
+                        ".tucmb, marker CMB1) recognised - states 1008 / 1015 exit step back, 1015 exit check also "
+                        "covers target-of / targeter handle)";
 const DWORD kImageBase = 0x00400000;
 
 // ---------------------------------------------------------------- options / log
@@ -2595,6 +2601,42 @@ const DWORD kState1015Pc = 0x0075e0e0, kState1015PcSlot2 = 0x0075e0f0;
 StateFn g_orig1015Slot2 = nullptr;
 void __cdecl State1015Slot2(void *agent);
 
+// 0.6.17 (EXE2): the proposed upstream exe chain stage `fin1008` (work/ws/stage_fin1008/patch_fin1008.py, built on
+// B289) translates 1008 enter / tick and the 1015 exit in the exe: section .tucmb, marker "CMB1" at +4, mask dword at +0
+// (bit 0 = 1008, bit 1 = 1015 exit; a clear bit = the PC behaviour). With the section in the running exe the plugin's
+// 1008 / 1015-exit parts step back whatever the mask says - the mask is the exe's switch. Read once at the start.
+struct ExeStageFin1008 {
+    bool found;
+    DWORD va, mask;
+};
+ExeStageFin1008 g_stageFin1008 = {false, 0, 0};
+
+const BYTE *FindSection(const char *name) {
+    const BYTE *base = reinterpret_cast<const BYTE *>(kImageBase);
+    const DWORD pe = *reinterpret_cast<const DWORD *>(base + 0x3c);
+    const WORD count = *reinterpret_cast<const WORD *>(base + pe + 6);
+    const WORD optSize = *reinterpret_cast<const WORD *>(base + pe + 20);
+    const BYTE *sec = base + pe + 24 + optSize;
+    for (WORD i = 0; i < count; ++i, sec += 40) {
+        if (strncmp(reinterpret_cast<const char *>(sec), name, 8) != 0) continue;
+        return base + *reinterpret_cast<const DWORD *>(sec + 12);
+    }
+    return nullptr;
+}
+
+bool FindExeStageFin1008() {
+    __try {
+        const BYTE *s = FindSection(".tucmb");
+        if (!s || memcmp(s + 4, "CMB1", 4) != 0) return false;
+        g_stageFin1008.found = true;
+        g_stageFin1008.va = reinterpret_cast<DWORD>(s);
+        g_stageFin1008.mask = *reinterpret_cast<const DWORD *>(s);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
 bool CheckState1008Blocks() {
     struct { DWORD at; const char *hex; const char *what; } const s[] = {
         {kState1008Entry, "f0030000 00000000 00000000 00000000 00000000 a0d97600 00000000",
@@ -3053,7 +3095,7 @@ bool ExtendStates() {
             Log(0, "machine 1 state 1008 is not {0, 0, 0, 0, 0x%08lx, 0} (%s) - not wrapped", kState1008PcSlot4,
                 r ? "other handlers - another plugin?" : "missing");
         }
-    } else if (g_statesOn && g_probe1008) {
+    } else if (g_statesOn && g_probe1008 && !g_stageFin1008.found) {
         Log(0, "machine 1 state 1008: not wrapped (building blocks 1008 %d, 1019 %d, states %d)", g_s1008Ok ? 1 : 0,
             g_s1019Ok ? 1 : 0, g_statesOk ? 1 : 0);
     }
@@ -3071,7 +3113,7 @@ bool ExtendStates() {
             Log(0, "machine 1 state 1015 is not {0x%08lx, 0, 0x%08lx, 0, 0, 0} (%s) - not wrapped", kState1015Pc,
                 kState1015PcSlot2, r ? "other handlers - another plugin?" : "missing");
         }
-    } else if (g_statesOn) {
+    } else if (g_statesOn && !g_stageFin1008.found) {
         Log(0, "machine 1 state 1015: not wrapped (building blocks 1015 exit %d)", g_s1015Ok ? 1 : 0);
     }
     if (!done[0]) return false;
@@ -6506,6 +6548,9 @@ bool CheckState1015Blocks() {
          "handle check tru+0x1b39d0 ([object+0x44] == id, as HandleObject)"},
         {0x005b39f0, "8b442408 85c0 8b4c2404 8901 7407 8b4044 894104 c3 c7410400000000 c3",
          "handle set tru+0x1b39f0 ({object, object+0x44})"},
+        {kTargetOf, kTargetOfHex, "target-of tru+0x31caf0 (TU 0x823dd260; site of upstream #61 state1008_check.py)"},
+        {kTargetOfInner, kTargetOfInnerHex, "targeter handle tru+0x31c9a0 (TU 0x823dd138, called by tru+0x31d8c0; site "
+                                            "of upstream #61 state1008_check.py)"},
         {0x0076d9e0, "f7461400004000 7505 8d4620 eb08 a194f0e700 83c020", "player pointer [0xe7f094] + 0x20 (tru+0x36d9ee)"},
         {kDeathSwitch, kDeathSwitchFacts[0].hex, "death switch tru+0x241650 (cdecl 7 arguments, data +0x14 kind, +0x19 = "
                                                  "kind 5 / 7, +0x1a / +0x1b)"},
@@ -7475,8 +7520,10 @@ void LogExeNumbering() {
     Log(1, "0.6.16 parts by numbering: target list 7 -> 10 %s; state 1008 %s; state 1015 exit %s; SlotOf users (states "
            "1017 / 244 / 1007, 1019 / 1020, 1013 doppelganger, conditions 2005 / 2006 / 2013 + 2011 doppelganger, diag / "
            "snapshot of targeter 9) %s", g_listOk ? "patched" : "NOT patched (switched off or byte check failed)",
-        g_s1008Ok ? "checked (wrapped at Lara's registration)" : "stepped back (PC handler)",
-        g_s1015Ok ? "checked (wrapped at Lara's registration)" : "stepped back (PC handler)",
+        g_s1008Ok ? "checked (wrapped at Lara's registration)"
+                  : g_stageFin1008.found ? "stepped back (exe stage fin1008)" : "stepped back (PC handler)",
+        g_s1015Ok ? "checked (wrapped at Lara's registration)"
+                  : g_stageFin1008.found ? "stepped back (exe stage fin1008)" : "stepped back (PC handler)",
         g_listOk ? "active" : "off (they need the target list)");
 }
 
@@ -7513,18 +7560,26 @@ void Start(HMODULE self) {
                "Translate1004 %d (0 = PC handler + \"off (would)\" lines; read again at run time)",
             g_s231Ok ? "building blocks verified, wrapped at Lara's registration" : "building blocks NOT verified - PC handlers",
             g_translate231s0, g_translate231s1, g_translate1004);
-    g_s1008Ok = g_blocksOk && g_s1019Ok && CheckState1008Blocks();   // 0.6.11
+    const bool stage = FindExeStageFin1008();   // 0.6.17 (EXE2)
+    if (stage)
+        Log(1, "0.6.17 exe stage fin1008 (EXE2): section .tucmb at 0x%08lx, marker CMB1, mask 0x%02lx (bit 0 state 1008 "
+               "%s, bit 1 state 1015 exit %s) - the exe translates both, this plugin's state 1008 / 1015 exit parts step "
+               "back (Translate1008 / Translate1015Exit / Log1008Gap unused; the exe's mask is the switch)",
+            g_stageFin1008.va, g_stageFin1008.mask, (g_stageFin1008.mask & 1) ? "on" : "off (PC slot 4)",
+            (g_stageFin1008.mask & 2) ? "on" : "off (PC clear only)");
+    const char *const stageBack = "in the exe (stage fin1008) - stepped back";
+    g_s1008Ok = !stage && g_blocksOk && g_s1019Ok && CheckState1008Blocks();   // 0.6.11
     if (g_statesOn && g_probe1008)
         Log(1, "state 1008 (finisher Y move, TU 0x8245f7b0 / 0x8245fa40, slot 4 removed): %s - Translate1008 %d (0 = PC "
                "slot 4 + \"off (would)\" lines; 1 = steer onto the target of targeter TU 7 every tick, every level; read "
                "again at run time)", g_s1008Ok ? "building blocks verified, wrapped at Lara's registration"
-                                             : "building blocks NOT verified - PC handler", g_translate1008);
-    g_s1015Ok = CheckState1015Blocks();   // 0.6.12 (before SetupK8Log places its entry hook on the death switch)
+                                   : stage ? stageBack : "building blocks NOT verified - PC handler", g_translate1008);
+    g_s1015Ok = !stage && CheckState1015Blocks();   // 0.6.12 (before SetupK8Log places its entry hook on the death switch)
     if (g_statesOn)
         Log(1, "state 1015 exit (finisher Y kill, TU 0x8245fe58 ThrallFatalityEnd): %s - Translate1015Exit %d (0 = PC "
                "clear + \"off (would)\" lines; 1 = death switch kind 0 on the CM+0x48 target, then the PC clear; read "
                "again at run time)", g_s1015Ok ? "building blocks verified, wrapped at Lara's registration"
-                                             : "building blocks NOT verified - PC handler", g_translate1015Exit);
+                                   : stage ? stageBack : "building blocks NOT verified - PC handler", g_translate1015Exit);
     LogExeNumbering();                // 0.6.16 (FIN61): after the checks of the target list, 1008 and 1015
     if (g_strikeTranslate)
         Log(1, "shadow strike translation %s ([Strike] Translate=1; also needs TruShadowPowerMeterApi at run time)",
