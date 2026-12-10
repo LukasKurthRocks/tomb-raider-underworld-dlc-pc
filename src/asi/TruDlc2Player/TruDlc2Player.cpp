@@ -169,6 +169,25 @@
 // of the session was not in a DLC 2 unit (or there was none), zeroes +0x210 / +0x20e / +0x20c and loads the unit
 // default (-> doppelganger_casual with Costume=1). After a load in DLC 2 the chosen costume is kept (a choice made in
 // DLC 2, e.g. TruMenu costume.setreload). Not a TU code path, its outcome only (as 0.3).
+//
+// 0.10 (2026-12-10, CHA, workspace docs\Befund-CHA-1012.md): the upstream chain exe (stage .tuload, B289 and later)
+// has the TU's parts 2-4 in the exe itself: player type record 38 at 0x8abe50 renamed to "doppelganger_casual" with
+// init 0x01242200 (.tufin wrapper) -> 0x01236020 = base init 0x721f80 + `mov byte [eax+1244h],1` (TU 0x82412c84), and
+// the level-load site 0x5de3a3 jumps to a cave that substitutes lara_doppelganger -> doppelganger_casual. Up to 0.9 the
+// plugin saw "already present", added nothing, then logged "costume: not patched because the type record is missing"
+// (wrong: it is in the exe) and its own flag (export TruDlc2PlayerDoppelganger, read by TruShadowPower, TruShadowHud,
+// TruShadowCombat, TruRockVein, TruMenu) stayed 0 on that exe although the exe set gameTracker+0x1244 = 1 (live
+// 2026-12-10 15:53:48, TruShadowPower reticle line "doppelganger mode, TU test" = the byte read directly). 0.10:
+//   * type table: a "doppelganger_casual" record in the exe is recognised (f2..f6 = the player's; its init stores
+//     +0x1244 directly or through one wrapper call) and its init pointer is wrapped: the exe's init runs, then the
+//     plugin does what its own DoppelgangerInit does after the base init (flag, +0x1244 = 1) - on every exe;
+//   * export TruDlc2PlayerDoppelganger = the plugin flag OR the game tracker byte +0x1244 (readers verified), so the
+//     exe's own store counts as well;
+//   * costume: the upstream substitution jump at 0x5de3a3 is recognised (cave compares with 0x854cc0
+//     "lara_doppelganger", loads "doppelganger_casual", replays push esi; call 0x6457a0, returns to 0x5de3a9); the
+//     plugin's detour goes in front of it and continues into the cave, so the 0.3 / 0.9 resets run on that exe too and
+//     the substitution is done once (by the exe);
+//   * every start line says "added / active", "in the exe (<evidence>)" or "MISSING - <what> - <why>".
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -195,6 +214,7 @@ const DWORD kGameData = 0x00c59264;        // pointer: +0x1f4 mode, +0x20c / +0x
 const DWORD kCostumeId = 0x00e7f1c8;       // costume object id written by the PC after the lookup (TU 0x82efb598)
 const char kFromName[] = "lara_doppelganger";
 const char kToName[] = "doppelganger_casual";
+const DWORD kFromNameExe = 0x00854cc0;     // 0.10: "lara_doppelganger" in the exe (the upstream cave compares with it)
 
 // ---- player type table (TU 0x8275ae38, record 35 "doppelganger_casual") ----
 const DWORD kTypeTable = 0x008aba28;       // 39 records {name, init, f2..f6} + a zero record
@@ -349,6 +369,10 @@ const char *const kF36BodyHex = "a158dbfa00 8a8044120000 c3";
 const DWORD kFlagReader = 0x007200d6;      // player code: mov ecx,[0FADB58h]; add esp,4; cmp byte [ecx+1244h],0
 const char *const kFlagReaderHex = "8b0d58dbfa00 83c404 80b94412000000";
 bool g_trackerFlagOk = false;
+bool g_readersOk = false;                  // 0.10: both readers of +0x1244 verified (export reads the byte too)
+DWORD g_exeInit = 0;                       // 0.10: init of the exe's own "doppelganger_casual" record (wrapped)
+bool g_costumeInExe = false;               // 0.10: the exe substitutes the costume itself (upstream cave)
+DWORD g_costumeNext = 0;                   // 0.10: CostumeDetour continues there (the exe's cave); 0 = own replay
 bool g_resetOk = false;                    // 0.3: unit-default code checked
 volatile LONG g_trackers = 0;              // trackers constructed since load (export TruDlc2PlayerTrackerGeneration)
 
@@ -397,6 +421,15 @@ bool ReadDword(DWORD address, DWORD *value) {
 bool ReadWord(DWORD address, WORD *value) {
     __try {
         *value = *reinterpret_cast<const WORD *>(address);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+bool ReadByteAt(DWORD address, BYTE *value) {     // 0.10
+    __try {
+        *value = *reinterpret_cast<const BYTE *>(address);
         return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return false;
@@ -558,7 +591,8 @@ extern "C" const char *__cdecl ChooseCostume(const char *name) {
             }
         }
     }
-    if (g_costume && result == name && name && strcmp(shown, kFromName) == 0) result = kToName;
+    // 0.10: on an exe whose stage substitutes the name itself (g_costumeInExe) the cave after this detour does it once
+    if (g_costume && !g_costumeInExe && result == name && name && strcmp(shown, kFromName) == 0) result = kToName;
     // 0.9: the leftover outfit of DLC 1 / the base game in a DLC 2 unit (Continue DLC 2, a direct level change)
     DWORD loadUnit = 0;
     const int isDlc2 = name ? LoadingUnitIsDlc2(&loadUnit) : -1;
@@ -567,8 +601,10 @@ extern "C" const char *__cdecl ChooseCostume(const char *name) {
     if (isDlc2 >= 0) g_lastLoadDlc2 = isDlc2;
     char to[64] = "";
     if (result != name) SafeName(result, to, sizeof(to));
-    Log(1, "level load %ld: costume \"%s\"%s%s (game data +0x1f4 %u, chosen +0x20c %u / +0x210 %u)", call, shown,
-        result != name ? " -> " : "", to, mode, chosen0, chosen1);
+    const bool exeSubst = g_costumeInExe && strcmp(result != name ? to : shown, kFromName) == 0;   // 0.10
+    Log(1, "level load %ld: costume \"%s\"%s%s%s (game data +0x1f4 %u, chosen +0x20c %u / +0x210 %u)", call, shown,
+        result != name ? " -> " : "", to, exeSubst ? " -> doppelganger_casual by the exe's stage (cave after this detour)" : "",
+        mode, chosen0, chosen1);
     return result;
 }
 
@@ -580,6 +616,11 @@ __declspec(naked) void CostumeDetour() {
         add esp, 4
         mov [esp + 4], eax        // saved esi in the pushad frame
         popad
+        mov eax, g_costumeNext    // 0.10: on the chain exe the replaced bytes were its jump into the stage's cave,
+        test eax, eax             // which tests esi, replays push esi; call print and returns to kCostumeBack itself
+        jz own_replay
+        jmp eax
+    own_replay:
         push esi                  // the two replaced instructions: push esi; call print
         mov eax, kPrint
         call eax
@@ -588,12 +629,61 @@ __declspec(naked) void CostumeDetour() {
     }
 }
 
+// 0.10: target of an e8 / e9 rel32 at `at`, 0 if there is none
+DWORD RelTarget(DWORD at) {
+    BYTE op = 0;
+    DWORD rel = 0;
+    __try {
+        op = *reinterpret_cast<const BYTE *>(at);
+        rel = *reinterpret_cast<const DWORD *>(at + 1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    if (op != 0xe8 && op != 0xe9) return 0;
+    return at + 5 + rel;
+}
+
+// 0.10: the upstream stage's substitution at kCostumeSite (stage .tuload CAVE_A): `jmp cave; nop`, the rest of the
+// site unchanged, cave = test esi,esi; je; mov eax,0x854cc0 ("lara_doppelganger"); byte compare loop; mov esi,<name
+// "doppelganger_casual">; push esi; call kPrint; jmp kCostumeBack. Returns the cave, 0 if not exactly that.
+DWORD ExeCostumeCave() {
+    DWORD cave = RelTarget(kCostumeSite);
+    BYTE op = 0, nop = 0, movEsi = 0, pushEsi = 0;
+    if (!cave || !ReadByteAt(kCostumeSite, &op) || op != 0xe9 || !ReadByteAt(kCostumeSite + 5, &nop) || nop != 0x90)
+        return 0;
+    if (!BytesAt(kCostumeSite + 6, kCostumeSiteBytes + 6, sizeof(kCostumeSiteBytes) - 6)) return 0;
+    if (!HexBytesAt(cave, "85f6 74") || !HexBytesAt(cave + 4, "b8c04c8500 89f2 8a0a 3a08 75") ||
+        !HexBytesAt(cave + 17, "4240 84c9 75"))
+        return 0;
+    DWORD name = 0;
+    char shown[32];
+    if (!ReadByteAt(cave + 23, &movEsi) || movEsi != 0xbe || !ReadDword(cave + 24, &name) || !name) return 0;
+    SafeName(reinterpret_cast<const char *>(name), shown, sizeof(shown));
+    if (strcmp(shown, kToName) != 0 || !ReadByteAt(cave + 28, &pushEsi) || pushEsi != 0x56) return 0;
+    if (RelTarget(cave + 29) != kPrint || RelTarget(cave + 34) != kCostumeBack) return 0;
+    return cave;
+}
+
 bool PatchCostume() {
-    if (!BytesAt(kLevelLoadInit, kLevelLoadInitBytes, sizeof(kLevelLoadInitBytes)) ||
-        !BytesAt(kCostumeSite, kCostumeSiteBytes, sizeof(kCostumeSiteBytes))) {
-        Log(0, "costume: GAMELOOP_LevelLoadAndInit at 0x%08lx / 0x%08lx does not match - not patched", kLevelLoadInit,
-            kCostumeSite);
+    if (!BytesAt(kLevelLoadInit, kLevelLoadInitBytes, sizeof(kLevelLoadInitBytes))) {
+        Log(0, "costume: MISSING - GAMELOOP_LevelLoadAndInit at 0x%08lx does not match (neither PC nor a known stage) - "
+               "not patched, costume resets 0.3 / 0.9 off", kLevelLoadInit);
         return false;
+    }
+    if (!BytesAt(kCostumeSite, kCostumeSiteBytes, sizeof(kCostumeSiteBytes))) {
+        // 0.10: the chain exe's own substitution - recognised, then our detour goes in front of it
+        const DWORD cave = ExeCostumeCave();
+        if (!cave) {
+            Log(0, "costume: MISSING - level-load site 0x%08lx is neither the PC code nor the upstream stage's "
+                   "substitution jump - not patched, costume resets 0.3 / 0.9 off", kCostumeSite);
+            return false;
+        }
+        g_costumeInExe = true;
+        g_costumeNext = cave;
+        Log(1, "costume: \"%s\" -> \"%s\" in the exe (0x%08lx jumps to the stage's cave 0x%08lx: compare with 0x%08lx, "
+               "load \"%s\", call 0x%08lx, back to 0x%08lx) - not substituted again; the plugin's detour runs first and "
+               "continues into that cave (costume resets below)", kFromName, kToName, kCostumeSite, cave, kFromNameExe,
+            kToName, kPrint, kCostumeBack);
     }
     // 0.3: the reset reads the unit default the way the level load does - its code and the stream-unit lookup checked
     // (0.9: also for CostumeResetIntoDlc2)
@@ -606,8 +696,18 @@ bool PatchCostume() {
     BYTE jmp[6] = {0xe9, 0, 0, 0, 0, 0x90};
     DWORD rel = reinterpret_cast<DWORD>(&CostumeDetour) - (kCostumeSite + 5);
     memcpy(jmp + 1, &rel, 4);
-    if (!WriteCode(kCostumeSite, jmp, sizeof(jmp))) { g_resetOk = false; return false; }
-    Log(1, "costume: \"%s\" -> \"%s\" at level load (detour at 0x%08lx)", kFromName, kToName, kCostumeSite);
+    if (!WriteCode(kCostumeSite, jmp, sizeof(jmp))) {
+        g_resetOk = false;
+        Log(0, "costume: MISSING - the level-load site 0x%08lx is not writable - no detour (costume resets off; %s)",
+            kCostumeSite, g_costumeInExe ? "the exe's own substitution stays" : "no substitution");
+        g_costumeNext = 0;
+        return g_costumeInExe;
+    }
+    if (g_costumeInExe)
+        Log(1, "costume: detour at 0x%08lx active in front of the exe's cave 0x%08lx (reset checks, log line per load)",
+            kCostumeSite, g_costumeNext);
+    else
+        Log(1, "costume: \"%s\" -> \"%s\" at level load (detour at 0x%08lx): active", kFromName, kToName, kCostumeSite);
     if (g_resetOk && g_costumeReset)
         Log(1, "costume reset: a level load of \"%s\" / \"%s\" in a unit whose default costume is not \"%s\" (no DLC 2 "
                "unit) zeroes the chosen costume and takes the unit default, as the TU's mission start (0x821fe9a8)",
@@ -627,34 +727,109 @@ bool PatchCostume() {
 // ---------------------------------------------------------------------------------------------------------------
 // DoppelgangerInit (TU 0x82412c48), called by the object init (PC tru+0x1c5489) as init(instance, 0E7F088h)
 typedef void(__cdecl *InitFn)(void *, void *);
+
+// the TU's DoppelgangerInit after the base init (0.10: shared by the own record and the exe-record wrapper)
+void MarkDoppelganger(void *instance, const char *who) {
+    DWORD flags = 0;
+    if (!ReadDword(reinterpret_cast<DWORD>(instance) + 0x14, &flags) || (flags & 0x20000)) return;
+    // 0.4: TU 0x82412c70..0x82412c84 `lwz r11, [0x829892b0]; stb 1, 0x1244(r11)` = PC [[0xfadb58]]+0x1244 = 1
+    DWORD tracker = 0;
+    bool stored = false;
+    if (g_trackerFlagOk && ReadDword(kTrackerPtr, &tracker) && tracker)
+        stored = WriteByte(tracker + kTrackerFlag, 1);
+    if (InterlockedExchange(&g_doppelganger, 1) == 0)
+        Log(1, "DoppelgangerInit finished (%s, instance 0x%08lx)%s", who, reinterpret_cast<DWORD>(instance),
+            !g_trackerFlagOk ? "" : stored ? " - game tracker +0x1244 = 1 (TU 0x82412c84; larabase f36 now answers 1)"
+                                           : " - game tracker +0x1244 NOT written (no tracker at [0xfadb58])");
+    else if (g_trackerFlagOk && !stored)
+        Log(0, "DoppelgangerInit: game tracker +0x1244 not written (tracker 0x%08lx)", tracker);
+}
+
 extern "C" void __cdecl DoppelgangerInit(void *instance, void *arg) {
     reinterpret_cast<InitFn>(kBaseInit)(instance, arg);
-    DWORD flags = 0;
-    if (ReadDword(reinterpret_cast<DWORD>(instance) + 0x14, &flags) && !(flags & 0x20000)) {
-        // 0.4: TU 0x82412c70..0x82412c84 `lwz r11, [0x829892b0]; stb 1, 0x1244(r11)` = PC [[0xfadb58]]+0x1244 = 1
-        DWORD tracker = 0;
-        bool stored = false;
-        if (g_trackerFlagOk && ReadDword(kTrackerPtr, &tracker) && tracker)
-            stored = WriteByte(tracker + kTrackerFlag, 1);
-        if (InterlockedExchange(&g_doppelganger, 1) == 0)
-            Log(1, "DoppelgangerInit finished (instance 0x%08lx)%s", reinterpret_cast<DWORD>(instance),
-                !g_trackerFlagOk ? "" : stored ? " - game tracker +0x1244 = 1 (TU 0x82412c84; larabase f36 now answers 1)"
-                                               : " - game tracker +0x1244 NOT written (no tracker at [0xfadb58])");
-        else if (g_trackerFlagOk && !stored)
-            Log(0, "DoppelgangerInit: game tracker +0x1244 not written (tracker 0x%08lx)", tracker);
+    MarkDoppelganger(instance, "plugin record");
+}
+
+// 0.10: init of the exe's own "doppelganger_casual" record, wrapped: the exe's init (its base init, its own +0x1244
+// store, upstream's finisher bookkeeping), then the same as DoppelgangerInit after the base init
+extern "C" void __cdecl ExeRecordInit(void *instance, void *arg) {
+    reinterpret_cast<InitFn>(g_exeInit)(instance, arg);
+    MarkDoppelganger(instance, "exe record");
+}
+
+// 0.10: game tracker +0x1244 as the exe left it (0 if the readers are not the verified ones)
+int ExeFlag() {
+    if (!g_readersOk) return 0;
+    DWORD tracker = 0;
+    BYTE flag = 0;
+    if (!ReadDword(kTrackerPtr, &tracker) || !tracker || !ReadByteAt(tracker + kTrackerFlag, &flag)) return 0;
+    return flag ? 1 : 0;
+}
+
+// 0.10: the TU's DoppelgangerInit body as the upstream stage writes it (W): push [esp+8] x2; call kBaseInit;
+// add esp,8; mov ecx,[esp+4]; test [ecx+14h],20000h; jne; mov eax,[0FADB58h]; test eax,eax; je; mov byte [eax+1244h],1
+bool IsFlagInit(DWORD fn) {
+    if (!fn || !HexBytesAt(fn, "ff742408 ff742408 e8") || RelTarget(fn + 8) != kBaseInit) return false;
+    return HexBytesAt(fn + 13, "83c408 8b4c2404 f7411400000200 75") && HexBytesAt(fn + 29, "a158dbfa00 85c0 74") &&
+           HexBytesAt(fn + 38, "c6804412000001");
+}
+
+// 0.10: fn is W or calls W within its first 0x20 bytes (upstream's .tufin wrapper fin_w2); *w = W
+bool InitStoresFlag(DWORD fn, DWORD *w) {
+    *w = 0;
+    if (IsFlagInit(fn)) { *w = fn; return true; }
+    for (DWORD k = 0; k < 0x20; ++k) {
+        BYTE op = 0;
+        if (!ReadByteAt(fn + k, &op) || op != 0xe8) continue;
+        const DWORD target = RelTarget(fn + k);
+        if (IsFlagInit(target)) { *w = target; return true; }
     }
+    return false;
+}
+
+// 0.10: the exe has a record "doppelganger_casual" (upstream stage .tuload): recognise it and wrap its init
+bool UseExeRecord(int index) {
+    TypeRec *rec = reinterpret_cast<TypeRec *>(kTypeTable) + index;
+    if (memcmp(rec->f, kPlayerFn, sizeof(kPlayerFn)) != 0) {
+        Log(0, "type table: MISSING - record %d \"%s\" is in the exe but its f2..f6 are not the player's - the "
+               "doppelganger would get no player functions; not touched", index, kToName);
+        return false;
+    }
+    DWORD w = 0;
+    const bool stores = InitStoresFlag(rec->init, &w);
+    char evidence[200];
+    if (stores)
+        _snprintf_s(evidence, sizeof(evidence), _TRUNCATE, "init 0x%08lx -> 0x%08lx = base init 0x%08lx + game tracker "
+                    "+0x1244 = 1 as TU 0x82412c84", rec->init, w, kBaseInit);
+    else
+        _snprintf_s(evidence, sizeof(evidence), _TRUNCATE, "init 0x%08lx - its +0x1244 store NOT recognised, the "
+                    "wrapper stores it", rec->init);
+    g_exeInit = rec->init;
+    const DWORD wrapper = reinterpret_cast<DWORD>(&ExeRecordInit);
+    if (!WriteCode(reinterpret_cast<DWORD>(&rec->init), &wrapper, 4)) {
+        g_exeInit = 0;
+        Log(0, "type table: record %d \"%s\" in the exe (%s); MISSING - init pointer 0x%08lx not writable, the plugin "
+               "flag follows only through the +0x1244 byte (export)", index, kToName, evidence,
+            reinterpret_cast<DWORD>(&rec->init));
+        return true;
+    }
+    Log(1, "type table: record %d \"%s\" in the exe (%s; f2..f6 the player's) - not added again; init wrapped at "
+           "0x%08lx (ExeRecordInit: the exe's init, then DoppelgangerInit's flag / +0x1244)", index, kToName, evidence,
+        reinterpret_cast<DWORD>(&rec->init));
+    return true;
 }
 
 // 0.4: check the two PC readers of the tracker byte (so the store means what the TU's means)
 void CheckTrackerFlag() {
+    g_readersOk = HexBytesAt(kF36Body, kF36BodyHex) && HexBytesAt(kFlagReader, kFlagReaderHex);   // 0.10: export
     if (!g_trackerFlag) {
         Log(1, "tracker flag: off ([Dlc2Player] TrackerFlag=0) - game tracker +0x1244 stays 0 (larabase f36 answers 0, "
                "the TU HUD shadow-meter block is skipped)");
         return;
     }
-    if (!HexBytesAt(kF36Body, kF36BodyHex) || !HexBytesAt(kFlagReader, kFlagReaderHex)) {
-        Log(0, "tracker flag: larabase f36 body 0x%08lx / reader 0x%08lx does not match - +0x1244 not written",
-            kF36Body, kFlagReader);
+    if (!g_readersOk) {
+        Log(0, "tracker flag: MISSING - larabase f36 body 0x%08lx / reader 0x%08lx does not match - +0x1244 not written "
+               "and not read by the export", kF36Body, kFlagReader);
         return;
     }
     g_trackerFlagOk = true;
@@ -673,7 +848,7 @@ bool PatchTypeTable() {
     for (; n <= kTypeCount && t[n].name; ++n) {
         char nm[40];
         SafeName(t[n].name, nm, sizeof(nm));
-        if (strcmp(nm, kToName) == 0) { Log(0, "type table: \"%s\" already present - not patched", kToName); return false; }
+        if (strcmp(nm, kToName) == 0) return UseExeRecord(n);      // 0.10: up to 0.9 "already present - not patched"
     }
     char last[40];
     SafeName(t[kTypeCount - 1].name, last, sizeof(last));
@@ -1180,7 +1355,7 @@ void Start(HMODULE self) {
     dir[len] = 0;
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruDlc2Player.log", dir);
     ReadOptions(dir);
-    Log(1, "TruDlc2Player 0.9 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
+    Log(1, "TruDlc2Player 0.10 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
            "reset %d, costume reset into DLC 2 %d, tracker flag %d, [Costume] TU mapping %d, [Mission] dialog start %d, "
            "dialog difficulty %d, dialog hold clear %d)",
         g_enabled, g_logLevel, g_costume, g_typeRecord, g_flagReset, g_costumeReset, g_costumeResetDlc2, g_trackerFlag,
@@ -1194,8 +1369,9 @@ void Start(HMODULE self) {
     bool costume = false;
     if (g_costume) {
         if (types) costume = PatchCostume();
-        else Log(0, "costume: not patched because the type record \"%s\" is missing (an object of that name would "
-                    "get no player functions)", kToName);
+        else Log(0, "costume: MISSING - not patched because no usable type record \"%s\" exists (neither added by the "
+                    "plugin nor recognised in the exe, see the type table line; an object of that name would get no "
+                    "player functions)", kToName);
     }
     // 0.5: the mapping makes 857 the current costume at load / spawn - only with the type record and the level-load
     // substitution (which loads object 857 instead of 11), as on the TU where all of them belong together
@@ -1241,16 +1417,18 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported: plugin identification, and the TU's gameTracker+0x1244 for other plugins (1 after DoppelgangerInit)
 extern "C" __declspec(dllexport) const char *TruDlc2PlayerVersion() {
-    return "TruDlc2Player 0.9 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
+    return "TruDlc2Player 0.10 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
            "reset outside DLC 2, game tracker +0x1244 as the TU, [Costume] TuMapping 857 <-> 11 in save / load / "
            "spawns, [Mission] DialogStart: DLC 2 from the game without the outfit selection as the TU, [Mission] "
            "DialogDifficulty: that start also resets the player tailoring to Medium as the TU, [Mission] "
            "DialogHoldClear: dialog cases 4 / 6 clear the render hold as the TU; 0.8.1: dated log lines; 0.9: "
-           "CostumeResetIntoDlc2 - a DLC 1 / base-game outfit left in the session is reset in a DLC 2 unit)";
+           "CostumeResetIntoDlc2 - a DLC 1 / base-game outfit left in the session is reset in a DLC 2 unit; 0.10: the "
+           "upstream chain exe's own record / substitution recognised and wrapped, export also reads +0x1244)";
 }
 
+// 0.10: the plugin flag OR the game tracker byte (an exe stage that stores +0x1244 itself counts as well)
 extern "C" __declspec(dllexport) int TruDlc2PlayerDoppelganger() {
-    return g_doppelganger ? 1 : 0;
+    return g_doppelganger ? 1 : ExeFlag();
 }
 
 // 0.2: number of game trackers constructed since load (changes = the TU would have a new tracker with zeroed fields)

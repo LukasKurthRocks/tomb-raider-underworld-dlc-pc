@@ -5,6 +5,40 @@ DLC 2 *Lara's Shadow*: the doppelganger as the player object, as the Xbox title 
 addresses; the findings are in docs/WINDOWS_REBUILD.md (finding 43) and the workspace notes (Befund-Felsrinne,
 Befund-TU-Funktionen L4, Befund-Kostuem-Reset-DLC1).
 
+## 0.10: the upstream chain exe's own doppelganger parts (CHA, 2026-12-10)
+
+Built 2026-12-10 into the workspace folder `local_results\cha_1012\build`, not installed, not played. Why (the owner,
+2026-12-10, chain exe `58129c14`): "the shadow power is not even filled". This plugin's log on the chain (session
+15:52:18): `type table: "doppelganger_casual" already present - not patched`, then `costume: not patched because the
+type record "doppelganger_casual" is missing` - a contradiction. The chain (stage `.tuload`, B289 and later) has the
+record itself: record 38 at 0x8abe50 renamed, init 0x1242200 -> 0x1236020 = base init + game tracker +0x1244 = 1 (TU
+0x82412c84), and its own costume substitution at 0x5de3a3. So the game had the doppelganger byte set (TruShadowPower's
+reticle test reads it: "doppelganger mode, TU test" at 15:53:48), but this plugin's flag - which only its own record set -
+stayed 0, and the export `TruDlc2PlayerDoppelganger` told TruShadowPower ("doppelganger flag 0 at the first tick: shadow-power
+tick does not run"), TruShadowHud, TruShadowCombat, TruRockVein and TruMenu "no doppelganger".
+
+0.10 (no new INI key):
+
+- **type table**: a `doppelganger_casual` record already in the exe is recognised (f2..f6 = the player's; its init stores
+  +0x1244 directly or through one wrapper call) and its init pointer is wrapped: the exe's init runs, then the same as the
+  plugin's own DoppelgangerInit after the base init (plugin flag, +0x1244 = 1). Start line `type table: record 38
+  "doppelganger_casual" in the exe (init 0x01242200 -> 0x01236020 = base init 0x00721f80 + game tracker +0x1244 = 1 as TU
+  0x82412c84; ...) - not added again; init wrapped at 0x008abe54 ...`.
+- **export**: `TruDlc2PlayerDoppelganger()` = the plugin flag or the game tracker byte +0x1244 (both readers verified).
+- **costume**: upstream's jump at 0x5de3a3 is recognised (cave compares with `lara_doppelganger` 0x854cc0, loads
+  `doppelganger_casual`, replays `push esi; call 0x6457a0`, returns to 0x5de3a9); the plugin's detour goes in front and
+  continues into that cave, so the costume resets of 0.3 / 0.9 work on the chain too and the substitution is done once (by
+  the exe). Start lines `costume: "lara_doppelganger" -> "doppelganger_casual" in the exe (...)` and `costume: detour at
+  0x005de3a3 active in front of the exe's cave 0x01236080`.
+- every start line says active / in the exe (evidence) / `MISSING - <what> - <why>`.
+
+| # | TO TEST CHA (TruDlc2Player 0.10) | expected log line |
+|---|---|---|
+| T1 | start on our exe `ba0568fb`, DLC 2 hall02 | `type table: record 39 "doppelganger_casual" (init DoppelgangerInit ...) added`, `costume: ... (detour at 0x005de3a3): active`, later `DoppelgangerInit finished (plugin record, ...) - game tracker +0x1244 = 1` |
+| T2 | start on the chain `58129c14` (and stage 40 / 41), DLC 2 hall02 | `type table: record 38 "doppelganger_casual" in the exe (init 0x01242200 -> 0x01236020 ...) - not added again; init wrapped`, `costume: ... in the exe (0x005de3a3 jumps to the stage's cave 0x01236080 ...)`, `costume: detour at 0x005de3a3 active in front of the exe's cave`, no `MISSING`; after the level load `level load n: costume "lara_doppelganger" -> doppelganger_casual by the exe's stage` and `DoppelgangerInit finished (exe record, ...)` |
+| T3 | chain: then TruShadowPower.log | `doppelganger flag 1 at the first tick: shadow-power tick runs` (was `flag 0` at 15:52:59) |
+| T4 | chain: DLC 1 with an outfit, then "Continue DLC 2" (0.9 test 1 on the chain) | the doppelganger; the 0.9 reset line, as on our exe |
+
 ## 0.9: the DLC 1 outfit is not carried into DLC 2 (CPX1, 2026-12-10)
 
 Built 2026-12-10 into the workspace folder `local_results\cpx1_1012\build`, not installed, not played. Why (the owner,
