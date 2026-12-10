@@ -84769,6 +84769,7 @@ volatile LONG g_ftSpikeLines = 0;            // slow frame lines written this se
 void (*g_frameStatus)(char *o, size_t n) = nullptr;   // TruMenu_Module.h; set by module Pad (nullptr = no module)
 bool (*g_loadWant)() = nullptr;              // 0.23.41 (LDB1): TruMenu_Module.h; set by module Loading
 void (*g_loadDraw)() = nullptr;
+int (*g_loadScreen)() = nullptr;             // 0.23.43 (LDB1b): TruMenu_Module.h; set by module Pad, read by Loading
 struct FtSpikeWin { LONG frames, slow, logged, skipped, pauses; double sumMs, slowSumMs, maxMs, ownMs; };
 FtSpikeWin g_ftSp = {};                      // the running 10 s window (render thread only)
 DWORD g_ftSpWinTick = 0, g_ftSpSecTick = 0;

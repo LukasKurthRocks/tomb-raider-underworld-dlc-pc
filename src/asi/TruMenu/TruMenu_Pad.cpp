@@ -1414,6 +1414,17 @@ void StFrameStatus(char *o, size_t n) {
     Out(o, n, "%s, loading screen %s, pause %s", s.word, s.load == 1 ? "shown" : s.load == 0 ? "off" : "?",
         s.pause ? "yes" : "no");
 }
+// 0.23.43 (LDB1b): core g_loadScreen, any thread - the loading screen of the [Frame] line for module Loading (the main
+// state sampled first, as StRead does; no ring walk, no unit read)
+int StLoadScreen() {
+    DWORD state = 0;
+    const bool stateOk = ReadDword(kMainState, &state);
+    AcquireSRWLockExclusive(&g_stLock);
+    if (stateOk) StSampleLocked(state, GetTickCount());
+    const int load = g_st.load;
+    ReleaseSRWLockExclusive(&g_stLock);
+    return load;
+}
 // game thread (module tick): one [Status] line per change of the state word
 void StTick() {
     if (!g_stGameThread) g_stGameThread = GetCurrentThreadId();
@@ -1489,6 +1500,7 @@ void PadStart() {
     g_scriptLine = PadScriptLine;             // 0.23.6: game.mainmenu's player-status screen
     InterlockedExchange(&g_stOn, 1);          // 0.23.20 (TL1): game.status / wait.state / the status exports
     g_frameStatus = StFrameStatus;            // 0.23.22 (FRM1): the state word in the [Frame] slow frame lines
+    g_loadScreen = StLoadScreen;              // 0.23.43 (LDB1b): module Loading's start / end of a load
     const int misses = RingDegMisses();
     Log(misses ? 0 : 1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; "
         "[Pad] LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld); 0.23.20 game.status / "
@@ -1504,6 +1516,7 @@ void PadTick() {
 void PadShutdown() {
     InterlockedExchange(&g_stOn, 0);
     g_frameStatus = nullptr;
+    g_loadScreen = nullptr;                   // 0.23.43 (LDB1b)
     g_padMix = nullptr;
     g_padSteer = nullptr;
     g_scriptLine = nullptr;

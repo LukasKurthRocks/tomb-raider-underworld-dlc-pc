@@ -19,9 +19,16 @@
 //     loading-screen frame 0x5dddf0 with Present). Their Update calls are told apart by the return address: L0 calls the
 //     fs Update itself (return 0x5d28d7), L1 - L5 through 0x5c1da0 (return 0x5c1dbf, its caller's return two words
 //     higher: 0x5ddffe / 0x5de150 / 0x5de1e5 / 0x5de435 / 0x5de6c6). L5 = the death reload (at least 3000 ms).
-// A "load" = from the first Update of a wait loop until 750 ms without one and the main state is not 2 any more. The bar is
-// drawn while loop passes come (render thread, TruMenu's Present). Without the hooks (byte checks / foreign slot): time
-// only, from main state 2.
+//   * 0.23.43 (LDB1b): the loops do not call the MultiFS. [0x9ce278] (GetFS 0x472b50) is the cdc::ResolveDecompressor
+//     (vtable 0x84cd74, made at 0x472a90 from 0x5df3f7 around the MultiFS, inner fs at +8); its Update 0x552ed0 calls
+//     the MultiFS Update at 0x552f37 (return 0x552f39) from a frame of 0x1e8 + esi + edi, so the loop's return address
+//     is 0x1f4 bytes above ours. Only when the resolver's own request is cancelled (state 4) it jumps (0x552eff) and the
+//     loop's return address is the first word. 0.23.41 looked at the first word only: no pass was ever seen (live
+//     2026-12-10: 1 980 494 updates, 0 loads).
+// A "load" (0.23.43) begins with main state 2, module Pad's loading screen (g_loadScreen: main state 2 or the script line
+// "Muting audio during the loading screen" - the death reload keeps main state 1) or a wait-loop pass, and ends 750 ms
+// after the last of them (the loading screen alone counts at most 15 s after main state 2 / a pass). The bar is drawn
+// while the game loads (render thread, TruMenu's Present); without file requests it shows the time only.
 #include "TruMenu_Module.h"
 #include <intrin.h>
 #include <ctype.h>
@@ -61,20 +68,35 @@ const LdCheck kLdChecks[] = {
     {0x005de430, "e86b39feff"},                                                        // L4
     {0x005de6c1, "e8da36feff"},                                                        // L5 (death reload)
 };
+// 0.23.43 (LDB1b): the resolver between the wait loops and the MultiFS (see the head)
+const DWORD kLdRetWrap = 0x00552f39;          // ResolveDecompressor Update 0x552ed0: call [inner vf+0x1c] at 0x552f37
+const int kLdWrapSkip = 0x1f4 / 4;            // its frame at that call: edi, esi, 0x1e8 locals, then its return address
+const LdCheck kLdWrapChecks[] = {
+    {0x0084cd90, "d02e5500"},                                                          // vtable 0x84cd74 +0x1c = 0x552ed0
+    {0x0055317a, "c70674cd8400"},                                                      // ctor 0x553160: vtable 0x84cd74
+    {0x00553183, "894608"},                                                            // ... inner fs at +8
+    {0x00472aa7, "8b0d78e29c00 51 8bc8 e8ab060e00 a378e29c00"},                        // 0x472a90: [0x9ce278] = it
+    {0x00552ed0, "81ece8010000 56 8bf1 8b4e10"},                                       // Update: sub esp 0x1e8, push esi
+    {0x00552f01, "57 8b7e40 85ff 741f 8b4650 0b4654 746a 8bcf e8b8e7f4ff 57 e8f23b0400 83c404 c7464000000000 8bce "
+                 "e8f1f8ffff 8b4e08 8b11 8b421c ffd0 807e6000"},                       // push edi .. call inner Update
+    {0x00552eec, "8b4e08 c6466001 8b01 8b501c 5e 81c4e8010000 ffe2"},                  // cancelled: jmp inner Update
+};
 const int kLdOpenMax = 192, kLdRecentMax = 10, kLdLastMax = 8, kLdHistMax = 256;
-const DWORD kLdEndGapMs = 750, kLdShowMs = 500;
+const DWORD kLdEndGapMs = 750, kLdWordOnlyMs = 15000;
 
 struct LdOpenRec { DWORD fs, req, size, got, t0; bool known, sound, session; char name[72]; };
 struct LdRecent { DWORD req, size, t0, ms; bool done, sound; char name[72]; };
 struct LdSession {
-    bool on, byState;                         // byState: no hooks, time only (main state 2)
+    bool on, byState;                         // byState: no hooks, time only
+    bool sawState2, sawWord;                  // 0.23.43: main state 2 / module Pad's loading screen seen in this load
     DWORD n, t0, lastPass, end;
+    DWORD lastSeen, lastStrong;               // 0.23.43: last sign of loading at all / of main state 2 or a loop pass
     LONG passes, loops[6], maxOpen;
     double updMs, bytesReq, bytesDone, sndBytes;
     LONG files, sndFiles, untracked, unknown, opens, sndOpens;
     double expect;                            // bytes expected (history), 0 = none
     DWORD expectMs;
-    char key[64], unitBefore[48], unitAfter[48], kind[24];
+    char key[64], unitBefore[48], unitAfter[48], kind[32], why[48], endWhy[112];
 };
 struct LdHist { char key[64]; double bytes; DWORD ms; LONG files; };
 
@@ -94,9 +116,12 @@ LdHist g_ldHist[kLdHistMax];
 int g_ldHistN = 0;
 volatile LONG g_ldBar = 1, g_ldStyle = 1, g_ldFiles = 3, g_ldFileLog = 0, g_ldHistOn = 1;
 volatile LONG g_ldPlayFiles = 0, g_ldReads = 0, g_ldUpdates = 0;
+volatile LONG g_ldPassDirect = 0, g_ldPassWrap = 0;   // 0.23.43: loop passes seen directly / through the resolver
 double g_ldPlayBytes = 0.0;                   // guarded by g_ldLock
 bool g_ldOk = false, g_ldReadIn = false, g_ldOpenIn = false, g_ldUpdIn = false;
-char g_ldWhy[96] = "not checked";
+bool g_ldWrapOk = false;                      // 0.23.43: kLdWrapChecks (else only the direct loop calls are seen)
+bool g_ldWordStale = false;                   // 0.23.43, guarded by g_ldLock: the loading screen outlived 15 s alone
+char g_ldWhy[96] = "not checked", g_ldWrapWhy[96] = "not checked";
 char g_ldHistPath[MAX_PATH] = "";
 LARGE_INTEGER g_ldFreq = {};
 
@@ -117,6 +142,26 @@ void LdChecks() {
     Log(bad ? 0 : 1, "[Loading] byte checks %s (%d rows: MultiFS slots +0 / +4 / +0x1c, RequestRead / OpenFile / Update, "
         "list +0x580, request +0x14 / +0x124 / +0x130 / +0x13c, poll 0x5c1da0, wait loops L0 - L5)%s", bad ? g_ldWhy : "ok",
         static_cast<int>(_countof(kLdChecks)), bad ? " - hooks off, the bar shows the time only" : "");
+}
+
+// 0.23.43 (LDB1b): the resolver's frame, needed to find the wait loop above it
+void LdWrapChecks() {
+    int bad = 0;
+    DWORD firstBad = 0;
+    for (const LdCheck &c : kLdWrapChecks) {
+        if (HexBytesAt(c.at, c.hex)) continue;
+        if (!bad) firstBad = c.at;
+        ++bad;
+    }
+    g_ldWrapOk = bad == 0;
+    if (bad) Out(g_ldWrapWhy, sizeof(g_ldWrapWhy), "%d of %d rows differ, first 0x%08lx", bad,
+                 static_cast<int>(_countof(kLdWrapChecks)), firstBad);
+    else Out(g_ldWrapWhy, sizeof(g_ldWrapWhy), "ok");
+    Log(bad ? 0 : 1, "[Loading] resolver checks %s (%d rows: ResolveDecompressor vtable 0x84cd74 +0x1c = 0x552ed0, inner "
+        "fs +8, [0x9ce278] = it, its frame 0x1e8 + esi + edi at the inner Update call 0x552f37, the jump 0x552eff)%s",
+        bad ? g_ldWrapWhy : "ok", static_cast<int>(_countof(kLdWrapChecks)),
+        bad ? " - wait-loop passes only when the loop calls the MultiFS directly; main state 2 / the loading screen still "
+              "tell a load" : "");
 }
 
 // the sound streams and cinematic sound (counted apart, not in the percent)
@@ -209,24 +254,34 @@ void LdHistAppend(const LdSession &s) {
     if (fopen_s(&f, g_ldHistPath, "a") || !f) return;
     SYSTEMTIME t;
     GetLocalTime(&t);
-    fprintf(f, "%s\t%.0f\t%ld\t%lu\t%04u-%02u-%02u %02u:%02u:%02u\n", s.key, s.bytesReq, s.files, s.lastPass - s.t0,
+    fprintf(f, "%s\t%.0f\t%ld\t%lu\t%04u-%02u-%02u %02u:%02u:%02u\n", s.key, s.bytesReq, s.files, s.end - s.t0,
             t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond);
     fclose(f);
 }
 
 // ---- the load (session) ----
-int LdLoopOf(const DWORD *ra) {
-    if (ra[0] == kLdRetL0) return 0;
-    if (ra[0] != kLdRetPoll) return -1;
-    const DWORD caller = ra[2];               // 0x5c1da0: [ret into it] [saved esi] [its caller's return]
+// the wait loop of a return address into the fs Update's caller (0 .. 5), -1 = none
+int LdLoopAt(const DWORD *at) {
+    if (at[0] == kLdRetL0) return 0;
+    if (at[0] != kLdRetPoll) return -1;
+    const DWORD caller = at[2];               // 0x5c1da0: [ret into it] [saved esi] [its caller's return]
     for (int i = 1; i < 6; ++i)
         if (caller == kLdLoopRet[i]) return i;
     return -1;
 }
 
+// 0.23.43 (LDB1b): a call from the resolver's Update (return 0x552f39) looks kLdWrapSkip words higher
+int LdLoopOf(const DWORD *ra) {
+    const bool wrapped = ra[0] == kLdRetWrap;
+    if (wrapped && !g_ldWrapOk) return -1;
+    const int loop = LdLoopAt(wrapped ? ra + kLdWrapSkip : ra);
+    if (loop >= 0) InterlockedIncrement(wrapped ? &g_ldPassWrap : &g_ldPassDirect);
+    return loop;
+}
+
 // lock held
 void LdExpectFrom(const char *name) {
-    if (g_ldSes.expect > 0.0 || g_ldSes.loops[5]) return;
+    if (g_ldSes.expect > 0.0 || !g_ldSes.sawState2) return;   // a reload without main state 2 keeps its reload key
     char base[64];
     LdBase(name, base, sizeof(base));
     const LdHist *h = base[0] ? LdHistFind(base) : nullptr;
@@ -236,19 +291,38 @@ void LdExpectFrom(const char *name) {
     strncpy_s(g_ldSes.key, sizeof(g_ldSes.key), base, _TRUNCATE);
 }
 
-// lock held: the first pass of a wait loop
-void LdStart(DWORD now, int loop) {
-    const DWORD n = g_ldSes.n + 1;
+// lock held: main state 2 seen - a level load; a reload key from the start (main state 1 then) is dropped
+void LdSeeState2(DWORD now) {
+    g_ldSes.lastStrong = now;
+    if (g_ldSes.sawState2) return;
+    g_ldSes.sawState2 = true;
+    if (strncmp(g_ldSes.key, "reload:", 7)) return;
+    g_ldSes.key[0] = 0;
+    g_ldSes.expect = 0.0;
+    g_ldSes.expectMs = 0;
+}
+
+// lock held: the reload key (in-place reload, main state 1) and its expectation from the history
+void LdReloadKey() {
+    Out(g_ldSes.key, sizeof(g_ldSes.key), "reload:%s", g_ldSes.unitBefore[0] ? g_ldSes.unitBefore : "-");
+    const LdHist *h = LdHistFind(g_ldSes.key);
+    if (!h) return;
+    g_ldSes.expect = h->bytes;
+    g_ldSes.expectMs = h->ms;
+}
+
+// lock held: a load begins (why = the first sign); line = the begin line, logged by the caller after the lock
+void LdStart(DWORD now, const char *why, DWORD state, char *line, size_t n) {
+    const DWORD num = g_ldSes.n + 1;
     memset(&g_ldSes, 0, sizeof(g_ldSes));
     g_ldSes.on = true;
-    g_ldSes.n = n;
-    g_ldSes.t0 = now;
+    g_ldSes.byState = !g_ldReadIn || !g_ldUpdIn;
+    g_ldSes.n = num;
+    g_ldSes.t0 = g_ldSes.lastSeen = g_ldSes.lastStrong = now;
+    strncpy_s(g_ldSes.why, sizeof(g_ldSes.why), why, _TRUNCATE);
     CurrentUnit(g_ldSes.unitBefore, sizeof(g_ldSes.unitBefore));
-    if (loop == 5) {                          // death reload: the history key is the unit it reloads
-        Out(g_ldSes.key, sizeof(g_ldSes.key), "reload:%s", g_ldSes.unitBefore[0] ? g_ldSes.unitBefore : "-");
-        const LdHist *h = LdHistFind(g_ldSes.key);
-        if (h) { g_ldSes.expect = h->bytes; g_ldSes.expectMs = h->ms; }
-    }
+    if (state == 2) LdSeeState2(now);
+    else LdReloadKey();                       // death reload: the history key is the unit it reloads
     for (int i = 0; i < g_ldOpenN; ++i) {     // requests still open belong to this load
         LdOpenRec &r = g_ldOpen[i];
         r.session = true;
@@ -259,18 +333,23 @@ void LdStart(DWORD now, int loop) {
         if (!r.known) ++g_ldSes.unknown;
         LdExpectFrom(r.name);
     }
+    Out(line, n, "load #%lu begins (%s): unit %s, main state %lu, %d requests open (%ld files), %s", num, why,
+        g_ldSes.unitBefore[0] ? g_ldSes.unitBefore : "-", state, g_ldOpenN, g_ldSes.files,
+        g_ldSes.byState ? "hooks off - time only" : g_ldSes.expect > 0.0 ? "history found" : "no history yet");
 }
 
-// lock held: 750 ms without a loop pass and the main state is not 2
-void LdFinish(LdSession *out) {
+// lock held: 750 ms without a sign of loading
+void LdFinish(const char *endWhy, LdSession *out) {
     g_ldSes.on = false;
-    g_ldSes.end = g_ldSes.lastPass;
+    g_ldSes.end = g_ldSes.lastSeen;
+    strncpy_s(g_ldSes.endWhy, sizeof(g_ldSes.endWhy), endWhy, _TRUNCATE);
     CurrentUnit(g_ldSes.unitAfter, sizeof(g_ldSes.unitAfter));
     bool onlyL5 = g_ldSes.loops[5] > 0;
     for (int i = 0; i < 5; ++i)
         if (g_ldSes.loops[i]) onlyL5 = false;
-    Out(g_ldSes.kind, sizeof(g_ldSes.kind), "%s", onlyL5 ? "death reload" : "level load");
-    if (!onlyL5 && g_ldSes.unitAfter[0]) {
+    const char *kind = onlyL5 ? "death reload" : g_ldSes.sawState2 ? "level load" : "loading screen, main state 1";
+    Out(g_ldSes.kind, sizeof(g_ldSes.kind), "%s", kind);
+    if (!onlyL5 && g_ldSes.sawState2 && g_ldSes.unitAfter[0]) {
         char base[64];
         LdBase(g_ldSes.unitAfter, base, sizeof(base));
         strncpy_s(g_ldSes.key, sizeof(g_ldSes.key), base, _TRUNCATE);
@@ -280,11 +359,11 @@ void LdFinish(LdSession *out) {
     g_ldLast[g_ldLastN % kLdLastMax] = g_ldSes;
     ++g_ldLastN;
     if (g_ldSes.key[0] && g_ldSes.bytesReq > 0.0)
-        LdHistPut(g_ldSes.key, g_ldSes.bytesReq, g_ldSes.lastPass - g_ldSes.t0, g_ldSes.files);
+        LdHistPut(g_ldSes.key, g_ldSes.bytesReq, g_ldSes.end - g_ldSes.t0, g_ldSes.files);
 }
 
 void LdLine(const LdSession &s, char *o, size_t n) {
-    const DWORD ms = s.lastPass - s.t0;
+    const DWORD ms = s.end - s.t0;
     char loops[96];
     Out(loops, sizeof(loops), "L0 %ld, L1 %ld, L2 %ld, L3 %ld, L4 %ld, L5 %ld", s.loops[0], s.loops[1], s.loops[2],
         s.loops[3], s.loops[4], s.loops[5]);
@@ -292,17 +371,20 @@ void LdLine(const LdSession &s, char *o, size_t n) {
     if (s.expect > 0.0)
         Out(expect, sizeof(expect), "expected %.1f MB from the history (%+.1f %%)", LdMb(s.expect),
             100.0 * (s.bytesReq - s.expect) / s.expect);
+    char signs[200];
+    Out(signs, sizeof(signs), "began by %s, ended: %s; main state 2 %s, loading screen (module Pad) %s", s.why,
+        s.endWhy[0] ? s.endWhy : "-", s.sawState2 ? "seen" : "not seen", s.sawWord ? "seen" : "not seen");
     if (s.byState) {
-        Out(o, n, "load #%lu (%s): unit %s (was %s), %.1f s - time only (hooks off: %s)", s.n, s.kind,
-            s.unitAfter[0] ? s.unitAfter : "-", s.unitBefore[0] ? s.unitBefore : "-", ms / 1000.0, g_ldWhy);
+        Out(o, n, "load #%lu (%s): unit %s (was %s), %.1f s - time only (hooks off: %s); %s", s.n, s.kind,
+            s.unitAfter[0] ? s.unitAfter : "-", s.unitBefore[0] ? s.unitBefore : "-", ms / 1000.0, g_ldWhy, signs);
         return;
     }
     Out(o, n, "load #%lu (%s): unit %s (was %s, key %s), %.1f s, %.2f MB in %ld files (%ld without a size, %ld untracked); "
         "sound %ld files %.2f MB, %ld stream opens; %ld passes (%.1f / s; %s), fs Update %.0f ms (%.1f %% of the time), at "
-        "most %ld requests open; %s", s.n, s.kind, s.unitAfter[0] ? s.unitAfter : "-",
+        "most %ld requests open; %s; %s", s.n, s.kind, s.unitAfter[0] ? s.unitAfter : "-",
         s.unitBefore[0] ? s.unitBefore : "-", s.key[0] ? s.key : "-", ms / 1000.0, LdMb(s.bytesReq),
         s.files - s.sndFiles, s.unknown, s.untracked, s.sndFiles, LdMb(s.sndBytes), s.sndOpens, s.passes,
-        ms ? 1000.0 * s.passes / ms : 0.0, loops, s.updMs, ms ? 100.0 * s.updMs / ms : 0.0, s.maxOpen, expect);
+        ms ? 1000.0 * s.passes / ms : 0.0, loops, s.updMs, ms ? 100.0 * s.updMs / ms : 0.0, s.maxOpen, expect, signs);
 }
 
 void LdRecentDone(DWORD req, DWORD now);
@@ -406,16 +488,36 @@ void LdFileLine(DWORD n, const char *name, DWORD size, DWORD at) {
     Log(1, "[Loading] load #%lu file at %.2f s: %s (%.2f MB)", n, at / 1000.0, nm, LdMb(size));
 }
 
+// lock held, main thread: one pass of wait loop L<loop> (a load begins at the first)
+void LdPass(DWORD now, int loop, double ms, DWORD state, char *begun, size_t n) {
+    if (!g_ldSes.on) {
+        char why[24];
+        Out(why, sizeof(why), "wait loop L%d", loop);
+        LdStart(now, why, state, begun, n);
+    }
+    if (state == 2) LdSeeState2(now);
+    ++g_ldSes.passes;
+    ++g_ldSes.loops[loop];
+    g_ldSes.lastPass = g_ldSes.lastSeen = g_ldSes.lastStrong = now;
+    g_ldSes.updMs += ms;
+}
+
 // ---- the three slot functions ----
 DWORD __fastcall LdReadHook(void *fs, void *, DWORD receiver, const char *name, DWORD offset) {
     const DWORD req = reinterpret_cast<LdReadFn>(kLdRead)(fs, receiver, name, offset);
     InterlockedIncrement(&g_ldReads);
     const DWORD now = GetTickCount();
+    DWORD state = 0;
+    const bool state2 = ReadDword(kMainState, &state) && state == 2;
+    char begun[240] = "";
     AcquireSRWLockExclusive(&g_ldLock);
+    if (state2 && !g_ldSes.on) LdStart(now, "a file request in main state 2", state, begun, sizeof(begun));
+    if (state2) LdSeeState2(now);             // 0.23.43 (LDB1b): the load begins before its first loading-screen frame
     LdAdd(reinterpret_cast<DWORD>(fs), req, name, now);
     const bool on = g_ldSes.on;
     const DWORD sn = g_ldSes.n, t0 = g_ldSes.t0;
     ReleaseSRWLockExclusive(&g_ldLock);
+    if (begun[0]) Log(1, "[Loading] %s", begun);
     if (on) {
         DWORD size = 0;
         if (req) ReadDword(req + 0x13c, &size);
@@ -448,29 +550,14 @@ void __fastcall LdUpdateHook(void *fs, void *) {
                                           static_cast<double>(g_ldFreq.QuadPart) : 0.0;
     const DWORD now = GetTickCount();
     DWORD state = 0;
-    ReadDword(kMainState, &state);
-    LdSession done;
-    bool finished = false;
+    if (loop >= 0) ReadDword(kMainState, &state);
+    char begun[240] = "";
     AcquireSRWLockExclusive(&g_ldLock);
-    if (loop >= 0) {
-        if (!g_ldSes.on) LdStart(now, loop);
-        ++g_ldSes.passes;
-        ++g_ldSes.loops[loop];
-        g_ldSes.lastPass = now;
-        g_ldSes.updMs += ms;
-    }
+    if (loop >= 0) LdPass(now, loop, ms, state, begun, sizeof(begun));
     LdWalk(reinterpret_cast<DWORD>(fs), now);
-    if (loop < 0 && g_ldSes.on && now - g_ldSes.lastPass >= kLdEndGapMs && state != 2) {
-        LdFinish(&done);
-        finished = true;
-    }
     ReleaseSRWLockExclusive(&g_ldLock);
-    if (!finished) return;
-    char line[700];
-    LdLine(done, line, sizeof(line));
-    Log(1, "[Loading] %s", line);
-    LdHistAppend(done);
-}
+    if (begun[0]) Log(1, "[Loading] %s", begun);
+}   // 0.23.43 (LDB1b): the end of a load is decided in LdTick (every Present), not here
 
 // a slot: ours (on) or the game's (off); anything else in it is left alone
 bool LdSlot(DWORD slot, DWORD game, DWORD ours, bool on, bool *in, const char *what) {
@@ -501,40 +588,80 @@ struct LdView {
     LdRecent recent[kLdRecentMax];
     LONG recentN;
 };
-LdSession g_ldFallback = {};                  // render thread only: time from main state 2 when the hooks are out
-DWORD g_ldFallbackSeen = 0;
+// 0.23.43 (LDB1b): the signs of a load, read once per Present
+struct LdSigns {
+    DWORD state;                              // main state [0xe7ed60] (0 = not readable)
+    bool state2, word;                        // main state 2; module Pad's loading screen "shown"
+    int screen;                               // g_loadScreen(): 1 shown, 0 off, -1 unknown, -2 no module Pad
+};
 
-bool LdFallbackTick(DWORD now) {
-    DWORD state = 0;
-    const bool loading = ReadDword(kMainState, &state) && state == 2;
-    if (loading) {
-        if (!g_ldFallback.on) {
-            memset(&g_ldFallback, 0, sizeof(g_ldFallback));
-            g_ldFallback.on = g_ldFallback.byState = true;
-            g_ldFallback.t0 = now;
-            g_ldFallback.n = static_cast<DWORD>(g_ldLastN + 1);
-            Out(g_ldFallback.kind, sizeof(g_ldFallback.kind), "main state 2");
-        }
-        g_ldFallback.lastPass = now;
-        return true;
+void LdReadSigns(LdSigns *g) {
+    g->state = 0;
+    g->state2 = ReadDword(kMainState, &g->state) && g->state == 2;
+    int (*const screenFn)() = g_loadScreen;
+    g->screen = screenFn ? screenFn() : -2;
+    g->word = g->screen == 1;
+}
+
+const char *LdScreenName(int screen) {
+    return screen == 1 ? "shown" : screen == 0 ? "off" : screen == -1 ? "?" : "no module Pad";
+}
+
+// lock held: the game loads now - main state 2, a wait-loop pass in the last 750 ms, or module Pad's loading screen
+// (alone at most kLdWordOnlyMs after main state 2 / a pass; then ignored until it goes off - log.script switched off
+// in the middle leaves "shown" standing)
+bool LdLoadingNow(DWORD now, const LdSigns &g, const char **why) {
+    if (!g.word) g_ldWordStale = false;
+    if (g.state2) { *why = "main state 2"; return true; }
+    if (g_ldSes.on && g_ldSes.passes && now - g_ldSes.lastPass < kLdEndGapMs) { *why = "a wait-loop pass"; return true; }
+    if (!g.word || g_ldWordStale) return false;
+    *why = "the loading screen (module Pad)";
+    if (!g_ldSes.on || now - g_ldSes.lastStrong < kLdWordOnlyMs) return true;
+    g_ldWordStale = true;
+    return false;
+}
+
+// lock held: this Present's signs into the load; true = the load ends now (out = its copy)
+bool LdTickLocked(DWORD now, const LdSigns &g, bool *loading, char *begun, size_t n, LdSession *out) {
+    const char *why = "";
+    *loading = LdLoadingNow(now, g, &why);
+    if (*loading) {
+        if (!g_ldSes.on) LdStart(now, why, g.state, begun, n);
+        if (g.state2) LdSeeState2(now);
+        if (g.word) g_ldSes.sawWord = true;
+        g_ldSes.lastSeen = now;
+        return false;
     }
-    if (g_ldFallback.on) {
-        g_ldFallback.on = false;
-        char line[400];
-        LdLine(g_ldFallback, line, sizeof(line));
-        Log(1, "[Loading] %s", line);
-    }
+    if (!g_ldSes.on || now - g_ldSes.lastSeen < kLdEndGapMs) return false;
+    char endWhy[112];
+    Out(endWhy, sizeof(endWhy), "main state %lu, loading screen %s%s, last wait-loop pass %s", g.state,
+        LdScreenName(g.screen), g_ldWordStale ? " (ignored: 15 s alone)" : "", g_ldSes.passes ? "750 ms ago or more" : "none");
+    LdFinish(endWhy, out);
+    return true;
+}
+
+// render thread, every Present (also with the bar off): a load begins and ends here; true = the game loads now
+bool LdTick(DWORD now) {
+    LdSigns g;
+    LdReadSigns(&g);
+    char begun[240] = "";
+    bool loading = false;
+    LdSession done;
+    AcquireSRWLockExclusive(&g_ldLock);
+    const bool ended = LdTickLocked(now, g, &loading, begun, sizeof(begun), &done);
+    ReleaseSRWLockExclusive(&g_ldLock);
+    if (begun[0]) Log(1, "[Loading] %s", begun);
+    if (!ended) return loading;
+    char line[900];
+    LdLine(done, line, sizeof(line));
+    Log(1, "[Loading] ends: %s", line);
+    LdHistAppend(done);
     return false;
 }
 
 bool LdWant() {
-    if (!g_ldBar) return false;
-    const DWORD now = GetTickCount();
-    if (!g_ldReadIn || !g_ldUpdIn) return LdFallbackTick(now);
-    AcquireSRWLockShared(&g_ldLock);
-    const bool show = g_ldSes.on && now - g_ldSes.lastPass < kLdShowMs;
-    ReleaseSRWLockShared(&g_ldLock);
-    return show;
+    const bool loading = LdTick(GetTickCount());
+    return loading && g_ldBar;
 }
 
 void LdSnapshot(LdView *v) {
@@ -545,19 +672,32 @@ void LdSnapshot(LdView *v) {
     ReleaseSRWLockShared(&g_ldLock);
 }
 
+// 0.23.43 (LDB1b): no file of this load (hooks off, or none asked yet): "Laden ... 8.1 s" (with a history time: the
+// bar by time and "noch ~2 s")
+void LdTimeText(const LdSession &s, double secs, bool de, char *o, size_t n, float *frac) {
+    const double left = s.expectMs ? s.expectMs / 1000.0 - secs : -1.0;
+    if (left <= 0.0) {
+        Out(o, n, de ? "Laden ... %.1f s" : "Loading ... %.1f s", secs);
+        return;
+    }
+    const double f = 1000.0 * secs / s.expectMs;
+    *frac = static_cast<float>(f > 0.99 ? 0.99 : f);
+    Out(o, n, de ? "Laden ... %.1f s \302\267 noch ~%.0f s" : "Loading ... %.1f s \302\267 ~%.0f s left", secs, left + 0.5);
+}
+
 // "Lade <file> · 12.3 / ~48.0 MB · 25 % · 8.1 s · noch ~24 s"
 void LdText(const LdView &v, bool de, char *o, size_t n, float *frac) {
     const LdSession &s = v.s;
     const double secs = (GetTickCount() - s.t0) / 1000.0;
     *frac = -1.0f;
-    if (s.byState) {
-        Out(o, n, de ? "Laden ... %.1f s" : "Loading ... %.1f s", secs);
+    if (s.byState || s.files - s.sndFiles <= 0) {
+        LdTimeText(s, secs, de, o, n, frac);
         return;
     }
     char file[72] = "";
     for (LONG k = 0; k < kLdRecentMax && k < v.recentN; ++k) {
         const LdRecent &rc = v.recent[(v.recentN - 1 - k) % kLdRecentMax];
-        if (rc.sound) continue;
+        if (rc.sound || rc.t0 < s.t0) continue;
         strncpy_s(file, sizeof(file), rc.name, _TRUNCATE);
         break;
     }
@@ -595,12 +735,7 @@ void LdFilesList(const LdView &v, bool de) {
 
 void LdDraw() {
     LdView v;
-    if (!g_ldReadIn || !g_ldUpdIn) {
-        memset(&v, 0, sizeof(v));
-        v.s = g_ldFallback;
-    } else {
-        LdSnapshot(&v);
-    }
+    LdSnapshot(&v);                           // 0.23.43: one load record for both ways (hooks in / time only)
     const bool de = g_qbLang == 0;
     char text[300];
     float frac = -1.0f;
@@ -688,7 +823,7 @@ bool RunLdLast(const char *arg, char *o, size_t n) {
     memcpy(copy, g_ldLast, sizeof(copy));
     ReleaseSRWLockShared(&g_ldLock);
     const LONG shown = count < kLdLastMax ? count : kLdLastMax;
-    char line[700] = "none yet";
+    char line[900] = "none yet";
     for (LONG i = 0; i < shown; ++i) {
         LdLine(copy[(count - shown + i) % kLdLastMax], line, sizeof(line));
         Log(1, "[Loading] loading.last %ld/%ld: %s", i + 1, shown, line);
@@ -703,10 +838,14 @@ void ValLdState(char *o, size_t n) {
     const double play = g_ldPlayBytes;
     const int open = g_ldOpenN;
     ReleaseSRWLockShared(&g_ldLock);
+    LdSigns g;                                // 0.23.43 (LDB1b): the signs a load is told by
+    LdReadSigns(&g);
     Out(o, n, "hooks %s / %s / %s, load %s (#%lu), %d requests open, %ld reads / %ld updates, while playing %ld files "
-        "%.1f MB, history %d targets", g_ldReadIn ? "read" : "-", g_ldUpdIn ? "update" : "-", g_ldOpenIn ? "open" : "-",
+        "%.1f MB, history %d targets; main state %lu, loading screen %s, wait-loop passes %ld direct / %ld through the "
+        "resolver (checks %s)", g_ldReadIn ? "read" : "-", g_ldUpdIn ? "update" : "-", g_ldOpenIn ? "open" : "-",
         on ? "running" : "none", sn, open, static_cast<LONG>(g_ldReads), static_cast<LONG>(g_ldUpdates),
-        static_cast<LONG>(g_ldPlayFiles), LdMb(play), g_ldHistN);
+        static_cast<LONG>(g_ldPlayFiles), LdMb(play), g_ldHistN, g.state, LdScreenName(g.screen),
+        static_cast<LONG>(g_ldPassDirect), static_cast<LONG>(g_ldPassWrap), g_ldWrapOk ? "ok" : g_ldWrapWhy);
 }
 
 // ---- module hooks ----
@@ -722,6 +861,7 @@ void LdReadOptions(const char *ini) {
 void LdStartModule() {
     QueryPerformanceFrequency(&g_ldFreq);
     LdChecks();
+    LdWrapChecks();                           // 0.23.43 (LDB1b)
     LdHistPath();
     LdHistRead();
     if (g_ldOk) LdHooks(true);
@@ -732,6 +872,9 @@ void LdStartModule() {
         g_ldUpdIn ? "in" : "out", g_ldOpenIn ? "in" : "out", static_cast<LONG>(g_ldBar), static_cast<LONG>(g_ldStyle),
         static_cast<LONG>(g_ldFiles), static_cast<LONG>(g_ldFileLog), static_cast<LONG>(g_ldHistOn), g_ldHistN,
         g_ldHistPath[0] ? g_ldHistPath : "-");
+    Log(1, "0.23.43 module Loading: a load = main state 2, module Pad's loading screen (%s now) or a wait-loop pass "
+        "(resolver checks %s), until 750 ms without any; the bar without files shows the time", g_loadScreen ? "read" :
+        "not set yet - Pad starts later or is off", g_ldWrapOk ? "ok" : g_ldWrapWhy);
 }
 void LdShutdown() {
     g_loadWant = nullptr;
@@ -739,7 +882,7 @@ void LdShutdown() {
     if (g_ldReadIn || g_ldUpdIn || g_ldOpenIn) LdHooks(false);
 }
 void LdModuleState(char *o, size_t n) {
-    char st[300];
+    char st[480];
     ValLdState(st, sizeof(st));
     Out(o, n, "Bar %s (bar %s, style %ld, files %ld); %s", g_ldOk ? "ok" : g_ldWhy, g_ldBar ? "on" : "off",
         static_cast<LONG>(g_ldStyle), static_cast<LONG>(g_ldFiles), st);

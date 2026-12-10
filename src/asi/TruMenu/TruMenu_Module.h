@@ -307,5 +307,10 @@ extern bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n);
 // before the menu. Set by module Loading (nullptr = no module).
 extern bool (*g_loadWant)();
 extern void (*g_loadDraw)();
+// 0.23.43 (LDB1b): module Pad's loading screen, as the [Frame] slow frame line shows it - 1 shown (main state 2 or the
+// script line "Muting audio during the loading screen"), 0 off (front end, "ABOUT TO FADE OUT LOADING SCREEN"), -1
+// unknown (main state 2 -> 1 with log.script off). Any thread, cheap (one read, a lock). Set by module Pad (sub-module
+// Status); nullptr = no module. Module Loading tells a load's start and end by it (the death reload keeps main state 1).
+extern int (*g_loadScreen)();
 
 }  // namespace trumenu
