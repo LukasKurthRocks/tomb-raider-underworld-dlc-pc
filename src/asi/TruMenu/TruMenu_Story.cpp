@@ -29,6 +29,15 @@
 //              portal of her unit towards it, else unit.go), then
 //              player.goto / trigger.go / portal.go; it waits only for loading (unit streamed, no level change
 //              pending), watchdog 60 s per point; progress per step in TruMenu.log.
+//              0.23.44 (TRV1d, workspace docs\Befund-TRV1d-1012.md): D2 19 is trigger 10026 (its script 21420 calls
+//              cinematic 9611, live 2026-12-10; 11448 is a giant volume with an empty script), the new D2 30 trigger
+//              10516 gives counter 6 (ceremony visit 2 needs it). [Story] Fast 1 (story.fast): the owner's rule "CP CP
+//              CP, then the loading area or the nearest trigger; within an area straight to its last point; Yggdrasil
+//              straight to the end" - a checkpoint followed by another checkpoint of the same unit is skipped, so is
+//              the Yggdrasil front (D2 1 - 17); story.to <dlc> <n> runs the kept points up to n across triggers and
+//              portals. Waits only for loading: module Loading's load state (core g_loadState), cinematics, then
+//              [Story] SettleMs; a death reload during a point stops the chain. DLC 2 ring without [Mem] BigOutside:
+//              a [Story] memory line before every ring portal, a warning below [Story] MemWarnMB.
 // Nothing is written into the game data; the only writes are Lara's position (core TmLaraSet = player.goto's write)
 // and the items it calls (cheat.flight, player.goto, unit.go, save.backup; 0.23.37: module Pad's held left stick, only
 // while a walk runs). Module off / reads failed: the rows are
@@ -50,6 +59,8 @@ TmPortal g_stPortal[kStPortalMax];
 LONG g_stGap = 150, g_stStepFrames = 3, g_stWatchMs = 6000, g_stBackup = 1, g_stDepth = 300;   // [Story]
 LONG g_stSwitch = 1;                         // [Story] PortalSwitch (0.23.36): after the walk the game's own switch
 LONG g_stWalk = 1, g_stWalkStart = 200, g_stWalkMs = 8000, g_stWalkPct = 100;   // [Story] Walk* (0.23.37, TRV1c)
+volatile LONG g_stFast = 1;                  // [Story] Fast (0.23.44, TRV1d): skip what the owner's rule skips
+LONG g_stSettleMs = 300, g_stMemWarnMb = 20; // [Story] SettleMs, MemWarnMB (0.23.44)
 
 // ---- story roles of known triggers (sources: ENGINE "DLC 1 level chain (PK.1)", "DLC 2 level chain (PK1-8)", live) ----
 struct StRole { LONG intro; const char *role; };
@@ -57,8 +68,9 @@ const StRole kStRoles[] = {
     {10046, "counter 2 (OBJECTIVES broadcast, live 13.11.)"},
     {10428, "counter 3 (live 13.11.)"},
     {10039, "counter 4 (data)"},
-    {11448, "scene 9611 020_ghoul -> dlc2_ceremony_room (live 10.12., yellow)"},
-    {10026, "PK2 table: scene 9611 - live 10.12. the scene trigger is 11448"},
+    {10026, "scene 9611 020_ghoul -> dlc2_ceremony_room (script 21420 calls 24301; trigger.go live 10.12.)"},
+    {11448, "giant volume before Lara, empty script (120 B) - not the scene trigger (0.23.44)"},
+    {10516, "counter 6 (script 26026 'count of 6'; ceremony visit 2 needs it; owner 09.12. 22:54:25)"},
     {10426, "counter 31 -> cine 11869 / end chain (data, unproven)"},
     {9607, "bats pass 2 -> prep pillory visit 2 (script text)"},
     {10665, "birth visit 2 (script text)"},
@@ -497,7 +509,10 @@ void StTrigTick(const DWORD now) {
         if (g_run.flightSet && !g_run.flightWas) { StFlight(false); g_run.flightSet = false; }
     }
     const bool lines = g_stLineSeq != g_run.lineSeq;
-    if (now - g_run.phaseAt < static_cast<DWORD>(g_stWatchMs) && !(g_run.cineSeen && now - g_run.cineAt > 500)) return;
+    // 0.23.44 (TRV1d): [Story] Fast - an objective / visit line 1 s after the step in ends the watch (no cinematic came)
+    const bool lineDone = g_stFast && lines && !g_run.cineSeen && now - g_run.phaseAt > 1000;
+    if (now - g_run.phaseAt < static_cast<DWORD>(g_stWatchMs) && !(g_run.cineSeen && now - g_run.cineAt > 500) && !lineDone)
+        return;
     StJobEnd(true, "Lara in: %s; cinematic: %s; objective / visit script line: %s%s%s", g_run.inSeen ? "yes" : "NO",
              g_run.cineSeen ? "yes" : "no", lines ? "yes - " : (g_scriptLog ? "no" : "not seen (log.script is off)"),
              lines ? g_stLastLine : "", "");
@@ -632,7 +647,8 @@ void StPortalTick(const DWORD now) {
 // kind: 'c' checkpoint (player.goto), 't' trigger (trigger.go), 'p' portal (portal.go <to>). unit = where the point is
 // (for 'p' the unit Lara leaves). Sources: ENGINE.md "DLC 1 level chain (PK.1)" (walked 4 runs, second visits from script
 // texts 🔶), "DLC 2 level chain (PK1-8)" (walked front, Xbox run 2026-12-02 for the ring), live 2026-12-09 / 10
-// (scene trigger 11448). Workspace docs\Befund-TRV1-0912.md has the table with the source of every row.
+// (0.23.44: scene trigger 10026, counter-6 trigger 10516). Workspace docs\Befund-TRV1-0912.md and (0.23.44)
+// docs\Befund-TRV1d-1012.md have the table with the source of every row.
 struct StPoint { int dlc, nr; char kind; const char *unit; long id; const char *to, *note; };
 const StPoint kStPoints[] = {
     {1, 1, 'c', "dlc_caverns", 9847, nullptr, "after the intro (warp)"},
@@ -679,7 +695,7 @@ const StPoint kStPoints[] = {
     {2, 16, 'c', "dlc_yggdrasil_end", 9953, nullptr, ""},
     {2, 17, 'c', "dlc_yggdrasil_end", 9970, nullptr, ""},
     {2, 18, 'c', "dlc_yggdrasil_end", 9608, nullptr, ""},
-    {2, 19, 't', "dlc_yggdrasil_end", 11448, nullptr, "scene 9611 -> ceremony room"},
+    {2, 19, 't', "dlc_yggdrasil_end", 10026, nullptr, "scene 9611 -> ceremony room"},   // 0.23.44: was 11448
     {2, 20, 'c', "dlc2_ceremony_room", 11845, nullptr, "030_pod, counter 5"},
     {2, 21, 'c', "dlc2_ceremony_room", 11847, nullptr, ""},
     {2, 22, 'c', "dlc2_ceremony_room", 11851, nullptr, ""},
@@ -689,34 +705,41 @@ const StPoint kStPoints[] = {
     {2, 26, 'c', "dlc2_hall_ceremony_goo", 11317, nullptr, ""},
     {2, 27, 'c', "dlc2_hall_ceremony_goo", 11318, nullptr, ""},
     {2, 28, 'c', "dlc2_hall_ceremony_goo", 11319, nullptr, ""},
-    {2, 29, 'c', "dlc2_hall_ceremony_goo", 11320, nullptr, "counter 6"},
-    {2, 30, 'p', "dlc2_hall_ceremony_goo", 0, "dlc2_goo_room", ""},
-    {2, 31, 'c', "dlc2_goo_room", 11457, nullptr, ""},
-    {2, 32, 'c', "dlc2_goo_room", 11433, nullptr, ""},
-    {2, 33, 'p', "dlc2_goo_room", 0, "dlc2_hall_goo_machine", ""},
-    {2, 34, 'p', "dlc2_hall_goo_machine", 0, "dlc2_machine_room", ""},
-    {2, 35, 'p', "dlc2_machine_room", 0, "dlc2_hall_machine_ceremony", ""},
-    {2, 36, 'p', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", "ceremony visit 2 (scene V2)"},
-    {2, 37, 'c', "dlc2_ceremony_room", 11849, nullptr, "ceremony 2"},
-    {2, 38, 'p', "dlc2_ceremony_room", 0, "dlc2_hall_ceremony_goo", "ring round 2"},
-    {2, 39, 'p', "dlc2_hall_ceremony_goo", 0, "dlc2_goo_room", ""},
-    {2, 40, 'p', "dlc2_goo_room", 0, "dlc2_hall_goo_machine", ""},
-    {2, 41, 'p', "dlc2_hall_goo_machine", 0, "dlc2_machine_room", ""},
-    {2, 42, 'c', "dlc2_machine_room", 11696, nullptr, "machine room 2"},
-    {2, 43, 'c', "dlc2_machine_room", 11700, nullptr, ""},
-    {2, 44, 'c', "dlc2_machine_room", 11675, nullptr, "punch 1"},
-    {2, 45, 'c', "dlc2_machine_room", 11703, nullptr, ""},
-    {2, 46, 'c', "dlc2_machine_room", 10222, nullptr, ""},
-    {2, 47, 'c', "dlc2_machine_room", 11684, nullptr, "punch 2"},
-    {2, 48, 'c', "dlc2_machine_room", 11697, nullptr, ""},
-    {2, 49, 'c', "dlc2_machine_room", 11705, nullptr, "punch 3"},
-    {2, 50, 'c', "dlc2_machine_room", 11669, nullptr, ""},
-    {2, 51, 'p', "dlc2_machine_room", 0, "dlc2_hall_machine_ceremony", ""},
-    {2, 52, 'p', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", "ceremony 3"},
-    {2, 53, 'c', "dlc2_ceremony_room", 11849, nullptr, ""},
-    {2, 54, 'c', "dlc2_ceremony_room", 11853, nullptr, ""},
-    {2, 55, 'c', "dlc2_ceremony_room", 11854, nullptr, ""},
-    {2, 56, 't', "dlc2_ceremony_room", 10426, nullptr, "counter 31 (end chain unproven)"},
+    {2, 29, 'c', "dlc2_hall_ceremony_goo", 11320, nullptr, "before counter 6"},
+    {2, 30, 't', "dlc2_hall_ceremony_goo", 10516, nullptr, "counter 6 (ceremony visit 2 needs it)"},   // 0.23.44 (TRV1d)
+    {2, 31, 'p', "dlc2_hall_ceremony_goo", 0, "dlc2_goo_room", ""},
+    {2, 32, 'c', "dlc2_goo_room", 11457, nullptr, ""},
+    {2, 33, 'c', "dlc2_goo_room", 11433, nullptr, ""},
+    {2, 34, 'p', "dlc2_goo_room", 0, "dlc2_hall_goo_machine", ""},
+    {2, 35, 'p', "dlc2_hall_goo_machine", 0, "dlc2_machine_room", ""},
+    {2, 36, 'p', "dlc2_machine_room", 0, "dlc2_hall_machine_ceremony", ""},
+    {2, 37, 'p', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", "ceremony visit 2 (scene V2)"},
+    {2, 38, 'c', "dlc2_ceremony_room", 11849, nullptr, "ceremony 2"},
+    {2, 39, 'p', "dlc2_ceremony_room", 0, "dlc2_hall_ceremony_goo", "ring round 2"},
+    {2, 40, 'p', "dlc2_hall_ceremony_goo", 0, "dlc2_goo_room", ""},
+    {2, 41, 'p', "dlc2_goo_room", 0, "dlc2_hall_goo_machine", ""},
+    {2, 42, 'p', "dlc2_hall_goo_machine", 0, "dlc2_machine_room", ""},
+    {2, 43, 'c', "dlc2_machine_room", 11696, nullptr, "machine room 2"},
+    {2, 44, 'c', "dlc2_machine_room", 11700, nullptr, ""},
+    {2, 45, 'c', "dlc2_machine_room", 11675, nullptr, "punch 1"},
+    {2, 46, 'c', "dlc2_machine_room", 11703, nullptr, ""},
+    {2, 47, 'c', "dlc2_machine_room", 10222, nullptr, ""},
+    {2, 48, 'c', "dlc2_machine_room", 11684, nullptr, "punch 2"},
+    {2, 49, 'c', "dlc2_machine_room", 11697, nullptr, ""},
+    {2, 50, 'c', "dlc2_machine_room", 11705, nullptr, "punch 3"},
+    {2, 51, 'c', "dlc2_machine_room", 11669, nullptr, ""},
+    {2, 52, 'p', "dlc2_machine_room", 0, "dlc2_hall_machine_ceremony", ""},
+    {2, 53, 'p', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", "ceremony 3"},
+    {2, 54, 'c', "dlc2_ceremony_room", 11849, nullptr, ""},
+    {2, 55, 'c', "dlc2_ceremony_room", 11853, nullptr, ""},
+    {2, 56, 'c', "dlc2_ceremony_room", 11854, nullptr, ""},
+    {2, 57, 't', "dlc2_ceremony_room", 10426, nullptr, "counter 31 (end chain unproven)"},
+};
+// 0.23.44 (TRV1d): [Story] Fast skips these ranges as a whole (owner 2026-12-10: "yggdrasil kann sofort zum ende. Einziges
+// level mit nur einem besuch") - the next kept point is the CP before the scene trigger; unit.go loads its unit
+struct StFastJump { int dlc, from, to; const char *why; };
+const StFastJump kStFastJumps[] = {
+    {2, 1, 17, "Yggdrasil straight to the end (one visit only)"},
 };
 const int kStPointN = static_cast<int>(_countof(kStPoints));
 int StPointIndex(int dlc, int nr) {
@@ -739,6 +762,54 @@ int StLaraDlc() {
     return 0;
 }
 
+// ---- 0.23.44 (TRV1d): [Story] Fast - the owner's rule (2026-12-10): "CP CP CP dann ladebereich oder trigger der am
+// naechsten ist" and "solange kein bereichwechsel statt findet, kannst du zum jeweilig letzten im Bereich springen" ----
+// does point idx run with [Story] Fast? why = the reason it is skipped
+bool StKeepFast(int idx, const char **why) {
+    *why = "";
+    if (!g_stFast) return true;
+    const StPoint &p = kStPoints[idx];
+    for (const StFastJump &j : kStFastJumps) {
+        if (p.dlc != j.dlc || p.nr < j.from || p.nr > j.to) continue;
+        *why = j.why;
+        return false;
+    }
+    if (p.kind != 'c' || idx + 1 >= kStPointN) return true;
+    const StPoint &q = kStPoints[idx + 1];
+    if (q.dlc != p.dlc || q.kind != 'c' || _stricmp(q.unit, p.unit)) return true;
+    *why = "a later checkpoint of the same unit comes before the next trigger / portal";
+    return false;
+}
+// the first point from idx on that runs (same DLC as idx; stop always runs; -1 = none left); one line per skipped point
+int StFastFrom(int idx, int stop) {
+    if (idx < 0 || idx >= kStPointN) return -1;
+    const int dlc = kStPoints[idx].dlc;
+    for (int i = idx; i < kStPointN && kStPoints[i].dlc == dlc; ++i) {
+        const char *why = "";
+        if (i == stop || StKeepFast(i, &why)) return i;
+        char t[160];
+        StPointText(kStPoints[i], t, sizeof(t));
+        Log(1, "[Story] fast: skips %s (%s)", t, why);
+    }
+    return -1;
+}
+
+// 0.23.44 (TRV1d): wait only for loading - module Loading's load (core g_loadState) or a cinematic; without module
+// Loading only the cinematic (the old frame waits stay)
+bool StLoadBusy() {
+    if (CinematicNow()) return true;
+    if (!g_loadState) return false;
+    LONG loads = 0;
+    DWORD endAt = 0;
+    return g_loadState(&loads, &endAt, nullptr, 0) != 0;
+}
+LONG StLoadNumber() {
+    LONG loads = 0;
+    DWORD endAt = 0;
+    if (g_loadState) g_loadState(&loads, &endAt, nullptr, 0);
+    return loads;
+}
+
 // the chain runner (game thread): one point at a time; story.next goes on until a trigger / portal point is done
 struct StChain {
     bool active, untilEvent, unitTried;
@@ -746,8 +817,62 @@ struct StChain {
     LONG frames;
     DWORD start, phaseAt;
     char why[200];
+    int target;                              // 0.23.44: story.to - on across triggers / portals up to this index (-1 none)
+    LONG loadsAt;                            // 0.23.44: module Loading's load number when the point began
+    DWORD runStart, busyAt;                  // 0.23.44: the run began; last frame a load / cinematic was seen (0 none)
 };
-StChain g_ch = {false, false, false, -1, -1, 0, 0, 0, 0, 0, ""};
+StChain g_ch = {false, false, false, -1, -1, 0, 0, 0, 0, 0, "", -1, 0, 0, 0};
+
+// 0.23.44: true = wait this frame (a load / cinematic, then [Story] SettleMs); the point's watchdog waits with it
+bool StChainWaits(DWORD now) {
+    if (StLoadBusy()) {
+        g_ch.busyAt = now;
+        g_ch.phaseAt = now;
+        return true;
+    }
+    if (!g_ch.busyAt) return false;
+    if (now - g_ch.busyAt < static_cast<DWORD>(g_stSettleMs)) return true;
+    g_ch.busyAt = 0;
+    return false;
+}
+// 0.23.44: module Loading saw a death reload since the point began (Lara died - the chain must not go on blind)
+bool StDeathSince(char *o, size_t n) {
+    if (!g_loadState) return false;
+    LONG loads = 0;
+    DWORD endAt = 0;
+    char kind[40] = "";
+    g_loadState(&loads, &endAt, kind, sizeof(kind));
+    if (loads <= g_ch.loadsAt || strcmp(kind, "death reload")) return false;
+    Out(o, n, "module Loading saw a death reload (load #%ld) during this point - Lara died?", loads);
+    return true;
+}
+// 0.23.44 (TRV1d): the DLC 2 ring eats the game heap (workspace docs\Befund-MEM1b-1012.md: out of memory after about 15
+// unit changes; 0.23.42 [Mem] BigOutside prevents it, live). The chain does not need it, but tells: with BigOutside off,
+// one mem.heap before a portal point of a dlc2_ unit and a [Story] line; a WARNING below [Story] MemWarnMB. note = a short
+// text for an answer ("" = nothing to say)
+void StMemCheck(const StPoint &p, char *note, size_t nn) {
+    if (note && nn) note[0] = 0;
+    if (p.dlc != 2 || _strnicmp(p.unit, "dlc2_", 5)) return;
+    char v[32] = "";
+    if (ItemValueText("mem.bigoutside", v, sizeof(v)) && v[0] == '1') return;
+    char o[600];
+    if (!ItemRunNow("mem.heap", "", o, sizeof(o))) {
+        Log(1, "[Story] memory: [Mem] BigOutside off, mem.heap not read (%.200s) - the DLC 2 ring can end in 'Out of "
+            "memory'; menu mem.bigoutside 1 recommended", o);
+        if (note && nn) Out(note, nn, " - NOTE: [Mem] BigOutside off, mem.bigoutside 1 recommended for the DLC 2 ring");
+        return;
+    }
+    const char *lp = strstr(o, "largest possible block ");
+    const double mb = lp ? atof(lp + 23) : -1.0;
+    const bool low = mb >= 0.0 && mb < static_cast<double>(g_stMemWarnMb);
+    Log(low ? 0 : 1, "[Story] %smemory before %s %s: largest possible heap block %.2f MB, [Mem] BigOutside off - the DLC 2 "
+        "ring frees no heap (out of memory after about 15 unit changes, Befund-MEM1b); menu mem.bigoutside 1 recommended%s",
+        low ? "WARNING: " : "", StKindWord(p.kind), p.kind == 'p' ? p.to : p.unit, mb,
+        low ? " - below [Story] MemWarnMB, save and restart / level.load first" : "");
+    if (note && nn)
+        Out(note, nn, " - NOTE: [Mem] BigOutside off (largest heap block %.1f MB%s), mem.bigoutside 1 recommended", mb,
+            low ? ", LOW" : "");
+}
 
 void StChainStop(_Printf_format_string_ const char *fmt, ...) {
     va_list a;
@@ -768,17 +893,28 @@ void StChainBegin(int idx, bool untilEvent) {
     g_ch.start = g_ch.phaseAt = GetTickCount();
     g_ch.frames = 0;
     g_ch.why[0] = 0;
+    g_ch.loadsAt = StLoadNumber();            // 0.23.44 (TRV1d)
 }
 void StChainPointDone(const StPoint &p, const char *how) {
     char t[160];
     StPointText(p, t, sizeof(t));
     g_ch.last = g_ch.idx;
     g_ch.lastDlc = p.dlc;
-    Log(1, "[Story] point done: %s - %s (%.1f s)", t, how, (GetTickCount() - g_ch.start) / 1000.0);
+    const DWORD now = GetTickCount();
+    Log(1, "[Story] point done: %s - %s (%.1f s; run %.1f s)", t, how, (now - g_ch.start) / 1000.0,
+        (now - g_ch.runStart) / 1000.0);
     const bool event = p.kind != 'c';
-    const int next = g_ch.idx + 1;
-    if (!g_ch.untilEvent || event || next >= kStPointN || kStPoints[next].dlc != p.dlc) {
+    if (g_ch.target >= 0 && g_ch.idx >= g_ch.target) {   // 0.23.44: story.to reached
+        StChainStop("at %s - story.to reached (run %.1f s)", t, (now - g_ch.runStart) / 1000.0);
+        return;
+    }
+    if (g_ch.target < 0 && (!g_ch.untilEvent || event)) {
         StChainStop("at %s", t);
+        return;
+    }
+    const int next = StFastFrom(g_ch.idx + 1, g_ch.target);   // 0.23.44: [Story] Fast skips (else simply idx + 1)
+    if (next < 0 || kStPoints[next].dlc != p.dlc) {
+        StChainStop("at %s (no further point of DLC %d)", t, p.dlc);
         return;
     }
     StChainBegin(next, true);
@@ -790,6 +926,7 @@ void StChainTick(const DWORD now) {
     StPointText(p, t, sizeof(t));
     ++g_ch.frames;
     if (now - g_ch.phaseAt > 60000) { StChainStop("watchdog 60 s at %s (phase %d)", t, g_ch.phase); return; }
+    if (g_ch.phase != 4 && StChainWaits(now)) return;   // 0.23.44 (TRV1d): only loading / a cinematic is waited for
     if (g_ch.phase == 0) {                   // backup
         if (g_stBackup) {
             char label[32];
@@ -815,7 +952,9 @@ void StChainTick(const DWORD now) {
             StChainStop("%s: Lara in %s, not %s - %.150s", t, unit[0] ? unit : "-", p.unit, g_run.result);
             return;
         }
-        if (!InLevel() || CinematicNow() || now - g_ch.phaseAt < 2500 || g_ch.unitTried) return;
+        // 0.23.44: with module Loading 1 s after the last load / cinematic (its own unit change would have come)
+        const DWORD ownMs = g_loadState ? 1000 : 2500;
+        if (!InLevel() || CinematicNow() || now - g_ch.phaseAt < ownMs || g_ch.unitTried) return;
         g_ch.unitTried = true;
         g_run.done = false;
         TmPortal portal;
@@ -853,6 +992,7 @@ void StChainTick(const DWORD now) {
             g_ch.frames = 0;
             return;
         }
+        if (p.kind == 'p') StMemCheck(p, nullptr, 0);   // 0.23.44 (TRV1d): DLC 2 ring without [Mem] BigOutside
         ok = p.kind == 't' ? StTriggerArm(p.id, 0, o, sizeof(o)) : StPortalArm(p.to, o, sizeof(o));
         Log(1, "[Story] %s: %s -> %s%.160s", t, p.kind == 't' ? "trigger.go" : "portal.go", ok ? "" : "FAILED: ", o);
         if (!ok) { StChainStop("%s: %.150s", t, o); return; }
@@ -861,19 +1001,21 @@ void StChainTick(const DWORD now) {
         return;
     }
     if (g_ch.phase == 3) {                   // after a checkpoint: only until the unit streams (no fixed pause)
-        if (g_ch.frames < 10 || !TmUnitLoaded(p.unit)) return;
+        if (g_ch.frames < (g_loadState ? 2 : 10) || !TmUnitLoaded(p.unit)) return;   // 0.23.44: 2 frames with Loading
+        if (StDeathSince(o, sizeof(o))) { StChainStop("%s: %.200s", t, o); return; }
         StChainPointDone(p, "player.goto");
         return;
     }
     // phase 4: the job runs
     if (StJobBusy()) return;
     if (!g_run.ok) { StChainStop("%s: %.150s", t, g_run.result); return; }
+    if (StDeathSince(o, sizeof(o))) { StChainStop("%s: %.200s (job: %.150s)", t, o, g_run.result); return; }
     StChainPointDone(p, g_run.result);
 }
 
 // ---- 0.23.36 (TRV1b): the copies of one trigger id ----
 // Several volumes can carry the same intro id (live 2026-12-10 01:53: trigger.go 11448 took the nearest copy, stepped in
-// "Lara in: yes", no cinematic - the owner's scene 9611 came from the 11448 he walked into before checkpoint 9608). The
+// "Lara in: yes", no cinematic; 0.23.44 TRV1d: 11448's script is empty, the scene trigger is 10026). The
 // story point's copy: only copies in the story point's unit (when any is there), of those the nearest to the checkpoint
 // before the point in kStPoints (where the owner came from), else the nearest to Lara. trigger.go <id> <k> takes copy k.
 const int kStCopyMax = 16;
@@ -1170,15 +1312,25 @@ bool RunStList(const char *arg, char *o, size_t n) {
     }
     return true;
 }
-bool StChainStart(int idx, bool untilEvent, char *o, size_t n) {
+// target = story.to's last index (-1 = none: story.next / .step / .go)
+bool StChainStart(int idx, bool untilEvent, int target, char *o, size_t n) {
     if (g_ch.active) { Out(o, n, "busy: chain at point %d (story.stop)", kStPoints[g_ch.idx].nr); return false; }
     if (StJobBusy()) { Out(o, n, "busy: %s runs", g_run.target); return false; }
     if (!InLevel()) { Out(o, n, "needs a level"); return false; }
     StChainBegin(idx, untilEvent);
-    char t[160];
+    g_ch.target = target;                     // 0.23.44 (TRV1d)
+    g_ch.runStart = g_ch.start;
+    g_ch.busyAt = 0;
+    char t[160], tt[160] = "", note[160] = "";
     StPointText(kStPoints[idx], t, sizeof(t));
-    Log(1, "[Story] chain %s from %s", untilEvent ? "story.next (until the next trigger / portal)" : "one point", t);
-    Out(o, n, "%s: %s - progress in TruMenu.log ([Story])", untilEvent ? "story.next" : "story", t);
+    if (target >= 0) StPointText(kStPoints[target], tt, sizeof(tt));
+    StMemCheck(kStPoints[target >= 0 ? target : idx], note, sizeof(note));
+    const char *what = target >= 0 ? "story.to" : untilEvent ? "story.next" : "story";
+    Log(1, "[Story] chain %s from %s%s%s; [Story] Fast %ld, waits for loading %s", target >= 0 ? "story.to (across "
+        "triggers / portals)" : untilEvent ? "story.next (until the next trigger / portal)" : "one point", t,
+        target >= 0 ? " to " : "", tt, static_cast<LONG>(g_stFast), g_loadState ? "by module Loading" :
+        "by frames (no module Loading)");
+    Out(o, n, "%s: %s%s%s - progress in TruMenu.log ([Story])%s", what, t, target >= 0 ? " -> " : "", tt, note);
     return true;
 }
 bool RunStGo(const char *arg, char *o, size_t n) {
@@ -1186,10 +1338,10 @@ bool RunStGo(const char *arg, char *o, size_t n) {
     if (!arg || sscanf_s(arg, "%d %d", &dlc, &nr) != 2) { Out(o, n, "usage: story.go <dlc 1|2> <point> (story.list)"); return false; }
     const int idx = StPointIndex(dlc, nr);
     if (idx < 0) { Out(o, n, "no story point D%d %d (story.list %d)", dlc, nr, dlc); return false; }
-    return StChainStart(idx, false, o, n);
+    return StChainStart(idx, false, -1, o, n);
 }
-// the next point: after the last one of the same DLC, else the first point in Lara's unit
-int StNextIndex(char *o, size_t n) {
+// the next point without the fast skips: after the last one of the same DLC, else the first point in Lara's unit
+int StNextRaw(char *o, size_t n) {
     const int dlc = StLaraDlc();
     if (!dlc) { Out(o, n, "Lara is not in a DLC unit (story points: DLC 1 / DLC 2)"); return -1; }
     if (g_ch.last >= 0 && kStPoints[g_ch.last].dlc == dlc) {
@@ -1205,15 +1357,49 @@ int StNextIndex(char *o, size_t n) {
     Out(o, n, "no story point in %s (story.go <dlc> <n>)", unit);
     return -1;
 }
+// 0.23.44 (TRV1d): the next point that runs ([Story] Fast skips; stop = an index that always runs)
+int StNextIndex(int stop, char *o, size_t n) {
+    const int raw = StNextRaw(o, n);
+    if (raw < 0) return -1;
+    const int idx = StFastFrom(raw, stop);
+    if (idx < 0) Out(o, n, "no point of DLC %d left after the fast skips ([Story] Fast)", kStPoints[raw].dlc);
+    return idx;
+}
 bool RunStNext(const char *arg, char *o, size_t n) {
     (void)arg;
-    const int idx = StNextIndex(o, n);
-    return idx >= 0 && StChainStart(idx, true, o, n);
+    const int idx = StNextIndex(-1, o, n);
+    return idx >= 0 && StChainStart(idx, true, -1, o, n);
 }
 bool RunStStep(const char *arg, char *o, size_t n) {
     (void)arg;
-    const int idx = StNextIndex(o, n);
-    return idx >= 0 && StChainStart(idx, false, o, n);
+    const int idx = StNextIndex(-1, o, n);
+    return idx >= 0 && StChainStart(idx, false, -1, o, n);
+}
+// 0.23.44 (TRV1d): story.to <dlc> <n> - from the next point on across triggers / portals until point n is done (the
+// kept points of [Story] Fast; n itself always runs); e.g. story.to 2 37 = up to the portal into ceremony visit 2
+bool RunStTo(const char *arg, char *o, size_t n) {
+    int dlc = 0, nr = 0;
+    if (!arg || sscanf_s(arg, "%d %d", &dlc, &nr) != 2) { Out(o, n, "usage: story.to <dlc 1|2> <point> (story.list)"); return false; }
+    const int target = StPointIndex(dlc, nr);
+    if (target < 0) { Out(o, n, "no story point D%d %d (story.list %d)", dlc, nr, dlc); return false; }
+    const int idx = StNextIndex(target, o, n);
+    if (idx < 0) return false;
+    if (kStPoints[idx].dlc != dlc || idx > target) {
+        char t[160];
+        StPointText(kStPoints[idx], t, sizeof(t));
+        Out(o, n, "the next point is %s - past D%d %d (story.go %d %d for that one point)", t, dlc, nr, dlc, nr);
+        return false;
+    }
+    return StChainStart(idx, true, target, o, n);
+}
+void ValStFast(char *o, size_t n) { Out(o, n, "%d", g_stFast ? 1 : 0); }
+bool RunStFast(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_stFast != 0);
+    InterlockedExchange(&g_stFast, on ? 1 : 0);
+    IniKeepInt("Story", "Fast", on ? 1 : 0);
+    Out(o, n, "story.fast %d: %s", on ? 1 : 0, on ? "story.next / .step / .to skip a checkpoint followed by another one of "
+        "the same unit and the Yggdrasil front (D2 1 - 17)" : "every story point runs (0.23.43 way)");
+    return true;
 }
 bool RunStStop(const char *arg, char *o, size_t n) {
     (void)arg;
@@ -1226,8 +1412,12 @@ bool RunStStop(const char *arg, char *o, size_t n) {
 void ValStState(char *o, size_t n) {
     char t[160] = "-";
     if (g_ch.last >= 0) StPointText(kStPoints[g_ch.last], t, sizeof(t));
-    Out(o, n, "%s; last point %s; job %s%s%s", g_ch.active ? "chain runs" : g_ch.why[0] ? g_ch.why : "idle", t,
-        StJobBusy() ? g_run.target : "idle", g_run.result[0] ? "; last result: " : "", g_run.result);
+    char to[48] = "";
+    if (g_ch.active && g_ch.target >= 0) Out(to, sizeof(to), " (story.to D%d %d)", kStPoints[g_ch.target].dlc,
+                                             kStPoints[g_ch.target].nr);
+    Out(o, n, "%s%s; last point %s; job %s%s%s; fast %ld", g_ch.active ? "chain runs" : g_ch.why[0] ? g_ch.why : "idle", to,
+        t, StJobBusy() ? g_run.target : "idle", g_run.result[0] ? "; last result: " : "", g_run.result,
+        static_cast<LONG>(g_stFast));
 }
 
 // ---- module glue ----
@@ -1256,6 +1446,13 @@ void StReadOptions(const char *ini) {
     if (g_stWalkMs > 15000) g_stWalkMs = 15000;
     if (g_stWalkPct < 20) g_stWalkPct = 20;
     if (g_stWalkPct > 100) g_stWalkPct = 100;
+    InterlockedExchange(&g_stFast, OptInt(ini, "Story", "Fast") ? 1 : 0);   // 0.23.44 (TRV1d)
+    g_stSettleMs = OptInt(ini, "Story", "SettleMs");
+    g_stMemWarnMb = OptInt(ini, "Story", "MemWarnMB");
+    if (g_stSettleMs < 0) g_stSettleMs = 0;
+    if (g_stSettleMs > 5000) g_stSettleMs = 5000;
+    if (g_stMemWarnMb < 0) g_stMemWarnMb = 0;
+    if (g_stMemWarnMb > 200) g_stMemWarnMb = 200;
 }
 void StStart() {
     g_stPrevLine = g_scriptLine;             // module Pad's reader (if any) stays: chained
@@ -1268,6 +1465,9 @@ void StStart() {
         "%ld (stick %s)", t < 0 ? "off" : "ok", p < 0 ? "off" : "ok", kStPointN, g_stGap, g_stStepFrames, g_stWatchMs,
         g_stBackup, g_stDepth, g_stSwitch, g_stWalk, g_stWalkStart, g_stWalkMs, g_stWalkPct,
         g_padSteer ? "module Pad" : "none - module Pad off, the 0.23.36 way");
+    Log(1, "[Story] 0.23.44: D2 19 = trigger 10026, D2 30 = trigger 10516 (counter 6); [Story] Fast %ld, SettleMs %ld, "
+        "MemWarnMB %ld; waits for loading %s", static_cast<LONG>(g_stFast), g_stSettleMs, g_stMemWarnMb,
+        g_loadState ? "by module Loading" : "by frames (module Loading not started yet or off)");
 }
 void StoryTick() {
     const DWORD now = GetTickCount();
@@ -1320,6 +1520,12 @@ const OptDef kStoryOpts[] = {   TRUMENU_MODULE_TABLE(Story, OPTS)
     {"Story", "WalkStart", "200", "0.23.37 (TRV1c): units before the portal quad where the stick walk starts (80 .. 1500)"},
     {"Story", "WalkMs", "8000", "0.23.37 (TRV1c): watchdog of the stick walk in ms (1000 .. 15000), then the 0.23.36 way"},
     {"Story", "WalkPct", "100", "0.23.37 (TRV1c): stick strength of the walk in % (20 .. 100)"},
+    {"Story", "Fast", "1", "0.23.44 (TRV1d, story.fast): 1 = story.next / .step / .to skip a checkpoint followed by another "
+                           "one of the same unit and the Yggdrasil front (D2 1 - 17); 0 = every point"},
+    {"Story", "SettleMs", "300", "0.23.44 (TRV1d): ms after a load / cinematic before the next story point (0 .. 5000; "
+                                 "the load itself from module Loading)"},
+    {"Story", "MemWarnMB", "20", "0.23.44 (TRV1d): DLC 2 ring with [Mem] BigOutside off - a [Story] WARNING when the largest "
+                                 "possible heap block is below this (0 .. 200 MB)"},
 };
 const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"trigger.list", "action", "0.23.35 [n] [all]: the trigger planes / volumes of the loaded units, nearest first - intro "
@@ -1351,12 +1557,20 @@ const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"story.stop", "action", "0.23.35: ends the story chain / trigger.go / portal.go (flight off when it was off)", true,
      ValStState, RunStStop},
     {"story.state", "info", "0.23.35: chain / job state, last story point, last result", false, ValStState, nullptr},
+    {"story.to", "action", "0.23.44 <dlc> <n>: from the next story point on across triggers / portals until point n is "
+                           "done ([Story] Fast skips; waits only for loading); e.g. 2 37 = into ceremony visit 2", true,
+     ValStState, RunStTo},
+    {"story.fast", "bool", "0.23.44: [Story] Fast - skip a checkpoint followed by another one of the same unit and the "
+                           "Yggdrasil front (owner's rule); 0 = every story point", false, ValStFast, RunStFast},
 };
 const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"Story-Kette", "Story chain", "-", "story_chain", kQbGroup, -1, kQcNone, 0, 0, 0},
     {"Weiter bis Trigger / \303\234bergang", "Next up to trigger / portal", "story.next", "", kQbAction, -1, kQcNone, 0,
      kQbCheat, 0},
     {"Ein Punkt weiter", "One point on", "story.step", "", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"Bis Zeremonie V2 (D2 37)", "Up to ceremony V2 (D2 37)", "story.to", "2 37", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"Schnell (nur letzter CP je Bereich)", "Fast (last CP per area only)", "story.fast", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
     {"Anhalten", "Stop", "story.stop", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Stand", "State", "story.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"Liste (Log)", "List (log)", "story.list", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
@@ -1412,7 +1626,7 @@ const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"16 CP 9953 end", "16 CP 9953 end", "story.go", "2 16", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"17 CP 9970 end", "17 CP 9970 end", "story.go", "2 17", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"18 CP 9608 end", "18 CP 9608 end", "story.go", "2 18", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"19 Trigger 11448 Szene 9611", "19 trigger 11448 scene 9611", "story.go", "2 19", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"19 Trigger 10026 Szene 9611", "19 trigger 10026 scene 9611", "story.go", "2 19", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"20 CP 11845 Zeremonie (030_pod)", "20 CP 11845 ceremony (030_pod)", "story.go", "2 20", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"21 CP 11847 Zeremonie", "21 CP 11847 ceremony", "story.go", "2 21", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"22 CP 11851 Zeremonie", "22 CP 11851 ceremony", "story.go", "2 22", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
@@ -1422,39 +1636,42 @@ const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"26 CP 11317 hall_ceremony_goo", "26 CP 11317 hall_ceremony_goo", "story.go", "2 26", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"27 CP 11318 hall_ceremony_goo", "27 CP 11318 hall_ceremony_goo", "story.go", "2 27", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"28 CP 11319 hall_ceremony_goo", "28 CP 11319 hall_ceremony_goo", "story.go", "2 28", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"29 CP 11320 (Z\303\244hler 6)", "29 CP 11320 (counter 6)", "story.go", "2 29", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"30 Portal -> goo_room", "30 portal -> goo_room", "story.go", "2 30", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"31 CP 11457 goo_room", "31 CP 11457 goo_room", "story.go", "2 31", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"32 CP 11433 goo_room", "32 CP 11433 goo_room", "story.go", "2 32", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"33 Portal -> hall_goo_machine", "33 portal -> hall_goo_machine", "story.go", "2 33", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"34 Portal -> machine_room", "34 portal -> machine_room", "story.go", "2 34", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"35 Portal -> hall_machine_ceremony", "35 portal -> hall_machine_ceremony", "story.go", "2 35", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"36 Portal -> Zeremonie (Besuch 2, V2)", "36 portal -> ceremony (visit 2, V2)", "story.go", "2 36", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"37 CP 11849 Zeremonie 2", "37 CP 11849 ceremony 2", "story.go", "2 37", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"38 Portal -> hall_ceremony_goo (Runde 2)", "38 portal -> hall_ceremony_goo (round 2)", "story.go", "2 38", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"39 Portal -> goo_room", "39 portal -> goo_room", "story.go", "2 39", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"40 Portal -> hall_goo_machine", "40 portal -> hall_goo_machine", "story.go", "2 40", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"41 Portal -> machine_room", "41 portal -> machine_room", "story.go", "2 41", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"42 CP 11696 machine_room 2", "42 CP 11696 machine_room 2", "story.go", "2 42", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"43 CP 11700 machine_room", "43 CP 11700 machine_room", "story.go", "2 43", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"44 CP 11675 (Schlag 1)", "44 CP 11675 (punch 1)", "story.go", "2 44", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"45 CP 11703 machine_room", "45 CP 11703 machine_room", "story.go", "2 45", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"46 CP 10222 machine_room", "46 CP 10222 machine_room", "story.go", "2 46", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"47 CP 11684 (Schlag 2)", "47 CP 11684 (punch 2)", "story.go", "2 47", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"48 CP 11697 machine_room", "48 CP 11697 machine_room", "story.go", "2 48", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"49 CP 11705 (Schlag 3)", "49 CP 11705 (punch 3)", "story.go", "2 49", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"50 CP 11669 machine_room", "50 CP 11669 machine_room", "story.go", "2 50", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"51 Portal -> hall_machine_ceremony", "51 portal -> hall_machine_ceremony", "story.go", "2 51", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"52 Portal -> Zeremonie (Besuch 3)", "52 portal -> ceremony (visit 3)", "story.go", "2 52", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"53 CP 11849 Zeremonie 3", "53 CP 11849 ceremony 3", "story.go", "2 53", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"54 CP 11853 Zeremonie 3", "54 CP 11853 ceremony 3", "story.go", "2 54", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"55 CP 11854 Zeremonie 3", "55 CP 11854 ceremony 3", "story.go", "2 55", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
-    {"56 Trigger 10426 (Z\303\244hler 31)", "56 trigger 10426 (counter 31)", "story.go", "2 56", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"29 CP 11320 (vor Z\303\244hler 6)", "29 CP 11320 (before counter 6)", "story.go", "2 29", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"30 Trigger 10516 (Z\303\244hler 6)", "30 trigger 10516 (counter 6)", "story.go", "2 30", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"31 Portal -> goo_room", "31 portal -> goo_room", "story.go", "2 31", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"32 CP 11457 goo_room", "32 CP 11457 goo_room", "story.go", "2 32", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"33 CP 11433 goo_room", "33 CP 11433 goo_room", "story.go", "2 33", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"34 Portal -> hall_goo_machine", "34 portal -> hall_goo_machine", "story.go", "2 34", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"35 Portal -> machine_room", "35 portal -> machine_room", "story.go", "2 35", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"36 Portal -> hall_machine_ceremony", "36 portal -> hall_machine_ceremony", "story.go", "2 36", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"37 Portal -> Zeremonie (Besuch 2, V2)", "37 portal -> ceremony (visit 2, V2)", "story.go", "2 37", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"38 CP 11849 Zeremonie 2", "38 CP 11849 ceremony 2", "story.go", "2 38", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"39 Portal -> hall_ceremony_goo (Runde 2)", "39 portal -> hall_ceremony_goo (round 2)", "story.go", "2 39", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"40 Portal -> goo_room", "40 portal -> goo_room", "story.go", "2 40", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"41 Portal -> hall_goo_machine", "41 portal -> hall_goo_machine", "story.go", "2 41", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"42 Portal -> machine_room", "42 portal -> machine_room", "story.go", "2 42", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"43 CP 11696 machine_room 2", "43 CP 11696 machine_room 2", "story.go", "2 43", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"44 CP 11700 machine_room", "44 CP 11700 machine_room", "story.go", "2 44", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"45 CP 11675 (Schlag 1)", "45 CP 11675 (punch 1)", "story.go", "2 45", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"46 CP 11703 machine_room", "46 CP 11703 machine_room", "story.go", "2 46", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"47 CP 10222 machine_room", "47 CP 10222 machine_room", "story.go", "2 47", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"48 CP 11684 (Schlag 2)", "48 CP 11684 (punch 2)", "story.go", "2 48", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"49 CP 11697 machine_room", "49 CP 11697 machine_room", "story.go", "2 49", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"50 CP 11705 (Schlag 3)", "50 CP 11705 (punch 3)", "story.go", "2 50", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"51 CP 11669 machine_room", "51 CP 11669 machine_room", "story.go", "2 51", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"52 Portal -> hall_machine_ceremony", "52 portal -> hall_machine_ceremony", "story.go", "2 52", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"53 Portal -> Zeremonie (Besuch 3)", "53 portal -> ceremony (visit 3)", "story.go", "2 53", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"54 CP 11849 Zeremonie 3", "54 CP 11849 ceremony 3", "story.go", "2 54", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"55 CP 11853 Zeremonie 3", "55 CP 11853 ceremony 3", "story.go", "2 55", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"56 CP 11854 Zeremonie 3", "56 CP 11854 ceremony 3", "story.go", "2 56", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"57 Trigger 10426 (Z\303\244hler 31)", "57 trigger 10426 (counter 31)", "story.go", "2 57", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
 };
 const QbHelp kStoryHelp[] = {   TRUMENU_MODULE_TABLE(Story, HELP)
     // (help rows hold at most 60 characters per language)
     {"story.next", "", "CP, CP, ... bis Trigger / Portal, je Punkt Sicherung|CP, CP, ... up to trigger / portal, backup each"},
     {"story.step", "", "Genau ein Story-Punkt weiter (mit Sicherung)|Exactly one story point on (with backup)"},
+    {"story.to", "*", "Kette \303\274ber Trigger / Portale bis Punkt n|Chain across triggers / portals up to point n"},
+    {"story.fast", "", "Nur letzter CP je Bereich, Yggdrasil zum Ende|Only the last CP per area, Yggdrasil to the end"},
     {"story.go", "*", "Sicherung, dann Lara zu diesem Story-Punkt|Backup, then Lara to this story point"},
     {"trigger.list", "*", "N\303\244chste Trigger, alle im TruMenu.log|Nearest triggers, all in TruMenu.log"},
     {"trigger.go", "", "Befehlszeile: Trigger-Id; au\303\237en absetzen, hinein|Command line: trigger id; outside, then in"},

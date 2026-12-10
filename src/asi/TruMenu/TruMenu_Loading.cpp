@@ -672,6 +672,18 @@ void LdSnapshot(LdView *v) {
     ReleaseSRWLockShared(&g_ldLock);
 }
 
+// 0.23.44 (TRV1d): the load state for module Story (core g_loadState, TruMenu_Module.h) - the same session the bar and
+// the [Loading] lines use (LdTick on every Present), no second detection
+int LdState(LONG *loads, DWORD *endAt, char *kind, size_t kn) {
+    AcquireSRWLockShared(&g_ldLock);
+    const bool on = g_ldSes.on;
+    if (loads) *loads = static_cast<LONG>(g_ldSes.n);
+    if (endAt) *endAt = on ? 0 : g_ldSes.end;
+    if (kind && kn) strncpy_s(kind, kn, on ? "" : g_ldSes.kind, _TRUNCATE);
+    ReleaseSRWLockShared(&g_ldLock);
+    return on ? 1 : 0;
+}
+
 // 0.23.43 (LDB1b): no file of this load (hooks off, or none asked yet): "Laden ... 8.1 s" (with a history time: the
 // bar by time and "noch ~2 s")
 void LdTimeText(const LdSession &s, double secs, bool de, char *o, size_t n, float *frac) {
@@ -867,6 +879,7 @@ void LdStartModule() {
     if (g_ldOk) LdHooks(true);
     g_loadWant = LdWant;
     g_loadDraw = LdDraw;
+    g_loadState = LdState;                    // 0.23.44 (TRV1d): module Story waits only for loading
     Log(1, "0.23.41 module Loading: hooks %s (RequestRead %s, Update %s, OpenFile %s); [Loading] Bar %ld, Style %ld, Files "
         "%ld, FileLog %ld, History %ld (%d targets in %s)", g_ldOk ? "ready" : "off (byte checks)", g_ldReadIn ? "in" : "out",
         g_ldUpdIn ? "in" : "out", g_ldOpenIn ? "in" : "out", static_cast<LONG>(g_ldBar), static_cast<LONG>(g_ldStyle),
@@ -879,6 +892,7 @@ void LdStartModule() {
 void LdShutdown() {
     g_loadWant = nullptr;
     g_loadDraw = nullptr;
+    g_loadState = nullptr;
     if (g_ldReadIn || g_ldUpdIn || g_ldOpenIn) LdHooks(false);
 }
 void LdModuleState(char *o, size_t n) {

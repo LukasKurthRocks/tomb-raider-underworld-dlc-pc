@@ -312,5 +312,12 @@ extern void (*g_loadDraw)();
 // unknown (main state 2 -> 1 with log.script off). Any thread, cheap (one read, a lock). Set by module Pad (sub-module
 // Status); nullptr = no module. Module Loading tells a load's start and end by it (the death reload keeps main state 1).
 extern int (*g_loadScreen)();
+// 0.23.44 (TRV1d): module Loading's load state for other modules (module Story waits only for loading): 1 = a load runs
+// now, 0 = none. loads = the number of the last load begun (0 = none yet), endAt = GetTickCount of its end (0 = runs /
+// none), kind = what the last ended load was ("level load", "death reload", "loading screen, main state 1"). Any thread
+// (module Loading's lock inside). Set by module Loading; nullptr = no module (then module Story uses its old waits).
+extern int (*g_loadState)(LONG *loads, DWORD *endAt, char *kind, size_t kn);
+// 0.23.44 (TRV1d): an item's value text as the bar shows it ("1", "0", ...); false = unknown item (core)
+bool ItemValueText(const char *id, char *o, size_t n);
 
 }  // namespace trumenu
