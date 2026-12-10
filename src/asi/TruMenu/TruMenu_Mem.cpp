@@ -974,22 +974,40 @@ void MvVaStep(DWORD now) {
 }
 
 // ---- cell and stream groups ----
-// the loaded unit whose stream-group records hold rec ("" = none)
-void MvRecordUnit(DWORD rec, char *o, size_t n) {
-    o[0] = 0;
-    for (DWORD e = kMvUnits; e < kMvUnitsEnd; e += kMvUnitStride) {
+// the stream-group records of every loaded unit: [T+8] + 0x14 x k, k = 0 .. [[T]+0xc] (read once per snapshot)
+struct MvRange { DWORD recs, count; char name[48]; };
+MvRange g_mvRanges[kMvUnitMax];               // game thread only
+int g_mvRangeN = 0;
+void MvRangesRead() {
+    g_mvRangeN = 0;
+    for (DWORD e = kMvUnits; e < kMvUnitsEnd && g_mvRangeN < kMvUnitMax; e += kMvUnitStride) {
         DWORD w = 0, level = 0, t = 0, recs = 0, hdr = 0, count = 0;
         if (!ReadDword(e + 4, &w) || (w & 0xff) != 2 || !ReadDword(e + 8, &level) || !level ||
             !ReadDword(level + 0x90, &t) || !t || !ReadDword(t + 8, &recs) || !recs || !ReadDword(t, &hdr) || !hdr ||
             !ReadDword(hdr + 0xc, &count) || count > 4096)
             continue;
-        if (rec < recs || (rec - recs) % 0x14 || (rec - recs) / 0x14 > count) continue;
-        if (ReadString(e + 0xc, o, n)) MvClean(o);
+        MvRange &r = g_mvRanges[g_mvRangeN];
+        r.recs = recs;
+        r.count = count;
+        if (!ReadString(e + 0xc, r.name, sizeof(r.name))) continue;
+        MvClean(r.name);
+        ++g_mvRangeN;
+    }
+}
+// the loaded unit whose stream-group records hold rec ("" = none)
+void MvRecordUnit(DWORD rec, char *o, size_t n) {
+    o[0] = 0;
+    for (int i = 0; i < g_mvRangeN; ++i) {
+        const MvRange &r = g_mvRanges[i];
+        if (rec < r.recs || (rec - r.recs) % 0x14 || (rec - r.recs) / 0x14 > r.count) continue;
+        strncpy_s(o, n, r.name, _TRUNCATE);
         return;
     }
 }
 void MvCellRead(MvSnap *s) {
-    if (!g_mvGroupsOk || !ReadDword(kMvCell, &s->cell) || !s->cell) return;
+    if (!g_mvGroupsOk) return;
+    MvRangesRead();
+    if (!ReadDword(kMvCell, &s->cell) || !s->cell) return;
     DWORD p = 0, q = 0, rec = 0, np = 0, gp = 0;
     if (!ReadDword(s->cell, &s->cellVt) || s->cellVt != kMvCellVt) return;
     if (!ReadDword(s->cell + 0x98, &p) || !p || !ReadDword(p, &q) || !q || !ReadDword(q + 0x50, &rec) || !rec) return;
