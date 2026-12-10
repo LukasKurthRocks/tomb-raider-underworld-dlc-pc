@@ -5417,6 +5417,7 @@ KOPTS_CHANGES = (
     ('0.23.36', ('Story:PortalSwitch',), ()),   # (TRV1b) portal.go: the game's own switch after the walk
     ('0.23.37', ('Story:Walk', 'Story:WalkStart', 'Story:WalkMs', 'Story:WalkPct'), ()),   # (TRV1c) the stick walk
     ('0.23.38', ('Mem:Log', 'Mem:DelayMs', 'Mem:WarnMB'), ()),   # (MEM1) module Mem: the heap meter
+    ('0.23.39', ('Hints:AcceptNoJumpMode', 'Hints:JumpTrace'), ()),   # (HN5c) the jump readers, the trace
 )
 
 
@@ -12568,16 +12569,17 @@ def check_hn5b():
                  '{0x00760c40, "8b442404 53 56 8b742414 50 56 e88f140200"},',
                  'HjPadTick(index, buttons, connected && result == 0 && !g_menuOpen && !g_radOpen);'):
         if need not in src: problems.append('TruMenu.cpp: %r missing (HN5b)' % need)
-    tick = fn_body(src, 'void HjTick(')
+    tick = fn_body(src, 'void HjTick(') + fn_body(src, 'bool HjPlace(')   # (HN5c): the detours moved into HjPlace
     if 'B1Detour(kHjCond, 6, ' not in tick or tick.find('B1ActOk();') > tick.find('B1Detour(') or \
             'HexBytesAt(c.at, c.hex)' not in tick or '!g_hnWant' not in tick:
         problems.append('TruMenu.cpp: HjTick must check the bytes, let B1ActOk read first, then detour once with NoFreeze')
     if 'HjTick();' not in fn_body(src, 'void HnTick('):
         problems.append('TruMenu.cpp: HnTick must call HjTick (game thread)')
     hook = fn_body(src, 'char __cdecl HjCondHook(')
-    if 'action != kHjJumpAction || !g_hjArmed' not in hook:
-        problems.append('TruMenu.cpp: HjCondHook must pass through unless armed and action 52')
-    mask = fn_body(src, 'char HjCondMasked(')
+    # (HN5c): argument 1 of 0x760c40 is the machine; the action is the condition's value (HjCondValue)
+    if 'HjCondValue(cond) != kHjJumpAction || (!g_hjArmed && !g_hx.on)' not in hook:
+        problems.append('TruMenu.cpp: HjCondHook must pass through unless armed (or traced) and the value is 52')
+    mask = fn_body(src, 'char HjCondMasked(') + fn_body(src, 'bool HjMaskOn(')
     if 'bits & ~kHjPressedBit' not in mask or 'HjStore(rec, bits);' not in mask or \
             mask.find('HjStore(rec, bits);') < mask.find('const char result = orig('):
         problems.append('TruMenu.cpp: HjCondMasked must clear bit 0x10 for the call only and put the record back')
@@ -12590,6 +12592,52 @@ def check_hn5b():
         problems.append('TruMenu.cpp: HaAcceptCheck must gate own-time nodes by AcceptClosesTimed')
     return problems, 'HN5b (A on a hint prompt kept from condition 152 / action 52 until release, [Hints] AcceptNoJump; ' \
                      '[Hints] AcceptClosesTimed for hints with the game\'s own time)'
+
+
+def check_hn5c():
+    """(HN5c, workspace docs/Befund-HN5c-1012.md; live 2026-12-09 23:21:54: Lara jumped although HN5b was armed): the
+    standing / running jump is chart condition 101 (0x760a30 -> 0x7607c0(.., 52)), and 0x760c40's argument 1 is the
+    machine. Pins: the 8 byte checks of kHjChecks (0x7820e0, 0x760a30, 0x760883, 0x6ee3a0, 0x6ee424, 0x721b52 besides
+    the two of HN5b); HjPlace detours 0x760c40 (6), 0x760a30 (8) and 0x6ee3a0 (7) after the checks; HjCond101Hook and
+    HjPostHook mask through HjMaskOn (mode 1 only) and put the record back; HjSourceClear (mode 2) clears 0x1000 only
+    while armed on that pad and is called in PadHook after OnPad; mode 2 asks the game thread to close the node
+    (HjCloseTick, never module Golden's box); [Hints] AcceptNoJumpMode / JumpTrace with items, help, ReadOptions;
+    HxFrameTick runs in HjTick and writes one line per press after kHxWindowMs."""
+    problems = []
+    src = read_cpp()
+    for need in ('{0x007820e0, "8b4c2404 668139e803 0fbf4104"},',
+                 '{0x00760a30, "8b44240c 8b4c2408 8b542404 6a34 50 51 52 e87afdffff"},',
+                 '{0x00760883, "8b4118 8b00 8d347f c1e604 8b0406 2410 3c10"},',
+                 '{0x006ee3a0, "53 56 be01000000 57 8d7e2f b304"},',
+                 '{0x006ee424, "a1682ba000 8b5018 8b02 8b1407 80e210"},', '{0x00721b52, "e849c8fcff"},',
+                 '{"Hints", "AcceptNoJumpMode", "1", ', '{"Hints", "JumpTrace", "0", ',
+                 '{"hints.acceptnojumpmode", "int", ', '{"hints.jumptrace", "bool", ', '{"hints.jumptrace", "", ',
+                 'OptInt(ini, "Hints", "AcceptNoJumpMode")', 'OptInt(ini, "Hints", "JumpTrace")',
+                 'if (neutral != 1 && connected) HjSourceClear(index, state);'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (HN5c)' % need)
+    place = fn_body(src, 'bool HjPlace(')
+    for need in ('B1Detour(kHjCond, 6, ', 'B1Detour(kHjCond101, 8, ', 'B1Detour(kHjPost, 7, '):
+        if need not in place or place.find(need) < place.find('HexBytesAt(c.at, c.hex)'):
+            problems.append('TruMenu.cpp: HjPlace must place %s after the byte checks' % need)
+    if 'HjCondMasked(orig, kHxR101, ' not in fn_body(src, 'char __cdecl HjCond101Hook('):
+        problems.append('TruMenu.cpp: HjCond101Hook must go through HjCondMasked')
+    post = fn_body(src, 'void __cdecl HjPostHook(')
+    if 'HjMaskOn(&rec, &bits)' not in post or 'if (masked) HjStore(rec, bits);' not in post:
+        problems.append('TruMenu.cpp: HjPostHook must mask through HjMaskOn and put the record back')
+    if 'g_hjMode != 1' not in fn_body(src, 'bool HjMaskOn('):
+        problems.append('TruMenu.cpp: HjMaskOn must mask only in mode 1')
+    clear = fn_body(src, 'void HjSourceClear(')
+    if '!g_hjArmed || g_hjMode != 2 || g_hjPad != index' not in clear or '~0x1000' not in clear:
+        problems.append('TruMenu.cpp: HjSourceClear must clear A only while armed in mode 2 on that pad')
+    if 'node == static_cast<DWORD>(g_apBoxNode)' not in fn_body(src, 'void HjCloseTick('):
+        problems.append('TruMenu.cpp: HjCloseTick must leave module Golden\'s box alone')
+    tick = fn_body(src, 'void HjTick(')
+    if 'HxFrameTick();' not in tick or 'HjCloseTick();' not in tick or '!g_hxTrace' not in tick:
+        problems.append('TruMenu.cpp: HjTick must run HxFrameTick / HjCloseTick every frame and place the hooks for JumpTrace')
+    if 'now - h.t0 < kHxWindowMs' not in fn_body(src, 'void HxFrameTick('):
+        problems.append('TruMenu.cpp: HxFrameTick must write the line after kHxWindowMs')
+    return problems, 'HN5c (condition 101 + 152 by value + poster wrapped, [Hints] AcceptNoJumpMode 1 reader / 2 ' \
+                     'source, [Hints] JumpTrace)'
 
 
 def check_02330():
@@ -15407,6 +15455,10 @@ def main(argv):
     for p in cproblemsh5b: print('QHN5b %s' % p)
     if not cproblemsh5b: print('ok: HN5b %s' % csummaryh5b)
     problems += cproblemsh5b
+    cproblemsh5c, csummaryh5c = check_hn5c()    # (HN5c), version 0.23.39
+    for p in cproblemsh5c: print('QHN5c %s' % p)
+    if not cproblemsh5c: print('ok: HN5c %s' % csummaryh5c)
+    problems += cproblemsh5c
     cproblems332, csummary332 = check_02332()   # 0.23.32 (MRG3)
     for p in cproblems332: print('Q02332 %s' % p)
     if not cproblems332: print('ok: 0.23.32 %s' % csummary332)

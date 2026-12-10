@@ -1513,6 +1513,12 @@ const OptDef kOpts[] = {
     {"Hints", "AcceptNoJump", "1", "(HN5b, hints.acceptnojump): 1 = the pad A that accepts a hint (prompt shown) does "
                                    "not make Lara jump\n(chart condition 152 gets action 52 without 'pressed' until A "
                                    "is released); 0 = as 0.23.28. Only with NoFreeze=1; pad only"},
+    {"Hints", "AcceptNoJumpMode", "1", "(HN5c, hints.acceptnojumpmode): how AcceptNoJump keeps the A from Lara: 1 = reader "
+                                       "(conditions 101 / 152 and the\nmessage poster 0x6ee3a0 see action 52 without "
+                                       "'pressed' for their call; the hint takes the A as before);\n2 = source (A taken "
+                                       "out of the pad state until released; TruMenu closes the hint itself)"},
+    {"Hints", "JumpTrace", "0", "(HN5c, hints.jumptrace): 1 = one [Hints] JumpTrace line per pad A press in a level "
+                                "(diagnosis); 0 = off"},
     {"Modules", "HideOff", "0", "0.23.1 (MOD1, menu.modules): the quick-bar rows of a module that is off ([Modules] <Name>=0 or "
                                 "not built in): 1 = hidden,\n0 = greyed with the reason; its commands answer \"module <Name> "
                                 "off: <reason>\" either way"},
@@ -1843,6 +1849,7 @@ void CnPadTick(DWORD index, WORD buttons, bool active);   // 0.22.7 [Cine] pad c
 void CnKeyTick();                                         // 0.22.7 [Cine] keyboard keys (render thread)
 void SkPadTick(DWORD index, WORD buttons, bool active);   // 0.22.88 (SK1): the A press (section "0.22.88 (SK1)")
 void HjPadTick(DWORD index, WORD buttons, bool active);   // (HN5b): A on a hint prompt (section "[Hints] AcceptNoJump")
+void HjSourceClear(DWORD index, PadState *state);         // (HN5c): AcceptNoJumpMode 2 takes A out of the game's state
 void ApPadTick(DWORD index, WORD buttons, bool active);   // 0.23.32 (MRG3 A12 C): A presses counted for module Golden
 bool g_qbRunning = false;                    // a bar row runs an item (render thread): src=quick
 int g_qbLang = 1;                            // [Quick] Language: 0 de, 1 en (quick.lang; 0.22.18: default en)
@@ -2562,6 +2569,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
     }
     if (neutral != 1 && connected && (qbClear || qbInject))   // 0.17 quick-toggle bar: only these buttons change
         state->wButtons = static_cast<WORD>((state->wButtons & ~qbClear) | qbInject);
+    if (neutral != 1 && connected) HjSourceClear(index, state);   // (HN5c): AcceptNoJumpMode 2, the A on a hint
     if (neutral && connected) {
         DWORD packet = state->dwPacketNumber;
         SHORT lx = state->sThumbLX, ly = state->sThumbLY;
@@ -50624,6 +50632,10 @@ void ValHintsAcceptClosesTimed(char *o, size_t n);   // (HN5b), section "[Hints]
 bool RunHintsAcceptClosesTimed(const char *arg, char *o, size_t n);
 void ValHintsAcceptNoJump(char *o, size_t n);        // (HN5b), section "[Hints] AcceptNoJump"
 bool RunHintsAcceptNoJump(const char *arg, char *o, size_t n);
+void ValHintsAcceptNoJumpMode(char *o, size_t n);    // (HN5c), section "[Hints] AcceptNoJump"
+bool RunHintsAcceptNoJumpMode(const char *arg, char *o, size_t n);
+void ValHintsJumpTrace(char *o, size_t n);           // (HN5c), section "[Hints] AcceptNoJump"
+bool RunHintsJumpTrace(const char *arg, char *o, size_t n);
 void ValWeaponValues(char *o, size_t n);     // 0.23.0 (GI1), section "weapon values"
 bool RunWeaponValues(const char *arg, char *o, size_t n);
 void ValSndReset(char *o, size_t n);        // 0.22.54, below (next to ReadOptions)
@@ -51798,6 +51810,13 @@ const Item kItems[] = {
                                    "jump (condition 152 gets the jump without 'pressed' until A is released); 0 = as "
                                    "0.23.28; only with hints.nofreeze 1", false, ValHintsAcceptNoJump,
      RunHintsAcceptNoJump},
+    {"hints.acceptnojumpmode", "int", "(HN5c) [Hints] AcceptNoJumpMode 1|2: 1 = reader (default; conditions 101 / 152 "
+                                      "and the message poster see action 52 without 'pressed' while the A on a hint is "
+                                      "held), 2 = source (A taken out of the pad state, TruMenu closes the hint)", false,
+     ValHintsAcceptNoJumpMode, RunHintsAcceptNoJumpMode},
+    {"hints.jumptrace", "bool", "(HN5c) [Hints] JumpTrace: 1 = one [Hints] JumpTrace line per pad A press in a level (which "
+                                "reader saw the pressed bit in which frame, the hint's prompt flag, Lara's record); 0 = "
+                                "off (default)", false, ValHintsJumpTrace, RunHintsJumpTrace},
     {"weapon.values", "action", "0.23.0 [<name>] [raw]: the values of the loaded weapons (tuning T / T2 of the object data "
                                 "+0xe0 / +0x1bc, projectile P +0x1c / +0x88) - pellets, clip, ammo, fire pause, damage, "
                                 "range, lock-on range, akimbo, noise; raw = the words of T and P into the log (read only)",
@@ -57012,6 +57031,8 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
      "hints.acceptclosestimed", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},   // (HN5b)
     {"Hinweise: Best\303\244tigen ohne Sprung", "Hints: accept without a jump", "hints.acceptnojump", "",
      kQbBool, -1, kQcNone, 0, kQbPlayer, 0},                                  // (HN5b)
+    {"Hinweise: Sprung-Mitschnitt (Diagnose)", "Hints: jump trace (diagnosis)", "hints.jumptrace", "", kQbBool, -1,
+     kQcNone, 0, kQbPlayer, 0},                                               // (HN5c)
     {"Positions-Anzeige", "Position overlay", "overlay.position", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Lara-drin-Zeile", "Lara-in line", "overlay.larain", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Blickrichtung + Kamera", "Facing + camera", "overlay.facing", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},   // 0.22.83
@@ -58896,6 +58917,7 @@ const QbHelp kQbHelp[] = {
                                     "hints with the game's own time"},                                       // (HN5b)
     {"hints.acceptnojump", "", "A auf einem Hinweis l\303\244sst Lara nicht springen|A on a hint does not make "
                                "Lara jump"},                                                             // (HN5b)
+    {"hints.jumptrace", "", "Je A-Druck eine Zeile: wer den Sprung sah|One line per A press: who saw the jump"},   // (HN5c)
     {"weapon.give", "*", "Rechts = geben (wie PDA), links = wegnehmen|Right = give (as the PDA), left = take it"},
     {"gear.give", "*", "Rechts = geben; wegnehmen: kein Spiel-Weg bekannt|Right = give; take: no game path known"},
     TRUMENU_MODULE_HELP("Golden"),           // 0.23.1 (MOD1): golden.* (6 rows) - TruMenu_Golden.cpp kGoldenHelp
@@ -68131,24 +68153,59 @@ bool RunHintsAcceptClosesTimed(const char *arg, char *o, size_t n) {
 // AcceptCloses; own and game hints alike) arms a swallow until A is released; while armed, 0x760c40 for action 52
 // answers with bit 0x10 of the record cleared for the call only (the record is put back at once, the UI and every
 // other reader see it unchanged). One line per swallowed press. Pad only: Enter / Space on the keyboard are not seen.
+// (HN5c, 2026-12-10, workspace docs\Befund-HN5c-1012.md): HN5b did not catch it (live 2026-12-09 23:21:54 / 23:22:59:
+// "[Press] jump pressed in 248" and "condition 152 never asked"). Two reasons, both static in tru.exe:
+//  1. the standing / running jump is not condition 152: the chart takes it through condition 101 {100,101,3}
+//     (0x760a30 = 0x7607c0(machine, data, cond, action 52): bit 0x10 -> 1 = "pressed this frame" = value 3), e.g.
+//     stand #38 slot 47 -> #246 -> #248 (stick at rest, jump id 2 straight up), run #64 slots 52 / 60 -> #280 / #281;
+//     152 with value 52 sits only in hang / wall / swing records (work/a2_2011/a2_press_paths.py on DTP 850).
+//  2. 0x760c40's first argument is the machine, not the action: the action is the condition's value (0x7820e0(cond,
+//     machine) = s16 cond+4 unless the key is 1000), so HN5b's "action != 52" let every call through.
+// The press also goes out as the player message 0x02000034 (poster 0x6ee3a0, one call 0x721b52; taken by a few states,
+// e.g. 0x75b17a swim tread, 0x759a62, 0x74146e). [Hints] AcceptNoJumpMode 1 (default, "reader"): while armed, bit 0x10
+// of action 52 is cleared for the call of each of the three readers (0x760a30, 0x760c40 with value 52, 0x6ee3a0) and
+// put back at once - the hint's own accept (8:9 func 9) reads its input elsewhere and works as before. Mode 2
+// ("source"): PadHook takes A out of the pad state it hands the game from the press poll until A is released (the poll
+// 0x484b70 maps buttons only on a new packet number, and the press itself is one) - the game sees no press at all, so
+// TruMenu closes the hint itself (time -> now, as hint.close; module Golden's box goes by its own pad A count).
+// [Hints] JumpTrace (default 0): one line per pad A press - which reader saw the pressed bit in which frame, the hint's
+// prompt flag 1 -> 0, Lara's record change (diagnosis for one live pass).
 volatile LONG g_hjWant = 1;                      // [Hints] AcceptNoJump
+volatile LONG g_hjMode = 1;                      // (HN5c) [Hints] AcceptNoJumpMode: 1 reader, 2 source
+volatile LONG g_hxTrace = 0;                     // (HN5c) [Hints] JumpTrace
 volatile LONG g_hjArmed = 0, g_hjSwallows = 0, g_hjRefused = 0;
 const int kHjJumpAction = 52;
 const DWORD kHjPressedBit = 0x10;
 const DWORD kHjCond = 0x00760c40;                // condition 152
+const DWORD kHjCond101 = 0x00760a30;             // (HN5c) condition 101 = 0x7607c0(machine, data, cond, 52)
+const DWORD kHjPost = 0x006ee3a0;                // (HN5c) actions -> player messages, 0x02000000 | action when pressed
 const ChCheck kHjChecks[] = {
     {0x00760c40, "8b442404 53 56 8b742414 50 56 e88f140200"},             // entry: action, context, the note call
     {0x00760c6f, "8b0d682ba000 8b5118 8b0a 8d0440 c1e004 8b1408 80e210"},  // record [[[0xa02b68]+0x18]] + a * 0x30, 0x10
+    {0x007820e0, "8b4c2404 668139e803 0fbf4104"},                          // (HN5c) value = s16 cond+4 (key 1000: param)
+    {0x00760a30, "8b44240c 8b4c2408 8b542404 6a34 50 51 52 e87afdffff"},   // (HN5c) condition 101: 0x7607c0(.., 52)
+    {0x00760883, "8b4118 8b00 8d347f c1e604 8b0406 2410 3c10"},           // (HN5c) 0x7607c0 tests bit 0x10
+    {0x006ee3a0, "53 56 be01000000 57 8d7e2f b304"},                       // (HN5c) the poster, actions 1 .. 144
+    {0x006ee424, "a1682ba000 8b5018 8b02 8b1407 80e210"},                  // (HN5c) its pressed test
+    {0x00721b52, "e849c8fcff"},                                            // (HN5c) its only call
 };
-typedef char(__cdecl *HjCondFn)(int action, int unused, int context);
+typedef char(__cdecl *HjCondFn)(int machine, int data, int cond);   // (HN5c) argument 1 = the machine (0x7820e0)
+typedef void(__cdecl *HjPostFn)();
 HjCondFn g_hjCond = nullptr;                     // the trampoline (the original 6 bytes, then 0x760c46)
+HjCondFn g_hjCond101 = nullptr;                  // (HN5c) 8 bytes, then 0x760a38
+HjPostFn g_hjPost = nullptr;                     // (HN5c) 7 bytes, then 0x6ee3a7
 bool g_hjTried = false, g_hjNoted = false;
 DWORD g_hjPad = 0, g_hjNode = 0, g_hjArmAt = 0;
+volatile LONG g_hjCloseReq = 0;                  // (HN5c) mode 2: the node TruMenu closes on the game thread
 char g_hjText[48] = "?";
 char g_hjWhy[96] = "not tried yet";
 WORD g_hjPadPrev[4] = {};
 void *B1Detour(DWORD at, int len, void *hook);   // section "B1 5b W5 log.perch": jmp + nops, trampoline back
 bool B1ActOk();                                  // the same section: action set byte checks (0x760c40 among them)
+bool B1Act52(DWORD *bits);                       // the same section: the action-52 record word (read only)
+int B1RecIdx(DWORD m, DWORD rec);                // the same section: Lara's record index (cached)
+bool B1RecAir(DWORD rec);                        // section "B1 5d [Press]": a record with 510 / 515 / 517 / 508
+extern volatile LONG g_apBoxNode;                // below: module Golden's box waiting for a pad A
 DWORD HjJumpRecord() {
     DWORD a = 0, b = 0, c = 0;
     if (!ReadDword(0x00a02b68, &a) || !a || !ReadDword(a + 0x18, &b) || !b || !ReadDword(b, &c) || !c) return 0;
@@ -68163,50 +68220,211 @@ bool HjStore(DWORD at, DWORD value) {            // the action record only (heap
         return false;
     }
 }
-void HjNoteSwallow(DWORD bits) {
+// ---- (HN5c) [Hints] JumpTrace: one line per pad A press (game thread: PadHook and the chart) ----
+enum { kHxR101 = 0, kHxR152 = 1, kHxRPost = 2, kHxReaders = 3 };
+const char *const kHxReaderName[kHxReaders] = {"cond 101 (0x760a30)", "cond 152 (0x760c40)", "poster 0x6ee3a0"};
+const DWORD kHxWindowMs = 700;
+const LONG kHxMaxLines = 400;
+struct HxTrace {
+    bool on, armed, air;
+    DWORD t0, f0, pad, node, bitAt, bitF, closeAt, closeF, recAt, recF, airF;
+    int prompt, recBefore, recAfter;
+    LONG mode;
+    DWORD at[kHxReaders], fr[kHxReaders];
+    LONG n[kHxReaders], masked[kHxReaders];
+    char hint[48];
+};
+HxTrace g_hx = {};
+DWORD g_hxFrame = 0;                             // TruMenu's frame tick count (HnTick, once per game frame)
+LONG g_hxLines = 0;
+int HxLaraRec(DWORD *recOut) {
+    DWORD t = 0, m = 0, rec = 0;
+    *recOut = 0;
+    if (!ReadDword(0x00fadb58, &t) || !t || !ReadDword(t + 0xf10, &m) || !m || !ReadDword(m + 0x510, &rec) || !rec)
+        return -1;
+    *recOut = rec;
+    return B1RecIdx(m, rec);
+}
+// a reader of action 52 ran: note the first call that saw the pressed bit (masked = TruMenu hid it for that call)
+void HxReader(int reader, DWORD bits, bool masked) {
+    if (!g_hx.on || !(bits & kHjPressedBit)) return;
+    HxTrace &h = g_hx;
+    if (!h.n[reader]++) {
+        h.at[reader] = GetTickCount();
+        h.fr[reader] = g_hxFrame;
+    }
+    if (masked) ++h.masked[reader];
+}
+void HxStart(DWORD index, DWORD node, bool armed) {
+    if (InterlockedIncrement(&g_hxLines) > kHxMaxLines) return;
+    HxTrace &h = g_hx;
+    h = HxTrace{};
+    h.on = true;
+    h.t0 = GetTickCount();
+    h.f0 = g_hxFrame;
+    h.pad = index;
+    h.node = node;
+    h.armed = armed;
+    h.mode = g_hjMode;
+    h.prompt = node ? HaPromptFlag(node) : -1;
+    strcpy_s(h.hint, sizeof(h.hint), "-");
+    if (node) HaNodeName(node, h.hint, sizeof(h.hint));
+    DWORD rec = 0;
+    h.recBefore = HxLaraRec(&rec);
+    h.recAfter = h.recBefore;
+}
+void HxAppend(char *o, size_t n, size_t *used, const char *what, DWORD at, DWORD fr, bool seen) {
+    if (!seen) {
+        LabelAdd(o, n, used, " | %s -", what);
+        return;
+    }
+    LabelAdd(o, n, used, " | %s F+%lu +%lu ms", what, fr - g_hx.f0, at - g_hx.t0);
+}
+void HxLine() {
+    HxTrace &h = g_hx;
+    char o[700];
+    size_t used = 0;
+    o[0] = 0;
+    LabelAdd(o, sizeof(o), &used, "[Hints] JumpTrace: pad %lu A (edge in the poll of frame F) hint '%s' prompt %d, %s, "
+             "mode %ld", h.pad, h.hint, h.prompt, h.armed ? "armed" : "not armed", h.mode);
+    HxAppend(o, sizeof(o), &used, "record bit 0x10", h.bitAt, h.bitF, h.bitAt != 0);
+    for (int r = 0; r < kHxReaders; ++r) {
+        HxAppend(o, sizeof(o), &used, kHxReaderName[r], h.at[r], h.fr[r], h.n[r] != 0);
+        if (h.n[r]) LabelAdd(o, sizeof(o), &used, " x%ld (%ld masked)", h.n[r], h.masked[r]);
+    }
+    HxAppend(o, sizeof(o), &used, "prompt 1 -> 0", h.closeAt, h.closeF, h.closeAt != 0);
+    HxAppend(o, sizeof(o), &used, "Lara record", h.recAt, h.recF, h.recAt != 0);
+    LabelAdd(o, sizeof(o), &used, " %d -> %d%s", h.recBefore, h.recAfter, h.air ? ", air state" : "");
+    bool open = false;
+    for (int r = 0; r < kHxReaders; ++r) open = open || (h.n[r] > h.masked[r]);
+    LabelAdd(o, sizeof(o), &used, "; %s", open ? "a reader saw the press unmasked" : "no reader saw it unmasked");
+    Log(1, "%s", o);
+}
+// game thread, once per game frame (HnTick through HjTick)
+void HxFrameTick() {
+    ++g_hxFrame;
+    HxTrace &h = g_hx;
+    if (!h.on) return;
+    const DWORD now = GetTickCount();
+    DWORD bits = 0, rec = 0;
+    if (!h.bitAt && B1Act52(&bits) && (bits & kHjPressedBit)) {
+        h.bitAt = now;
+        h.bitF = g_hxFrame;
+    }
+    if (h.node && !h.closeAt && HaPromptFlag(h.node) != 1) {
+        h.closeAt = now;
+        h.closeF = g_hxFrame;
+    }
+    const int idx = HxLaraRec(&rec);
+    if (!h.recAt && idx >= 0 && idx != h.recBefore) {
+        h.recAt = now;
+        h.recF = g_hxFrame;
+        h.recAfter = idx;
+    }
+    if (!h.air && rec && B1RecAir(rec)) {
+        h.air = true;
+        h.airF = g_hxFrame;
+    }
+    if (now - h.t0 < kHxWindowMs) return;
+    h.on = false;
+    HxLine();
+}
+void HjNoteSwallow(int reader, DWORD bits) {
     InterlockedIncrement(&g_hjSwallows);
     if (g_hjNoted) return;
     g_hjNoted = true;
-    Log(1, "[Hints] AcceptNoJump: A on hint '%s' (node 0x%08lx, pad %lu) kept from Lara - condition 152 asked for action "
-           "52 (record 0x%lx) and got it without bit 0x10, until A is released", g_hjText, g_hjNode, g_hjPad, bits);
+    Log(1, "[Hints] AcceptNoJump: A on hint '%s' (node 0x%08lx, pad %lu) kept from Lara - %s asked for action 52 "
+           "(record 0x%lx) and got it without bit 0x10, until A is released", g_hjText, g_hjNode, g_hjPad,
+        kHxReaderName[reader], bits);
 }
-char HjCondMasked(HjCondFn orig, int action, int unused, int context) {
-    const DWORD rec = HjJumpRecord();
-    DWORD bits = 0;
-    if (!rec || !ReadDword(rec, &bits) || !(bits & kHjPressedBit) || !HjStore(rec, bits & ~kHjPressedBit))
-        return orig(action, unused, context);
-    const char result = orig(action, unused, context);
+// mode 1 (reader) while armed: bit 0x10 off for this call only; the caller puts the record back at once
+bool HjMaskOn(DWORD *rec, DWORD *bits) {
+    *rec = HjJumpRecord();
+    *bits = 0;
+    if (!g_hjArmed || g_hjMode != 1) return false;
+    if (!*rec || !ReadDword(*rec, bits) || !(*bits & kHjPressedBit)) return false;
+    return HjStore(*rec, *bits & ~kHjPressedBit);
+}
+char HjCondMasked(HjCondFn orig, int reader, int machine, int data, int cond) {
+    DWORD rec = 0, bits = 0;
+    if (!HjMaskOn(&rec, &bits)) {
+        if (rec) ReadDword(rec, &bits);
+        HxReader(reader, bits, false);
+        return orig(machine, data, cond);
+    }
+    const char result = orig(machine, data, cond);
     HjStore(rec, bits);
-    HjNoteSwallow(bits);
+    HxReader(reader, bits, true);
+    HjNoteSwallow(reader, bits);
     return result;
 }
-char __cdecl HjCondHook(int action, int unused, int context) {   // game thread (player chart)
-    const HjCondFn orig = g_hjCond;
-    if (action != kHjJumpAction || !g_hjArmed) return orig(action, unused, context);
-    return HjCondMasked(orig, action, unused, context);
+// (HN5c) the condition's value as 0x7820e0 reads it: s16 cond+4; key 1000 = a parameter (never the jump here)
+int HjCondValue(int cond) {
+    WORD key = 0, value = 0;
+    if (!cond || !ReadWord(static_cast<DWORD>(cond), &key) || key == 1000 ||
+        !ReadWord(static_cast<DWORD>(cond) + 4, &value))
+        return -1;
+    return static_cast<short>(value);
 }
-// game thread (HnTick): the detour once, when AcceptNoJump and NoFreeze are both on; it stays (unarmed = the original)
-void HjTick() {
-    if (g_hjTried || !g_hjWant || !g_hnWant || !g_hnOn) return;
-    g_hjTried = true;
-    for (const ChCheck &c : kHjChecks) {
-        if (HexBytesAt(c.at, c.hex)) continue;
-        Out(g_hjWhy, sizeof(g_hjWhy), "bytes differ at 0x%08lx", c.at);
-        InterlockedExchange(&g_hjRefused, 1);
-        Log(0, "[Hints] AcceptNoJump: %s - condition 152 not wrapped, Lara may jump on accept (as before)", g_hjWhy);
-        return;
-    }
+char __cdecl HjCondHook(int machine, int data, int cond) {   // game thread (player chart): condition 152
+    const HjCondFn orig = g_hjCond;
+    if (HjCondValue(cond) != kHjJumpAction || (!g_hjArmed && !g_hx.on)) return orig(machine, data, cond);
+    return HjCondMasked(orig, kHxR152, machine, data, cond);
+}
+char __cdecl HjCond101Hook(int machine, int data, int cond) {   // (HN5c) condition 101 = action 52 pressed
+    const HjCondFn orig = g_hjCond101;
+    if (!g_hjArmed && !g_hx.on) return orig(machine, data, cond);
+    return HjCondMasked(orig, kHxR101, machine, data, cond);
+}
+void __cdecl HjPostHook() {                      // (HN5c) the action -> message poster (0x02000000 | 52 when pressed)
+    const HjPostFn orig = g_hjPost;
+    if (!g_hjArmed && !g_hx.on) { orig(); return; }
+    DWORD rec = 0, bits = 0;
+    const bool masked = HjMaskOn(&rec, &bits);
+    if (!masked && rec) ReadDword(rec, &bits);
+    orig();
+    if (masked) HjStore(rec, bits);
+    HxReader(kHxRPost, bits, masked);
+    if (masked) HjNoteSwallow(kHxRPost, bits);
+}
+bool HjRefuse(const char *why, DWORD at) {
+    Out(g_hjWhy, sizeof(g_hjWhy), "%s at 0x%08lx", why, at);
+    InterlockedExchange(&g_hjRefused, 1);
+    Log(0, "[Hints] AcceptNoJump / JumpTrace: %s - not all readers wrapped, Lara may jump on accept (as before)", g_hjWhy);
+    return false;
+}
+bool HjPlace() {
+    for (const ChCheck &c : kHjChecks)
+        if (!HexBytesAt(c.at, c.hex)) return HjRefuse("bytes differ", c.at);
     B1ActOk();                                   // its one-time check reads 0x760c40 before our jmp goes in ([Press])
     g_hjCond = reinterpret_cast<HjCondFn>(B1Detour(kHjCond, 6, reinterpret_cast<void *>(&HjCondHook)));
-    if (!g_hjCond) {
-        Out(g_hjWhy, sizeof(g_hjWhy), "detour at 0x%08lx failed", kHjCond);
-        InterlockedExchange(&g_hjRefused, 1);
-        Log(0, "[Hints] AcceptNoJump: %s - Lara may jump on accept (as before)", g_hjWhy);
-        return;
-    }
+    if (!g_hjCond) return HjRefuse("detour failed", kHjCond);
+    g_hjCond101 = reinterpret_cast<HjCondFn>(B1Detour(kHjCond101, 8, reinterpret_cast<void *>(&HjCond101Hook)));
+    if (!g_hjCond101) return HjRefuse("detour failed", kHjCond101);
+    g_hjPost = reinterpret_cast<HjPostFn>(B1Detour(kHjPost, 7, reinterpret_cast<void *>(&HjPostHook)));
+    if (!g_hjPost) return HjRefuse("detour failed", kHjPost);
+    return true;
+}
+// (HN5c) mode 2: the hint the A was meant for is closed by TruMenu (the game never saw the press); module Golden's box
+// goes by its own pad A count
+void HjCloseTick() {
+    const DWORD node = static_cast<DWORD>(InterlockedExchange(&g_hjCloseReq, 0));
+    if (!node || node == static_cast<DWORD>(g_apBoxNode)) return;
+    HaAcceptClose(node, HaNow());
+}
+// game thread (HnTick): the three detours once, when AcceptNoJump and NoFreeze are both on or JumpTrace is on; they
+// stay (unarmed and no trace = the original)
+void HjTick() {
+    HxFrameTick();
+    HjCloseTick();
+    if (g_hjTried || ((!g_hjWant || !g_hnWant || !g_hnOn) && !g_hxTrace)) return;
+    g_hjTried = true;
+    if (!HjPlace()) return;
     Out(g_hjWhy, sizeof(g_hjWhy), "ok");
-    Log(1, "[Hints] AcceptNoJump: %d byte checks ok, condition 152 0x%08lx wrapped (passes through unless an A on a "
-           "hint prompt is held)", static_cast<int>(sizeof(kHjChecks) / sizeof(kHjChecks[0])), kHjCond);
+    Log(1, "[Hints] AcceptNoJump: %d byte checks ok, condition 152 0x%08lx (value 52), condition 101 0x%08lx and the "
+           "poster 0x%08lx wrapped (pass through unless an A on a hint prompt is held; mode %ld, JumpTrace %ld)",
+        static_cast<int>(sizeof(kHjChecks) / sizeof(kHjChecks[0])), kHjCond, kHjCond101, kHjPost,
+        static_cast<LONG>(g_hjMode), static_cast<LONG>(g_hxTrace));
 }
 // the first popup node that shows its prompt (8:9 flag +0x50 == 1); 0 = none
 DWORD HjPromptNode() {
@@ -68224,8 +68442,9 @@ DWORD HjPromptNode() {
 void HjDisarm() {
     InterlockedExchange(&g_hjArmed, 0);
     if (g_hjNoted) return;
-    Log(1, "[Hints] AcceptNoJump: A on hint '%s' released after %lu ms - condition 152 never asked for a pressed jump "
-           "meanwhile (nothing kept)", g_hjText, GetTickCount() - g_hjArmAt);
+    Log(1, "[Hints] AcceptNoJump: A on hint '%s' released after %lu ms - %s", g_hjText, GetTickCount() - g_hjArmAt,
+        g_hjMode == 2 ? "mode 2: the game never saw this A (taken out in PadHook)" :
+                        "no reader (condition 101 / 152, poster) asked for a pressed jump meanwhile (nothing kept)");
 }
 void HjArm(DWORD index, DWORD node) {
     g_hjPad = index;
@@ -68248,10 +68467,18 @@ void HjPadTick(DWORD index, WORD buttons, bool active) {
         if (g_hjArmed && g_hjPad == index) HjDisarm();
         return;
     }
-    if (was || !active || g_hjArmed || !g_hjWant || !g_hjCond || !g_hnOn || !g_hnWant) return;
+    if (was || !active || g_hjArmed) return;
     DWORD node = HjPromptNode();
     if (!node) node = static_cast<DWORD>(g_apBoxNode);   // 0.23.32 (MRG3): module Golden's box, also after a pause
-    if (node) HjArm(index, node);
+    const bool arm = node && g_hjWant && g_hjCond && g_hnOn && g_hnWant;
+    if (arm) HjArm(index, node);
+    if (arm && g_hjMode == 2) InterlockedExchange(&g_hjCloseReq, static_cast<LONG>(node));   // (HN5c) source mode
+    if (g_hxTrace && InLevel()) HxStart(index, node, arm);   // (HN5c) JumpTrace: every A press, armed or not
+}
+// (HN5c) PadHook, after OnPad: mode 2 takes A out of the state the game gets while armed (until the release)
+void HjSourceClear(DWORD index, PadState *state) {
+    if (!g_hjArmed || g_hjMode != 2 || g_hjPad != index) return;
+    state->wButtons = static_cast<WORD>(state->wButtons & ~0x1000);
 }
 // 0.23.32 (MRG3 A12, variant C by the coordinator 2026-12-09 22:47): module Golden's unlock box takes the pad A itself.
 // The 8:9 accept flag +0x50 cannot tell the pause menu from an accept (func 7 'paused' clears it too) and after a pause
@@ -68281,6 +68508,44 @@ bool RunHintsAcceptNoJump(const char *arg, char *o, size_t n) {
            "Lara's jump; only with hints.nofreeze 1)", on ? 1 : 0, on ? 1 : 0);
     Out(o, n, "hints.acceptnojump %d (1 = the A that accepts a hint does not make Lara jump, 0 = as 0.23.28; "
         "[Hints] AcceptNoJump=%d written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
+    return true;
+}
+// (HN5c): hints.acceptnojumpmode / [Hints] AcceptNoJumpMode (1 reader = default, 2 source)
+void ValHintsAcceptNoJumpMode(char *o, size_t n) {
+    Out(o, n, "%ld (%s)", static_cast<LONG>(g_hjMode), g_hjMode == 2 ? "source: A out of the pad state, TruMenu closes "
+        "the hint" : "reader: conditions 101 / 152 and the poster see the jump without 'pressed'");
+}
+bool RunHintsAcceptNoJumpMode(const char *arg, char *o, size_t n) {
+    if (!arg || !*arg) {
+        ValHintsAcceptNoJumpMode(o, n);
+        return true;
+    }
+    const long mode = atol(arg);
+    if (mode != 1 && mode != 2) {
+        Out(o, n, "hints.acceptnojumpmode %s refused: 1 (reader) or 2 (source)", arg);
+        return false;
+    }
+    InterlockedExchange(&g_hjMode, mode);
+    IniKeepInt("Hints", "AcceptNoJumpMode", mode);
+    Log(1, "[Hints] hints.acceptnojumpmode %ld: [Hints] AcceptNoJumpMode=%ld written (1 = the readers of action 52 see "
+           "it without 'pressed' while A is held, 2 = A taken out of the pad state and the hint closed by TruMenu)",
+        mode, mode);
+    Out(o, n, "hints.acceptnojumpmode %ld (%s; [Hints] AcceptNoJumpMode=%ld written to TruMenu.ini)", mode,
+        mode == 2 ? "source" : "reader", mode);
+    return true;
+}
+// (HN5c): hints.jumptrace / [Hints] JumpTrace (diagnosis, default 0)
+void ValHintsJumpTrace(char *o, size_t n) {
+    Out(o, n, "%d (%ld lines)", g_hxTrace ? 1 : 0, static_cast<LONG>(g_hxLines));
+}
+bool RunHintsJumpTrace(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_hxTrace != 0);
+    InterlockedExchange(&g_hxTrace, on ? 1 : 0);
+    if (on) InterlockedExchange(&g_hxLines, 0);
+    IniKeepInt("Hints", "JumpTrace", on ? 1 : 0);
+    Log(1, "[Hints] hints.jumptrace %d: [Hints] JumpTrace=%d written (one line per pad A press: readers of action 52, "
+           "prompt flag, Lara's record; the readers are wrapped once with the next frame)", on ? 1 : 0, on ? 1 : 0);
+    Out(o, n, "hints.jumptrace %d ([Hints] JumpTrace=%d written to TruMenu.ini)", on ? 1 : 0, on ? 1 : 0);
     return true;
 }
 // 0.23.1 (MOD1): UsAutoHide (screen 23339 hidden after AutoHideMs with [Hints] UnlockScreen) is in TruMenu_Golden.cpp
@@ -85542,6 +85807,9 @@ void ReadOptions(const char *dir) {
         InterlockedExchange(&g_haAccept, OptInt(ini, "Hints", "AcceptCloses") != 0 ? 1 : 0);   // 0.23.28 (HN5)
         InterlockedExchange(&g_haTimedAccept, OptInt(ini, "Hints", "AcceptClosesTimed") != 0 ? 1 : 0);   // (HN5b)
         InterlockedExchange(&g_hjWant, OptInt(ini, "Hints", "AcceptNoJump") != 0 ? 1 : 0);              // (HN5b)
+        const int njMode = OptInt(ini, "Hints", "AcceptNoJumpMode");                                    // (HN5c)
+        InterlockedExchange(&g_hjMode, njMode == 2 ? 2 : 1);
+        InterlockedExchange(&g_hxTrace, OptInt(ini, "Hints", "JumpTrace") != 0 ? 1 : 0);                // (HN5c)
         const int style = OptInt(ini, "Hints", "CountdownStyle");
         InterlockedExchange(&g_hcStyle, style < 0 || style > 2 ? 0 : style);
         const int ms = OptInt(ini, "Hints", "AutoHideMs");
