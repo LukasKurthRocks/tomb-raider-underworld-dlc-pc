@@ -99,6 +99,12 @@
 //    the stage `tu696f90` (jump into .tufin, fin mask bit 6) set the chunkdoll limit in the exe: [Chunk] Limit8 reads
 //    tru+0x296fa8 first and steps back with one line (who sets the limit, bit on / off); an exe compare with 8 counts as
 //    "in the exe" too. The 0.6.9 chunk-build log point accepts these forms of the compare.
+// 25. 0.6.19 (K1004): states 231 / 1004 hang on their own building blocks only (1004: PC slots, hit list clear,
+//    tru+0x3036c0, parameter helpers; 231: PC slot 0 + move helpers), no longer on the target list / condition 2011 /
+//    state checks an upstream chain exe changes on purpose - Translate1004 (hit list cleared per combo record, the
+//    punch combo chains) works on our exe and on the chain exe alike. With the proposed exe stage 40 `state1004` (record
+//    1004 slots 0 / 1 start with `test byte ptr [.tucmb mask], 0x40`, mask bit 6) the 1004 part steps back with one line;
+//    every other failure says "PUNCH COMBO WILL NOT CHAIN" in the first lines.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -116,7 +122,7 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.18 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
+const char kVersion[] = "TruShadowCombat 0.6.19 (TU target list 7 -> 10, conditions 2005 / 2006 / 2011 / 2013 / 538, "
                         "states 1017 / 244 / 1007, shadow strike 1014 (Translate, TruShadowPowerMeterApi v1-v3), "
                         "finisher 1013 probe + doppelganger translation (Translate1013); 0.4.1: both switches read "
                         "again at run time; 0.5: states 1019 / 1020 (Translate1019 / Translate1020, log only by default); 0.5.1: states 231 / 1004 slots 0 / 1 "
@@ -174,7 +180,9 @@ const char kVersion[] = "TruShadowCombat 0.6.18 (TU target list 7 -> 10, conditi
                         "at the start, state 1015 exit line says EMPTY / STALE; 0.6.17: exe stage fin1008 (section "
                         ".tucmb, marker CMB1) recognised - states 1008 / 1015 exit step back, 1015 exit check also "
                         "covers target-of / targeter handle; 0.6.18: chunkdoll limit set by the exe (stage combat "
-                        "bit 2, stage tu696f90 fin bit 6, compare with 8) recognised - [Chunk] Limit8 steps back)";
+                        "bit 2, stage tu696f90 fin bit 6, compare with 8) recognised - [Chunk] Limit8 steps back; 0.6.19: states "
+                        "231 / 1004 on their own building blocks (combo chains on the chain exe too), exe stage 40 "
+                        "state1004 (mask bit 6) recognised - 1004 steps back)";
 const DWORD kImageBase = 0x00400000;
 
 // ---------------------------------------------------------------- options / log
@@ -1578,6 +1586,7 @@ void __cdecl State1020Slot1(void *agent) { State1020(agent, 1); }
 int g_translate231s0 = 0, g_translate231s1 = 0, g_translate1004 = 0;
 int g_probe231 = 1;                              // [Probe] States231And1004: wrap / add the slots at all
 bool g_s231Ok = false, g_reg231 = false, g_reg1004 = false;
+bool g_s1004Ok = false;                          // 0.6.19 (K1004): building blocks of 1004 alone
 int g_translate1008 = 0;                         // 0.6.11 [States] Translate1008 (read again at run time)
 bool g_reg1008 = false;                          // 0.6.11: record 1008 of Lara's table copy wrapped
 int g_translate1015Exit = 0;                     // 0.6.12 [States] Translate1015Exit (read again at run time)
@@ -1587,10 +1596,18 @@ const DWORD kState231Pc = 0x0075f550, kState1004Pc = 0x0075e020, kState1004PcSlo
 typedef void(__fastcall *PlayerFn)(BYTE *player, int);    // tru+0x2e6950 / tru+0x3036c0 (thiscall, no arguments)
 StateFn g_orig231 = nullptr, g_orig1004 = nullptr;
 
+// 0.6.19 (K1004): 231 and 1004 hang on their own building blocks only. Before, both needed the target list / conditions
+// / states 1017 / 1019 checks (g_s1019Ok), whose bytes an upstream chain exe changes on purpose (targeters 7 -> 10,
+// condition 2011) - state 1004 then stayed the PC handler there and the punch combo landed only its first hit.
 bool CheckState231Blocks() {
+    if (HexAt(kState231Pc, "8b442404 50 a158dbfa00 8d8860120000 51 0570120000 50 e804ffffff 83c40c c3")) return true;
+    Log(0, "state 231: slot 0 tru+0x35f550 (tru+0x35f470(gT+0x1270, gT+0x1260, agent)) at 0x%08lx does not match - not "
+           "wrapped", kState231Pc);
+    return false;
+}
+
+bool CheckState1004Blocks() {
     struct { DWORD at; const char *hex; const char *what; } const s[] = {
-        {kState231Pc, "8b442404 50 a158dbfa00 8d8860120000 51 0570120000 50 e804ffffff 83c40c c3",
-         "state 231 slot 0 tru+0x35f550 (tru+0x35f470(gT+0x1270, gT+0x1260, agent))"},
         {kState1004Pc, "a158dbfa00 8b8804050000 e82089f8ff 8b0d58dbfa00 8b9104050000 8b0a e85d77eeff a158dbfa00 "
                        "8b8804050000 e96d56faff", "state 1004 slot 0 tru+0x35e020"},
         {kState1004PcSlot2, "a158dbfa00 8b8804050000 c781c400000000000000 c3", "state 1004 slot 2 tru+0x35e060"},
@@ -1598,9 +1615,11 @@ bool CheckState231Blocks() {
                         "8981bc000000 8981c0000000 c3", "hit list clear tru+0x2e6950 (player +0xa4..+0xc0)"},
         {kAfter1004, "57 8bf9 8b470c 85c0 7457 8b08 85c9 751c 834004ff", "tru+0x3036c0 (TU 0x823dfc98)"},
         {0x006457a0, "c3", "print stub tru+0x2457a0"},
+        {kParamNode, "56 8bf1 8b8620050000 85c0", "state parameter node tru+0x383f50 (parameter 0x415)"},
+        {kParamBool, "8b442404 50 e806ffffff 85c0 7505 32c0 c20800 50 e837ebffff", "bool parameter tru+0x384c20 (parameter 0x415)"},
     };
     for (const auto &c : s)
-        if (!HexAt(c.at, c.hex)) { Log(0, "states 231 / 1004: %s at 0x%08lx does not match - not wrapped", c.what, c.at); return false; }
+        if (!HexAt(c.at, c.hex)) { Log(0, "state 1004: %s at 0x%08lx does not match - NOT wrapped", c.what, c.at); return false; }
     return true;
 }
 
@@ -2642,6 +2661,26 @@ bool FindExeStageFin1008() {
     }
 }
 
+// 0.6.19 (K1004): the proposed exe stage 40 `state1004` puts its own code into slots 0 / 1 of record 1004; each entry
+// starts with `test byte ptr [<.tucmb mask>], 0x40` (mask bit 6). Recognised by that instruction, not by an address.
+bool IsExeStage1004Slot(DWORD fn) {
+    if (!g_stageFin1008.found || !fn) return false;
+    __try {
+        const BYTE *p = reinterpret_cast<const BYTE *>(fn);
+        return p[0] == 0xf6 && p[1] == 0x05 && *reinterpret_cast<const DWORD *>(p + 2) == g_stageFin1008.va && p[6] == 0x40;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+
+DWORD ExeStageMask() {
+    __try {
+        return g_stageFin1008.found ? *reinterpret_cast<const DWORD *>(g_stageFin1008.va) : 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
 bool CheckState1008Blocks() {
     struct { DWORD at; const char *hex; const char *what; } const s[] = {
         {kState1008Entry, "f0030000 00000000 00000000 00000000 00000000 a0d97600 00000000",
@@ -2951,6 +2990,40 @@ bool ExtendConds(DWORD pushAt, DWORD *copy, int capacity, const CondAdd *adds, i
     return added + replaced > 0;
 }
 
+// 0.6.19 (K1004): record 1004 {PC 0 -> wrapper, 0 -> TU slot 1, PC slot 2 kept}; steps back when the exe stage 40
+// `state1004` (mask bit 6) owns slots 0 / 1. Every outcome other than "wrapped" or "in the exe" says that the punch
+// combo will not chain (hits 2 - 4 refused by the hit list), so a failed start is visible in the first lines.
+void Wrap1004(int n, char *done, size_t size) {
+    const int i = Find(g_m1State, 7, n, 1004);
+    const DWORD *r = i >= 0 ? g_m1State + i * 7 : nullptr;
+    if (r && IsExeStage1004Slot(r[1]) && IsExeStage1004Slot(r[2])) {
+        const DWORD mask = ExeStageMask();
+        Log(1, "0.6.19 machine 1 state 1004: in the exe (stage 40, bit 6) - slots 0 / 1 0x%08lx / 0x%08lx, mask 0x%02lx, bit 6 "
+               "%s - stepped back (Translate1004 unused; the exe's mask is the switch)", r[1], r[2], mask,
+            (mask & 0x40) ? "on (TU slot 1: hit list cleared per combo record)" : "off (PC slot 0, no slot 1 - combo will NOT chain)");
+        strncat_s(done, size, " 1004 (in the exe, stage 40)", _TRUNCATE);
+        return;
+    }
+    if (!g_s1004Ok) {
+        Log(0, "0.6.19 machine 1 state 1004: NOT wrapped (building blocks of 1004 not verified) - PUNCH COMBO WILL NOT CHAIN "
+               "(hits 2 - 4 refused by the hit list)");
+        return;
+    }
+    if (r && r[1] == kState1004Pc && r[2] == 0 && r[3] == kState1004PcSlot2) {
+        g_orig1004 = reinterpret_cast<StateFn>(r[1]);
+        g_m1State[i * 7 + 1] = reinterpret_cast<DWORD>(&State1004Slot0);
+        g_m1State[i * 7 + 2] = reinterpret_cast<DWORD>(&State1004Slot1);
+        g_reg1004 = true;
+        strncat_s(done, size, g_translate1004 ? " 1004 (slots 0 / 1, ON)" : " 1004 (slots 0 / 1, log only)", _TRUNCATE);
+        if (!g_translate1004)
+            Log(0, "0.6.19 machine 1 state 1004: wrapped with Translate1004 0 - PUNCH COMBO WILL NOT CHAIN (log only)");
+        return;
+    }
+    Log(0, "0.6.19 machine 1 state 1004 is not {0x%08lx, 0, 0x%08lx, ..} and not the exe stage 40 (%s, slots 0x%08lx / "
+           "0x%08lx) - NOT wrapped, PUNCH COMBO WILL NOT CHAIN", kState1004Pc, kState1004PcSlot2,
+        r ? "other handlers - another plugin?" : "missing", r ? r[1] : 0, r ? r[2] : 0);
+}
+
 bool ExtendStates() {
     DWORD *operand = reinterpret_cast<DWORD *>(kM1StatePush + 1);
     if (*operand == reinterpret_cast<DWORD>(g_m1State)) return true;
@@ -3052,8 +3125,11 @@ bool ExtendStates() {
         Log(0, "machine 1 states 1019 / 1020: not added (building blocks %d, target list %d, states blocks %d)",
             g_s1019Ok ? 1 : 0, g_listOk ? 1 : 0, g_statesOk ? 1 : 0);
     }
-    if (g_statesOn && g_statesOk && g_s1019Ok && g_s231Ok && g_probe231) {
-        // 0.5.1: 231 {PC 0 -> wrapper, 0 -> TU slot 1}, 1004 {PC 0 -> wrapper, 0 -> TU slot 1, PC slot 2 kept}
+    // 0.6.19 (K1004): 231 and 1004 each on their own building blocks (no target list / conditions / 1019 checks)
+    if (g_statesOn && g_probe231 && !g_s231Ok)
+        Log(0, "machine 1 state 231: not wrapped (building blocks 231 / move helpers not verified)");
+    if (g_statesOn && g_probe231 && g_s231Ok) {
+        // 0.5.1: 231 {PC 0 -> wrapper, 0 -> TU slot 1}
         int i = Find(g_m1State, 7, n, 231);
         const DWORD *r = i >= 0 ? g_m1State + i * 7 : nullptr;
         if (r && r[1] == kState231Pc && r[2] == 0) {
@@ -3067,22 +3143,9 @@ bool ExtendStates() {
             Log(0, "machine 1 state 231 is not {0x%08lx, 0, ..} (%s) - not wrapped", kState231Pc,
                 r ? "other handlers - another plugin?" : "missing");
         }
-        i = Find(g_m1State, 7, n, 1004);
-        r = i >= 0 ? g_m1State + i * 7 : nullptr;
-        if (r && r[1] == kState1004Pc && r[2] == 0 && r[3] == kState1004PcSlot2) {
-            g_orig1004 = reinterpret_cast<StateFn>(r[1]);
-            g_m1State[i * 7 + 1] = reinterpret_cast<DWORD>(&State1004Slot0);
-            g_m1State[i * 7 + 2] = reinterpret_cast<DWORD>(&State1004Slot1);
-            g_reg1004 = true;
-            strncat_s(done, sizeof(done), g_translate1004 ? " 1004 (slots 0 / 1, ON)" : " 1004 (slots 0 / 1, log only)", _TRUNCATE);
-        } else {
-            Log(0, "machine 1 state 1004 is not {0x%08lx, 0, 0x%08lx, ..} (%s) - not wrapped", kState1004Pc,
-                kState1004PcSlot2, r ? "other handlers - another plugin?" : "missing");
-        }
-    } else if (g_statesOn && g_probe231) {
-        Log(0, "machine 1 states 231 / 1004: not wrapped (building blocks 231 / 1004 %d, 1019 %d, states %d)",
-            g_s231Ok ? 1 : 0, g_s1019Ok ? 1 : 0, g_statesOk ? 1 : 0);
     }
+    if (g_statesOn && g_probe231)
+        Wrap1004(n, done, sizeof(done));
     if (g_statesOn && g_s1008Ok && g_probe1008) {
         // 0.6.11: 1008 {0, 0, 0, 0, PC slot 4, 0} -> {TU slot 0, 0, slot 2 (TU: empty), TU slot 3, wrapper of slot 4, 0}
         int i = Find(g_m1State, 7, n, 1008);
@@ -7616,13 +7679,21 @@ void Start(HMODULE self) {
                "(0 = registered, log only; read again at run time at most once per second)",
             g_s1019Ok ? "building blocks verified, registered with Lara's tables" : "building blocks NOT verified - not registered",
             g_translate1019, g_translate1020);
-    g_s231Ok = g_s1019Ok && CheckState231Blocks();
-    if (g_statesOn && g_probe231)
-        Log(1, "states 231 / 1004 (TU 0x82464160 / 0x8245efc8, slots 0 / 1): %s - Translate231Slot0 %d, Translate231Slot1 %d, "
-               "Translate1004 %d (0 = PC handler + \"off (would)\" lines; read again at run time)",
-            g_s231Ok ? "building blocks verified, wrapped at Lara's registration" : "building blocks NOT verified - PC handlers",
-            g_translate231s0, g_translate231s1, g_translate1004);
+    // 0.6.19 (K1004): own building blocks only - 1004: its PC slots, hit list clear, tru+0x3036c0, parameter helpers;
+    // 231: its PC slot 0 and the move helpers of MoveTo (the states / 1019 lists, checked here directly when the chain
+    // of target list / conditions stopped before them). Not tied to the target list or condition 2011 any more.
+    g_s1004Ok = CheckState1004Blocks();
+    g_s231Ok = CheckState231Blocks() && (g_s1019Ok || (CheckStateBlocks() && CheckState1019Blocks()));
     const bool stage = FindExeStageFin1008();   // 0.6.17 (EXE2)
+    if (g_statesOn && g_probe231)
+        Log(g_s1004Ok ? 1 : 0, "0.6.19 states 231 / 1004 (TU 0x82464160 / 0x8245efc8, slots 0 / 1): 1004 %s; 231 %s - "
+               "Translate231Slot0 %d, Translate231Slot1 %d, Translate1004 %d (0 = PC handler + \"off (would)\" lines; read "
+               "again at run time; own building blocks only, target list %d / conditions blocks %d not needed)",
+            g_s1004Ok ? "building blocks verified, wrapped at Lara's registration unless the exe has stage 40 (see the "
+                        "machine 1 state 1004 line)"
+                      : "building blocks NOT verified - PC handler, PUNCH COMBO WILL NOT CHAIN",
+            g_s231Ok ? "building blocks verified" : "building blocks not verified - PC handler",
+            g_translate231s0, g_translate231s1, g_translate1004, g_listOk ? 1 : 0, g_blocksOk ? 1 : 0);
     if (stage)
         Log(1, "0.6.17 exe stage fin1008 / combat (EXE2, STG1): section .tucmb at 0x%08lx, marker CMB1, mask 0x%02lx (bit 0 "
                "state 1008 %s, bit 1 state 1015 exit %s, bit 2 chunkdoll limit 8 %s) - the exe translates both, this "

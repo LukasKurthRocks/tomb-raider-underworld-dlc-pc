@@ -1,4 +1,29 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.18)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.19)
+
+0.6.19 (2026-12-10, K1004, offline build, not installed, not played; only the start checks of states 231 / 1004 change).
+Origin: on the upstream chain exe (from B289 on) the punch combo landed only its first hit - Lara's hit list (player
++0xa4) kept the first punch's target, hits 2 - 4 of X X X X were refused (log 2026-12-10: 752 hit 10 times, 755 / 754 /
+753 / 759 0 times, 23 refusals). The fix, state 1004 slot 1 as the TU 0x8245efc8 (`[States] Translate1004`), was off
+there although its own bytes are the same: 231 / 1004 waited for the target list, condition 2011 and the state checks,
+whose bytes the chain changes on purpose (targeters 7 -> 10 at 0x722630 / 0x71dc78, condition 2011 at 0x7659e0).
+* **1004 on its own building blocks**: PC slot 0 0x75e020, slot 2 0x75e060, hit list clear 0x6e6950, 0x7036c0, print
+  stub 0x6457a0, parameter helpers 0x783f50 / 0x784c20 - nothing else. **231** on its PC slot 0 and the move helpers of
+  `MoveTo` (the states / 1019 lists, checked directly when the chain of checks stopped before them).
+* **Exe stage 40 `state1004`** (proposed for the upstream chain: record 1004 slots 0 / 1 of the table copy point into
+  `.tucmb`, each entry starts with `test byte ptr [<mask>], 0x40`, mask bit 6): the 1004 part steps back with one line
+  `0.6.19 machine 1 state 1004: in the exe (stage 40, bit 6) - slots 0 / 1 ..., mask 0x.., bit 6 on / off - stepped back`.
+* **A failure shows in the first lines**: start line `0.6.19 states 231 / 1004 ...: 1004 building blocks verified ...`
+  or `... NOT verified - PC handler, PUNCH COMBO WILL NOT CHAIN`; at Lara's registration every outcome other than
+  "wrapped" / "in the exe" logs `PUNCH COMBO WILL NOT CHAIN` (also `Translate1004 0`, which only logs).
+
+| # | TO TEST K1004 (plan only, nothing installed; TruShadowCombat 0.6.19, `Translate1004=1`) | expected |
+|---|---|---|
+| T1 | our exe (md5 `ba0568fb`), game start | `0.6.19 states 231 / 1004 ...: 1004 building blocks verified`; `machine 1 states: ... 1004 (slots 0 / 1, ON)`; no `PUNCH COMBO WILL NOT CHAIN` |
+| T2 | our exe, hall02 thrall, X X X X | `0.6.9 hit list: ... at Lara record 755 / 754 / 753 ... -> added`, between them `state 1004 slot 1 ... ON: ... list cleared` |
+| T3 | chain exe (md5 `58129c14`), game start | as T1 although `target list: bytes at 0x00722630 do not match` and `condition 2011 ... does not match` stay |
+| T4 | chain exe, hall02 thrall, X X X X and X X Y | as T2; 760 `added` |
+| T5 | chain exe + stage 40 `state1004` (mask 0x44), game start | `0.6.19 machine 1 state 1004: in the exe (stage 40, bit 6) ... bit 6 on ... stepped back`; no `state 1004 slot 1` lines in the fight |
+| T6 | as T5, X X X X | 755 / 754 / 753 `added` without plugin lines (the exe clears the list); mask bit 6 cleared at run time -> only 752 `added` |
 
 0.6.18 (2026-12-10, STG1, offline build, not installed, not played; only the start check of the chunkdoll limit changes).
 Origin: the proposed exe chain stage `combat` (`work/ws/stage_combat/patch_combat.py` on a branch for upstream, built on
