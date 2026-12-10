@@ -5414,6 +5414,7 @@ KOPTS_CHANGES = (
     ('0.23.34', ('Golden:UnlockBoxLayout', 'Golden:UnlockBoxImagePos', 'Golden:UnlockBoxImageSize',
                  'Golden:UnlockBoxImageAlpha', 'Golden:UnlockBoxImageLayer'), ()),   # (GSU1d) the picture's layout
     ('0.23.35', ('Story:OutsideGap', 'Story:StepFrames', 'Story:WatchMs', 'Story:Backup', 'Story:PortalDepth'), ()),   # (TRV1)
+    ('0.23.36', ('Story:PortalSwitch',), ()),   # (TRV1b) portal.go: the game's own switch after the walk
 )
 
 
@@ -13040,8 +13041,10 @@ def check_02335():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.35 (build TRV1' not in ver or '0.23.34 GSU1d ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.35 (build TRV1" and keep the 0.23.34 GSU1d part')
+    if ('TruMenu 0.23.35 (build TRV1' not in ver and '0.23.35 TRV1 ' not in ver) or '0.23.34 GSU1d ' not in ver:
+        # 0.23.36 (TRV1b): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.35 (build TRV1" or keep its part, and keep the '
+                        '0.23.34 GSU1d part')
     path = os.path.join(os.path.dirname(CPP), 'TruMenu_Story.cpp')
     if not os.path.isfile(path):
         return problems + ['TruMenu_Story.cpp missing'], 'TRV1'
@@ -13103,6 +13106,62 @@ def check_02335():
             if need not in test: problems.append('README.md: TO TEST 0.23.35 must name %s' % need)
     return problems, 'TRV1 (module Story: trigger.go with an entry, portal.go to the unit change, story chain %d points; ' \
                      'save.restore skips read-only saves)' % len(points)
+
+
+def check_02336():
+    """0.23.36 (TRV1b, workspace docs/Befund-TRV1b-1012.md): portal.go really through, trigger.go the story point's copy.
+    1 kVersion starts with 0.23.36 TRV1b and keeps the 0.23.35 TRV1 part.
+    2 portal.go: after the walk (phase 3) StPortalSwitch asks the core's unit.enter (the game's own switch 0x5b3a20) only
+      with [Story] PortalSwitch 1, only 1 s after the walk and only with Lara behind the quad; a refusal ends the job
+      with unit.enter's reason; the success test on Lara's own unit and the 30 s watchdog stay.
+    3 trigger.go: StCopiesFind - copies of the id in the story point's unit first, nearest to the story checkpoint
+      before it (TmIntroPos), else nearest to Lara; trigger.go <id> <copy>; trigger.list id <id> lists every copy.
+    4 core exports TmInstUnit / TmIntroPos / TmLaraOld declared in TruMenu_Module.h; TmLaraOld reads +0xc0.
+    5 KOPTS_CHANGES 0.23.36 (Story:PortalSwitch); README section with TO TEST TRV1b."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.36 (build TRV1b' not in ver or '0.23.35 TRV1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.36 (build TRV1b" and keep the 0.23.35 TRV1 part')
+    path = os.path.join(os.path.dirname(CPP), 'TruMenu_Story.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Story.cpp missing'], 'TRV1b'
+    story = open(path, encoding='utf-8').read()
+    hdr = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Module.h'), encoding='utf-8').read()
+    sw = fn_body(story, 'void StPortalSwitch(')
+    for need in ('if (!g_stSwitch) {', 'if (now - g_run.phaseAt < 1000) return;', 'if (behind < 30.0f) {',
+                 'ItemRunNow("unit.enter", g_run.target, o, sizeof(o))', 'unit.enter refused: %.150s'):
+        if need not in sw: problems.append('TruMenu_Story.cpp: StPortalSwitch must hold %r (portal.go game switch)' % need)
+    ptick = fn_body(story, 'void StPortalTick(')
+    for need in ('!_stricmp(unit, g_run.target)', 'now - g_run.start > 30000', 'StPortalSwitch(now);'):
+        if need not in ptick: problems.append('TruMenu_Story.cpp: StPortalTick must hold %r (portal.go)' % need)
+    find = fn_body(story, 'bool StCopiesFind(')
+    for need in ('StStoryCtx(id, s);', 'TmIntroPos(s->cp, s->cpPos, s->cpUnit, sizeof(s->cpUnit))',
+                 'TmInstUnit(g_stTrig[i].inst, c.unit, sizeof(c.unit));', 's->pick = StCopyDistPick(*s);'):
+        if need not in find: problems.append('TruMenu_Story.cpp: StCopiesFind must hold %r (trigger.go copy)' % need)
+    pick = fn_body(story, 'int StCopyDistPick(')
+    if 'if (s.anySame && !s.c[i].sameUnit) continue;' not in pick or 's.haveCp ? s.c[i].dCp : s.c[i].dLara' not in pick:
+        problems.append('TruMenu_Story.cpp: StCopyDistPick must keep the story unit first, then the checkpoint distance')
+    if 'StCopiesFind(id, k, tp, copy, &cs)' not in fn_body(story, 'bool StTriggerArm('):
+        problems.append('TruMenu_Story.cpp: StTriggerArm must pick the copy through StCopiesFind')
+    if '!_strnicmp(arg, "id ", 3)' not in fn_body(story, 'bool RunStTrigList('):
+        problems.append('TruMenu_Story.cpp: trigger.list id <id> missing')
+    for need in ('void TmInstUnit(DWORD inst, char *o, size_t n);', 'bool TmIntroPos(LONG intro, float *p, char *unit, size_t un);',
+                 'bool TmLaraOld(float *p);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %r missing (TRV1b)' % need)
+    if 'ReadFloats(player + 0xc0, p, 3)' not in fn_body(src, 'bool TmLaraOld('):
+        problems.append('TruMenu.cpp: TmLaraOld must read player +0xc0')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.36' for k in add}
+    if got != {'Story:PortalSwitch'}:
+        problems.append('KOPTS_CHANGES: 0.23.36 must add Story:PortalSwitch (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.36 - TRV1b' not in readme or '\n### TO TEST 0.23.36' not in readme:
+        problems.append('README.md: section "## 0.23.36 - TRV1b ..." with "### TO TEST 0.23.36" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.36', '\n## ')
+        for need in ('TRV1b T1', 'TRV1b T2', 'TRV1b T3'):
+            if need not in test: problems.append('README.md: TO TEST 0.23.36 must name %s' % need)
+    return problems, 'TRV1b (portal.go: the game\'s own switch after the walk; trigger.go: the story point\'s copy)'
 
 
 def check_02283():
@@ -15232,6 +15291,10 @@ def main(argv):
     for p in cproblems335: print('Q02335 %s' % p)
     if not cproblems335: print('ok: 0.23.35 %s' % csummary335)
     problems += cproblems335
+    cproblems336, csummary336 = check_02336()   # 0.23.36 (TRV1b)
+    for p in cproblems336: print('Q02336 %s' % p)
+    if not cproblems336: print('ok: 0.23.36 %s' % csummary336)
+    problems += cproblems336
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

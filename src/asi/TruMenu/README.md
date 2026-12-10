@@ -2973,6 +2973,47 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.36 - TRV1b: portal.go really through (the game's own switch after the walk), trigger.go takes the story point's copy (2026-12-10)
+
+Built into the workspace folder `local_results/trv1b_1012/build` (not installed, not played; md5 and size in the
+workspace `docs\Befund-TRV1b-1012.md`). Module Story plus three read-only core exports (`TmInstUnit`, `TmIntroPos`,
+`TmLaraOld` in `TruMenu_Module.h`).
+
+Why the 0.23.35 walk gave no unit change (live 2026-12-10 01:59, `dlc2_hall_machine_ceremony` -> `dlc2_ceremony_room`,
+twice 8 frames of 75 units straight through the portal quad, "no unit change"): the unit change of a walk comes only
+from the signal sweep `SIGNAL_CollideInstanceListWithSignals` 0x5d2e50, which tests the segment old position +0xc0 ->
++0x20 (called at 0x5dfef0 in the frame's instance pass); 0x5b6dc0 copies +0x20 to +0xc0 for every instance at the start
+of that pass. A position write is no movement: the segment holds only what the engine itself moved in that frame (with
+flight and no stick: nothing). On a hit `SIGNAL_HandleStreamLevel` 0x5d2aa0 calls `INSTANCE_SetCurrentStreamUnitID`
+0x5b3a20(player, target id) (0x5d2c31 when the target is loaded, after player +0x17c / +0x180 = 0), and the game loop
+0x5dfc88 runs MoveInto. The live result says the write never landed between copy and sweep; where in the frame the
+game's pad poll (`PadHook`, TruMenu's frame tick) runs is not proven.
+
+| Part | What it does |
+|---|---|
+| `portal.go <unit>` | The walk as before (2 frames before the quad, 8 frames through it). No unit change 1 s after it and Lara at least 30 units behind the quad: the game's own switch through the core's `unit.enter <unit>` (`[Story] PortalSwitch` 1, default; its B1 byte checks and guards, it waits for +0xc0 = +0x20 itself). A refusal ends the job with unit.enter's reason (`[Story] FAILED portal.go ...: walked through, no unit change; unit.enter refused: ...`); called but no change after 7 s -> FAILED with the `[Unit]` lines. Success line names the way (`by the walk` / `walk + the game's own switch unit.enter`). One line per walk with the engine's own movement per frame (+0xc0 -> +0x20 at the frame tick). The retry walk is gone |
+| `trigger.go <id> [copy]` | Several volumes can carry one intro id (11448: live 01:53 the nearest copy was taken, "Lara in: yes", no scene). Of the copies: only those in the story point's unit (kStPoints) when any is there, of those the nearest to the story checkpoint before the point (instance position by intro id, the same lookup as `player.goto`), else the nearest to Lara. `[copy]` = copy k as `trigger.list id` numbers them. Log: the choice and every copy (unit, centre, enabled / player bits, distance to Lara and to the story checkpoint) |
+| `trigger.list id <id>` / `trigger.list [n]` | Every copy of one id with the one trigger.go takes and why; the plain list now shows unit and number of copies per row |
+
+Not proven (live test): that the game's own switch after the walk brings "prep visit 2" and scene 11869 like flying
+through (the switch is the same call 0x5d2aa0 makes; 0x5d2aa0's extra call 0x5c2170 for the player is not made), that
+the copy nearest to checkpoint 9608 is the 11448 of scene 9611, and whether the step-in reaches the trigger test 0x5cd520
+(0x47b00d, later in the same frame as the sweep).
+
+### TO TEST 0.23.36
+
+- [ ] TRV1b T1 DLC 2 `dlc2_hall_machine_ceremony` (story point 35 done, flight optional): `menu portal.go
+      dlc2_ceremony_room` -> `[Story] portal.go ...: through the portal (8 frames of 75 u)`, then either `done ... by the
+      walk` or `... the game's own switch: unit.enter dlc2_ceremony_room -> ...`, `[Unit] enter ... -> dlc2_ceremony_room`,
+      `[Unit] main unit now dlc2_ceremony_room`, `[Story] done portal.go ...`; with `log.script 1` "prep visit 2", scene
+      11869
+- [ ] TRV1b T2 Yggdrasil end from CP 9608 (`menu story.go 2 18`): `menu trigger.list id 11448` -> all copies, one marked
+      `<- trigger.go` (in dlc_yggdrasil_end, nearest to the story CP); `menu trigger.go 11448` -> scene 9611,
+      `[Story] done trigger.go 11448: Lara in: yes; cinematic: yes`; if not: `menu trigger.go 11448 2` (the other copy)
+- [ ] TRV1b T3 `[Story] PortalSwitch=0`: `portal.go` ends after 3 s with `... PortalSwitch 0 - no game switch`, no
+      `[Unit] enter` line; `[Cheat] Experimental=0` with PortalSwitch 1: FAILED with `unit.enter refused: ...
+      Experimental=0`
+
 ## 0.23.35 - TRV1: module Story - triggers with an entry, portals through to the unit change, story chain per DLC; save.restore skips read-only saves (2026-12-10)
 
 Built into the workspace folder `local_results/trv1_0912/build` (not installed, not played; md5 and size in the

@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.35 (build TRV1 2026-12-10, module Story: trigger.list / trigger.go (just "
+const char *const kVersion = "TruMenu 0.23.36 (build TRV1b 2026-12-10, module Story: portal.go - no unit change 1 s "
+    "after the walk -> the game's own switch unit.enter ([Story] PortalSwitch); trigger.go takes the story point's copy of "
+    "an id (its unit, nearest to the checkpoint before it; trigger.go <id> <copy>, trigger.list id <id>); before: "
+    "0.23.35 TRV1 2026-12-10, module Story: trigger.list / trigger.go (just "
     "outside, then a step in, so the enter fires), portal.list / portal.go (through the portal until the unit changes), "
     "story chain per DLC on page Story (story.go / .next / .step with save.backup story_d<dlc>_<n>); save.restore skips "
     "read-only saves; before: 0.23.34 GSU1d 2026-12-09, the golden box picture from its first frame - "
