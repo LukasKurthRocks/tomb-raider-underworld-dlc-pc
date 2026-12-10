@@ -17531,7 +17531,20 @@ bool RunSaveDelete(const char *arg, char *o, size_t n) {
     SaveScan();
     return ok;
 }
+// 0.23.35 (TRV1, owner 2026-12-09: save.restore stopped with error 5 at the first write-protected save): a read-only
+// target in the save folder is skipped with one log line - its write protection is never changed
+bool SaveTargetReadOnly(const wchar_t *dst, const char *label) {
+    const DWORD a = GetFileAttributesW(dst);
+    if (a == INVALID_FILE_ATTRIBUTES || !(a & FILE_ATTRIBUTE_READONLY)) return false;
+    char d8[MAX_PATH * 2];
+    WideToUtf8(dst, d8, sizeof(d8));
+    const char *leaf = strrchr(d8, '\\');
+    Log(1, "saves: %s: '%s' is read-only in the save folder - skipped, write protection left as it is", label,
+        leaf ? leaf + 1 : d8);
+    return true;
+}
 // copies every file of a backup / one import file into the save folder after a backup of the current state
+// (0.23.35: read-only targets skipped, SaveTargetReadOnly)
 bool SaveCopyIn(const wchar_t *const *files, int count, const char *label, char *o, size_t n) {
     for (int i = 0; i < count; ++i) {
         SaveInfo tmp;
@@ -17545,16 +17558,25 @@ bool SaveCopyIn(const wchar_t *const *files, int count, const char *label, char 
     char dir[96];
     int copied = 0;
     if (!SaveBackupAll(label, dir, sizeof(dir), &copied, o, n)) return false;
-    int done = 0;
+    int done = 0, skipped = 0;
     for (int i = 0; i < count; ++i) {
         const wchar_t *leaf = wcsrchr(files[i], L'\\');
         wchar_t dst[MAX_PATH];
         _snwprintf_s(dst, MAX_PATH, _TRUNCATE, L"%s%s", g_saveFolder, leaf ? leaf + 1 : files[i]);
-        if (CopyFileW(files[i], dst, FALSE)) ++done;
-        else { Out(o, n, "copy failed (%lu) after %d of %d; the state before is in %s%s", GetLastError(), done, count,
-                   g_saveRootU8, dir); return false; }
+        if (SaveTargetReadOnly(dst, label)) { ++skipped; continue; }   // 0.23.35 (TRV1)
+        if (CopyFileW(files[i], dst, FALSE)) { ++done; continue; }
+        Out(o, n, "copy failed (%lu) after %d of %d; the state before is in %s%s", GetLastError(), done, count,
+            g_saveRootU8, dir);
+        return false;
     }
-    Out(o, n, "%d file(s) copied into the save folder; the state before is in %s%s", done, g_saveRootU8, dir);
+    if (skipped && !done) {
+        Out(o, n, "nothing copied: %d read-only save(s) in the save folder skipped (left as they are); the state before "
+            "is in %s%s", skipped, g_saveRootU8, dir);
+        return false;
+    }
+    Out(o, n, "%d file(s) copied into the save folder%s; the state before is in %s%s", done,
+        skipped ? ", read-only ones skipped (TruMenu.log)" : "", g_saveRootU8, dir);
+    if (skipped) Log(1, "saves: %s: %d copied, %d read-only skipped", label, done, skipped);
     return true;
 }
 bool RunSaveRestore(const char *arg, char *o, size_t n) {
