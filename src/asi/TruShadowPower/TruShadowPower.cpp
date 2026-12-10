@@ -138,6 +138,12 @@
 // HUD value [0xfae8d4] every frame - over this plugin's meter. The TU calls both only while gameTracker+0x1244 is 0.
 // [Adrenaline] Translate=1 (default) does the same at the PC call sites; [Adrenaline] Log=1. Section "0.18" below.
 //
+// 0.27.7 (2026-12-10, project doc Befund-SHP1-1012.md): on the upstream chain exe the shadow power holds with the pad.
+// The exe's S' asks sh_held (Shift only) in shadow_update 0x123df5c; that call now goes to this plugin: Shift as before,
+// else [ShadowPower] Buttons (default LB / RB as the TU's records 141 / 145) under the TU / PR #47 gates (input enabled,
+// own window in front) plus world not paused. Upstream PR #47 padshadow in the exe = steps back; neither = MISSING.
+// [ShadowPower] ExePad=0 = off. Our exe unchanged (own meter). Section "0.27.7" below.
+//
 // 0.27.4 (2026-12-10, project doc Befund-PLG1-1012.md, KET1 L11): [Camera] DoppelgangerSettings and the camera trace
 // accept an upstream exe's jump at the section lookup tru+0x14df80 (chain B289 and later: bound test id < 0x8000, then
 // the same table read, original tail from +11 kept) - the doppelganger camera (TU DTP 21237 / 21238 or the stand-in)
@@ -247,6 +253,7 @@
 #include <float.h>
 #include <errno.h>
 #include <share.h>
+#pragma comment(lib, "user32.lib")      // 0.27.7: GetForegroundWindow / GetWindowThreadProcessId (exe pad gate)
 #include "../TruLog.h"                      // Q107: date + time in every log line, session header
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion(); // Q107 session header (defined at the end)
 
@@ -2704,6 +2711,173 @@ void ExeMeterTick() {
     if (++g_exeMirrors == 1)
         Log(1, "0.27.5 exe meter: first mirror of S' 0x%08lx (value %.1f, flags 0x%03lx) - the meter that runs is the exe's",
             s, g_meter.value, g_meter.flags);
+}
+
+// ---- 0.27.7 (SHP1, project doc Befund-SHP1-1012.md): the pad for the chain exe's S' ----
+// S' decides on / off in shadow_update (stage shadow s2, TU S_Update 0x823d7a10) with `call sh_held; movzx ebx, al` at
+// 0x123df5c. sh_held 0x123dc2d (stage s5+) reads only GetAsyncKeyState(VK_SHIFT) under two gates (input enabled
+// [0x8ab4e6], the game's own window in front), so on the chain exe LB / RB never reach S' (live B2 10.12. 16:43: six
+// LB+RB holds, no power; Shift works). The TU holds the power while record 141 (RB) or 145 (LB) is held
+// (0x823d7b6c..0x823d7b98). Upstream PR #47 `padshadow` points the same call at ps_held (.tufin 0x1242d10: sh_held, else
+// PC records 22 / 21 under the same gates) - not in the chain, and its bytes overlap stage 39 (0x1242d60..0x1242d7f).
+// 0.27.7: with S' recognised and the call still going to sh_held (bytes of sh_held checked), the call goes to
+// ExePadHeld: sh_held first (Shift unchanged, all its checks), else this plugin's buttons ([ShadowPower] Buttons, the pad
+// as the game gets it - TruMenu's withheld buttons excluded; GameInput=1: records 141 / 145 & 4) under the gates of the
+// TU / #47 (input enabled, own window in front) plus world not paused (streamFlags 0xe7f0b8 bit 0x1000) and the tick
+// gate (player in a level). sh_held itself stays (stage loge ORs it into record 141 at 0x1240f25). Positive proof: the
+// call going to #47's ps_held (call sh_held + its 106 bytes, or call sh_held + the record reads +0x420 / +0x3f0) = "in
+// the exe (#47 padshadow)", this plugin steps back; neither = MISSING, nothing written. [ShadowPower] ExePad=0: off.
+const DWORD kShUpdateCall = 0x0123df5c;          // shadow_update: call sh_held (e8 rel32) ; movzx ebx, al (0f b6 d8)
+const DWORD kShHeld = 0x0123dc2d;                // sh_held, stage shadow s5+
+const DWORD kInputEnabledVar = 0x008ab4e6;       // byte, input enabled (TU 0x8275422a), sh_held's first gate
+const DWORD kStreamFlagsVar = 0x00e7f0b8;        // GameTracker+0x30, bit 0x1000 = world paused (TruMenu's pause test)
+const CodeCheck kShHeldChecks[] = {
+    {0x0123dc2d, "53 803de6b48a0000"},                                  // push ebx; cmp byte [0x8ab4e6], 0
+    {0x0123dc3b, "a12cd82301 83f801"},                                  // mov eax, [api state]; cmp eax, 1
+    {0x0123dcac, "ff1524d82301 85c0"},                                  // call [GetForegroundWindow]
+    {0x0123dcb6, "6834d82301 50 ff1528d82301"},                         // GetWindowThreadProcessId(hwnd, &pid)
+    {0x0123dcc2, "ff152ce18300 3b0534d82301"},                          // GetCurrentProcessId; cmp eax, [pid]
+    {0x0123dcd0, "6a10 ff1520d82301 0fb7c0 c1e80f 83e001 5b c3"},       // GetAsyncKeyState(VK_SHIFT) & 0x8000
+};
+// #47 ps_held after its first `call sh_held` (106 bytes, position independent: absolute addresses and short jumps);
+// upstream exe 37_padshadow md5 2766ae16, code at 0x1242d10
+const char *const kPsHeldTailHex =
+    "84c0755d 803de6b48a0000 745a 833d2cd8230101 7551 ff1524d82301 85c0 7447 6834d82301 50 ff1528d82301 ff152ce18300 "
+    "3b0534d82301 752d a1682ba000 85c0 7424 8b4018 85c0 741d 8b00 85c0 7417 8a8820040000 0a88f0030000 f6c104 7406 "
+    "b801000000 c3 31c0 c3";
+typedef DWORD(__cdecl *ShHeldFn)();
+int g_exePad = 1;                                // [ShadowPower] ExePad
+bool g_exePadLast = false;                       // last pad answer (log on change)
+int g_exePadGateLast = 0;                        // last gate that held the pad back (log on change)
+volatile LONG g_exePadCalls = 0, g_exePadEdges = 0, g_exePadShift = 0, g_exePadBlocks = 0;
+const LONG kExePadLog = 32;                      // edges / blocks logged at LogLevel 1, later ones at 2
+bool WriteCall5(DWORD at, const void *to);       // GlobalParams[7] section below
+
+// 0 = the pad may hold the power, else 1 input disabled, 2 window not in front, 3 world paused, 4 no player / level
+int ExePadGate() {
+    __try {
+        if (!*reinterpret_cast<const volatile BYTE *>(kInputEnabledVar)) return 1;
+        if (*reinterpret_cast<const volatile DWORD *>(kStreamFlagsVar) & 0x1000) return 3;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 1;
+    }
+    HWND front = GetForegroundWindow();
+    if (!front) return 2;
+    DWORD pid = 0;
+    GetWindowThreadProcessId(front, &pid);
+    if (pid != GetCurrentProcessId()) return 2;
+    if (TickSkipReason()) return 4;
+    return 0;
+}
+
+const char *ExePadGateText(int gate) {
+    static const char *const texts[] = {"none", "input disabled [0x8ab4e6] = 0", "game window not in front",
+                                        "world paused (streamFlags 0xe7f0b8 bit 0x1000)", "no player / level change"};
+    return texts[gate >= 0 && gate <= 4 ? gate : 0];
+}
+
+// this plugin's buttons as the game gets them (the same source as the own meter's padHeld, or the game records)
+WORD ExePadButtons() {
+    if (g_gameInput) {
+        DWORD lb = 0, rb = 0;
+        WORD held = 0;
+        if (InputWord(0x1b30, &lb) && (lb & 4) == 4) held |= 0x0100;      // record 145 (LB)
+        if (InputWord(0x1a70, &rb) && (rb & 4) == 4) held |= 0x0200;      // record 141 (RB)
+        return held;
+    }
+    return static_cast<WORD>(g_lastButtons[0] | g_lastButtons[1] | g_lastButtons[2] | g_lastButtons[3]);
+}
+
+void ExePadLogChange(bool on, WORD buttons, int gate) {
+    if (on != g_exePadLast) {
+        g_exePadLast = on;
+        const LONG n = ++g_exePadEdges;
+        if (n <= kExePadLog || g_logLevel >= 2)
+            Log(n <= kExePadLog ? 1 : 2, "0.27.7 exe pad: buttons 0x%04x %s - shadow_update 0x0123df5c gets %d (S' value "
+                "%.1f, flags 0x%03lx; edge %ld%s)", buttons, on ? "held" : "released", on ? 1 : 0, g_meter.value,
+                g_meter.flags, n, n == kExePadLog ? ", later edges at LogLevel 2" : "");
+    }
+    if (gate == g_exePadGateLast) return;
+    g_exePadGateLast = gate;
+    if (!gate) return;
+    const LONG n = ++g_exePadBlocks;
+    if (n <= kExePadLog || g_logLevel >= 2)
+        Log(n <= kExePadLog ? 1 : 2, "0.27.7 exe pad: buttons 0x%04x held but %s - shadow_update gets 0 (TU / #47 gate; "
+            "block %ld)", buttons, ExePadGateText(gate), n);
+}
+
+// called by shadow_update instead of sh_held (cdecl, no arguments, al = 1 held; ebx / esi / edi / ebp kept)
+DWORD __cdecl ExePadHeld() {
+    const DWORD shift = reinterpret_cast<ShHeldFn>(kShHeld)() & 0xff;
+    if (++g_exePadCalls == 1)
+        Log(1, "0.27.7 exe pad: first call from shadow_update (S' running; Shift %lu)", shift);
+    if (shift) {
+        if (++g_exePadShift == 1) Log(1, "0.27.7 exe pad: Shift held (sh_held 1) - passed on unchanged");
+        return 1;
+    }
+    const WORD buttons = ExePadButtons();
+    const int gate = buttons ? ExePadGate() : 0;
+    const bool on = buttons && !gate;
+    ExePadLogChange(on, buttons, gate);
+    return on ? 1 : 0;
+}
+
+// #47 ps_held at `at`: call sh_held, then its bytes - exact (106 bytes) or the record reads 22 / 21 in its first 160
+// bytes (a moved / rebuilt ps_held); 0 = not ps_held, 1 = exact, 2 = record reads
+int PsHeldAt(DWORD at) {
+    if (ExeRel(at, 0xe8) != kShHeld) return 0;
+    if (HexBytesAt(at + 5, kPsHeldTailHex)) return 1;
+    bool rb = false, lb = false;
+    for (DWORD p = at + 5; p < at + 160; ++p) {
+        rb = rb || HexBytesAt(p, "8a8820040000") || HexBytesAt(p, "0a8820040000");
+        lb = lb || HexBytesAt(p, "8a88f0030000") || HexBytesAt(p, "0a88f0030000");
+    }
+    return rb && lb ? 2 : 0;
+}
+
+void CheckExePad() {
+    if (!g_exeMeter) {
+        Log(1, "0.27.7 exe pad: no exe meter S' - this plugin's own meter reads the buttons (nothing patched)");
+        return;
+    }
+    if (!g_exePad) {
+        Log(1, "0.27.7 exe pad: off ([ShadowPower] ExePad=0) - S' gets only Shift (sh_held)");
+        return;
+    }
+    const DWORD target = ExeRel(kShUpdateCall, 0xe8);
+    if (!target || !HexBytesAt(kShUpdateCall + 5, "0fb6d8")) {
+        Log(0, "0.27.7 exe pad: MISSING - shadow_update 0x0123df5c is not `call rel32; movzx ebx, al` - pad not given "
+               "to S' (only Shift, if that still works)");
+        return;
+    }
+    if (target != kShHeld) {
+        char owner[MAX_PATH] = {0};
+        ModuleBaseName(static_cast<LONG>(target), owner, sizeof(owner));
+        const int ps = (_stricmp(owner, "?") == 0 || _stricmp(owner, "tru.exe") == 0) ? PsHeldAt(target) : 0;
+        if (ps)
+            Log(1, "0.27.7 exe pad: in the exe (#47 padshadow) - shadow_update 0x0123df5c calls ps_held 0x%08lx (%s: "
+                   "Shift or PC records 22 / 21 under input / foreground gates) - this plugin steps back", target,
+                ps == 1 ? "the 111 bytes of upstream PR #47" : "other bytes, call sh_held + records 22 / 21");
+        else
+            Log(0, "0.27.7 exe pad: MISSING - shadow_update 0x0123df5c calls 0x%08lx (%s), neither sh_held 0x0123dc2d "
+                   "nor #47's ps_held - nothing written, pad not given to S'", target, owner);
+        return;
+    }
+    for (const auto &c : kShHeldChecks)
+        if (!HexBytesAt(c.address, c.bytes)) {
+            Log(0, "0.27.7 exe pad: MISSING - sh_held at 0x%08lx does not match - nothing written, pad not given to S'",
+                c.address);
+            return;
+        }
+    if (!WriteCall5(kShUpdateCall, reinterpret_cast<const void *>(&ExePadHeld))) {
+        Log(0, "0.27.7 exe pad: MISSING - VirtualProtect at 0x0123df5c failed (%lu)", GetLastError());
+        return;
+    }
+    Log(1, "0.27.7 exe pad (SHP1): shadow_update 0x0123df5c call sh_held 0x0123dc2d (Shift only) -> plugin: Shift as "
+           "before, else buttons 0x%04x (%s) under the TU / #47 gates (input [0x8ab4e6], own window in front) + world "
+           "not paused + player in a level; sh_held and stage loge unchanged", g_buttons,
+        g_gameInput ? "game records 141 / 145 & 4" : g_menuInputOk ? "pad as the game gets it, TruMenu's withheld excluded"
+                                                                  : "pad poll");
 }
 
 // ---- the TU tick 0x823d7a10 ----
@@ -5677,6 +5851,7 @@ void ReadOptions(const char *dir) {
     g_enabled = GetPrivateProfileIntA("ShadowPower", "Enabled", 1, ini);
     g_logLevel = GetPrivateProfileIntA("ShadowPower", "LogLevel", 1, ini);
     g_buttons = static_cast<WORD>(GetPrivateProfileIntA("ShadowPower", "Buttons", 0x0300, ini));
+    g_exePad = GetPrivateProfileIntA("ShadowPower", "ExePad", 1, ini);       // 0.27.7: chain exe S' from the pad
     g_hudFeed = GetPrivateProfileIntA("Meter", "HudBar", 1, ini);
     g_fallback = GetPrivateProfileIntA("Meter", "Fallback", 1, ini);
     g_lookEnabled = GetPrivateProfileIntA("Look", "Enabled", 1, ini);
@@ -5723,14 +5898,14 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.6 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.7 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
         "log %d; 0.21: time-scale slot 6 %d; 0.22: reticle request %d, refill %d, log %d; 0.23: infinite meter %d; "
         "0.24: camera TU time step %d; 0.25: camera trace %d (%d ms), doppelganger camera settings %d; 0.27: shake TU "
         "time step %d, player TU time step %d)",
-        g_enabled, g_buttons, g_hudFeed, g_fallback, g_condEnabled, g_statesEnabled, g_cond1046, g_cond1055,
+        g_enabled, g_buttons, g_exePad, g_hudFeed, g_fallback, g_condEnabled, g_statesEnabled, g_cond1046, g_cond1055,
         g_lookEnabled, g_legacyPadStart, g_gameInput, g_adrenalineMode, g_lookScreen, g_gp7Enabled, g_cineParamEnabled,
         g_state2102Enabled, g_loopSound, g_moveEvents, g_cameraFlag, g_strikeLook, g_clothTimeStep, g_menuInput, g_k11,
         g_k11Log, g_slot6, g_retRequest, g_retRefill, g_retLog, g_infinite, g_camTimeStep, g_camTrace, g_camTraceMs,
@@ -5849,6 +6024,7 @@ void Start(HMODULE self) {
     PatchClothTimeStep();               // 0.15: only with [Cloth] ClothTuTimeStep=1 (independent of the doppelganger flag)
     CheckTickGate();                    // 0.16: main state / level change tests of the tick (player tests always on)
     CheckPadPoll();                     // 0.17: [ShadowPower] MenuInput (before the hook thread reads g_menuInputOk)
+    CheckExePad();                      // 0.27.7: chain exe S' gets the pad (after CheckExeMeter / GameInput / MenuInput)
     PatchK11();                         // 0.18: K11 - adrenaline tick / bar skipped in doppelganger mode as the TU
     PatchSlot6();                       // 0.21: gamebase natives 23 / 24 -> request slot 6 in doppelganger mode as the TU
     PatchReticle();                     // 0.22: ring request / adrenaline refill by the meter flags in doppelganger mode
@@ -5881,7 +6057,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.6 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.7 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "
@@ -5896,7 +6072,8 @@ extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
            "with a stand-in: TU delay / ramp + 21237's per-mode tables), camera shake TU time step 0x822af4d8, player "
            "TU time step 0x8240cf88 / 0x8240e3a0 / 0x82411850 / 0x82411c30 / 0x82419c98, infinite meter [Meter] Infinite (live, not a TU feature), camera trace TruCam.log "
            "(read only); 0.27.1: dated log lines; 0.27.2: HUD store of the meter init 0x823d7700; 0.27.5: the upstream "
-           "chain exe's meter S' recognised, mirrored and held full by [Meter] Infinite)";
+           "chain exe's meter S' recognised, mirrored and held full by [Meter] Infinite; 0.27.7: its shadow_update gets the "
+           "pad (Buttons) besides Shift, steps back for upstream #47 padshadow)";
 }
 
 // 0.11: the TU meter object for other plugins (TruShadowCombat: condition 538, the shadow strike) - interface version

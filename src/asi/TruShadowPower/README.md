@@ -43,6 +43,44 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.7: the chain exe's S' holds with the pad (SHP1, 2026-12-10)
+
+Offline build, not installed, not played. Why (live run B2, 2026-12-10 16:40 - 16:49, chain exe `58129c14`): LB+RB held six
+times (`input diagnostic` lines 16:43:15 - 16:43:19), no power; Left Shift works ("Shift geht", Shift + X strike too). Cause
+in the exe: the S' stage decides on / off in `shadow_update` (TU S_Update 0x823d7a10) with `call sh_held; movzx ebx, al`
+at **0x123df5c**, and `sh_held` (0x123dc2d, stage s5+) reads only `GetAsyncKeyState(VK_SHIFT)` (gates: input enabled
+`[0x8ab4e6]`, the game's window in front). The TU holds the power while input record 141 (RB) or 145 (LB) is held
+(0x823d7b6c..0x823d7b98). Upstream's open PR #47 `padshadow` points the same call at a new `ps_held` (`.tufin` 0x1242d10,
+111 bytes: `sh_held`, else PC records 22 / 21 bit 4 under the same gates) - it is not in the chain (both chain exes and
+stage 41 `1148411a` still have `e8 cc fc ff ff` there) and its bytes overlap our stage 39 (0x1242d60..0x1242d7f).
+
+0.27.7: `CheckExePad` (only with S' recognised, `[ShadowPower] ExePad=1`, default): when the call still goes to `sh_held`
+and `sh_held`'s bytes match (6 checks), the call goes to the plugin's `ExePadHeld`: `sh_held` first (Shift unchanged),
+else `[ShadowPower] Buttons` as the game gets them (TruMenu's withheld buttons excluded; `GameInput=1`: records 141 / 145)
+under the gates of the TU / #47 (input enabled, own window in front) plus world not paused (`[0xe7f0b8]` bit 0x1000) and
+the tick gate (player in a level). `sh_held` itself and stage `loge` (0x1240f25 ORs `sh_held` into record 141) are not
+touched. Positive proof: the call going to #47's `ps_held` (call `sh_held` + its 106 bytes, or call `sh_held` + the reads
+of records 22 / 21) = "in the exe (#47 padshadow)", the plugin steps back; neither = a `MISSING` line, nothing written. On
+our exe nothing changes (no S', the own meter reads the buttons as before).
+
+Start lines: our exe `0.27.7 exe pad: no exe meter S' - this plugin's own meter reads the buttons (nothing patched)`; chain
+`0.27.7 exe pad (SHP1): shadow_update 0x0123df5c call sh_held 0x0123dc2d (Shift only) -> plugin: Shift as before, else
+buttons 0x0300 (...)`. At run time `0.27.7 exe pad: first call from shadow_update (S' running; Shift 0)`, one line per
+edge `0.27.7 exe pad: buttons 0x0300 held - shadow_update 0x0123df5c gets 1 (...)` / `released ... gets 0`, and
+`0.27.7 exe pad: buttons 0x.... held but <gate> - shadow_update gets 0` when a gate holds the pad back (32 each at LogLevel 1).
+TruMenu's read-only stage check (0.22.91) then shows `padshadow=0` with "neither side's bytes" at 0x0123df5c (the call now
+leads into this plugin) - cosmetic, nothing is written there by TruMenu.
+
+| # | TO TEST SHP1 (TruShadowPower 0.27.7) | expected log line |
+|---|---|---|
+| T1 | chain `58129c14` (B2) and stage 41 `1148411a` (C), DLC 2 doppelganger, bar full: hold LB+RB, release | `exe pad: buttons 0x0300 held - ... gets 1`, slow motion, bar drains; release: `released - ... gets 0` |
+| T2 | the same with RB alone, then LB alone | the same with `0x0200` / `0x0100` |
+| T3 | Left Shift alone | `exe pad: Shift held (sh_held 1) - passed on unchanged` (first time), power as before |
+| T4 | Shift + X strike, LB+RB + X strike | strike as before |
+| T5 | `[Meter] Infinite=0`: power on until empty, then wait | bar drains, `meter empty` in S' (flags 0x200), refills |
+| T6 | open the pause menu / TruMenu (menu, ring) / Alt+Tab away, hold LB+RB there | no power; no `gets 1` line (the pause menu may stop shadow_update altogether) - if it runs: `held but world paused` / `game window not in front`, TruMenu: `pad input suppressed` |
+| T7 | our exe `ba0568fb` (A) | `0.27.7 exe pad: no exe meter S'`, LB+RB as before (`shadow power ON`) |
+
 ## 0.27.5: the chain exe's own meter S' (CHA, 2026-12-10)
 
 Offline build, not installed, not played. Why (the owner, 2026-12-10, chain exe `58129c14`): "the shadow power is not
