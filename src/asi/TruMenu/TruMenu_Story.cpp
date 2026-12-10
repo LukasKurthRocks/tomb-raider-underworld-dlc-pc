@@ -18,6 +18,9 @@
 //              gave no change (live 2026-12-10 01:59) - no change 1 s after it and Lara behind the quad: the game's
 //              own switch 0x5b3a20 through the core's unit.enter, as SIGNAL_HandleStreamLevel 0x5d2aa0 does on a hit
 //              ([Story] PortalSwitch). trigger.go takes the story point's copy of an id (trigger.list id <id>).
+//              0.23.37 (TRV1c): unit.enter switched the unit but brought no "prep visit 2" (live 2026-12-10 02:42) -
+//              portal.go / trigger.go walk Lara through with the left stick (module Pad, aimed by the camera every
+//              frame, flight off; [Story] Walk*), the 0.23.36 way stays as the fallback ("the walk with the left stick").
 //   Chain    - story.list [1|2], story.go <dlc> <n>, story.step, story.next, story.stop, story.state: the story points
 //              per DLC in play order (kStPoints: checkpoint / trigger / portal, from ENGINE "DLC 1 level chain (PK.1)",
 //              "DLC 2 level chain (PK1-8)" and the live finds of 2026-12-09 / 10). story.next runs checkpoint ->
@@ -27,7 +30,8 @@
 //              player.goto / trigger.go / portal.go; it waits only for loading (unit streamed, no level change
 //              pending), watchdog 60 s per point; progress per step in TruMenu.log.
 // Nothing is written into the game data; the only writes are Lara's position (core TmLaraSet = player.goto's write)
-// and the items it calls (cheat.flight, player.goto, unit.go, save.backup). Module off / reads failed: the rows are
+// and the items it calls (cheat.flight, player.goto, unit.go, save.backup; 0.23.37: module Pad's held left stick, only
+// while a walk runs). Module off / reads failed: the rows are
 // grey with the reason, the commands answer with it, no log line per frame.
 #include "TruMenu_Module.h"
 #include <string.h>
@@ -45,6 +49,7 @@ TmTrig g_stTrig[kStTrigMax];                 // game thread only (every item of 
 TmPortal g_stPortal[kStPortalMax];
 LONG g_stGap = 150, g_stStepFrames = 3, g_stWatchMs = 6000, g_stBackup = 1, g_stDepth = 300;   // [Story]
 LONG g_stSwitch = 1;                         // [Story] PortalSwitch (0.23.36): after the walk the game's own switch
+LONG g_stWalk = 1, g_stWalkStart = 200, g_stWalkMs = 8000, g_stWalkPct = 100;   // [Story] Walk* (0.23.37, TRV1c)
 
 // ---- story roles of known triggers (sources: ENGINE "DLC 1 level chain (PK.1)", "DLC 2 level chain (PK1-8)", live) ----
 struct StRole { LONG intro; const char *role; };
@@ -132,6 +137,13 @@ struct StRun {
     float pc[3], pn[3], side, segMax;        // portal.go: quad centre, unit normal, Lara's start side; engine segment
     TmTrig trig;
     char target[48], unitAt[48], result[240], switchWhy[160];
+    // 0.23.37 (TRV1c): the stick walk (phases 10 put, 11 settle, 12 stick); walked = it reached the target side
+    bool walk, walked, steerOn, walkFlightOff, mirror;
+    int bigErr, steps;
+    LONG polls;
+    DWORD stepAt, stuckAt;
+    float walkFrom[3], walkTo[3], stepFrom[3], stuckFrom[3], corr, stepWant, walkMoved;
+    char walkWhy[160];
 };
 StRun g_run = {};
 
@@ -141,11 +153,28 @@ bool StFlight(bool on) {
     Log(1, "[Story] cheat.flight %s -> %s%.150s", on ? "1" : "0 ifon", ok ? "" : "FAILED: ", o);
     return ok;
 }
+// 0.23.37 (TRV1c): the walk's stick off (module Pad also lets it go 400 ms after the last call)
+void StSteerOff() {
+    if (!g_run.steerOn) return;
+    g_run.steerOn = false;
+    char why[160];
+    LONG polls = 0;
+    if (g_padSteer) g_padSteer(0, 0, &polls, why, sizeof(why));
+    if (polls > g_run.polls) g_run.polls = polls;
+}
+// the walk turned flight off: back on (the 0.23.36 way and the job's end see the owner's flight again)
+void StWalkFlightBack() {
+    if (!g_run.walkFlightOff) return;
+    g_run.walkFlightOff = false;
+    StFlight(true);
+}
 void StJobEnd(bool ok, _Printf_format_string_ const char *fmt, ...) {
     va_list a;
     va_start(a, fmt);
     _vsnprintf_s(g_run.result, sizeof(g_run.result), _TRUNCATE, fmt, a);
     va_end(a);
+    StSteerOff();                            // 0.23.37 (TRV1c)
+    StWalkFlightBack();
     if (g_run.flightSet && !g_run.flightWas) StFlight(false);
     g_run.flightSet = false;
     g_run.ok = ok;
@@ -232,7 +261,200 @@ void StSegNote() {
     const float d = StDist(pos, old);
     if (d > g_run.segMax) g_run.segMax = d;
 }
+
+// ---- 0.23.37 (TRV1c): the walk with the left stick ----
+// TRV1b (Befund-TRV1b-1012.md): a position write is no movement for the engine - 0x5b6dc0 (0x5dfdbe) copies +0x20 to
+// +0xc0 at the start of the frame, the signal sweep 0x5d2e50 (0x5dfef0) and the trigger test 0x5cd520 (0x47b00d) test
+// +0xc0 -> +0x20 later in it; unit.enter (0x5b3a20) switched the unit live 2026-12-10 02:42 but brought no "prep visit
+// 2", while the owner walking / flying through himself (2026-12-09 23:07, 2026-12-10 00:12) brought the scene. So the
+// engine has to move her itself: [Story] Walk 1 puts Lara [Story] WalkStart units before the portal / just outside the
+// trigger with flight OFF (back on at the end when it was on), lets her settle 600 ms, then holds the left stick (module
+// Pad, core g_padSteer) towards the target point - every frame aimed from Lara -> target in the camera's frame (core
+// TmCamAxes: forward / right of the matrix 0xe804a0; stick 0 = forward, clockwise), every 250 ms one [Story] walk line
+// and a correction from the heading she really moved (half the error; two steps over 120 degrees = mirrored mapping).
+// End: portal - Lara 60 u behind the quad (then the 0.23.36 wait: the unit change, else unit.enter after 1 s), the unit
+// change itself ends the job at once; trigger - the test point inside the volume, at the target or a cinematic (then the
+// 0.23.36 watch). Fallback to the 0.23.36 way (position walk / step, unit.enter): [Story] Walk 0, module Pad off, no pad
+// polled, camera not readable, a way that is not horizontal, the game polled no stick in 1 s, stuck (under 10 u in
+// 1.5 s) or [Story] WalkMs without arriving.
+const DWORD kStSettleMs = 600, kStWalkStepMs = 250, kStNoPollMs = 1000, kStStuckMs = 1500;
+const float kStWalkPast = 60.0f, kStWalkNear = 40.0f;
+float StWrap180(float d) {
+    d = fmodf(d + 180.0f, 360.0f);
+    if (d < 0.0f) d += 360.0f;
+    return d - 180.0f;
+}
+// a ground-plane vector as a stick angle in the camera's frame: 0 = the camera's forward, 90 = its right
+float StCamDeg(const float *v, const float *f, const float *r) {
+    return atan2f(v[0] * r[0] + v[1] * r[1], v[0] * f[0] + v[1] * f[1]) * 57.29578f;
+}
+float StFlatDist(const float *a, const float *b) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1];
+    return sqrtf(dx * dx + dy * dy);
+}
+const char *StJobWord() { return g_run.job == kStPortal ? "portal.go" : "trigger.go"; }
+// arm: nullptr = the walk runs (phase 10), else the reason for the 0.23.36 way
+const char *StWalkArm(const float *from, const float *to) {
+    if (!g_stWalk) return "[Story] Walk 0";
+    if (!g_padSteer) return "module Pad off (no stick)";
+    float f[3], r[3];
+    if (!TmCamAxes(f, r)) return "camera matrix 0xe804a0 not readable (projection checks)";
+    if (StFlatDist(from, to) < 30.0f) return "the way is not horizontal";
+    memcpy(g_run.walkFrom, from, sizeof(g_run.walkFrom));
+    memcpy(g_run.walkTo, to, sizeof(g_run.walkTo));
+    g_run.walk = true;
+    g_run.phase = 10;
+    return nullptr;
+}
+// back to the 0.23.36 way from phase 0 (its from / to are set by the arm)
+void StWalkFallback(const char *why) {
+    StSteerOff();
+    StWalkFlightBack();
+    g_run.walk = false;
+    strncpy_s(g_run.walkWhy, sizeof(g_run.walkWhy), why, _TRUNCATE);
+    Log(1, "[Story] %s %s: the stick walk gives up (%s; %d step(s), stick polls %ld) - the 0.23.36 way: %s", StJobWord(),
+        g_run.target, why, g_run.steps, g_run.polls, g_run.job == kStPortal ? "position walk through the portal, then "
+        "unit.enter ([Story] PortalSwitch)" : "position step into the trigger");
+    g_run.phase = 0;
+    g_run.step = 0;
+    g_run.phaseAt = GetTickCount();
+}
+float StPortalBehind();
+// the walk reached its end: stick off, the 0.23.36 phase 3 (portal: wait / unit.enter; trigger: watch)
+void StWalkDone(const DWORD now, const float *lara, const char *how) {
+    StSteerOff();
+    g_run.walk = false;
+    g_run.walked = true;
+    g_run.phase = 3;
+    g_run.phaseAt = now;
+    Log(1, "[Story] %s %s: walked with the stick - %s (%.1f s, Lara %.0f %.0f %.0f, %d step(s), stick polls %ld, correction "
+        "%.0f\xc2\xb0%s)%s", StJobWord(), g_run.target, how, (now - g_run.start) / 1000.0, lara[0], lara[1], lara[2],
+        g_run.steps, g_run.polls, g_run.corr, g_run.mirror ? ", mirrored" : "",
+        g_run.job == kStPortal ? "; waits for the unit change" : "; watches for the cinematic");
+}
+bool StWalkArrived(const DWORD now, const float *lara) {
+    if (g_run.job == kStPortal) {
+        const float behind = StPortalBehind();
+        if (behind < kStWalkPast) return false;
+        char how[80];
+        Out(how, sizeof(how), "%.0f u behind the portal", behind);
+        StWalkDone(now, lara, how);
+        return true;
+    }
+    const float tp[3] = {lara[0], lara[1], lara[2] + kStLift};
+    const bool in = !g_run.trig.plane && StInside(g_run.trig, tp) == 1;
+    const bool atTarget = StFlatDist(lara, g_run.walkTo) < kStWalkNear, cine = CinematicNow();
+    if (!in && !atTarget && !cine) return false;
+    StWalkDone(now, lara, cine ? "a cinematic started" : in ? "the test point is inside the trigger" : "at the target point");
+    return true;
+}
+// every 250 ms: the heading she really moved against the one asked, half the error into the correction; one line
+void StWalkStep(const DWORD now, const float *lara, const float *f, const float *r, float want, int stick) {
+    if (now - g_run.stepAt < kStWalkStepMs) return;
+    const float mv[2] = {lara[0] - g_run.stepFrom[0], lara[1] - g_run.stepFrom[1]};
+    const float moved = sqrtf(mv[0] * mv[0] + mv[1] * mv[1]);
+    float act = 0.0f, err = 0.0f;
+    const bool measured = moved > 20.0f;
+    if (measured) {
+        act = StCamDeg(mv, f, r);
+        err = StWrap180(act - g_run.stepWant);
+        g_run.bigErr = fabsf(err) > 120.0f ? g_run.bigErr + 1 : 0;
+        if (g_run.bigErr >= 2) {
+            g_run.mirror = !g_run.mirror;
+            g_run.corr = 0.0f;
+            g_run.bigErr = 0;
+            Log(1, "[Story] %s %s: walk heading off by %.0f\xc2\xb0 twice - stick mapping taken as %s", StJobWord(),
+                g_run.target, err, g_run.mirror ? "mirrored" : "normal");
+        } else {
+            g_run.corr = StWrap180(g_run.corr + (g_run.mirror ? 0.5f : -0.5f) * err);
+            if (g_run.corr > 90.0f) g_run.corr = 90.0f;
+            if (g_run.corr < -90.0f) g_run.corr = -90.0f;
+        }
+    }
+    ++g_run.steps;
+    g_run.walkMoved += moved;
+    const float camDeg = atan2f(f[0], f[1]) * 57.29578f;
+    char tail[64] = "", head[64] = "not measured";
+    if (g_run.job == kStPortal) Out(tail, sizeof(tail), ", %.0f u behind the portal", StPortalBehind());
+    if (measured) Out(head, sizeof(head), "moved %.0f\xc2\xb0, error %.0f\xc2\xb0", act, err);
+    Log(1, "[Story] %s %s: walk step %d at %lu ms: Lara %.0f %.0f %.0f, %.0f u to the target%s; moved %.0f u, heading "
+        "asked %.0f\xc2\xb0 / %s (camera frame), camera bearing %.0f\xc2\xb0; stick %d\xc2\xb0 (correction %.0f\xc2\xb0%s), polls %ld",
+        StJobWord(), g_run.target, g_run.steps, now - g_run.phaseAt, lara[0], lara[1], lara[2],
+        StFlatDist(lara, g_run.walkTo), tail, moved, g_run.stepWant, head, camDeg, stick, g_run.corr,
+        g_run.mirror ? ", mirrored" : "", g_run.polls);
+    memcpy(g_run.stepFrom, lara, sizeof(g_run.stepFrom));
+    g_run.stepAt = now;
+    g_run.stepWant = want;
+}
+// phases 10 / 11 / 12 (game thread, once per frame)
+void StWalkTick(const DWORD now) {
+    float lara[3];
+    if (!TmLaraPos(lara)) { StWalkFallback("no Lara position"); return; }
+    if (g_run.phase == 10) {                 // flight off, Lara to the start
+        if (TmFlightOn()) {
+            if (!StFlight(false)) { StWalkFallback("cheat.flight 0 refused"); return; }
+            g_run.walkFlightOff = true;
+        }
+        if (!TmLaraSet(g_run.walkFrom, g_run.job == kStPortal ? "portal.go walk" : "trigger.go walk")) {
+            StWalkFallback("position write failed");
+            return;
+        }
+        g_run.phase = 11;
+        g_run.phaseAt = now;
+        return;
+    }
+    if (g_run.phase == 11) {                 // she lands, no stick yet
+        if (now - g_run.phaseAt < kStSettleMs) return;
+        g_run.phase = 12;
+        g_run.phaseAt = g_run.stepAt = g_run.stuckAt = now;
+        memcpy(g_run.stepFrom, lara, sizeof(g_run.stepFrom));
+        memcpy(g_run.stuckFrom, lara, sizeof(g_run.stuckFrom));
+        Log(1, "[Story] %s %s: walk start - Lara %.0f %.0f %.0f (put at %.0f %.0f %.0f, flight %s), target %.0f %.0f %.0f "
+            "(%.0f u), stick %ld %%, watchdog %ld ms", StJobWord(), g_run.target, lara[0], lara[1], lara[2],
+            g_run.walkFrom[0], g_run.walkFrom[1], g_run.walkFrom[2], g_run.walkFlightOff ? "turned off" : "was off",
+            g_run.walkTo[0], g_run.walkTo[1], g_run.walkTo[2], StFlatDist(lara, g_run.walkTo), g_stWalkPct, g_stWalkMs);
+    }
+    if (StWalkArrived(now, lara)) return;
+    char why[200];
+    if (now - g_run.phaseAt > static_cast<DWORD>(g_stWalkMs)) {
+        Out(why, sizeof(why), "watchdog [Story] WalkMs %ld ms, %.0f u to the target", g_stWalkMs, StFlatDist(lara, g_run.walkTo));
+        StWalkFallback(why);
+        return;
+    }
+    if (now - g_run.stuckAt >= kStStuckMs) {
+        const float d = StFlatDist(lara, g_run.stuckFrom);
+        if (d < 10.0f) {
+            Out(why, sizeof(why), "stuck: %.0f u in %lu ms at %.0f %.0f %.0f", d, now - g_run.stuckAt, lara[0], lara[1], lara[2]);
+            StWalkFallback(why);
+            return;
+        }
+        memcpy(g_run.stuckFrom, lara, sizeof(g_run.stuckFrom));
+        g_run.stuckAt = now;
+    }
+    float f[3], r[3];
+    if (!TmCamAxes(f, r)) { StWalkFallback("camera matrix 0xe804a0 not readable"); return; }
+    if (!g_padSteer) { StWalkFallback("module Pad off (no stick)"); return; }
+    const float d[2] = {g_run.walkTo[0] - lara[0], g_run.walkTo[1] - lara[1]};
+    const float want = StCamDeg(d, f, r);
+    if (g_run.steps == 0 && now == g_run.phaseAt) g_run.stepWant = want;
+    const float stickF = (g_run.mirror ? -want : want) + g_run.corr;
+    const int stick = static_cast<int>(floorf(stickF + 0.5f));
+    LONG polls = 0;
+    if (!g_padSteer(stick, static_cast<int>(g_stWalkPct), &polls, why, sizeof(why))) {
+        StWalkFallback(why);
+        return;
+    }
+    g_run.steerOn = true;
+    if (polls > g_run.polls) g_run.polls = polls;
+    if (!g_run.polls && now - g_run.phaseAt > kStNoPollMs) {
+        StWalkFallback("the game polled no stick in 1 s (no pad connected?)");
+        return;
+    }
+    StWalkStep(now, lara, f, r, want, stick);
+}
+
 void StTrigTick(const DWORD now) {
+    if (g_run.walk) { StWalkTick(now); return; }   // 0.23.37 (TRV1c): the stick walk first
     float lara[3], tp[3];
     const bool have = TmLaraPos(lara);
     if (have) { memcpy(tp, lara, sizeof(tp)); tp[2] += kStLift; }
@@ -361,7 +583,8 @@ void StPortalTick(const DWORD now) {
     TmLaraUnit(unit, sizeof(unit));
     if (unit[0] && !_stricmp(unit, g_run.target)) {
         StJobEnd(true, "Lara's unit is %s now (%.1f s, %s)", unit, (now - g_run.start) / 1000.0,
-                 g_run.switchTried ? "walk + the game's own switch unit.enter" : "by the walk");
+                 g_run.switchTried ? "walk + the game's own switch unit.enter" : g_run.walk || g_run.walked ?
+                 "by the stick walk" : "by the walk");
         return;
     }
     if (now - g_run.start > 30000) {
@@ -369,6 +592,7 @@ void StPortalTick(const DWORD now) {
                  unit[0] ? unit : "-", g_run.phase, g_run.switchWhy[0] ? "; unit.enter: " : "", g_run.switchWhy);
         return;
     }
+    if (g_run.walk) { StWalkTick(now); return; }   // 0.23.37 (TRV1c): the stick walk first
     if (g_run.phase == 4) {                  // unit.enter called / waiting: the core's [Unit] lines tell the rest
         if (now - g_run.phaseAt < 7000) return;
         StJobEnd(false, "unit.enter answered (%.100s), but the main unit is still %s after 7 s (see the [Unit] lines)",
@@ -756,6 +980,9 @@ bool StTriggerArm(long id, int copy, char *o, size_t n) {
     for (int c = 0; c < 3; ++c) { g_run.from[c] = tpOut[c]; g_run.to[c] = tpIn[c]; }
     g_run.from[2] -= kStLift;
     g_run.to[2] -= kStLift;
+    const char *noWalk = StWalkArm(g_run.from, g_run.to);   // 0.23.37 (TRV1c): from outside in with the stick
+    Log(1, "[Story] trigger.go %ld: %s%s", id, noWalk ? "no stick walk: " : "stick walk (0.23.37) from the outside point",
+        noWalk ? noWalk : "");
     const TmTrig &t = g_run.trig;
     const char *role = StRoleOf(id);
     Log(1, "[Story] trigger.go %ld: %s %s, %s, enabled %d, player %d, centre %.0f %.0f %.0f, %s %.0f %.0f %.0f; Lara %.0f "
@@ -764,9 +991,12 @@ bool StTriggerArm(long id, int copy, char *o, size_t n) {
         t.player ? 1 : 0, t.pos[0], t.pos[1], t.pos[2], t.shape == 2 ? "radius" : "half", t.shape == 2 ? t.radius : t.ext[0],
         t.ext[1], t.ext[2], lara[0], lara[1], lara[2], bestD, g_run.from[0], g_run.from[1], g_run.from[2], g_run.to[0],
         g_run.to[1], g_run.to[2], role ? "; story: " : "", role ? role : "");
-    Out(o, n, "trigger.go %ld (copy %d/%d in %s, %s): outside %.0f %.0f %.0f, then in over %ld frame(s); result in "
+    char inText[48];
+    if (noWalk) Out(inText, sizeof(inText), "in over %ld frame(s)", g_stStepFrames);
+    else Out(inText, sizeof(inText), "in with the stick");
+    Out(o, n, "trigger.go %ld (copy %d/%d in %s, %s): outside %.0f %.0f %.0f, then %s; result in "
         "TruMenu.log ([Story])%s%s", id, cs.pick + 1, cs.n, cs.c[cs.pick].unit[0] ? cs.c[cs.pick].unit : "?", cs.how,
-        g_run.from[0], g_run.from[1], g_run.from[2], g_stStepFrames, t.enabled ? "" : " - NOTE: the trigger is disabled",
+        g_run.from[0], g_run.from[1], g_run.from[2], inText, t.enabled ? "" : " - NOTE: the trigger is disabled",
         t.player ? "" : " - NOTE: not tested against the player (+0x24 bit 30)");
     return true;
 }
@@ -782,19 +1012,25 @@ bool StPortalArm(const char *unit, char *o, size_t n) {
     float nrm[3], d[3] = {lara[0] - p.centre[0], lara[1] - p.centre[1], lara[2] - p.centre[2]};
     StPortalNormal(p, nrm);
     const float side = StDot(d, nrm) >= 0.0f ? 1.0f : -1.0f, depth = static_cast<float>(g_stDepth);
+    const float wd = static_cast<float>(g_stWalkStart);
+    float wFrom[3], wTo[3];                  // 0.23.37 (TRV1c): the stick walk's start / target
     for (int k = 0; k < 3; ++k) {
         g_run.from[k] = p.centre[k] + nrm[k] * side * depth;
         g_run.to[k] = p.centre[k] - nrm[k] * side * depth;
         g_run.pc[k] = p.centre[k];
         g_run.pn[k] = nrm[k];
+        wFrom[k] = p.centre[k] + nrm[k] * side * wd;
+        wTo[k] = p.centre[k] - nrm[k] * side * wd;
     }
     g_run.side = side;
+    const char *noWalk = fabsf(nrm[2]) > 0.7f ? "the portal quad lies flat" : StWalkArm(wFrom, wTo);
     Log(1, "[Story] portal.go %s: portal of %s, centre %.0f %.0f %.0f, normal %.2f %.2f %.2f; Lara %.0f %.0f %.0f in %s; "
-        "from %.0f %.0f %.0f through to %.0f %.0f %.0f", unit, p.owner, p.centre[0], p.centre[1], p.centre[2], nrm[0],
+        "from %.0f %.0f %.0f through to %.0f %.0f %.0f; %s%s", unit, p.owner, p.centre[0], p.centre[1], p.centre[2], nrm[0],
         nrm[1], nrm[2], lara[0], lara[1], lara[2], g_run.unitAt[0] ? g_run.unitAt : "-", g_run.from[0], g_run.from[1],
-        g_run.from[2], g_run.to[0], g_run.to[1], g_run.to[2]);
-    Out(o, n, "portal.go %s: through the portal of %s; waits for the unit change%s (TruMenu.log [Story])", unit, p.owner,
-        g_stSwitch ? ", else the game's own switch (unit.enter)" : "");
+        g_run.from[2], g_run.to[0], g_run.to[1], g_run.to[2], noWalk ? "no stick walk: " : "stick walk (0.23.37)",
+        noWalk ? noWalk : "");
+    Out(o, n, "portal.go %s: %s the portal of %s; waits for the unit change%s (TruMenu.log [Story])", unit,
+        noWalk ? "through" : "walks with the stick through", p.owner, g_stSwitch ? ", else the game's own switch (unit.enter)" : "");
     return true;
 }
 
@@ -1010,6 +1246,16 @@ void StReadOptions(const char *ini) {
     if (g_stWatchMs > 30000) g_stWatchMs = 30000;
     if (g_stDepth < 50) g_stDepth = 50;
     if (g_stDepth > 3000) g_stDepth = 3000;
+    g_stWalk = OptInt(ini, "Story", "Walk") ? 1 : 0;           // 0.23.37 (TRV1c)
+    g_stWalkStart = OptInt(ini, "Story", "WalkStart");
+    g_stWalkMs = OptInt(ini, "Story", "WalkMs");
+    g_stWalkPct = OptInt(ini, "Story", "WalkPct");
+    if (g_stWalkStart < 80) g_stWalkStart = 80;
+    if (g_stWalkStart > 1500) g_stWalkStart = 1500;
+    if (g_stWalkMs < 1000) g_stWalkMs = 1000;
+    if (g_stWalkMs > 15000) g_stWalkMs = 15000;
+    if (g_stWalkPct < 20) g_stWalkPct = 20;
+    if (g_stWalkPct > 100) g_stWalkPct = 100;
 }
 void StStart() {
     g_stPrevLine = g_scriptLine;             // module Pad's reader (if any) stays: chained
@@ -1018,8 +1264,10 @@ void StStart() {
     const int t = TmTriggers(g_stTrig, 0, why, sizeof(why));
     const int p = TmPortals(g_stPortal, 0, why, sizeof(why));
     Log(1, "[Story] module Story: triggers %s, portals %s, %d story points, [Story] OutsideGap %ld, StepFrames %ld, WatchMs "
-        "%ld, Backup %ld, PortalDepth %ld, PortalSwitch %ld", t < 0 ? "off" : "ok", p < 0 ? "off" : "ok", kStPointN, g_stGap,
-        g_stStepFrames, g_stWatchMs, g_stBackup, g_stDepth, g_stSwitch);
+        "%ld, Backup %ld, PortalDepth %ld, PortalSwitch %ld; 0.23.37 stick walk: Walk %ld, WalkStart %ld, WalkMs %ld, WalkPct "
+        "%ld (stick %s)", t < 0 ? "off" : "ok", p < 0 ? "off" : "ok", kStPointN, g_stGap, g_stStepFrames, g_stWatchMs,
+        g_stBackup, g_stDepth, g_stSwitch, g_stWalk, g_stWalkStart, g_stWalkMs, g_stWalkPct,
+        g_padSteer ? "module Pad" : "none - module Pad off, the 0.23.36 way");
 }
 void StoryTick() {
     const DWORD now = GetTickCount();
@@ -1066,6 +1314,12 @@ const OptDef kStoryOpts[] = {   TRUMENU_MODULE_TABLE(Story, OPTS)
     {"Story", "PortalDepth", "300", "0.23.35 (TRV1, portal.go): units before / behind the portal quad (50 .. 3000)"},
     {"Story", "PortalSwitch", "1", "0.23.36 (TRV1b, portal.go): 1 = no unit change 1 s after the walk -> the game's own "
                                    "switch (unit.enter, needs [Cheat] Experimental=1); 0 = the walk only"},
+    {"Story", "Walk", "1", "0.23.37 (TRV1c, portal.go / trigger.go): 1 = Lara walks through with the left stick (module "
+                           "Pad; flight off, aimed by the camera every frame); 0 = the 0.23.36 way (position writes, "
+                           "unit.enter) - also the fallback without pad, stuck or after WalkMs"},
+    {"Story", "WalkStart", "200", "0.23.37 (TRV1c): units before the portal quad where the stick walk starts (80 .. 1500)"},
+    {"Story", "WalkMs", "8000", "0.23.37 (TRV1c): watchdog of the stick walk in ms (1000 .. 15000), then the 0.23.36 way"},
+    {"Story", "WalkPct", "100", "0.23.37 (TRV1c): stick strength of the walk in % (20 .. 100)"},
 };
 const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"trigger.list", "action", "0.23.35 [n] [all]: the trigger planes / volumes of the loaded units, nearest first - intro "
@@ -1076,13 +1330,15 @@ const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"trigger.go", "action", "0.23.35 <intro id> [copy]: Lara (flight) just outside the trigger on her side, then a short "
                              "step in ([Story] StepFrames) so the enter fires; watches [Story] WatchMs for a cinematic / "
                              "objective line; flight off again when it was off. 0.23.36: of several copies the story "
-                             "point's (its unit, nearest to the checkpoint before it), else the nearest; [copy] = that one",
+                             "point's (its unit, nearest to the checkpoint before it), else the nearest; [copy] = that one. "
+                             "0.23.37: walks in with the left stick ([Story] Walk), the step as fallback",
      true, ValStGo, RunStTrigGo},
     {"portal.list", "action", "0.23.35: the stream portals of the loaded units (owner -> target, centre); Lara's unit's in "
                               "the answer, all in TruMenu.log", true, ValStPortalList, RunStPortalList},
     {"portal.go", "action", "0.23.35 <unit>: flight on, before the portal of Lara's unit towards <unit>, through it, waits "
                             "until her unit is <unit> (watchdog 30 s), flight off again when it was off. 0.23.36: no "
-                            "change 1 s after the walk -> the game's own switch unit.enter ([Story] PortalSwitch)", true,
+                            "change 1 s after the walk -> the game's own switch unit.enter ([Story] PortalSwitch). "
+                            "0.23.37: walks through with the left stick ([Story] Walk), the old way as fallback", true,
      ValStGo, RunStPortalGo},
     {"story.list", "action", "0.23.35 [1|2]: the story points of a DLC in play order (checkpoint / trigger / portal)", false,
      ValStList, RunStList},

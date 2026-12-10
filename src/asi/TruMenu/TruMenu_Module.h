@@ -295,5 +295,12 @@ bool TmUnitLoaded(const char *unit);          // the stream unit table has it lo
 void TmInstUnit(DWORD inst, char *o, size_t n);   // an instance's own stream unit (+0xe0, state 2; "" = not found)
 bool TmIntroPos(LONG intro, float *p, char *unit, size_t un);   // first instance with that intro: position + unit
 bool TmLaraOld(float *p);                     // Lara's old position +0xc0 (segment start of the signal sweep 0x5d2e50)
+// 0.23.37 (TRV1c): portal.go / trigger.go walk Lara with the left stick (a position write is no movement for the engine)
+bool TmCamAxes(float *fwd, float *right);     // the camera's forward / right in the ground plane (x, y, unit length;
+                                              // matrix 0xe804a0); false = projection checks failed / not readable
+// the left stick held for module Story: deg 0 = the camera's forward, clockwise; pct 1 .. 100 holds / turns it, 0
+// releases it; polls = the pad polls with it so far. Released by module Pad when no call came for 400 ms. false + why
+// = refused (no pad polled, TruMenu open, loading). Set by module Pad (nullptr = no module).
+extern bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n);
 
 }  // namespace trumenu

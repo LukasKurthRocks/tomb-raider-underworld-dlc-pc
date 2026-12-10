@@ -615,6 +615,37 @@ void StickMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
     g_stk.ringLast = RingSel();
 }
 
+// ---- 0.23.37 (TRV1c): the left stick held for module Story's walk (core g_padSteer) ----
+// portal.go / trigger.go walk Lara with the stick (a position write is no movement for the engine, TRV1b). The caller
+// turns the angle every frame; the stick stays on the index picked at the start until the caller releases it (pct 0),
+// pad.stop, TruMenu's bar / menu / ring opens, or no call came for kSteerStaleMs (job ended, module Story off) - then
+// it is released in that poll. pad.seq / pad.stick are mixed after it (theirs win). One [Pad] line at the start and
+// one at the end.
+const DWORD kSteerStaleMs = 400;
+struct SteerRun { StickSet set; DWORD index, start, last; LONG polls, pollsGame; };
+SteerRun g_steer = {};                        // guarded by g_padLockSim
+volatile LONG g_steerActive = 0;
+void SteerEndLocked(const char *how, DWORD now) {
+    if (!g_steerActive) return;
+    Log(1, "[Pad] steer (module Story) ended: %s - %lu ms, polls %ld (game %ld), last left stick %d\xc2\xb0 %d%%, index %lu",
+        how, now - g_steer.start, g_steer.polls, g_steer.pollsGame, g_steer.set.deg, g_steer.set.pct, g_steer.index);
+    InterlockedExchange(&g_steerActive, 0);
+}
+void SteerMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
+    if (now - g_steer.last > kSteerStaleMs) {
+        SteerEndLocked("no call from module Story for 400 ms", now);
+        return;
+    }
+    if (g_qbOpen || g_menuOpen || g_radOpen) {
+        SteerEndLocked("stopped: TruMenu bar / menu / ring opened", now);
+        return;
+    }
+    if (index != g_steer.index) return;
+    StickPut(state, g_steer.set);
+    ++g_steer.polls;
+    if (byGame) ++g_steer.pollsGame;
+}
+
 // ---- sub-module RealLog ----
 volatile LONG g_logReal = 0;                  // [Pad] LogReal: 0 off, 1 real A, 2 every button
 struct RealHold { DWORD start, clockFirst, clockLast; LONG frameFirst, frameLast; int polls, pollsGame; bool down; };
@@ -826,10 +857,11 @@ void PadMix(DWORD index, PadState *state, DWORD result, bool byGame) {
     const BYTE realLt = state->bLeftTrigger, realRt = state->bRightTrigger;
     if (g_logReal) RealTrack(index, realButtons, byGame, now);
     g_pollStk = 0;
-    if (g_runActive || g_stkActive) {
+    if (g_runActive || g_stkActive || g_steerActive) {
         AcquireSRWLockExclusive(&g_padLockSim);
         PadTimeoutLocked(now);
         StickTimeoutLocked(now);
+        if (g_steerActive) SteerMixRun(index, state, byGame, now);   // 0.23.37 (TRV1c): first - pad.seq / pad.stick win
         if (g_runActive) PadMixRun(index, state, byGame, now);
         if (g_stkActive) StickMixRun(index, state, byGame, now);   // after the run: pad.stick wins over a pad.seq stick
         ReleaseSRWLockExclusive(&g_padLockSim);
@@ -851,6 +883,42 @@ int PadIndexOrWhy(DWORD now, char *o, size_t size) {
     Out(o, size, "not now - no pad index polled successfully in the last %lu ms (%s)", kRecentPollMs,
         any ? "the game polls, but XInput reports no pad" : "the game polls no pad (PadHook not called yet)");
     return -1;
+}
+// 0.23.37 (TRV1c): core g_padSteer (module Story's walk) - deg 0 = up (the camera's forward), clockwise; pct 1 .. 100
+// holds / turns the left stick, 0 releases it; polls = the polls with it so far. false + why = refused
+bool PadSteer(int deg, int pct, LONG *polls, char *why, size_t n) {
+    const DWORD now = GetTickCount();
+    if (polls) *polls = 0;
+    AcquireSRWLockExclusive(&g_padLockSim);
+    if (pct <= 0) {
+        if (polls && g_steerActive) *polls = g_steer.polls;
+        SteerEndLocked("released by module Story", now);
+        ReleaseSRWLockExclusive(&g_padLockSim);
+        return true;
+    }
+    if (g_steerActive && PadRefused(why, n)) {
+        SteerEndLocked(why, now);
+        ReleaseSRWLockExclusive(&g_padLockSim);
+        return false;
+    }
+    if (!g_steerActive) {
+        const int index = PadIndexOrWhy(now, why, n);
+        if (index < 0) {
+            ReleaseSRWLockExclusive(&g_padLockSim);
+            return false;
+        }
+        memset(&g_steer, 0, sizeof(g_steer));
+        g_steer.index = static_cast<DWORD>(index);
+        g_steer.start = now;
+        InterlockedExchange(&g_steerActive, 1);
+        Log(1, "[Pad] steer (module Story) starts on pad index %d: left stick %d\xc2\xb0 %d%%, turned by the caller every "
+            "frame", index, deg, pct);
+    }
+    StickValues(&g_steer.set, 1, (deg % 360 + 360) % 360, pct > 100 ? 100 : pct);
+    g_steer.last = now;
+    if (polls) *polls = g_steer.polls;
+    ReleaseSRWLockExclusive(&g_padLockSim);
+    return true;
 }
 bool PadPublish(const PadStep *steps, int n, DWORD gap, const char *what, int *picked, char *o, size_t size) {
     const DWORD now = GetTickCount();
@@ -1038,9 +1106,10 @@ bool RunPadSeq(const char *arg, char *o, size_t n) {
 }
 bool RunPadStop(const char *, char *o, size_t n) {
     AcquireSRWLockExclusive(&g_padLockSim);
-    const bool was = g_runActive != 0 || g_stkActive != 0;
+    const bool was = g_runActive != 0 || g_stkActive != 0 || g_steerActive != 0;
     if (g_runActive) PadFinishLocked("stopped by pad.stop");
     if (g_stkActive) StickFinishLocked("stopped by pad.stop");   // 0.23.6
+    SteerEndLocked("stopped by pad.stop", GetTickCount());       // 0.23.37 (TRV1c): module Story's walk
     ReleaseSRWLockExclusive(&g_padLockSim);
     Out(o, n, "%s", was ? "stopped (buttons and sticks are released at the next poll)" : "nothing runs");
     return true;
@@ -1416,6 +1485,7 @@ void PadReadOptions(const char *ini) {
 void PadStart() {
     MmChecks();
     g_padMix = PadMix;
+    g_padSteer = PadSteer;                    // 0.23.37 (TRV1c): module Story's stick walk
     g_scriptLine = PadScriptLine;             // 0.23.6: game.mainmenu's player-status screen
     InterlockedExchange(&g_stOn, 1);          // 0.23.20 (TL1): game.status / wait.state / the status exports
     g_frameStatus = StFrameStatus;            // 0.23.22 (FRM1): the state word in the [Frame] slow frame lines
@@ -1435,9 +1505,11 @@ void PadShutdown() {
     InterlockedExchange(&g_stOn, 0);
     g_frameStatus = nullptr;
     g_padMix = nullptr;
+    g_padSteer = nullptr;
     g_scriptLine = nullptr;
     InterlockedExchange(&g_runActive, 0);
     InterlockedExchange(&g_stkActive, 0);
+    InterlockedExchange(&g_steerActive, 0);
 }
 bool PadItemWhy(const char *id, char *why, size_t n) {
     if (_stricmp(id, "game.mainmenu") || g_mmOk) return false;

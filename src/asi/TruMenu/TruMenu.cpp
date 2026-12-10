@@ -2531,6 +2531,8 @@ void GlTick();                                // below: byte checks + the patch,
 // 0.23.5 (PAD1): module Pad's mixer (TruMenu_Module.h) - a simulated press enters right after the real poll, so the
 // menu combo, the quick bar, As3PadTick and the game see it exactly like the owner's pad
 void (*g_padMix)(DWORD index, PadState *state, DWORD result, bool byGame) = nullptr;
+// 0.23.37 (TRV1c): module Pad's held left stick for module Story's walk (TruMenu_Module.h; nullptr = no module Pad)
+bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n) = nullptr;
 
 DWORD WINAPI PadHook(DWORD index, PadState *state) {
     if (t_padDepth > 0) {                     // re-entered through another plugin's wrapper: no second pass
@@ -63827,6 +63829,24 @@ bool TmIntroPos(LONG intro, float *p, char *unit, size_t un) {
 bool TmLaraOld(float *p) {
     DWORD player = 0;
     return ReadDword(kPlayerPtr, &player) && player && ReadFloats(player + 0xc0, p, 3) && DvFinite(p, 3);
+}
+// 0.23.37 (TRV1c): the camera's forward and right in the ground plane for portal.go / trigger.go's stick walk - the 0.14
+// matrix 0xe804a0 (written once per frame by the camera update 0x5f3df0): x' = m[0] x + m[4] y + m[8] z + m[12] is
+// screen right (screen x = x' / z' * f + 256), z' = m[2] x + m[6] y + m[10] z + m[14] looks into the picture (FcCamera,
+// DvCamPos). Only with the projection checks (g_lblProjOk); false when the camera looks (almost) straight down / up.
+bool TmCamAxes(float *fwd, float *right) {
+    float m[16];
+    if (!g_lblProjOk || !ReadFloats(kLblMatrix, m, 16) || !DvFinite(m, 16)) return false;
+    const float full = sqrtf(m[2] * m[2] + m[6] * m[6] + m[10] * m[10]);
+    const float fl = sqrtf(m[2] * m[2] + m[6] * m[6]), rl = sqrtf(m[0] * m[0] + m[4] * m[4]);
+    if (!(full > 1.0e-4f) || !(fl > 0.05f * full) || !(rl > 1.0e-4f)) return false;
+    fwd[0] = m[2] / fl;
+    fwd[1] = m[6] / fl;
+    fwd[2] = 0.0f;
+    right[0] = m[0] / rl;
+    right[1] = m[4] / rl;
+    right[2] = 0.0f;
+    return true;
 }
 // game thread (queued): pos.portal <unit>
 bool RunPosPortal(const char *arg, char *o, size_t n) {
