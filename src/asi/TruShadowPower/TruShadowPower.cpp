@@ -2573,6 +2573,130 @@ void CheckPadPoll() {
         static_cast<unsigned>(sizeof(kPadPollChecks) / sizeof(kPadPollChecks[0])));
 }
 
+// ---- 0.27.5 (CHA): the upstream chain exe's own meter S' (stage shadow s2 + fx) ----
+// The chain exe (B289 and later) runs the TU meter itself: condition 1046 0x7655c0 = `jmp cave_416` (S' flags bit 0 in
+// doppelganger mode), getter sh_gets = `mov eax,[0FADB58h]; test; je; cmp byte [eax+1244h],0; je; cmp [gkey],eax; jne;
+// mov eax,[sptr]; ret`, the Lara update 0x7228ae calls hook_lara (S_Update 0x823d7a10 every frame with +0x1244 set),
+// FX3 writes the HUD value [0xfae8d4] = S+8 / P+0x10 when S+8 changes. S (0x80 bytes, the TU meter object's layout:
+// +4 flags, +8 value, +0xc start value, +0x10 delay, +0x14 latch, +0x38 request timer, +0x40..+0x77 requests) lies at
+// gkey + 0xc, the static parameters P (P+0x10 = max) at gkey + 0x8c (upstream patch_exe_shadow.py: sptr = b, gkey = b + 4,
+// S = b + 0x10, P = b + 0x90). On that exe this plugin's own conditions / states / 1046 are not registered (the exe's
+// tables are copies in .tuext), so its own meter would run beside S' and write the same HUD value. 0.27.5: with S'
+// recognised the plugin does not tick its own meter in doppelganger mode; it mirrors S' into its meter object (so the
+// meter interface for TruShadowCombat / TruShadowHud and the 0.22 reticle tests see the meter that runs) and
+// [Meter] Infinite holds S+8 at P+0x10 (the bar FX3 shows). Up to 0.27.4 the tick did not run at all on that exe
+// (TruDlc2Player's flag 0, fixed in TruDlc2Player 0.10) and Infinite had no effect.
+bool g_exeMeter = false;                 // S' recognised
+DWORD g_exeGkey = 0, g_exeSptr = 0, g_exeS = 0, g_exeP = 0, g_exeGetter = 0, g_exeHook = 0;
+LONG g_exeMirrors = 0, g_exeFills = 0;
+
+DWORD ExeRel(DWORD at, BYTE op) {          // target of `op rel32` at `at`, 0 if the opcode differs
+    __try {
+        if (*reinterpret_cast<const BYTE *>(at) != op) return 0;
+        return at + 5 + *reinterpret_cast<const DWORD *>(at + 1);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+DWORD ExeDword(DWORD at) {
+    __try {
+        return *reinterpret_cast<const DWORD *>(at);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+float ExeFloat(DWORD at) {
+    __try {
+        return *reinterpret_cast<const float *>(at);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0.0f;
+    }
+}
+
+void CheckExeMeter() {
+    const DWORD cave = ExeRel(0x007655c0, 0xe9);
+    if (!cave) return;                                      // PC code at 1046: no exe meter (our exe)
+    if (!HexBytesAt(cave, "a158dbfa00 85c0 74") || !HexBytesAt(cave + 9, "80b84412000000 74")) {
+        Log(0, "0.27.5 exe meter: MISSING - condition 1046 0x007655c0 jumps to 0x%08lx, not the known S' cave - no "
+               "meter recognised (own conditions not registered either)", cave);
+        return;
+    }
+    const DWORD getter = ExeRel(cave + 18, 0xe8);
+    if (!getter || !HexBytesAt(getter, "a158dbfa00 85c0 74") || !HexBytesAt(getter + 9, "80b84412000000 74") ||
+        !HexBytesAt(getter + 18, "3905") || !HexBytesAt(getter + 24, "75") || !HexBytesAt(getter + 26, "a1") ||
+        !HexBytesAt(getter + 31, "c3")) {
+        Log(0, "0.27.5 exe meter: MISSING - S' getter at 0x%08lx (called from 0x%08lx) not recognised", getter, cave + 18);
+        return;
+    }
+    const DWORD gkey = ExeDword(getter + 20), sptr = ExeDword(getter + 27);
+    const DWORD hook = ExeRel(0x007228ae, 0xe8);
+    const float max = ExeFloat(gkey + 0x8c + 0x10);
+    if (sptr + 4 != gkey || !(max > 0.0f && max < 100000.0f) || !hook || hook == 0x007227d0) {
+        Log(0, "0.27.5 exe meter: MISSING - S' layout not as the upstream stage (gkey 0x%08lx, sptr 0x%08lx, P+0x10 %.1f, "
+               "Lara update call 0x007228ae -> 0x%08lx)", gkey, sptr, max, hook);
+        return;
+    }
+    g_exeGkey = gkey;
+    g_exeSptr = sptr;
+    g_exeS = gkey + 0xc;
+    g_exeP = gkey + 0x8c;
+    g_exeGetter = getter;
+    g_exeHook = hook;
+    g_exeMeter = true;
+    Log(1, "0.27.5 exe meter (CHA): in the exe - condition 1046 0x007655c0 -> cave 0x%08lx -> S' getter 0x%08lx (gkey "
+           "0x%08lx, sptr 0x%08lx), S 0x%08lx, P 0x%08lx (max %.1f), Lara update 0x007228ae -> 0x%08lx (hook_lara chain, "
+           "S_Update with +0x1244); in doppelganger mode this plugin mirrors S' (meter interface, HUD natives, 0.22 "
+           "reticle) instead of ticking its own meter; [Meter] Infinite holds S+8 at P+0x10", cave, getter, gkey, sptr,
+        g_exeS, g_exeP, max, hook);
+    Log(1, "0.27.5 exe meter: the parts reported above as \"does not match\" (Lara conditions 1048-1056 / 2401, states "
+           "243 / 245 / 1018 / 2102, condition 1046 / 1047, K11) belong to that exe's S' stage - in the exe; the id "
+           "tables are checked by TruDoppelganger 0.2 (\"in the exe\" / \"MISSING\")");
+}
+
+// S' of this game tracker (as sh_gets), 0 if not initialised for it
+DWORD ExeMeterS() {
+    BYTE *gt = GameTracker();
+    if (!gt || !g_exeMeter) return 0;
+    __try {
+        if (!gt[0x1244] || ExeDword(g_exeGkey) != reinterpret_cast<DWORD>(gt)) return 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+    return ExeDword(g_exeSptr);
+}
+
+void ExeMeterTick() {
+    const DWORD s = ExeMeterS();
+    if (!s) return;
+    __try {
+        if (g_infinite) {
+            const float max = *reinterpret_cast<const float *>(g_exeP + 0x10);
+            float *value = reinterpret_cast<float *>(s + 8);
+            if (*value != max) {
+                const float before = *value;
+                *value = max;
+                const LONG n = ++g_exeFills;
+                Log(n == 1 ? 1 : 3, "0.27.5 infinite meter: S' value %.1f -> %.1f (P+0x10; the exe's FX3 shows it; fill %ld)",
+                    before, max, n);
+            }
+        }
+        g_meter.flags = *reinterpret_cast<const DWORD *>(s + 4);
+        g_meter.value = *reinterpret_cast<const float *>(s + 8);
+        g_meter.startValue = *reinterpret_cast<const float *>(s + 0xc);
+        g_meter.delay = *reinterpret_cast<const float *>(s + 0x10);
+        g_meter.latch = *reinterpret_cast<const BYTE *>(s + 0x14);
+        g_meter.requestTimer = *reinterpret_cast<const float *>(s + 0x38);
+        memcpy(g_meter.request, reinterpret_cast<const void *>(s + 0x40), sizeof(g_meter.request));
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return;
+    }
+    if (++g_exeMirrors == 1)
+        Log(1, "0.27.5 exe meter: first mirror of S' 0x%08lx (value %.1f, flags 0x%03lx) - the meter that runs is the exe's",
+            s, g_meter.value, g_meter.flags);
+}
+
 // ---- the TU tick 0x823d7a10 ----
 int g_lastDg = -1;
 bool g_lastPadHeld = false;
@@ -2613,6 +2737,11 @@ void MeterTick(bool padHeld) {
     }
     ReportAdrenalineHits();
     if (!dg) return;
+    if (g_exeMeter) {                            // 0.27.5: the exe's S' is the meter - mirror it, no second meter
+        g_tuning = FindTuning();
+        ExeMeterTick();
+        return;
+    }
     const BYTE *tuning = FindTuning();
     g_tuning = tuning;
     InitHudTail(tuning);                         // 0.27.2: HUD store of the meter init 0x823d7700 (once per init)
@@ -5585,7 +5714,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.4 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.5 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
@@ -5670,6 +5799,7 @@ void Start(HMODULE self) {
     RegisterLaraConditions();
     RegisterLaraStates();
     if (g_cond1046) Patch1046();
+    CheckExeMeter();                    // 0.27.5 (CHA): the chain exe's own meter S' (log: in the exe / MISSING)
     // 0.9: TU gates of the tick / start and the game input chain
     g_gatesOk = HexBytesAt(kCinematic, kCinematicHex) && HexBytesAt(kBlockGetter, kBlockGetterHex) &&
                 HexBytesAt(kBlockSetter, kBlockSetterHex) && HexBytesAt(kBlockSetterCall, kBlockSetterCallHex) &&
@@ -5742,7 +5872,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.4 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.5 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "
@@ -5756,7 +5886,8 @@ extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
            "0x822c39c8 / 0x822c79d0, doppelganger camera settings 0x822bc198 / 0x822c61d8 (DTP 21237 / 21238, mode 2 "
            "with a stand-in: TU delay / ramp + 21237's per-mode tables), camera shake TU time step 0x822af4d8, player "
            "TU time step 0x8240cf88 / 0x8240e3a0 / 0x82411850 / 0x82411c30 / 0x82419c98, infinite meter [Meter] Infinite (live, not a TU feature), camera trace TruCam.log "
-           "(read only); 0.27.1: dated log lines; 0.27.2: HUD store of the meter init 0x823d7700)";
+           "(read only); 0.27.1: dated log lines; 0.27.2: HUD store of the meter init 0x823d7700; 0.27.5: the upstream "
+           "chain exe's meter S' recognised, mirrored and held full by [Meter] Infinite)";
 }
 
 // 0.11: the TU meter object for other plugins (TruShadowCombat: condition 538, the shadow strike) - interface version

@@ -43,6 +43,34 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.5: the chain exe's own meter S' (CHA, 2026-12-10)
+
+Offline build, not installed, not played. Why (the owner, 2026-12-10, chain exe `58129c14`): "the shadow power is not
+even filled". Log of that session: `doppelganger flag 0 at the first tick: shadow-power tick does not run` - the flag comes
+from TruDlc2Player's export, which stayed 0 on the chain (fixed in TruDlc2Player 0.10), and the Lara conditions / states /
+condition 1046 were "does not match - not registered". The chain runs the TU meter itself (upstream shadow stage S'):
+condition 1046 0x7655c0 `jmp` to a cave that reads S' flags bit 0 in doppelganger mode, getter 0x123db1f (key 0x123d704,
+pointer 0x123d700), S 0x123d710 (the TU meter object's layout), P 0x123d790 (P+0x10 = max 1000.0), Lara update 0x7228ae
+-> hook_lara (S_Update only with +0x1244), the fx stage writes the HUD value [0xfae8d4] = S+8 / P+0x10. With
+TruDlc2Player 0.10 alone this plugin's own tick would start running beside S' and write the same HUD value.
+
+0.27.5: `CheckExeMeter` recognises S' from the bytes (1046 cave, getter, key + 0xc = S, key + 0x8c = P, P+0x10 > 0,
+the Lara update call no longer the PC's). Then, in doppelganger mode, the plugin does not tick its own meter: it mirrors
+S' into its meter object every tick (flags, value, start value, delay, latch, request timer, the 7 requests) - so the
+meter interface (TruShadowCombat, TruShadowHud f70-f73) and the 0.22 reticle tests see the meter that runs - and
+`[Meter] Infinite` holds S+8 at P+0x10 (the bar the exe shows). On our exe nothing changes (1046 is the PC code there).
+Start lines `0.27.5 exe meter (CHA): in the exe - condition 1046 0x007655c0 -> cave ... S 0x0123d710, P 0x0123d790 (max
+1000.0) ...` and `0.27.5 exe meter: the parts reported above as "does not match" ... belong to that exe's S' stage - in the
+exe`, or `0.27.5 exe meter: MISSING - ...`.
+
+| # | TO TEST CHA (TruShadowPower 0.27.5, with TruDlc2Player 0.10) | expected log line |
+|---|---|---|
+| T5 | start on our exe `ba0568fb`, DLC 2 hall02 | no `0.27.5` line; `doppelganger flag 1 at the first tick: shadow-power tick runs`, `tuning: ... max 1000.0`, `0.27.2 meter init HUD` - as before |
+| T6 | start on the chain `58129c14` (and stage 40 / 41) | `0.27.5 exe meter (CHA): in the exe - ...`, `doppelganger flag 1 at the first tick`, `0.27.5 exe meter: first mirror of S' 0x0123d710 (value 1000.0, ...)` |
+| T7 | chain, `[Meter] Infinite=1`, use the power with the chain's own input (S' reads its own button, upstream stage 2 / btnmap; LB / RB of this plugin start nothing there - note which button works) until the bar would drain | the bar stays full; `0.27.5 infinite meter: S' value ... -> 1000.0 (P+0x10 ...)` |
+| T8 | chain, `[Meter] Infinite=0`, power on, then off and wait | the bar drains and refills (S' rates); the 0.22 reticle lines now show S' flags (`meter flags 0x...` not always `0x000`) |
+| T9 | chain, fight in hall02 | the bar fills after use (refill); TruShadowHud `larabase f72 ... first call -> 1 (can start)` |
+
 ## 0.27.4: doppelganger camera on the upstream chain exe (PLG1, 2026-12-10)
 
 Offline build, not installed, not played. On the upstream chain exe (B289 and later) `[Camera] DoppelgangerSettings` and
