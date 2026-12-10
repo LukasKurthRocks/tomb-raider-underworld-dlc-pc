@@ -5430,6 +5430,7 @@ KOPTS_CHANGES = (
     ('0.23.50', ('Golden:LoadoutImage',), ()),   # (GS8c) golden: picture of loading-screen entry 6
     ('0.23.51', ('Cine:HoldBSkip', 'Cine:HoldBMs'), ()),   # (CSK1) module Pad HoldSkip: hold B in a cutscene
     ('0.23.53', ('Costume:IntroGuard', 'Costume:HoldRef'), ()),   # (CS2) module Costume: fix 4.1 guard, costume reference
+    ('0.23.54', ('Cine:UnlockSkip',), ()),   # (CSK3) module Pad SkipUnlock: locked cutscenes skippable after loading
 )
 
 
@@ -10756,8 +10757,9 @@ def check_02305():
         problems.append('TruMenu.cpp: kVersion must hold the 0.23.5 PAD1 part and keep "; 0.23.4 GR2 "')
     report = '\n'.join(trumenu_sources.report(CPP))
     # 0.23.6 (PAD2): + pad.stick; 0.23.20 (TL1): + pad.ring, game.status, wait.state, the game.status row and help;
-    # 0.23.51 (CSK1): + cine.holdbskip / cine.holdbms, the cine.holdbskip row and help (keys in the core's [Cine])
-    for kind, rows in (('OPTS', 1), ('ITEMS', 12), ('ROWS', 7), ('HELP', 6)):
+    # 0.23.51 (CSK1): + cine.holdbskip / cine.holdbms, the cine.holdbskip row and help (keys in the core's [Cine]);
+    # 0.23.54 (CSK3): + cine.unlockskip, its row and help (key in the core's [Cine])
+    for kind, rows in (('OPTS', 1), ('ITEMS', 13), ('ROWS', 8), ('HELP', 7)):
         if '  %s Pad: %d rows' % (kind, rows) not in report:
             problems.append('module Pad: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     core = open(CPP, encoding='utf-8').read()
@@ -14205,6 +14207,59 @@ def check_02353():
     return problems, 'CS2 (module Costume: fix 4.1 player intro reset + guard, live repair without reload)'
 
 
+def check_02354():
+    """0.23.54 (CSK3, workspace docs/Befund-CSK3-1012.md, plan docs/Befund-CSK2-1012.md 3.3 + 7): module Pad sub-module
+    SkipUnlock - a cutscene locked by +0x98 gets the game's skip once the loading is over.
+    1 kVersion starts with 0.23.54 CSK3 and keeps the 0.23.53 CS2 part.
+    2 [Cine] UnlockSkip (default 0) is a core key; module Pad reads it, item cine.unlockskip, bar row, help row,
+      sub-module SkipUnlock.
+    3 The scene is found over the 3523 class chain (no fixed intro / script list), +0x3d = in the scene, +0x98 = the lock.
+    4 Unlock only after the gate: the loading screen (game.status word), module Loading's load state, stream units in
+      state 1; the three log words unlocked / relocked / waiting for loading; the relock only for the same instance.
+    5 PadTick calls UsTick; PadShutdown relocks.
+    6 KOPTS_CHANGES 0.23.54; README TO TEST CSK3 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.54 (build CSK3' not in ver and '0.23.54 CSK3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.54 (build CSK3" or keep its part')
+    if '0.23.53 CS2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.53 CS2 part')
+    core = open(CPP, encoding='utf-8').read()
+    if '{"Cine", "UnlockSkip", "0", ' not in core:
+        problems.append('TruMenu.cpp: core key [Cine] UnlockSkip (default 0) missing (CSK3)')
+    pad = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    for need in ('OptInt(ini, "Cine", "UnlockSkip")', '{"cine.unlockskip", "bool", ', '"cine.unlockskip", "", kQbBool',
+                 '{"cine.unlockskip", "", ', '{"SkipUnlock", ', 'const DWORD kUsCineScript = 3523;',
+                 'const DWORD kUsInScene = 0x3d, kUsLock = 0x98;', 'UsChainHas(so, base)', 'g_loadState',
+                 'UsUnitsLoading(', '"unlocked"', '"relocked"', 'waiting for loading', 'UsTick();',
+                 'if (g_us.unlocked) UsRelock("shutdown");'):
+        if need not in pad: problems.append('TruMenu_Pad.cpp: %r missing (CSK3)' % need[:60])
+    for fixed in ('12097', '8003', '4483', '1780'):
+        if fixed in fn_body(pad, 'bool UsFind(') or fixed in fn_body(pad, 'void UsTick('):
+            problems.append('TruMenu_Pad.cpp: the scene must be found by the lock byte, not a fixed id (%s)' % fixed)
+    gate = fn_body(pad, 'void UsGate(')
+    if not 0 <= gate.find('UsLoadingWhy(why, sizeof(why));') < gate.find('WriteBytes('):
+        problems.append('TruMenu_Pad.cpp: UsGate must ask UsLoadingWhy before it writes +0x98')
+    why = fn_body(pad, 'void UsLoadingWhy(')
+    for need in ('StRead(&s, false);', '"loading"', 'loadFn(&loads, nullptr, nullptr, 0) == 1', 'UsUnitsLoading('):
+        if need not in why: problems.append('UsLoadingWhy: %r missing (loading screen, module Loading, units)' % need)
+    relock = fn_body(pad, 'void UsRelock(')
+    if not 0 <= relock.find('UsSame()') < relock.find('WriteBytes('):
+        problems.append('TruMenu_Pad.cpp: UsRelock must check UsSame() before it writes')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.54' for k in add}
+    if got != {'Cine:UnlockSkip'}:
+        problems.append('KOPTS_CHANGES: 0.23.54 must add Cine:UnlockSkip (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.54 - CSK3' not in readme or '\n### TO TEST 0.23.54' not in readme:
+        problems.append('README.md: section "## 0.23.54 - CSK3 ..." with "### TO TEST 0.23.54" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.54', '\n## ')
+        for k in range(1, 9):
+            if 'CSK3 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.54 must name CSK3 T%d' % k)
+    return problems, 'CSK3 (module Pad SkipUnlock: locked cutscenes skippable after the loading screen)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -16404,6 +16459,10 @@ def main(argv):
     for p in cproblems353: print('Q02353 %s' % p)
     if not cproblems353: print('ok: 0.23.53 %s' % csummary353)
     problems += cproblems353
+    cproblems354, csummary354 = check_02354()   # 0.23.54 (CSK3)
+    for p in cproblems354: print('Q02354 %s' % p)
+    if not cproblems354: print('ok: 0.23.54 %s' % csummary354)
+    problems += cproblems354
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

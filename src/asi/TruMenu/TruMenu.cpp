@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.53 (build CS2 2026-12-10, module Costume: IntroReset = fix 4.1, the player "
+const char *const kVersion = "TruMenu 0.23.54 (build CSK3 2026-12-10, module Pad: sub-module SkipUnlock - a cutscene "
+    "locked by +0x98 (001 prologue corridor, 052 ship approach) gets the game's skip once the loading screen is gone and "
+    "no unit loads, relocked at its end ([Cine] UnlockSkip default 0); before: "
+    "0.23.53 CS2 2026-12-10, module Costume: IntroReset = fix 4.1, the player "
     "intro back to [0xe7f1c4] before TruMenu's reloads + a guard ([Costume] IntroGuard 1, HoldRef 1); Repair = costume "
     "switch without reload, stale script slots re-pointed (costume.repair, session, start value 0); before: "
     "0.23.51 CSK1 2026-12-10, module Pad: sub-module HoldSkip - hold B in a "
@@ -1413,6 +1416,11 @@ const OptDef kOpts[] = {
                                "B then A, stays as it is); 0 = off"},
     {"Cine", "HoldBMs", "1000", "0.23.51 (CSK1, cine.holdbms): how long B is held for the skip, 300 .. 3000 ms (1000 = "
                                 "the game's own lock\nafter the cutscene start)"},
+    // 0.23.54 (CSK3): read by module Pad (sub-module SkipUnlock, TruMenu_Pad.cpp); a core key so it stays in [Cine]
+    {"Cine", "UnlockSkip", "0", "0.23.54 (CSK3, cine.unlockskip, module Pad): 1 = a cutscene the game locks (+0x98 = 1: "
+                                "001 prologue corridor,\n052 ship approach) gets the game's skip dialog (B then A, "
+                                "HoldBSkip) once the loading screen is gone\nand no unit loads; locked again at its end "
+                                "(RAM only); 0 = off (start value, not decided)"},
     // 0.22.16 game settings page: TruMenu's own subtitle look (the bar / sub.* items write these keys; applied at the start)
     {"Settings", "SubShow", "1", "0.22.16 (sub.show): 1 = subtitles drawn; 0 = TruMenu hides them (line call 0x583eb6)"},
     {"Settings", "SubSize", "0.6", "0.22.16 (sub.size): subtitle text scale 0.3 .. 1.5, the game's is 0.6 (line step\n"

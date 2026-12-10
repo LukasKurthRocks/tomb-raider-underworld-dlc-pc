@@ -2973,6 +2973,54 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.54 - CSK3: locked cutscenes get the game's skip once the loading is over (2026-12-10)
+
+Built on 0.23.53 into the workspace folder `local_results/csk3_1012/build` (not installed, not played; md5 in the
+workspace `docs\Befund-CSK3-1012.md`, plan and live probe in `docs\Befund-CSK2-1012.md` sections 3.3 and 7). Module Pad,
+new sub-module SkipUnlock.
+
+Why: two scenes of the main game lock the skip in their data - the subclass bool +0x98 of cinematic_object 3523 is 1
+inline in 12097 (`001_pro_corridor`, prologue, intro 4483) and 8003 (`052_med_shipapproach`, intro 1780); the DLCs have
+none. 3523 f6 opens the skip dialog 3581 only with +0x98 == 0. Live probe 2026-12-10 11:55 (TruLink, no build): the byte
+of 001 written to 0 by hand -> B, A -> "Skipping Cine, A was pressed", the same end path, terrain and save as without the
+skip. The owner: wait for the loading screen at most - that is what it is for. 001 starts under the loading screen;
+052 is itself the cover of the `l1_ship_exterior` load ("hiding L1_seatop, waiting for shipexterior to load.").
+
+What changed:
+- **`[Cine] UnlockSkip`** (`cine.unlockskip`, default 0 = start value, not decided; bar page of module Pad, row "Unlock
+  locked cutscenes"). A core key of `[Cine]`, read by module Pad.
+- While the cinematic test (tru+0x53f00) is true, at most every 250 ms (once a second after 8 scans without a scene):
+  the running scene = the instance whose script class chain holds 3523 (IsA 0x5749e0: type -> root +8 -> base type
+  +0x18) and whose data byte +0x3d is 1. No fixed list: every scene with +0x98 == 1 counts.
+- The gate (the owner's rule): +0x98 1 -> 0 only when the loading screen is gone (game.status word not `loading` /
+  `stuck`), module Loading runs no load (`g_loadState`) and no stream unit is in state 1 (loading). Otherwise one line
+  `waiting for loading - <reason>` per new reason. The game's own 1.0 s skip clock stays; no time limit of our own.
+- Then the game's skip works as in any scene: B then A, and `[Cine] HoldBSkip` (0.23.51) without a change.
+- Relocked (0 -> 1) when +0x3d goes 0 (Cine_End ran, also after a skip), the cinematic test ends, the unit changes, the
+  switch goes off or at the unload - only when the instance still has the same script object and data block.
+- One line `[Cine] UnlockSkip: ...` per step: `is locked`, `waiting for loading`, `unlocked`, `relocked`.
+- Not covered: Bink films; scenes of other scripts than 3523; whether a checkpoint save at Cine_End stores +0x98 (the
+  relock comes up to 250 ms later).
+
+### TO TEST 0.23.54
+
+Read TruMenu.log after the session's "loaded" line; `menu log.script 1` (the loading screen lines), then
+`menu cine.unlockskip 1`.
+
+- [ ] CSK3 T1 start line `0.23.54 module Pad, sub-module SkipUnlock: [Cine] UnlockSkip 1`; `menu menu.modules` names
+      SkipUnlock
+- [ ] CSK3 T2 (CSK2 T1 again) `cine.unlockskip 0`, new game, scene 001: B gives **no** dialog (the game's lock); no
+      UnlockSkip line
+- [ ] CSK3 T3 `cine.unlockskip 1`, new game, scene 001: `intro 4483 ... is locked`, maybe `waiting for loading - ...`,
+      then `unlocked - +0x98 1 -> 0`; B, A: "Skipping Cine, A was pressed"; then `relocked (scene ended (+0x3d 0))`
+- [ ] CSK3 T4 as T3 with `cine.holdbskip 1`: hold B, the circle fills, skip (CSK1 + CSK3)
+- [ ] CSK3 T5 after T3: Lara in the corridor, walk a few steps (terrain as without the skip, CSK2 section 7)
+- [ ] CSK3 T6 save after Baldr's grave, scene 052: `waiting for loading - 1 stream unit(s) loading: l1_ship_exterior`
+      until it is loaded, then `unlocked`; B, A early: Lara on board, no fall, autosave and chapter text (CSK2 T4)
+- [ ] CSK3 T7 a free scene (e.g. the DLC 1 intro): no UnlockSkip line at all, B then A as before
+- [ ] CSK3 T8 `cine.unlockskip 0` while a locked scene waits or is unlocked: `relocked (cine.unlockskip 0)` or nothing
+      written; the scene is locked again
+
 ## 0.23.53 - CS2: module Costume - no fatal box after a costume switch + reload, switch without reload (2026-12-10)
 
 Built on 0.23.51 (0.23.52 is a parallel build on another branch) into the workspace folder `local_results/cs2_1012/build`

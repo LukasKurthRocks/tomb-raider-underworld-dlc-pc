@@ -1720,6 +1720,246 @@ bool RunWaitState(const char *arg, char *o, size_t n) {
     }
 }
 
+// ---- sub-module SkipUnlock (0.23.54, CSK3): locked cutscenes get the game's skip once the loading is over ----
+// Two scenes of the main game switch the skip off in their data: the subclass bool +0x98 ("no skip", Symbol 5986) of
+// cinematic_object 3523 is 1 inline in 12097 (001_pro_corridor, prologue) and 8003 (052_med_shipapproach); the DLCs
+// have none (workspace docs\Befund-CSK2-1012.md section 1). 3523 f6 opens the skip dialog 3581 only with +0x98 == 0.
+// SkipUnlock finds the running scene (an instance whose script class chain holds 3523 and whose data byte +0x3d "in the
+// scene" is 1; class chain as IsA 0x5749e0: type -> root +8 -> base type +0x18) and, when its +0x98 is 1, writes 0
+// there (RAM only, this instance) - but only when the loading screen is gone (sub-module Status: the state word is not
+// "loading" / "stuck"), module Loading runs no load and no stream unit is loading (table 0xdbab40, state byte 1). Why
+// (the owner, 2026-12-10): "Muesste man nicht hoechstens auf den Ladebildschirm warten?" - 001 starts under the loading
+// screen; 052 is itself the cover of the l1_ship_exterior load ("hiding L1_seatop, waiting for shipexterior to load.").
+// The game's 1.0 s skip clock stays; then B then A (and HoldSkip) work as in any scene (live 2026-12-10 11:55, the byte
+// written by hand: "Skipping Cine, A was pressed", terrain and save as without the skip). Back to 1 when +0x3d goes 0
+// (Cine_End ran), the cinematic test ends, the unit changes or the switch goes off - only when the instance still has the
+// same script object and data. One [Cine] UnlockSkip line per scene for: locked, waiting for loading, unlocked, relocked.
+const DWORD kUsInstFirst = 0x00d98d54;        // first instance, +8 next (core kFirstInstance)
+const DWORD kUsUnits = 0x00dbab40, kUsUnitsEnd = 0x00dbc640, kUsUnitStride = 0xd8;   // +4 state byte (1 loading, 2
+                                                                                     // loaded), +0xc name (ENGINE)
+const DWORD kUsScriptTypeVt = 0x0084e4d4;     // runtime ScriptType (core kS5ScrObjVt)
+const DWORD kUsCineScript = 3523;             // cinematic_object (generalbank)
+const DWORD kUsInScene = 0x3d, kUsLock = 0x98;   // data bytes: 1 from Cine_Start to Cine_End; 1 = the skip is locked
+const DWORD kUsPollMs = 250, kUsSlowPollMs = 1000;
+const LONG kUsFastScans = 8;                  // instance scans at 250 ms per cinematic, then once a second
+volatile LONG g_usWant = 0;                   // [Cine] UnlockSkip
+volatile LONG g_usUnlocks = 0;                // scenes unlocked since the start
+struct UsScene {
+    DWORD inst, so, data, found, waitAt;      // the scene's instance, script object, data block; tick found / waiting since
+    LONG intro, scans;                        // its intro id; instance scans in this cinematic
+    WORD cls;                                 // its own class Symbol (root +8)
+    bool locked, unlocked;                    // +0x98 was 1 when found; TruMenu wrote 0
+    char unit[48], why[160];                  // the unit at the find; the last "waiting for loading" reason
+};
+UsScene g_us = {};                            // game thread only
+char g_usLast[240] = "none yet";
+
+void UsNote(int level, const char *text) {
+    strncpy_s(g_usLast, sizeof(g_usLast), text, _TRUNCATE);
+    Log(level, "[Cine] UnlockSkip: %s", text);
+}
+// the script class chain of so holds the runtime ScriptType base
+bool UsChainHas(DWORD so, DWORD base) {
+    DWORD type = 0;
+    if (!ReadDword(so + 8, &type)) return false;
+    for (int depth = 0; type && depth < 16; ++depth) {
+        DWORD vt = 0, root = 0;
+        if (!ReadDword(type, &vt) || vt != kUsScriptTypeVt) return false;
+        if (type == base) return true;
+        if (!ReadDword(type + 8, &root) || !root || !ReadDword(root + 0x18, &type)) return false;
+    }
+    return false;
+}
+// the scene's instance still has the same script object and data block
+bool UsSame() {
+    DWORD so = 0, data = 0;
+    return g_us.inst && ReadDword(g_us.inst + 0x60, &so) && so == g_us.so && ReadDword(so + 0xc, &data) &&
+           data == g_us.data;
+}
+// the running scene: an instance of a 3523 class with +0x3d == 1 (false = none)
+bool UsFind(DWORD base) {
+    DWORD inst = 0;
+    ReadDword(kUsInstFirst, &inst);
+    for (int guard = 0; inst && guard < 4096; ++guard) {
+        DWORD so = 0, data = 0, next = 0;
+        BYTE in = 0;
+        if (ReadDword(inst + 0x60, &so) && so && ReadDword(so + 0xc, &data) && data &&
+            ReadByte(data + kUsInScene, &in) && in == 1 && UsChainHas(so, base)) {
+            DWORD intro = 0, type = 0, root = 0;
+            WORD cls = 0;
+            ReadDword(inst + 0x58, &intro);
+            if (ReadDword(so + 8, &type) && type && ReadDword(type + 8, &root) && root) ReadWord(root + 8, &cls);
+            g_us.inst = inst;
+            g_us.so = so;
+            g_us.data = data;
+            g_us.intro = static_cast<LONG>(intro);
+            g_us.cls = cls;
+            return true;
+        }
+        if (!ReadDword(inst + 8, &next)) return false;
+        inst = next;
+    }
+    return false;
+}
+// the stream units in state 1 (loading), names into o; the count
+int UsUnitsLoading(char *o, size_t n) {
+    int count = 0;
+    o[0] = 0;
+    for (DWORD e = kUsUnits; e < kUsUnitsEnd; e += kUsUnitStride) {
+        BYTE state = 0;
+        if (!ReadByte(e + 4, &state) || state != 1) continue;
+        char name[48];
+        if (!ReadString(e + 0xc, name, sizeof(name)) || !name[0]) strncpy_s(name, sizeof(name), "?", _TRUNCATE);
+        const size_t used = strlen(o);
+        Out(o + used, n - used, "%s%s", count ? ", " : "", name);
+        ++count;
+    }
+    return count;
+}
+// why the lock stays now ("" = the loading is over); the reuse of game.status and module Loading's load state
+void UsLoadingWhy(char *o, size_t n) {
+    o[0] = 0;
+    StNow s;
+    StRead(&s, false);
+    if (!strcmp(s.word, "loading") || !strcmp(s.word, "stuck")) {
+        Out(o, n, "loading screen (game.status %s: main state %lu, loading screen %s by %s)", s.word, s.state,
+            s.load == 1 ? "shown" : s.load == 0 ? "off" : "?", s.loadBy);
+        return;
+    }
+    int (*const loadFn)(LONG *, DWORD *, char *, size_t) = g_loadState;
+    LONG loads = 0;
+    if (loadFn && loadFn(&loads, nullptr, nullptr, 0) == 1) {
+        Out(o, n, "a load runs (module Loading, load %ld)", loads);
+        return;
+    }
+    char names[112];
+    const int units = UsUnitsLoading(names, sizeof(names));
+    if (units) Out(o, n, "%d stream unit(s) loading: %s", units, names);
+}
+void UsReset() {
+    const LONG scans = g_us.scans;
+    g_us = {};
+    g_us.scans = scans;
+}
+// the byte back to 1 (only the same instance, only when it is still 0)
+void UsRelock(const char *reason) {
+    char line[240];
+    BYTE lock = 0xff;
+    if (!UsSame() || !ReadByte(g_us.data + kUsLock, &lock)) {
+        Out(line, sizeof(line), "intro %ld: relock skipped (%s) - the instance has another script object / data now (unit "
+            "gone?)", g_us.intro, reason);
+        UsNote(0, line);
+        return;
+    }
+    if (lock != 0) {
+        Out(line, sizeof(line), "intro %ld: relock not needed (%s) - +0x98 is %u already", g_us.intro, reason, lock);
+        UsNote(1, line);
+        return;
+    }
+    const BYTE one = 1;
+    const bool ok = WriteBytes(g_us.data + kUsLock, &one, 1);
+    Out(line, sizeof(line), "intro %ld (class sym %u, unit %s) %s (%s) - +0x98 0 -> 1 at 0x%08lx", g_us.intro, g_us.cls,
+        g_us.unit[0] ? g_us.unit : "-", ok ? "relocked" : "relock FAILED (write)", reason, g_us.data + kUsLock);
+    UsNote(ok ? 1 : 0, line);
+}
+// a locked scene: wait for the loading, then write 0
+void UsGate(DWORD now) {
+    char why[160], line[240];
+    UsLoadingWhy(why, sizeof(why));
+    if (why[0]) {
+        if (!strcmp(why, g_us.why)) return;
+        strncpy_s(g_us.why, sizeof(g_us.why), why, _TRUNCATE);
+        if (!g_us.waitAt) g_us.waitAt = now ? now : 1;
+        Out(line, sizeof(line), "intro %ld: waiting for loading - %s (%lu ms after the find)", g_us.intro, why,
+            now - g_us.found);
+        UsNote(1, line);
+        return;
+    }
+    BYTE lock = 0;
+    if (!ReadByte(g_us.data + kUsLock, &lock) || lock != 1) {
+        Out(line, sizeof(line), "intro %ld: +0x98 is %u now - not written", g_us.intro, lock);
+        UsNote(1, line);
+        g_us.locked = false;
+        return;
+    }
+    const BYTE zero = 0;
+    const bool ok = WriteBytes(g_us.data + kUsLock, &zero, 1);
+    g_us.unlocked = ok;
+    if (ok) InterlockedIncrement(&g_usUnlocks);
+    Out(line, sizeof(line), "intro %ld (class sym %u, unit %s) %s - +0x98 1 -> 0 at 0x%08lx, %lu ms after the find (%s)",
+        g_us.intro, g_us.cls, g_us.unit[0] ? g_us.unit : "-", ok ? "unlocked" : "unlock FAILED (write)",
+        g_us.data + kUsLock, now - g_us.found, g_us.waitAt ? "waited for loading" : "no wait");
+    UsNote(ok ? 1 : 0, line);
+}
+// a known scene: its end (relock) or its gate
+void UsFollow(DWORD now) {
+    BYTE in = 0;
+    char unit[48];
+    CurrentUnit(unit, sizeof(unit));
+    const char *end = !UsSame() ? "instance changed" : !ReadByte(g_us.data + kUsInScene, &in) || in != 1 ?
+                      "scene ended (+0x3d 0)" : !CinematicNow() ? "cinematic test false" :
+                      _stricmp(unit, g_us.unit) ? "unit changed" : nullptr;
+    if (end) {
+        if (g_us.unlocked) UsRelock(end);
+        else if (g_us.locked) {
+            char line[200];
+            Out(line, sizeof(line), "intro %ld: %s while waiting for loading - never unlocked", g_us.intro, end);
+            UsNote(1, line);
+        }
+        UsReset();
+        return;
+    }
+    if (g_us.locked && !g_us.unlocked) UsGate(now);
+}
+// game thread (module tick)
+void UsTick() {
+    static DWORD last = 0;
+    const DWORD now = GetTickCount();
+    const DWORD every = g_us.inst || g_us.scans < kUsFastScans ? kUsPollMs : kUsSlowPollMs;
+    if (now - last < every) return;
+    last = now;
+    if (!g_usWant) {
+        if (g_us.unlocked) UsRelock("cine.unlockskip 0");
+        if (g_us.inst || g_us.scans) g_us = {};
+        return;
+    }
+    if (g_us.inst) { UsFollow(now); return; }
+    if (!CinematicNow()) { g_us.scans = 0; return; }
+    if (g_us.scans < 0) return;               // this cinematic's scene is decided (not locked)
+    const DWORD base = S5ScriptObject(kUsCineScript);
+    if (!base) return;
+    ++g_us.scans;
+    if (!UsFind(base)) return;
+    g_us.found = now ? now : 1;
+    CurrentUnit(g_us.unit, sizeof(g_us.unit));
+    BYTE lock = 0;
+    ReadByte(g_us.data + kUsLock, &lock);
+    if (lock != 1) {                          // a free scene: nothing to do until the cinematic ends
+        g_us = {};
+        g_us.scans = -1;
+        return;
+    }
+    g_us.locked = true;
+    char line[240];
+    Out(line, sizeof(line), "intro %ld (class sym %u, unit %s, data 0x%08lx) is locked (+0x98 = 1)", g_us.intro, g_us.cls,
+        g_us.unit[0] ? g_us.unit : "-", g_us.data);
+    UsNote(1, line);
+    UsGate(now);
+}
+void ValUnlockSkip(char *o, size_t n) {
+    Out(o, n, "%ld (%ld unlocked; last: %s)", static_cast<LONG>(g_usWant), static_cast<LONG>(g_usUnlocks), g_usLast);
+}
+bool RunUnlockSkip(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_usWant != 0);
+    InterlockedExchange(&g_usWant, on ? 1 : 0);
+    IniKeepInt("Cine", "UnlockSkip", on ? 1 : 0);
+    Log(1, "[Cine] cine.unlockskip %d: [Cine] UnlockSkip=%d written (locked cutscenes get the game's skip after the "
+        "loading)", on ? 1 : 0, on ? 1 : 0);
+    Out(o, n, "cine.unlockskip %d (1 = a locked cutscene gets the game's skip dialog once the loading screen is gone and no "
+        "unit loads; [Cine] UnlockSkip=%d written)", on ? 1 : 0, on ? 1 : 0);
+    return true;
+}
+
 // ---- module calls ----
 void PadReadOptions(const char *ini) {
     LONG v = OptInt(ini, "Pad", "LogReal");
@@ -1729,6 +1969,7 @@ void PadReadOptions(const char *ini) {
     LONG ms = OptInt(ini, "Cine", "HoldBMs");
     if (ms < kHsMsMin || ms > kHsMsMax) ms = kHsMsDefault;
     InterlockedExchange(&g_hsMs, ms);
+    InterlockedExchange(&g_usWant, OptInt(ini, "Cine", "UnlockSkip") ? 1 : 0);   // 0.23.54 (CSK3)
 }
 void PadStart() {
     MmChecks();
@@ -1742,6 +1983,8 @@ void PadStart() {
     g_cineHoldDraw = HsDraw;
     Log(1, "0.23.51 module Pad, sub-module HoldSkip: [Cine] HoldBSkip %ld, HoldBMs %ld (hold B in a cutscene = A on the "
         "pad path after the circle; the game's B then A unchanged)", static_cast<LONG>(g_hsWant), static_cast<LONG>(g_hsMs));
+    Log(1, "0.23.54 module Pad, sub-module SkipUnlock: [Cine] UnlockSkip %ld (a cutscene locked by +0x98 gets the game's "
+        "skip once the loading screen is gone and no unit loads; relocked at its end)", static_cast<LONG>(g_usWant));
     const int misses = RingDegMisses();
     Log(misses ? 0 : 1, "0.23.6 module Pad: pad.press / pad.seq / pad.stick mix into PadHook after the real XInputGetState; "
         "[Pad] LogReal %ld; game.mainmenu %s (B on the player-status screen needs log.script, now %ld); 0.23.20 game.status / "
@@ -1753,8 +1996,10 @@ void PadTick() {
     MmWatchTick();
     MbTick();
     StTick();                                 // 0.23.20 (TL1): [Status] line per change of the state word
+    UsTick();                                 // 0.23.54 (CSK3): sub-module SkipUnlock
 }
 void PadShutdown() {
+    if (g_us.unlocked) UsRelock("shutdown");  // 0.23.54 (CSK3): the scene's own value back
     InterlockedExchange(&g_stOn, 0);
     g_frameStatus = nullptr;
     g_loadScreen = nullptr;                   // 0.23.43 (LDB1b)
@@ -1774,10 +2019,11 @@ bool PadItemWhy(const char *id, char *why, size_t n) {
     return true;
 }
 void PadModuleState(char *o, size_t n) {
-    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s, Status %s, HoldSkip %s (%ld ms, %ld skips)",
-        g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle", static_cast<LONG>(g_logReal), g_mmOk ? "ok" : g_mmWhy,
-        g_stOn ? (g_scriptLog ? "ok" : "ok (loading screen needs log.script)") : "off", g_hsWant ? "on" : "off",
-        static_cast<LONG>(g_hsMs), static_cast<LONG>(g_hsSkips));
+    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s, Status %s, HoldSkip %s (%ld ms, %ld skips), SkipUnlock %s "
+        "(%ld unlocked)", g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle", static_cast<LONG>(g_logReal),
+        g_mmOk ? "ok" : g_mmWhy, g_stOn ? (g_scriptLog ? "ok" : "ok (loading screen needs log.script)") : "off",
+        g_hsWant ? "on" : "off", static_cast<LONG>(g_hsMs), static_cast<LONG>(g_hsSkips), g_usWant ? "on" : "off",
+        static_cast<LONG>(g_usUnlocks));
 }
 
 }  // namespace
@@ -1840,6 +2086,10 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
      false, ValHoldBSkip, RunHoldBSkip},
     {"cine.holdbms", "int", "0.23.51 (CSK1) [Cine] HoldBMs <300 .. 3000>: how long B is held for cine.holdbskip "
                             "(default 1000)", false, ValHoldBMs, RunHoldBMs},
+    {"cine.unlockskip", "bool", "0.23.54 (CSK3) [Cine] UnlockSkip: a cutscene the game locks (+0x98 = 1: 001 prologue "
+                                "corridor, 052 ship approach) gets the game's skip dialog (B then A, HoldBSkip) once the "
+                                "loading screen is gone and no unit loads; relocked at its end; RAM only",
+     false, ValUnlockSkip, RunUnlockSkip},
 };
 const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
     // pad.press / pad.seq have no row: the bar is open while a row runs, and an open bar refuses them (TruLink only)
@@ -1853,6 +2103,7 @@ const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
      kQfConfirm},
     {"Szene: B halten = \303\274berspringen", "Cutscene: hold B = skip", "cine.holdbskip", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
+    {"Gesperrte Szenen freigeben", "Unlock locked cutscenes", "cine.unlockskip", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
 };
 const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
     // (help rows hold at most 60 characters per language)
@@ -1865,6 +2116,7 @@ const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
     {"game.status", "", "Nur lesen: Men\303\274 / Film / Laden / Level, Ladebild, Lara|Read only: menu / film / loading / "
                         "level, loading screen"},
     {"cine.holdbskip", "", "B halten, Kreis voll: A dr\303\274cken = Szene weg|Hold B, circle full: A = cutscene skipped"},
+    {"cine.unlockskip", "", "Gesperrte Szene nach dem Laden mit B, A weg|Locked cutscene: B, A skips after loading"},
 };
 const TmSub kPadSubs[] = {
     {"Press", "Tastendruck simulieren (pad.press, pad.seq)", "Simulated press (pad.press, pad.seq)"},
@@ -1875,6 +2127,7 @@ const TmSub kPadSubs[] = {
     {"Status", "Spielzustand lesen und abwarten (game.status, wait.state)", "Game state, read and waited for (game.status, "
                                                                            "wait.state)"},
     {"HoldSkip", "Szene \303\274berspringen mit B halten (cine.holdbskip)", "Skip a cutscene by holding B (cine.holdbskip)"},
+    {"SkipUnlock", "Gesperrte Szenen freigeben (cine.unlockskip)", "Unlock locked cutscenes (cine.unlockskip)"},
 };
 const TmModule kPadModule = {
     "Pad", "Pad-Simulation", "Pad simulation",
