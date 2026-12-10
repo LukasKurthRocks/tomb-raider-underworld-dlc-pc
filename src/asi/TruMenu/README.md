@@ -2973,6 +2973,51 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.50 - GS8c: golden shotgun - a picture for entry 6 of the loading screen's weapon menu (2026-12-10)
+
+Built on 0.23.49 into the workspace folder `local_results/gs8c_1012/build` (not installed, not played; md5 in the
+workspace `docs\Befund-GS8b-1012.md`, section GS8c). Module Golden, sub-module Unlock.
+
+Why (the owner, 2026-12-10): "the golden shotgun is in the menu without a picture" - the weapon choice of the loading
+screen (generalbank 8:6) lists it as entry 6 since 0.23.26, but shows no picture when it has the focus.
+
+What the data says (static, generalbank 8:6 of the installed tree): the menu items (8:88) hold no picture. The six
+weapon pictures are bitmap members (8:86, size 0.2 x 0.2, colour 0x00ffffff = invisible, the picture by name): m66
+`loading_rifle`, m67 `loading_shotgun`, m68 `loading_speargun`, m69 `loading_uzi`, m70 `loading_rifle` (a second copy),
+m71 `loading_tranq`. 8:6 f13 (focus in) / f14 (focus out) ask each item and play one colour timeline per item (8:83,
+path [picture, 305], 0.25 s from 0x00ffffff to 0xffffffff or back). The golden item m55 (+504) has no such block. Item
+m59 (+536, name 368) has one (timelines m135 / m136, both on m70), but it is not in the menu's list, so it never gets
+the focus.
+
+What changed:
+- **`[Golden] LoadoutImage`** (`golden.loadimage`, default 1): the item operand of m59's blocks in f13 (+0x12fc) and f14
+  (+0x1ae0) becomes m55 (`0x0f000218` -> `0x0f0001f8`), and m70's picture name pointer (init +0xf41c) points to m67's
+  name `loading_shotgun` (+0x11200): the golden entry fades in its own bitmap m70 with the shotgun's picture (the
+  fallback). Mode 1 then sets m70's texture to 7036 (the golden HUD symbol, 128 x 64) per new loading screen when 7036
+  is in the texture hash `[0xc56fdc]`, height = width / 2 (the texture's 2 : 1). 2 = the shotgun's picture only, 0 = the
+  original words. 24 context words checked (both blocks, both timeline paths [380, 305], both name strings, m70's other
+  pointers); other words = one line, nothing written. Written only with our 6-entry list and while no loading screen is
+  open (the name is read when the screen is built). Lines `[Golden] loading-screen picture ...` and
+  `[Golden] loading screen 0x...: picture of entry 6 - ...`.
+
+### TO TEST 0.23.50
+
+Read TruMenu.log after the session's "loaded" line. Golden shotgun unlocked (or `[Golden] Unlocked=1`), `golden.loadmenu`
+on.
+
+- [ ] GS8c T1 log after start / first loading screen closed: `[Golden] loading-screen picture (8:6 f13 +0x12fc, f14
+      +0x1ae0, m70 name +0xf41c): entry 6 fades in m70 = loading_shotgun ...`; no "neither the original nor ours" line
+- [ ] GS8c T2 next loading screen ("Lara's shadow" weapon choice): focus on entry 6 (golden shotgun) -> a picture fades
+      in (screenshot); log `[Golden] loading screen 0x...: picture of entry 6 - m70 texture <n> -> 7036, size w x w/2`
+      or `7036 not loaded - shotgun picture` (then the shotgun's picture shows)
+- [ ] GS8c T3 focus from entry 6 to entry 5 and back: the golden picture fades out, the other in (no two pictures at
+      once); the other five entries show their own pictures as before (screenshot of each)
+- [ ] GS8c T4 choose entry 6: the level starts with the golden shotgun (`[0xe7f204] ... = the golden shotgun chosen`) -
+      as 0.23.26, unchanged
+- [ ] GS8c T5 `menu golden.loadimage 2`, next loading screen: entry 6 shows the shotgun's picture (no 7036 line)
+- [ ] GS8c T6 `menu golden.loadimage 0`, next loading screen: entry 6 without picture as before; log `back to the
+      original words`; `menu golden.loadimage 1` back
+
 ## 0.23.49 - GS8b: golden shotgun - shells with the give, PDA entries while owned, PDA inventory entry 8 (2026-12-10)
 
 Built on 0.23.48 into the workspace folder `local_results/gs8b_1012/build` (not installed, not played; md5 in the

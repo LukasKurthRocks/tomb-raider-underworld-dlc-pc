@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.49 (build GS8b 2026-12-10, golden shotgun: a give brings shells along "
+const char *const kVersion = "TruMenu 0.23.50 (build GS8c 2026-12-10, golden shotgun: a picture for entry 6 of the "
+    "loading screen's weapon menu ([Golden] LoadoutImage 1 = texture 7036 when loaded, else the shotgun's picture; the "
+    "unused item m59's focus blocks of 8:6 f13 / f14 serve the golden item); before: "
+    "0.23.49 GS8b 2026-12-10, golden shotgun: a give brings shells along "
     "([Golden] GiveAmmo 1 = an empty type-1 reserve gets MaxAmmo), the PDA lists it once it is in a slot ([Golden] "
     "PdaOwned), PDA inventory entry 8 ([Golden] PdaPage2, B5); before: "
     "0.23.48 CPX1 2026-12-10, cp.jump / ccp.go into another DLC first run that "

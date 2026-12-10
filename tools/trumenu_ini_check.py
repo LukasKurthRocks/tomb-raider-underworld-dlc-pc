@@ -5427,6 +5427,7 @@ KOPTS_CHANGES = (
     ('0.23.47', ('CamScene:Log', 'CamScene:Repair'), ()),   # (CAM2b) module Camera: camera after a scene (gamebase f54)
     ('0.23.48', ('Chapter:CrossDlcStart',), ()),   # (CPX1) cross-DLC cp.jump / ccp.go through the DLC start
     ('0.23.49', ('Golden:GiveAmmo', 'Golden:PdaOwned', 'Golden:PdaPage2'), ()),   # (GS8b) golden: ammo, PDA owned, B5
+    ('0.23.50', ('Golden:LoadoutImage',), ()),   # (GS8c) golden: picture of loading-screen entry 6
 )
 
 
@@ -14047,6 +14048,55 @@ def check_02349():
     return problems, 'GS8b (golden: ammo with the give, PDA entries while owned, PDA inventory entry 8)'
 
 
+def check_02350():
+    """0.23.50 (GS8c, workspace docs/Befund-GS8b-1012.md section GS8c): module Golden - picture of loading-screen entry 6.
+    1 kVersion starts with 0.23.50 GS8c and keeps the 0.23.49 GS8b part.
+    2 The words: f13 +0x12fc / f14 +0x1ae0 item operand m59 0x0f000218 <-> m55 0x0f0001f8, m70 name +0xf41c ->
+      loading_shotgun +0x11200; the context table holds both timeline paths [380, 305] and both name strings.
+    3 LiApply checks the words (LiState) before it writes and waits while a loading screen is open; LmTick calls it.
+    4 LiPictureTick: only mode 1 and our words, six weapon bitmaps at [handle+0xc], TexLoaded(7036) before the write;
+      GoldenTick runs it before the relic part returns.
+    5 [Golden] LoadoutImage (default 1), item, bar row, help row; KOPTS_CHANGES 0.23.50; README TO TEST GS8c T1 - T6."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.50 (build GS8c' not in ver and '0.23.50 GS8c ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.50 (build GS8c" or keep its part')
+    if '0.23.49 GS8b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.49 GS8b part')
+    golden = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    for need in ('const DWORD kLiF13Item = 0x12fc, kLiF14Item = 0x1ae0, kLiName70 = 0xf41c, kLiNameShotgun = 0x11200,',
+                 'const DWORD kLiItemM59 = 0x0f000218, kLiItemM55 = 0x0f0001f8;',
+                 '{0x10b18, 0x0131017c}, {0x10b28, 0x0131017c},', '{0x1324, 0x0f0004c4},', '{0x1b08, 0x0f0004cc},',
+                 '{0x11208, 0x746f6873}', '{0x11248, 0x6c666972}',
+                 '{"Golden", "LoadoutImage", "1", ', 'OptInt(ini, "Golden", "LoadoutImage")',
+                 '{"golden.loadimage", "action", ', '"golden.loadimage", "", kQbAction', '{"golden.loadimage", "", '):
+        if need not in golden: problems.append('TruMenu_Golden.cpp: %r missing (GS8c)' % need[:60])
+    apply = fn_body(golden, 'void LiApply(')
+    if not 0 <= apply.find('LiState(data)') < apply.find('g_lsHandle) return;') < apply.find('LiWrite(data, want)'):
+        problems.append('TruMenu_Golden.cpp: LiApply must check the words and wait for a closed loading screen first')
+    if 'LiApply(data, st == 1);' not in fn_body(golden, 'void LmTick('):
+        problems.append('TruMenu_Golden.cpp: LmTick must call LiApply')
+    pic = fn_body(golden, 'void LiPictureTick(')
+    if not 0 <= pic.find('g_liMode != 1 || g_liOn != 1') < pic.find('RgBitmap(') < pic.find('TexLoaded(') < \
+            pic.find('BitmapTexture('):
+        problems.append('TruMenu_Golden.cpp: LiPictureTick must check mode, words, bitmaps and TexLoaded before the write')
+    tick = fn_body(golden, 'void GoldenTick(')
+    if not 0 <= tick.find('LiPictureTick();') < tick.find('if (!g_goldenOn'):
+        problems.append('TruMenu_Golden.cpp: GoldenTick must run LiPictureTick before the relic part returns')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.50' for k in add}
+    if got != {'Golden:LoadoutImage'}:
+        problems.append('KOPTS_CHANGES: 0.23.50 must add Golden:LoadoutImage (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.50 - GS8c' not in readme or '\n### TO TEST 0.23.50' not in readme:
+        problems.append('README.md: section "## 0.23.50 - GS8c ..." with "### TO TEST 0.23.50" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.50', '\n## ')
+        for k in range(1, 7):
+            if 'GS8c T%d' % k not in test: problems.append('README.md: TO TEST 0.23.50 must name GS8c T%d' % k)
+    return problems, 'GS8c (golden: picture of loading-screen entry 6)'
+
+
 def check_02283():
     """0.22.83 (M44e-3): kVersion starts with 0.22.83 and keeps 0.22.82.
     1 Continue: As2InMainMenu takes front end 3 or (4 and ContinueFrontEnd4) with state 10 and logs every gate
@@ -16234,6 +16284,10 @@ def main(argv):
     for p in cproblems349: print('Q02349 %s' % p)
     if not cproblems349: print('ok: 0.23.49 %s' % csummary349)
     problems += cproblems349
+    cproblems350, csummary350 = check_02350()   # 0.23.50 (GS8c)
+    for p in cproblems350: print('Q02350 %s' % p)
+    if not cproblems350: print('ok: 0.23.50 %s' % csummary350)
+    problems += cproblems350
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

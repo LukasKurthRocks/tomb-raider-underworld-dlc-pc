@@ -340,7 +340,9 @@ void PaTick();                               // 0.23.26 (GS8 B4): PDA ammo of en
 void Wp8Tick();                              // 0.23.49 (GS8b 4, B5): PDA inventory list entry 8
 void LmTick();                               // 0.23.26 (GS8 B6): loading-screen weapon menu 8:6
 void LsWatchTick();                          // 0.23.26 (GS8 B6): loading-screen instance watch (read only)
-void GrNotePause();                          // 0.23.2 (GR1), section "golden.reset" below
+void LiApply(DWORD data, bool listOurs);     // 0.23.50 (GS8c): picture of loading-screen entry 6 (words)
+void LiPictureTick();                        // 0.23.50 (GS8c): texture 7036 per new loading screen
+void GrNotePause();                         // 0.23.2 (GR1), section "golden.reset" below
 void GrAfterReload(DWORD now);
 bool UstOpen(const char *why);               // 0.23.3 (UX2), section "sub-module UnlockStyle" below
 void UstApply23339(DWORD bytes);
@@ -388,6 +390,7 @@ void GoldenTick() {
     Wp8Tick();                               // 0.23.49 (GS8b 4, B5): [Golden] PdaPage2, once a second, PDA closed
     LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
     LsWatchTick();                           // 0.23.26 (GS8 B6): one line per loading-screen instance
+    LiPictureTick();                         // 0.23.50 (GS8c): [Golden] LoadoutImage 1, texture 7036 per new screen
     if (!g_goldenOn || !g_weaponOk || !g_slotsOk || !g_p5Ok) return;
     const DWORD now = GetTickCount();
     DWORD player = 0;
@@ -1221,6 +1224,7 @@ void LmTick() {
     LmNewSection(data, st, w);
     LmRowsApply(data, w);
     InterlockedExchange(&g_lmOn, st);
+    LiApply(data, st == 1);                  // 0.23.50 (GS8c): the picture words follow our list
     const bool want = g_lmWant && (RewardBit(kGoldenIndex) == 1 || g_goldenUnlocked);
     if ((st == 1) == want) return;
     LmBuildList();
@@ -1264,6 +1268,136 @@ void LsWatchTick() {
     if (handle && !g_lsHandle) g_lsChoiceAtNew = choice;
     if (!handle && g_lsHandle) LsNoteEnd(choice);
     g_lsHandle = handle;
+}
+
+// ---- 0.23.50 (GS8c; workspace docs\Befund-GS8b-1012.md section GS8c) ----
+// The picture of loading-screen entry 6. The weapon pictures of 8:6 are uibitmap members (class 8:86, init: position
+// 0.46 / 0.48, size 0.2 x 0.2, colour 0x00ffffff = invisible, the middle pointer = the picture name): m66 +608
+// loading_rifle, m67 +616 loading_shotgun, m68 +624 loading_speargun, m69 +632 loading_uzi, m70 +640 loading_rifle
+// (a second copy), m71 +648 loading_tranq. The menu items (8:88) hold no picture: 8:6 f13 (gain focus) / f14 (lose
+// focus) ask every item (8:88 f14 -> 8:94 f0) and play one colour timeline (8:83 f13) per item whose path is
+// [picture, 305] with the keys 0 -> 0.25 s 0x00ffffff -> 0xffffffff (f13) or back (f14). Fifteen items have such a
+// block; the golden item m55 (+504, name 16896) has none - so entry 6 shows no picture. Item m59 (+536, name 368) has
+// a block (f13 +0x12f8 .. +0x1328 timeline m135 +1220, f14 +0x1adc .. +0x1b0c timeline m136 +1228, both [380 = m70,
+// 305]) but is not in the packed list (5 entries 353 .. 357 / ours with 16896), so it never takes the focus. Sub-module
+// Unlock, golden.loadimage / [Golden] LoadoutImage: the item operand of both m59 blocks becomes m55 (0x0f000218 ->
+// 0x0f0001f8) and the picture name pointer of m70 (init +0xf41c) points to m67's name loading_shotgun (+0x11200), so
+// the golden entry fades in its own bitmap m70 with the shotgun picture (the fallback); mode 1 then sets m70's texture
+// to 7036 (the HUD symbol of the golden shotgun, 128 x 64) when it is in the texture hash, size 0.2 x 0.1 (2 : 1 as the
+// texture). Memory only, every word and context word checked, written only while no loading screen is open (the name
+// is read when the instance is built). 0 = off (the original words), 2 = the shotgun picture only.
+const DWORD kLiF13Item = 0x12fc, kLiF14Item = 0x1ae0, kLiName70 = 0xf41c, kLiNameShotgun = 0x11200,
+            kLiNameRifle2 = 0x11240;
+const DWORD kLiItemM59 = 0x0f000218, kLiItemM55 = 0x0f0001f8;
+const DWORD kLiPicTexture = 7036;            // the golden HUD symbol (workspace docs\Befund-GSU1b-0912.md)
+const DWORD kLiPicMembers[6] = {608, 616, 624, 632, 640, 648};   // m66 .. m71; index 4 = m70 (+640)
+const int kLiPicGolden = 4;
+struct LiWord { DWORD at, value; };
+// context words of the two m59 blocks (op09 / op65 / op06 / op64 around the item, the timeline operand) and of the
+// pictures: both timelines of m59 drive m70 (path [380, 305]), the two name strings
+const LiWord kLiContext[] = {
+    {0x12f8, 0x09000070}, {0x1300, 0x65000000}, {0x1308, 0x09000070}, {0x1318, 0x0600006c}, {0x131c, 0x64000004},
+    {0x1324, 0x0f0004c4},
+    {0x1adc, 0x09000070}, {0x1ae4, 0x65000000}, {0x1aec, 0x09000070}, {0x1afc, 0x0600006c}, {0x1b00, 0x64000004},
+    {0x1b08, 0x0f0004cc},
+    {0x10b18, 0x0131017c}, {0x10b28, 0x0131017c},
+    {0x11200, 0x64616f6c}, {0x11204, 0x5f676e69}, {0x11208, 0x746f6873}, {0x1120c, 0x006e7567},   // loading_shotgun
+    {0x11240, 0x64616f6c}, {0x11244, 0x5f676e69}, {0x11248, 0x6c666972}, {0x1124c, 0x00000065},   // loading_rifle
+};
+volatile LONG g_liMode = 1, g_liOn = 0;      // [Golden] LoadoutImage; words ours (1) / original (0) / refused (-1)
+DWORD g_liData = 0, g_liPicHandle = 0;
+int g_liPicTries = 0, g_liRefused = 0;
+char g_liPicNote[96] = "";
+bool LiContextOk(DWORD data) {
+    for (const LiWord &k : kLiContext) {
+        if (!LmWordIs(data + k.at, k.value)) return false;
+    }
+    return LmWordIs(data + 0xf418, data + 0x116e0) && LmWordIs(data + 0xf420, data + 0x10ed0);
+}
+// 1 = ours, 0 = original, -1 = other words
+int LiState(DWORD data) {
+    if (!LiContextOk(data)) return -1;
+    const bool orig = LmWordIs(data + kLiF13Item, kLiItemM59) && LmWordIs(data + kLiF14Item, kLiItemM59) &&
+                      LmWordIs(data + kLiName70, data + kLiNameRifle2);
+    const bool ours = LmWordIs(data + kLiF13Item, kLiItemM55) && LmWordIs(data + kLiF14Item, kLiItemM55) &&
+                      LmWordIs(data + kLiName70, data + kLiNameShotgun);
+    return ours ? 1 : (orig ? 0 : -1);
+}
+bool LiWrite(DWORD data, bool on) {
+    const DWORD item = on ? kLiItemM55 : kLiItemM59, name = data + (on ? kLiNameShotgun : kLiNameRifle2);
+    return WriteBytes(data + kLiName70, &name, 4) && WriteBytes(data + kLiF13Item, &item, 4) &&
+           WriteBytes(data + kLiF14Item, &item, 4);
+}
+// game thread, from LmTick (once a second): the words follow the mode and the golden list (ours = 6 entries)
+void LiApply(DWORD data, bool listOurs) {
+    if (data != g_liData) { g_liData = data; g_liRefused = 0; }
+    const int st = LiState(data);
+    if (st < 0) {
+        InterlockedExchange(&g_liOn, -1);
+        if (!g_liRefused++)
+            Log(0, "[Golden] loading-screen picture (8:6 f13 +0x12fc / f14 +0x1ae0 / m70 +0xf41c): words are neither the "
+                   "original nor ours - nothing written (GS8c)");
+        return;
+    }
+    InterlockedExchange(&g_liOn, st);
+    const bool want = g_liMode != 0 && listOurs;
+    if ((st == 1) == want || g_lsHandle) return;   // a loading screen open: its pictures are built, wait for the close
+    if (!LiWrite(data, want)) { Log(0, "[Golden] loading-screen picture: write failed (GS8c)"); return; }
+    InterlockedExchange(&g_liOn, want ? 1 : 0);
+    Log(1, "[Golden] loading-screen picture (8:6 f13 +0x12fc, f14 +0x1ae0, m70 name +0xf41c): %s (GS8c)", want ?
+        "entry 6 fades in m70 = loading_shotgun (item m59 block -> m55); mode 1 sets texture 7036 per new screen" :
+        "back to the original words (m59 block, m70 loading_rifle)");
+}
+void LiPicDone(DWORD handle, const char *note) {
+    g_liPicHandle = handle;
+    g_liPicTries = 0;
+    Out(g_liPicNote, sizeof(g_liPicNote), "%s", note);
+    Log(1, "[Golden] loading screen 0x%08lx: picture of entry 6 - %s (GS8c)", handle, note);
+}
+// game thread, every frame from LsWatchTick: mode 1, a new loading screen with our words - m70's texture becomes 7036
+// (when loaded), checked on the six weapon bitmaps of the instance data [handle+0xc]; up to 120 looks per instance
+void LiPictureTick() {
+    const DWORD handle = g_lsHandle;
+    if (!handle) { g_liPicTries = 0; return; }
+    if (handle == g_liPicHandle) return;
+    if (g_liMode != 1 || g_liOn != 1) return;
+    DWORD data = 0, bmp[6] = {}, old = 0;
+    char err[96] = "";
+    bool all = ReadDword(handle + 0xc, &data) && data;
+    for (int k = 0; all && k < 6; ++k) all = (bmp[k] = RgBitmap(data, kLiPicMembers[k])) != 0;
+    if (!all) {
+        if (++g_liPicTries >= 120) LiPicDone(handle, "no six weapon bitmaps at [handle+0xc] - shotgun picture stays");
+        return;
+    }
+    if (!TexLoaded(kLiPicTexture, err, sizeof(err))) { LiPicDone(handle, "7036 not loaded - shotgun picture"); return; }
+    const DWORD pic = bmp[kLiPicGolden];
+    if (!BitmapTexture(pic, kLiPicTexture, &old, err, sizeof(err))) { LiPicDone(handle, err); return; }
+    float xyz[3] = {};
+    const bool sized = BitmapScaleRead(pic, xyz) && xyz[0] > 0.0f;
+    if (sized) {
+        xyz[1] = xyz[0] * 0.5f;
+        BitmapScaleSet(pic, xyz, err, sizeof(err));
+    }
+    char note[96] = "";
+    Out(note, sizeof(note), "m70 texture %lu -> 7036%s", old, sized ? ", size w x w/2" : ", size kept");
+    LiPicDone(handle, note);
+}
+void ValGoldenLoadImage(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_liMode)); }
+bool RunGoldenLoadImage(const char *arg, char *o, size_t n) {   // 0.23.50 (GS8c)
+    if (!arg || !arg[0]) {
+        Out(o, n, "golden.loadimage %ld (0 off, 1 golden picture 7036 if loaded else the shotgun picture, 2 the shotgun "
+            "picture); words %s, last screen: %s", static_cast<LONG>(g_liMode), g_liOn == 1 ? "ours" : (g_liOn < 0 ?
+            "refused" : "original"), g_liPicNote[0] ? g_liPicNote : "-");
+        return true;
+    }
+    LONG mode = atol(arg);
+    mode = mode < 0 ? 0 : (mode > 2 ? 2 : mode);
+    InterlockedExchange(&g_liMode, mode);
+    IniKeepInt("Golden", "LoadoutImage", mode);
+    Log(1, "[Golden] golden.loadimage %ld ([Golden] LoadoutImage written)", mode);
+    Out(o, n, "golden.loadimage %ld (0 off, 1 golden picture 7036 if loaded else the shotgun picture, 2 the shotgun "
+        "picture; the next new loading screen; [Golden] LoadoutImage written to TruMenu.ini)", mode);
+    return true;
 }
 void ValGoldenLoadMenu(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_lmWant)); }
 bool RunGoldenLoadMenu(const char *arg, char *o, size_t n) {
@@ -3258,6 +3392,10 @@ void GoldenReadOptions(const char *ini) {
     }
     InterlockedExchange(&g_wp6Owned, OptInt(ini, "Golden", "PdaOwned") != 0 ? 1 : 0);         // 0.23.49 (GS8b 3)
     InterlockedExchange(&g_wp8Want, OptInt(ini, "Golden", "PdaPage2") != 0 ? 1 : 0);          // 0.23.49 (GS8b 4, B5, E25)
+    {                                                                                          // 0.23.50 (GS8c)
+        const int mode = OptInt(ini, "Golden", "LoadoutImage");
+        InterlockedExchange(&g_liMode, mode < 0 ? 0 : (mode > 2 ? 2 : mode));
+    }
     UstReadOptions(ini);                                                                       // 0.23.3 (UX2)
     g_unlockOwner = UstOwner;                // the core's [Hints] pause / auto-hide walk asks the sub-module
     g_qbRowNote = GoldenRowNote;             // 0.23.4 (GR2): the state beside the switch rows, the status row
@@ -3270,7 +3408,9 @@ void GoldenWeaponNote(const char *name, bool given) {
 // the sub-module of an item: Port = golden.hud, Unlock = every other golden.* item
 bool GoldenIsPort(const char *id) { return !_stricmp(id, "golden.hud"); }
 // 0.23.26 (GS8 B6): both loading-screen items (Unlock golden.loadmenu, Port golden.loadrows) need the 9 byte checks
-bool GoldenIsLoadMenu(const char *id) { return !_stricmp(id, "golden.loadmenu") || !_stricmp(id, "golden.loadrows"); }
+bool GoldenIsLoadMenu(const char *id) {
+    return !_stricmp(id, "golden.loadmenu") || !_stricmp(id, "golden.loadrows") || !_stricmp(id, "golden.loadimage");
+}
 const char *GoldenUnlockWhy() {
     if (!g_weaponOk) return "Unlock: byte check of WM::GiveWeaponByName / main state failed (TruMenu.log '0.3 checks')";
     if (!g_slotsOk) return "Unlock: byte checks of the weapon slots failed (TruMenu.log '0.4 checks')";
@@ -3359,6 +3499,12 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
                                 "-> weapons) lists the golden shotgun as\nentry 8 (label 5240, description 1244 = the "
                                 "shotgun's); memory only, words checked, written while the PDA is closed;\n0 = seven "
                                 "entries as the original"},
+    // 0.23.50 (GS8c): the picture of loading-screen entry 6
+    {"Golden", "LoadoutImage", "1", "0.23.50 (GS8c, golden.loadimage): the picture of the golden shotgun in the loading "
+                                    "screen's weapon menu (8:6 entry 6) - 0 = none\n(original), 1 = texture 7036 (the HUD "
+                                    "symbol) when loaded, else the shotgun's picture, 2 = the shotgun's picture;\nmemory "
+                                    "only (8:6 f13 / f14 item operand, m70 picture name), words checked, written while no "
+                                    "loading screen is\nopen"},
     // 0.23.3 (UX2): sub-module UnlockStyle
     {"Golden", "UnlockStyle", "0", "0.23.3 (UX2, golden.style): the look of the unlock message - 0 = screen 23339 corrected "
                                    "(weapon name above the sentence, both\ncentred), 1 = like the DLC 2 hint (the game's "
@@ -3454,6 +3600,11 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
     {"golden.pda2", "bool", "0.23.49 [Golden] PdaPage2: 1 = the PDA inventory list (g_pda 3384 f8) adds the golden shotgun "
                             "as entry 8 (7 words in its empty line markers, memory only, words checked)", false,
      ValGoldenPda2, RunGoldenPda2, kTmSet, "Golden:PdaPage2"},
+    // 0.23.50 (GS8c)
+    {"golden.loadimage", "action", "0.23.50 [Golden] LoadoutImage <0 .. 2>: picture of loading-screen entry 6 (8:6) - 0 "
+                                   "none, 1 texture 7036 when loaded else the shotgun's picture, 2 the shotgun's picture "
+                                   "(memory only, words checked, the next new loading screen)", false, ValGoldenLoadImage,
+     RunGoldenLoadImage},
     {"golden.loadstate", "info", "0.23.26: loading-screen menu 8:6 - byte checks, section, entries, rows, label binding, "
                                  "manager handle, instances built, [0xe7f204] (884 = golden shotgun chosen)", false,
      ValGoldenLoadState, nullptr},
@@ -3613,6 +3764,9 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
      -1, kQcNone, 0, kQbWhite, 0},
     {"Ladebildschirm: 6 Zeilen wie TU (Port)", "Loading screen: 6 rows as the TU (port)", "golden.loadrows", "", kQbBool,
      -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.50 (GS8c)
+    {"Ladebildschirm: Bild der Goldenen (0 - 2)", "Loading screen: golden shotgun picture (0 - 2)",
+     "golden.loadimage", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Ladebildschirm-Men\303\274: Stand", "Loading-screen menu: state", "golden.loadstate", "", kQbInfo, -1, kQcNone, 0,
      kQbWhite, 0},
     // 0.23.27 (HB2): sub-module HintBench - inside the module's group (a group of its own needs a [Quick] Closed slot
@@ -3680,6 +3834,9 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     {"golden.pda2", "", "8. Eintrag in PDA-Inventar -> Waffen|Entry 8 in PDA inventory -> weapons"},
     {"golden.loadrows", "", "Zeilen-Wort 6 wie die TU (Port-Fix); aus = Datei|Rows word 6 as the TU (port fix); off = "
                             "file"},
+    // 0.23.50 (GS8c)
+    {"golden.loadimage", "", "0 aus, 1 Bild 7036 sonst Schrotflinte, 2 Schrotflinte|0 off, 1 picture 7036 else shotgun, "
+                             "2 shotgun"},
     // 0.23.27 (HB2): sub-module HintBench (at most 60 characters per language)
     {"hint.show", "", "Text [1 modal, 2 oben rechts] [Sekunden]|Text [1 modal, 2 top right] [seconds]"},
     {"hint.text", "", "Neuer Text f\303\274r den offenen Hinweis|New text for the open hint"},
