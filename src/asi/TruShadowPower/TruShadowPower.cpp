@@ -138,6 +138,12 @@
 // HUD value [0xfae8d4] every frame - over this plugin's meter. The TU calls both only while gameTracker+0x1244 is 0.
 // [Adrenaline] Translate=1 (default) does the same at the PC call sites; [Adrenaline] Log=1. Section "0.18" below.
 //
+// 0.27.4 (2026-12-10, project doc Befund-PLG1-1012.md, KET1 L11): [Camera] DoppelgangerSettings and the camera trace
+// accept an upstream exe's jump at the section lookup tru+0x14df80 (chain B289 and later: bound test id < 0x8000, then
+// the same table read, original tail from +11 kept) - the doppelganger camera (TU DTP 21237 / 21238 or the stand-in)
+// works on the chain exe too. L10 (adrenaline look) and L13 ([Meter] Infinite) unchanged on purpose: on an upstream exe
+// the doppelganger meter / condition 1047 are upstream's, not this plugin's (PLG1 F2 / F4).
+//
 // 0.27.3 (2026-12-06, project doc Befund-VG3-0612.md section 11): [Cloth] ClothTuTimeStep fixed - the stub read the
 // instance from [esp+4], where the site already holds the lookup key 0xe, so it never divided; it takes the owner from
 // [component+0] now, plus two proof lines (owner of the first update, "none of the player" after 256). Section "0.15".
@@ -2934,7 +2940,13 @@ bool InModuleNamed(DWORD address, const char *want) {
     return _stricmp(name, want) == 0;
 }
 
-// 1 = original bytes, 2 = TruDataGuard's jump + original tail, 0 = neither
+// 0.27.4 (PLG1, KET1 L11): an upstream exe (chain B289 and later, .tufin 0x1242c00) replaces the first 11 bytes of the
+// lookup with a jump to the same table read behind a bound test (`mov eax, [esp+4]; cmp eax, 0x8000; jae <0>; mov eax,
+// [eax*4+0xc36f28]; jmp 0x54df8b`) and keeps the original tail from +11 - same result for every id < 0x8000
+const char *const kCamSettingsUpTailHex = "85c0 740a 80780400 7504 83c010 c3 33c0 c3";          // at kCamSettings + 11
+const char *const kCamSettingsUpHeadHex = "8b442404 3d00800000 730c 8b0485286fc300 e9";          // at the jump target
+
+// 1 = original bytes, 2 = TruDataGuard's jump + original tail, 3 = upstream's bound-test jump + original tail, 0 = none
 int CamSettingsState(DWORD *target) {
     *target = 0;
     if (HexBytesAt(kCamSettings, kCamSettingsHex)) return 1;
@@ -2944,7 +2956,11 @@ int CamSettingsState(DWORD *target) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         return 0;
     }
-    return InModuleNamed(*target, "TruDataGuard.asi") && HexBytesAt(kCamSettings + 5, kCamSettingsTailHex) ? 2 : 0;
+    if (InModuleNamed(*target, "TruDataGuard.asi") && HexBytesAt(kCamSettings + 5, kCamSettingsTailHex)) return 2;
+    if (*target >= 0x00900000 && HexBytesAt(*target, kCamSettingsUpHeadHex) &&
+        HexBytesAt(kCamSettings + 11, kCamSettingsUpTailHex))
+        return 3;
+    return 0;
 }
 
 bool CheckState2102() {
@@ -2953,7 +2969,7 @@ bool CheckState2102() {
     const char *bad = !HexBytesAt(kCamMgrDtor, kCamMgrDtorHex) ? "camera manager tru+0x43cee0"
                       : !HexBytesAt(kCamIsCurrent, kCamIsCurrentHex) ? "is-current tru+0x1e7fb0"
                       : !HexBytesAt(kCamSnapBody, kCamSnapBodyHex) ? "slot 0x6c body tru+0x202298"
-                      : lookup == 0 ? "section lookup tru+0x14df80 (neither original nor TruDataGuard's jump)"
+                      : lookup == 0 ? "section lookup tru+0x14df80 (neither original nor TruDataGuard's / upstream's jump)"
                       : !HexBytesAt(kCamDefaults, kCamDefaultsHex) ? "defaults getter tru+0x1d4080"
                                                                     : nullptr;
     g_state2102Ok = bad == nullptr;
@@ -4284,15 +4300,16 @@ bool CamTraceOpen() {
         DWORD target = 0;
         const int lookup = CamSettingsState(&target);
         if (lookup == 0) {
-            Log(0, "0.26 camera trace: settings lookup 0x0054df80 is neither the original nor TruDataGuard's jump - no "
-                   "trace");
+            Log(0, "0.26 camera trace: settings lookup 0x0054df80 is neither the original nor TruDataGuard's / upstream's "
+                   "jump - no trace");
             g_camTraceOk = 0;
         }
         if (g_camTraceOk)
             Log(1, "0.26 camera trace: %u code checks + settings lookup 0x0054df80 (%s) + the fallback block 0x6026b6 "
                    "passed", static_cast<unsigned>(sizeof(kCamTraceChecks) / sizeof(kCamTraceChecks[0])),
-                lookup == 2 ? "TruDataGuard's jump + original tail, accepted - the trace reads the table itself"
-                            : "original bytes");
+                lookup == 2   ? "TruDataGuard's jump + original tail, accepted - the trace reads the table itself"
+                : lookup == 3 ? "upstream's bound-test jump + original tail, accepted - the trace reads the table itself"
+                              : "original bytes");
     }
     if (!g_camTraceOk) return false;
     g_camTraceFile = _fsopen(g_camTracePath, "a", _SH_DENYNO);
@@ -4544,8 +4561,12 @@ void PatchDgSettings() {
         return;
     }
     DWORD target = 0;
-    const char *bad = CamSettingsState(&target) == 0 ? "section lookup tru+0x14df80"
+    const int lookup = CamSettingsState(&target);
+    const char *bad = lookup == 0 ? "section lookup tru+0x14df80"
                       : !HexBytesAt(kCamDefaults, kCamDefaultsHex) ? "GlobalInfo getter tru+0x1d4080" : nullptr;
+    if (lookup == 3)
+        Log(1, "0.27.4 doppelganger settings (PLG1, KET1 L11): section lookup tru+0x14df80 jumps to 0x%08lx (upstream's "
+               "bound test, original tail kept) - accepted, the fallback blocks call the lookup as before", target);
     for (DWORD at : kDgSites144)
         if (!bad && !DgBlockOk(at, 0x144)) bad = "a +0x144 fallback block";
     for (DWORD at : kDgSites148)
@@ -5564,7 +5585,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.3 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.4 loaded (enabled %d, buttons 0x%04x, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
@@ -5721,7 +5742,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.3 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.4 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "

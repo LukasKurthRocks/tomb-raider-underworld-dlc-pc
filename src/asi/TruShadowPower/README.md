@@ -43,6 +43,28 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.4: doppelganger camera on the upstream chain exe (PLG1, 2026-12-10)
+
+Offline build, not installed, not played. On the upstream chain exe (B289 and later) `[Camera] DoppelgangerSettings` and
+the camera trace were off: "0.25 doppelganger settings: code does not match (section lookup tru+0x14df80) - off". The
+chain replaces the first 11 bytes of the section lookup 0x54df80 with a jump to the same table read behind a bound test
+(`mov eax, [esp+4]; cmp eax, 0x8000; jae <0>; mov eax, [eax*4+0xc36f28]; jmp 0x54df8b`) and keeps the original tail from
++11 - for every id below 0x8000 the same result. 0.27.4 accepts that form next to the original bytes and TruDataGuard's
+jump (one line `0.27.4 doppelganger settings ... upstream's bound test ... accepted`); the 34 fallback blocks and the
+GlobalInfo getter are unchanged on the chain (`tools/exe_cmp.py` our exe against the chain). So the doppelganger camera
+(TU DTP 21237 / 21238 when loaded, else the stand-in with delay 0.25 s / ramp 5 s) works on both exes.
+
+Not changed on purpose (project doc Befund-PLG1): the adrenaline look (`[Look] AdrenalineMode`) stays all-or-nothing -
+on the chain upstream owns condition 1047 (0x765600 jumps into its section and reads its own doppelganger meter); the
+other six sites would follow this plugin's meter while the power runs on upstream's, two meters deciding one look
+(PLG1 F2). `[Meter] Infinite` fills this plugin's meter, not upstream's (PLG1 F4).
+
+| # | TO TEST PLG1 (TruShadowPower 0.27.4) | expected log line |
+|---|---|---|
+| T7 | start on our exe `ba0568fb`, DLC 2 | `0.25 doppelganger settings: [Camera] DoppelgangerSettings=2 - 34 of 34 camera fallback blocks patched` (no 0.27.4 line) |
+| T8 | start on the chain `58129c14` (or a stage exe), DLC 2 | `0.27.4 doppelganger settings ... jumps to 0x01242c00 (upstream's bound test ...) - accepted`, then `34 of 34 camera fallback blocks patched`; `0.26 camera trace: ... (upstream's bound-test jump + original tail, accepted ...)` with `[Camera] Trace=1` |
+| T9 | doppelganger fight in hall02 on the chain: LT held, turn the camera away, release | `0.25 doppelganger settings: Lara camera (+0x144) fallback now the stand-in ... (doppelganger 1)` and `camera settings: ... recenter delay 0.25 s, ramp 5.00 s`; the camera turns back after about 0.25 s as on our exe |
+
 ## 0.27.3: `[Cloth] ClothTuTimeStep` divides at last (2026-12-06)
 
 Built 2026-12-06 into the workspace folder `local_results\t0612\build_sp`, not installed, not played. Read while
