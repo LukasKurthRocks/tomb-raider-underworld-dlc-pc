@@ -5418,6 +5418,7 @@ KOPTS_CHANGES = (
     ('0.23.37', ('Story:Walk', 'Story:WalkStart', 'Story:WalkMs', 'Story:WalkPct'), ()),   # (TRV1c) the stick walk
     ('0.23.38', ('Mem:Log', 'Mem:DelayMs', 'Mem:WarnMB'), ()),   # (MEM1) module Mem: the heap meter
     ('0.23.39', ('Hints:AcceptNoJumpMode', 'Hints:JumpTrace'), ()),   # (HN5c) the jump readers, the trace
+    ('0.23.40', ('Mem:BigAllocLog', 'Mem:BigAllocMB'), ()),   # (MEM1b) module Mem: big requests of the main heap
 )
 
 
@@ -13317,8 +13318,9 @@ def check_02338():
                  '{0x005973b0, "8b4124 8b4c2404 3b8818040000 720d 3b480c"}', '{0x00597411, "8b42fc 56 8bf0 83e6fc f64416fc01"}',
                  '{0x0055db30, "8b4120 c3"}', '{0x005972c0, "8b8138040000 c3"}', '{0x00599810, "a1ac9ccd00 3b704c"}'):
         if need not in mem: problems.append('TruMenu_Mem.cpp: byte check %s missing' % need)
-    if 'WriteBytes' in mem:
-        problems.append('TruMenu_Mem.cpp: the module must not write game memory (WriteBytes found)')
+    # 0.23.40 (MEM1b): the one write allowed is the vtable slot in BaSlot (sub-module BigAlloc, check_02340)
+    if mem.count('WriteBytes') != fn_body(mem, 'bool BaSlot(').count('WriteBytes'):
+        problems.append('TruMenu_Mem.cpp: the module must not write game memory (WriteBytes outside BaSlot)')
     hdr = fn_body(mem, 'bool MmHeader(')
     for need in ('ReadDword(mgr + 0x4c, &s->heap)', 'vt != kMmHeapVt', 'ReadDword(s->heap + 0x24, &s->state)',
                  'vt != kMmStateVt', 's->top >= s->resEnd'):
