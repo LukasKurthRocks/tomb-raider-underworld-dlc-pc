@@ -13511,8 +13511,10 @@ def check_02342():
     problems = []
     src = read_cpp()
     ver = version_text(src)
-    if 'TruMenu 0.23.42 (build MEM1c' not in ver or '0.23.41 LDB1 ' not in ver:
-        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.42 (build MEM1c" and keep the 0.23.41 LDB1 part')
+    if ('TruMenu 0.23.42 (build MEM1c' not in ver and '0.23.42 MEM1c ' not in ver) or '0.23.41 LDB1 ' not in ver:
+        # 0.23.43 (LDB1b): a newer part in front
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.42 (build MEM1c" or keep its part, and keep the '
+                        '0.23.41 LDB1 part')
     path = os.path.join(os.path.dirname(CPP), 'TruMenu_Mem.cpp')
     if not os.path.isfile(path):
         return problems + ['TruMenu_Mem.cpp missing'], 'MEM1c'
@@ -13555,6 +13557,74 @@ def check_02342():
         for k in range(1, 7):
             if 'MEM1c T%d' % k not in test: problems.append('README.md: TO TEST 0.23.42 must name MEM1c T%d' % k)
     return problems, 'MEM1c (module Mem sub-module BigOutside: terrain pieces outside the heap, the free slot 0x851a44)'
+
+
+def check_02343():
+    """0.23.43 (LDB1b, workspace docs/Befund-LDB1-1012.md section LDB1b): module Loading tells a load.
+    1 kVersion starts with 0.23.43 LDB1b and keeps the 0.23.42 MEM1c part.
+    2 TruMenu_Loading.cpp: the wait loops reach the MultiFS through the cdc::ResolveDecompressor - LdLoopOf looks
+      kLdWrapSkip (0x1f4 / 4) words higher when the return address is 0x552f39, guarded by the 7 resolver checks; a load
+      begins and ends in LdTick (every Present, also with the bar off; LdWant ticks before it looks at the switch), never
+      in the Update hook; module Pad's loading screen counts alone at most kLdWordOnlyMs; the bar without files of this
+      load shows the time (LdTimeText); the 0.23.41 render-thread fallback record is gone (one record).
+    3 core / header / module Pad: g_loadScreen defined, declared, set in PadStart and cleared in PadShutdown.
+    4 README section with TO TEST LDB1b T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.43 (build LDB1b' not in ver or '0.23.42 MEM1c ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.43 (build LDB1b" and keep the 0.23.42 MEM1c part')
+    folder = os.path.dirname(CPP)
+    path = os.path.join(folder, 'TruMenu_Loading.cpp')
+    if not os.path.isfile(path):
+        return problems + ['TruMenu_Loading.cpp missing'], 'LDB1b'
+    ld = open(path, encoding='utf-8').read()
+    for need in ('const DWORD kLdRetWrap = 0x00552f39;', 'const int kLdWrapSkip = 0x1f4 / 4;', 'kLdWordOnlyMs = 15000',
+                 '{0x0084cd90, "d02e5500"}', '{0x0055317a, "c70674cd8400"}', '{0x00553183, "894608"}',
+                 '{0x00472aa7, "8b0d78e29c00 51 8bc8 e8ab060e00 a378e29c00"}', '{0x00552ed0, "81ece8010000 56 8bf1 8b4e10"}',
+                 '"e8f1f8ffff 8b4e08 8b11 8b421c ffd0 807e6000"}',
+                 '{0x00552eec, "8b4e08 c6466001 8b01 8b501c 5e 81c4e8010000 ffe2"}'):
+        if need not in ld: problems.append('TruMenu_Loading.cpp: %s missing' % need)
+    loop = fn_body(ld, 'int LdLoopOf(')
+    if 'if (wrapped && !g_ldWrapOk) return -1;' not in loop or 'LdLoopAt(wrapped ? ra + kLdWrapSkip : ra)' not in loop:
+        problems.append('TruMenu_Loading.cpp: LdLoopOf must look kLdWrapSkip words higher behind 0x552f39 (resolver checks ok)')
+    if 'LdFinish(' in fn_body(ld, 'void __fastcall LdUpdateHook('):
+        problems.append('TruMenu_Loading.cpp: the Update hook must not end a load (LdTick decides, every Present)')
+    if 'LdFinish(endWhy, out);' not in fn_body(ld, 'bool LdTickLocked('):
+        problems.append('TruMenu_Loading.cpp: LdTickLocked must end the load')
+    want = fn_body(ld, 'bool LdWant(')
+    if 'LdTick(GetTickCount())' not in want or want.find('LdTick(') > want.find('g_ldBar'):
+        problems.append('TruMenu_Loading.cpp: LdWant must tick the load before it looks at [Loading] Bar')
+    now = fn_body(ld, 'bool LdLoadingNow(')
+    for need in ('if (g.state2)', 'now - g_ldSes.lastPass < kLdEndGapMs', 'now - g_ldSes.lastStrong < kLdWordOnlyMs',
+                 'g_ldWordStale = true;'):
+        if need not in now: problems.append('TruMenu_Loading.cpp: LdLoadingNow must have %s' % need)
+    if 'if (s.byState || s.files - s.sndFiles <= 0) {' not in fn_body(ld, 'void LdText(') or 'void LdTimeText(' not in ld:
+        problems.append('TruMenu_Loading.cpp: LdText must show the time only when no file of this load came')
+    if 'g_ldFallback' in ld:
+        problems.append('TruMenu_Loading.cpp: the 0.23.41 fallback record must be gone (one load record)')
+    if 'LdWrapChecks();' not in fn_body(ld, 'void LdStartModule('):
+        problems.append('TruMenu_Loading.cpp: LdStartModule must run the resolver checks')
+    raw = open(CPP, encoding='utf-8').read()
+    if 'int (*g_loadScreen)() = nullptr;' not in raw:
+        problems.append('TruMenu.cpp: g_loadScreen missing')
+    hdr = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'extern int (*g_loadScreen)();' not in hdr:
+        problems.append('TruMenu_Module.h: g_loadScreen missing')
+    pad = open(os.path.join(folder, 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    if 'g_loadScreen = StLoadScreen;' not in fn_body(pad, 'void PadStart(') or \
+            'g_loadScreen = nullptr;' not in fn_body(pad, 'void PadShutdown('):
+        problems.append('TruMenu_Pad.cpp: PadStart must set g_loadScreen, PadShutdown clear it')
+    if 'StSampleLocked(state, GetTickCount());' not in fn_body(pad, 'int StLoadScreen('):
+        problems.append('TruMenu_Pad.cpp: StLoadScreen must sample the main state as StRead does')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.43 - LDB1b' not in readme or '\n### TO TEST 0.23.43' not in readme:
+        problems.append('README.md: section "## 0.23.43 - LDB1b ..." with "### TO TEST 0.23.43" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.43', '\n## ')
+        for k in range(1, 8):
+            if 'LDB1b T%d' % k not in test: problems.append('README.md: TO TEST 0.23.43 must name LDB1b T%d' % k)
+    return problems, 'LDB1b (module Loading: a load by main state 2 / the loading screen / the passes through the resolver)'
 
 
 def check_02283():
@@ -15716,6 +15786,10 @@ def main(argv):
     for p in cproblems342: print('Q02342 %s' % p)
     if not cproblems342: print('ok: 0.23.42 %s' % csummary342)
     problems += cproblems342
+    cproblems343, csummary343 = check_02343()   # 0.23.43 (LDB1b)
+    for p in cproblems343: print('Q02343 %s' % p)
+    if not cproblems343: print('ok: 0.23.43 %s' % csummary343)
+    problems += cproblems343
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

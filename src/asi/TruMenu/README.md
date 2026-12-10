@@ -2973,6 +2973,70 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.43 - LDB1b: module Loading tells a load by main state 2, the loading screen and the passes (2026-12-10)
+
+Built into the workspace folder `local_results/ldb1b_1012/build` (not installed, not played; md5 in the workspace
+`docs\Befund-LDB1-1012.md`, section LDB1b).
+
+Why: the 0.23.41 live run (six loads: Continue DLC 2, three `level.load`, `player.die`, one more `level.load`) wrote not
+one `[Loading] load` line; `loading.state` stayed at `load none (#0)` with 1 980 494 updates and 398 reads, every file
+counted "while playing", no `TruMenu.loadhistory.txt` - while the `[Frame]` lines showed `main state 2 ... loading
+screen shown`. Cause (static, ENGINE "Loading bar data (LDB1)"): the wait loops do not call the MultiFS. GetFS 0x472b50
+returns `[0x9ce278]`, and that is a **cdc::ResolveDecompressor** (RTTI; vtable 0x84cd74, made at 0x472a90 from
+0x5df3f7 around the MultiFS that 0x473840 stored there, inner fs at +8). Its Update 0x552ed0 calls the MultiFS Update
+at 0x552f37 from its own frame (0x1e8 locals + esi + edi): the hook saw the return address 0x552f39, never 0x5d28d7 /
+0x5c1dbf. Only when the resolver's own request is cancelled (state 4) it jumps (0x552eff) and the loop's address is
+the first word.
+
+What changed (module Loading, one new core pointer):
+- **A load** begins with the first of: main state 2 (read at every Present and at every file request), module Pad's
+  loading screen (new core pointer `g_loadScreen`, the same state the `[Frame]` line prints: main state 2 or the script
+  line "Muting audio during the loading screen" - the death reload keeps main state 1), a wait-loop pass. It ends 750 ms
+  after the last of them. The loading screen alone counts at most 15 s after main state 2 / a pass (then it is ignored
+  until it goes off: `log.script` switched off in the middle leaves "shown" standing). Without module Pad: main state 2
+  and the passes only.
+- **Passes:** behind the return address 0x552f39 the hook looks 0x1f4 bytes higher (the resolver's frame), guarded by 7
+  resolver checks (vtable slot, ctor, `[0x9ce278]` store, the frame bytes 0x552ed0 / 0x552f01 - 0x552f3d, the jump at
+  0x552eec). Checks differ: passes only when the loop calls the MultiFS directly, the rest unchanged.
+- **Lines:** `[Loading] load #n begins (main state 2 / a file request in main state 2 / wait loop Lx / the loading screen
+  (module Pad)): unit .., main state .., n requests open (n files), history found / no history yet / hooks off - time
+  only` and `[Loading] ends: load #n (level load / death reload / loading screen, main state 1): ... ; began by ..,
+  ended: main state 1, loading screen off, last wait-loop pass ..; main state 2 seen, loading screen (module Pad) seen`
+  (the 0.23.41 numbers in between). The end is decided in the render thread (every Present), also with `loading.bar 0`.
+- **Bar:** drawn while the game loads (not after the end gap). Without a file of this load (hooks off, or none asked yet,
+  e.g. the death reload's first second): "Laden ... 3.1 s", with a history time also "noch ~2 s" and a bar by time.
+  Files between begin and end belong to the load (as 0.23.41, now that the load is seen).
+- **History key:** a load with main state 2 = the unit after it; one without (death reload) = `reload:<unit>`.
+- `loading.state` adds `main state .., loading screen shown / off / ? / no module Pad, wait-loop passes n direct / n
+  through the resolver (checks ok)`; start line `0.23.43 module Loading: a load = main state 2, module Pad's loading
+  screen (read now) or a wait-loop pass (resolver checks ok) ...`.
+
+Not proven (live test): the passes through the resolver at run time (count in `loading.state`), whether the death
+reload without `log.script` is seen by its L5 passes, the bar picture.
+
+### TO TEST 0.23.43
+
+Screenshots with `shot.save ui` (with the overlay), not `clean`. `log.script 1` for T4 (the death reload's loading screen
+needs the script line), T5 also without.
+
+- [ ] LDB1b T1 start: `[Loading] byte checks ok (21 rows ...)`, `[Loading] resolver checks ok (7 rows ...)`, `0.23.43
+      module Loading: ... loading screen (read now) ... (resolver checks ok)`; `menu loading.state` in the main menu:
+      `main state 10, loading screen off, wait-loop passes 0 direct / 0 through the resolver`
+- [ ] LDB1b T2 Continue DLC 2: `[Loading] load #1 begins (...)` at the start of the loading screen, the bar with file
+      names and MB during it (`shot.save ui` twice: early / late), `[Loading] ends: load #1 (level load) ... L0 .., L1 ..,
+      L2 ..` with passes > 0, `TruMenu.loadhistory.txt` has one line
+- [ ] LDB1b T3 `level.load` of the same unit: percent and "noch ~.. s" on the bar, the end line `expected .. MB from the
+      history (+- %)`; `menu loading.state` during the load: `load running`, passes through the resolver growing
+- [ ] LDB1b T4 `log.script 1`, `player.die`: `load #n begins (the loading screen (module Pad))` or `(wait loop L5)`, the
+      bar with the time (and files if any), `ends: load #n (death reload)`, key `reload:<unit>`; a second death: "noch ~..
+      s" from the history
+- [ ] LDB1b T5 `log.script 0`, `player.die`: is the reload still seen (by L5 passes)? Note the begin line's reason or
+      that none came (then the death reload needs `log.script` or another sign - an owner question)
+- [ ] LDB1b T6 `portal.go` (streaming in play, no loading screen): no `begins` line, `while playing` grows; `menu
+      loading.bar 0` + `level.load`: no bar, the begin and end lines still come; `loading.bar 1`
+- [ ] LDB1b T7 styles during one load: `loading.style 2`, `3`, `1` (`shot.save ui` each), `loading.files 8`; the menu
+      opens above the bar; no flicker
+
 ## 0.23.42 - MEM1c: module Mem, big terrain pieces outside the game heap (switch, default 0) (2026-12-10)
 
 Why: the DLC 2 "Out of memory requesting 18576752 bytes" crash comes on demand (0.23.40 live run): the game's main heap
