@@ -38,6 +38,11 @@
 //              portals. Waits only for loading: module Loading's load state (core g_loadState), cinematics, then
 //              [Story] SettleMs; a death reload during a point stops the chain. DLC 2 ring without [Mem] BigOutside:
 //              a [Story] memory line before every ring portal, a warning below [Story] MemWarnMB.
+//              0.23.45 (TRV1e, workspace docs\Befund-TRV1e-1012.md): story gates ([Story] Gates, story.gates) - the
+//              sticky values the scripts test, read only: a trigger point whose effect is already in the save is skipped
+//              (scene 9611 played: its PlayCinematic refuses; trigger 10516 entered: OnFirstIn only), a portal into the
+//              ceremony room whose "prep visit" cannot come (dispatcher 11913 wants machine power on for visit 2 - the
+//              third weight switch 11687 - and visits 1) gets a WARNING line (Gates 2: the chain stops there).
 // Nothing is written into the game data; the only writes are Lara's position (core TmLaraSet = player.goto's write)
 // and the items it calls (cheat.flight, player.goto, unit.go, save.backup; 0.23.37: module Pad's held left stick, only
 // while a walk runs). Module off / reads failed: the rows are
@@ -61,6 +66,7 @@ LONG g_stSwitch = 1;                         // [Story] PortalSwitch (0.23.36): 
 LONG g_stWalk = 1, g_stWalkStart = 200, g_stWalkMs = 8000, g_stWalkPct = 100;   // [Story] Walk* (0.23.37, TRV1c)
 volatile LONG g_stFast = 1;                  // [Story] Fast (0.23.44, TRV1d): skip what the owner's rule skips
 LONG g_stSettleMs = 300, g_stMemWarnMb = 20; // [Story] SettleMs, MemWarnMB (0.23.44)
+volatile LONG g_stGates = 1;                 // [Story] Gates (0.23.45, TRV1e): 0 off, 1 skip / warn, 2 also stop
 
 // ---- story roles of known triggers (sources: ENGINE "DLC 1 level chain (PK.1)", "DLC 2 level chain (PK1-8)", live) ----
 struct StRole { LONG intro; const char *role; };
@@ -706,14 +712,14 @@ const StPoint kStPoints[] = {
     {2, 27, 'c', "dlc2_hall_ceremony_goo", 11318, nullptr, ""},
     {2, 28, 'c', "dlc2_hall_ceremony_goo", 11319, nullptr, ""},
     {2, 29, 'c', "dlc2_hall_ceremony_goo", 11320, nullptr, "before counter 6"},
-    {2, 30, 't', "dlc2_hall_ceremony_goo", 10516, nullptr, "counter 6 (ceremony visit 2 needs it)"},   // 0.23.44 (TRV1d)
+    {2, 30, 't', "dlc2_hall_ceremony_goo", 10516, nullptr, "counter 6 (first entry, before the machine ran)"},   // 0.23.44
     {2, 31, 'p', "dlc2_hall_ceremony_goo", 0, "dlc2_goo_room", ""},
     {2, 32, 'c', "dlc2_goo_room", 11457, nullptr, ""},
     {2, 33, 'c', "dlc2_goo_room", 11433, nullptr, ""},
     {2, 34, 'p', "dlc2_goo_room", 0, "dlc2_hall_goo_machine", ""},
     {2, 35, 'p', "dlc2_hall_goo_machine", 0, "dlc2_machine_room", ""},
     {2, 36, 'p', "dlc2_machine_room", 0, "dlc2_hall_machine_ceremony", ""},
-    {2, 37, 'p', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", "ceremony visit 2 (scene V2)"},
+    {2, 37, 'p', "dlc2_hall_machine_ceremony", 0, "dlc2_ceremony_room", "ceremony visit 2 (needs machine power on)"},
     {2, 38, 'c', "dlc2_ceremony_room", 11849, nullptr, "ceremony 2"},
     {2, 39, 'p', "dlc2_ceremony_room", 0, "dlc2_hall_ceremony_goo", "ring round 2"},
     {2, 40, 'p', "dlc2_hall_ceremony_goo", 0, "dlc2_goo_room", ""},
@@ -874,6 +880,95 @@ void StMemCheck(const StPoint &p, char *note, size_t nn) {
             low ? ", LOW" : "");
 }
 
+// ---- 0.23.45 (TRV1e, workspace docs\Befund-TRV1e-1012.md): story gates - the sticky values the scripts of a story point
+// test, read only (the core's sticky.get path, no write). Read from the DRMs (tools/intro_script_read.py) and checked in
+// the Autosave_DLC2 backups of 2026-12-06 .. 10 (tools/trusave_diff.py):
+//   9611:5968   int  scene 9611 played - its PlayCinematic (class 3523 f0, vt 57) plays only while it is 0, else the
+//                    line "Cine already played, but PlayCinematic function was called again" (live 2026-12-10 07:31:44)
+//   10026:1724  bool trigger 10026 entered once (trigger base 3484 m0; 10026's script 21420 is OnIn: no gate itself)
+//   10516:1724  bool trigger 10516 entered once - its script 26026 is OnFirstIn (vt 72): counter 6 only on the first entry,
+//                    and only while 11425:18550 and 11425:19385 are both 0
+//   11425:18550 bool machine power on - dispatcher 11425 (script 24811) f0 "Machine power turned on", called by the third
+//                    weight switch 11687 (script 25416 f0, uber event; counter 13); f1 "turned off" (trigger 11695,
+//                    counter 29) sets it 0 and 11425:19385 = 1
+//   11913:19317 int  ceremony visits prepared - dispatcher 11913 (script 25757) state 0 on every load of the ceremony
+//                    room: "prep visit 1" when power 0 and visits 0, "prep visit 2" when power 1 and visits 1, "prep visit 3"
+//                    when power 0 and visits 2
+//   10107:17520 int  the DLC objective count (10107 f8 with Symbol 17520, "Broadcasting new dlc obj count of N")
+struct StSticky { DWORD owner; WORD key; const char *name; };
+const StSticky kStSticky[] = {
+    {9611, 5968, "scene 9611 played"},
+    {10026, 1724, "trigger 10026 entered"},
+    {10516, 1724, "trigger 10516 entered"},
+    {11425, 18550, "machine power on"},
+    {11425, 19385, "machine power turned off"},
+    {11913, 19317, "ceremony visits"},
+    {10107, 17520, "objective count"},
+};
+enum { kSgScene, kSgTrig10026, kSgTrig10516, kSgPower, kSgPowerOff, kSgVisits, kSgCount, kSgN };
+enum { kGateRun = 0, kGateDone = 1, kGateNoVisit = 2 };
+// one sticky through the core's sticky.get ("sticky 0:9611 key 5968 = int 1 (index 26)"); false = no entry / no store
+bool StStickyRead(int which, LONG *v) {
+    const StSticky &s = kStSticky[which];
+    char arg[32], o[240];
+    Out(arg, sizeof(arg), "%lu %u", s.owner, static_cast<unsigned>(s.key));
+    if (!ItemRunNow("sticky.get", arg, o, sizeof(o))) return false;
+    const char *eq = strstr(o, " = ");
+    const char *val = eq ? strchr(eq + 3, ' ') : nullptr;    // after the type word
+    if (!val) return false;
+    *v = atol(val + 1);
+    return true;
+}
+// every gate sticky; have[k] false = not read (no entry yet: the script has not used it)
+void StStickyAll(LONG *v, bool *have) {
+    for (int k = 0; k < kSgN; ++k) {
+        v[k] = 0;
+        have[k] = StStickyRead(k, &v[k]);
+    }
+}
+int StGateScene(const LONG *v, const bool *have, char *why, size_t wn) {
+    if (!have[kSgScene] || !v[kSgScene]) return kGateRun;
+    Out(why, wn, "scene 9611 already played in this save (sticky int 9611:5968 = %ld) - its PlayCinematic refuses ('Cine "
+        "already played'); the next point loads the ceremony room", v[kSgScene]);
+    return kGateDone;
+}
+int StGateCounter6(const LONG *v, const bool *have, char *why, size_t wn) {
+    if (have[kSgTrig10516] && v[kSgTrig10516]) {
+        Out(why, wn, "trigger 10516 already entered in this save (bool 10516:1724 = 1; its script 26026 runs on the first "
+            "entry only); objective count %ld", v[kSgCount]);
+        return kGateDone;
+    }
+    if (!v[kSgPower] && !v[kSgPowerOff]) return kGateRun;
+    Out(why, wn, "counter 6 is past: machine power %ld / turned off %ld (script 26026 broadcasts only before the machine ran); "
+        "objective count %ld", v[kSgPower], v[kSgPowerOff], v[kSgCount]);
+    return kGateDone;
+}
+// a portal into the ceremony room: does dispatcher 11913 prepare visit `visit` there?
+int StGateVisit(int visit, const LONG *v, const bool *have, char *why, size_t wn) {
+    const LONG wantPower = visit == 2 ? 1 : 0, wantVisits = visit - 1;
+    if (!have[kSgVisits]) return kGateRun;   // not read: nothing to say (no power entry = 0, as the script reads it)
+    if (v[kSgPower] == wantPower && v[kSgVisits] == wantVisits) return kGateRun;
+    Out(why, wn, "'prep visit %d' cannot come: machine power %ld (needs %ld - %s), ceremony visits %ld (needs %ld) - "
+        "dispatcher 11913 decides on the load of the ceremony room", visit, v[kSgPower], wantPower,
+        wantPower ? "the third weight switch 11687 in dlc2_machine_room turns it on, counter 13" :
+                    "trigger 11695 in dlc2_machine_room turns it off, counter 29", v[kSgVisits], wantVisits);
+    return kGateNoVisit;
+}
+// the gate of one story point: kGateRun, kGateDone (its effect is already in this save) or kGateNoVisit
+int StGateCheck(const StPoint &p, char *why, size_t wn) {
+    why[0] = 0;
+    if (p.dlc != 2) return kGateRun;
+    const bool scene = p.kind == 't' && p.id == 10026, counter6 = p.kind == 't' && p.id == 10516;
+    const bool visit2 = p.nr == 37, visit3 = p.nr == 53;
+    if (!scene && !counter6 && !visit2 && !visit3) return kGateRun;
+    LONG v[kSgN];
+    bool have[kSgN];
+    StStickyAll(v, have);
+    if (scene) return StGateScene(v, have, why, wn);
+    if (counter6) return StGateCounter6(v, have, why, wn);
+    return StGateVisit(visit2 ? 2 : 3, v, have, why, wn);
+}
+
 void StChainStop(_Printf_format_string_ const char *fmt, ...) {
     va_list a;
     va_start(a, fmt);
@@ -919,6 +1014,40 @@ void StChainPointDone(const StPoint &p, const char *how) {
         return;
     }
     StChainBegin(next, true);
+}
+// 0.23.45 (TRV1e): [Story] Gates before a trigger / portal point; true = handled (skipped or the chain stopped)
+bool StGateApply(const StPoint &p, const char *t) {
+    if (!g_stGates) return false;
+    char why[400];
+    const int gate = StGateCheck(p, why, sizeof(why));
+    if (gate == kGateRun) return false;
+    if (gate == kGateDone) {
+        Log(1, "[Story] gate: %s - %s - skipped ([Story] Gates %ld)", t, why, static_cast<LONG>(g_stGates));
+        StChainPointDone(p, "skipped: already done in this save ([Story] Gates)");
+        return true;
+    }
+    Log(0, "[Story] gate WARNING: %s - %s", t, why);
+    if (g_stGates < 2) return false;
+    StChainStop("%s: [Story] Gates 2 - %.200s", t, why);
+    return true;
+}
+// 0.23.45 (TRV1e): " - NOTE: ..." for an answer when the point's gate says skip / no visit ("" = nothing to say)
+void StGateNote(const StPoint &p, char *note, size_t nn) {
+    note[0] = 0;
+    if (!g_stGates) return;
+    char why[400];
+    const int gate = StGateCheck(p, why, sizeof(why));
+    if (gate == kGateRun) return;
+    Out(note, nn, " - NOTE: D%d %d %s: %.180s", p.dlc, p.nr, gate == kGateDone ? "already done" : "gate", why);
+}
+// 0.23.45 (TRV1e): the gate note of the story point that owns trigger id (trigger.go <id> by hand)
+void StGateTrigNote(long id, char *note, size_t nn) {
+    note[0] = 0;
+    for (int i = 0; i < kStPointN; ++i) {
+        if (kStPoints[i].kind != 't' || kStPoints[i].id != id) continue;
+        StGateNote(kStPoints[i], note, nn);
+        return;
+    }
 }
 void StChainTick(const DWORD now) {
     if (!g_ch.active) return;
@@ -996,8 +1125,9 @@ void StChainTick(const DWORD now) {
             g_ch.frames = 0;
             return;
         }
+        if (StGateApply(p, t)) return;            // 0.23.45 (TRV1e): skipped / stopped by a story gate
         if (p.kind == 'p') StMemCheck(p, nullptr, 0);   // 0.23.44 (TRV1d): DLC 2 ring without [Mem] BigOutside
-        ok = p.kind == 't' ? StTriggerArm(p.id, 0, o, sizeof(o)) : StPortalArm(p.to, o, sizeof(o));
+        ok =p.kind == 't' ? StTriggerArm(p.id, 0, o, sizeof(o)) : StPortalArm(p.to, o, sizeof(o));
         Log(1, "[Story] %s: %s -> %s%.160s", t, p.kind == 't' ? "trigger.go" : "portal.go", ok ? "" : "FAILED: ", o);
         if (!ok) { StChainStop("%s: %.150s", t, o); return; }
         g_ch.phase = 4;
@@ -1291,7 +1421,48 @@ bool RunStTrigGo(const char *arg, char *o, size_t n) {
     const long id = arg ? strtol(arg, &end, 10) : 0;
     if (id <= 0) { Out(o, n, "usage: trigger.go <intro id> [copy] (trigger.list, trigger.list id <intro id>)"); return false; }
     const long copy = end ? strtol(end, nullptr, 10) : 0;
-    return StTriggerArm(id, copy > 0 && copy <= kStCopyMax ? static_cast<int>(copy) : 0, o, n);
+    if (!StTriggerArm(id, copy > 0 && copy <= kStCopyMax ? static_cast<int>(copy) : 0, o, n)) return false;
+    char note[240];
+    StGateTrigNote(id, note, sizeof(note));   // 0.23.45 (TRV1e): e.g. scene 9611 already played - nothing will start
+    if (!note[0]) return true;
+    Log(1, "[Story] trigger.go %ld%s", id, note);
+    const size_t used = strlen(o);
+    if (used + 1 < n) Out(o + used, n - used, "%s", note);
+    return true;
+}
+// 0.23.45 (TRV1e): story.gates - the story stickies of DLC 2 now and what they mean for D2 19 / 30 / 37 / 53 (read only)
+void ValStGates(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_stGates)); }
+bool RunStGates(const char *arg, char *o, size_t n) {
+    if (arg && arg[0]) {                     // story.gates 0|1|2 sets [Story] Gates
+        const long want = strtol(arg, nullptr, 10);
+        if (want < 0 || want > 2) { Out(o, n, "usage: story.gates [0|1|2] (0 off, 1 skip / warn, 2 also stop)"); return false; }
+        InterlockedExchange(&g_stGates, want);
+        IniKeepInt("Story", "Gates", want);
+    }
+    LONG v[kSgN];
+    bool have[kSgN];
+    StStickyAll(v, have);
+    size_t used = 0;
+    o[0] = 0;
+    StAppend(o, n, &used, "[Story] Gates %ld; ", static_cast<LONG>(g_stGates));
+    for (int k = 0; k < kSgN; ++k) {
+        char val[16];
+        if (have[k]) Out(val, sizeof(val), "%ld", v[k]);
+        else Out(val, sizeof(val), "-");
+        StAppend(o, n, &used, "%s %s; ", kStSticky[k].name, val);
+    }
+    const int pts[4] = {19, 30, 37, 53};
+    for (int nr : pts) {
+        const int idx = StPointIndex(2, nr);
+        if (idx < 0) continue;
+        char why[400];
+        const int gate = StGateCheck(kStPoints[idx], why, sizeof(why));
+        const char *word = gate == kGateRun ? "runs" : gate == kGateDone ? "done" : "no visit";
+        Log(1, "[Story] gates: D2 %d %s%s%s", nr, word, why[0] ? " - " : "", why);
+        StAppend(o, n, &used, "D2 %d %s; ", nr, word);
+    }
+    Log(1, "[Story] gates: %s", o);
+    return true;
 }
 bool RunStPortalGo(const char *arg, char *o, size_t n) {
     char unit[48];
@@ -1327,12 +1498,14 @@ bool StChainStart(int idx, bool untilEvent, int target, char *o, size_t n) {
     StPointText(kStPoints[idx], t, sizeof(t));
     if (target >= 0) StPointText(kStPoints[target], tt, sizeof(tt));
     StMemCheck(kStPoints[target >= 0 ? target : idx], note, sizeof(note));
+    char gate[240] = "";
+    StGateNote(kStPoints[target >= 0 ? target : idx], gate, sizeof(gate));   // 0.23.45 (TRV1e)
     const char *what = target >= 0 ? "story.to" : untilEvent ? "story.next" : "story";
     Log(1, "[Story] chain %s from %s%s%s; [Story] Fast %ld, waits for loading %s", target >= 0 ? "story.to (across "
         "triggers / portals)" : untilEvent ? "story.next (until the next trigger / portal)" : "one point", t,
         target >= 0 ? " to " : "", tt, static_cast<LONG>(g_stFast), g_loadState ? "by module Loading" :
         "by frames (no module Loading)");
-    Out(o, n, "%s: %s%s%s - progress in TruMenu.log ([Story])%s", what, t, target >= 0 ? " -> " : "", tt, note);
+    Out(o, n, "%s: %s%s%s - progress in TruMenu.log ([Story])%s%s", what, t, target >= 0 ? " -> " : "", tt, note, gate);
     return true;
 }
 bool RunStGo(const char *arg, char *o, size_t n) {
@@ -1455,6 +1628,10 @@ void StReadOptions(const char *ini) {
     if (g_stSettleMs > 5000) g_stSettleMs = 5000;
     if (g_stMemWarnMb < 0) g_stMemWarnMb = 0;
     if (g_stMemWarnMb > 200) g_stMemWarnMb = 200;
+    LONG gates = OptInt(ini, "Story", "Gates");   // 0.23.45 (TRV1e)
+    if (gates < 0) gates = 0;
+    if (gates > 2) gates = 2;
+    InterlockedExchange(&g_stGates, gates);
 }
 void StStart() {
     g_stPrevLine = g_scriptLine;             // module Pad's reader (if any) stays: chained
@@ -1470,6 +1647,8 @@ void StStart() {
     Log(1, "[Story] 0.23.44: D2 19 = trigger 10026, D2 30 = trigger 10516 (counter 6); [Story] Fast %ld, SettleMs %ld, "
         "MemWarnMB %ld; waits for loading %s", static_cast<LONG>(g_stFast), g_stSettleMs, g_stMemWarnMb,
         g_loadState ? "by module Loading" : "by frames (module Loading not started yet or off)");
+    Log(1, "[Story] 0.23.45: [Story] Gates %ld (story gates D2 19 / 30 / 37 / 53 from the sticky values; story.gates)",
+        static_cast<LONG>(g_stGates));
 }
 void StoryTick() {
     const DWORD now = GetTickCount();
@@ -1528,6 +1707,9 @@ const OptDef kStoryOpts[] = {   TRUMENU_MODULE_TABLE(Story, OPTS)
                                  "the load itself from module Loading)"},
     {"Story", "MemWarnMB", "20", "0.23.44 (TRV1d): DLC 2 ring with [Mem] BigOutside off - a [Story] WARNING when the largest "
                                  "possible heap block is below this (0 .. 200 MB)"},
+    {"Story", "Gates", "1", "0.23.45 (TRV1e, story.gates): story gates from the sticky values - 1 = skip a trigger point whose "
+                            "effect is already in the save (scene 9611 played, trigger 10516 entered) and warn before a "
+                            "portal into the ceremony room whose 'prep visit' cannot come; 2 = also stop there; 0 = off"},
 };
 const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"trigger.list", "action", "0.23.35 [n] [all]: the trigger planes / volumes of the loaded units, nearest first - intro "
@@ -1564,6 +1746,9 @@ const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
      ValStState, RunStTo},
     {"story.fast", "bool", "0.23.44: [Story] Fast - skip a checkpoint followed by another one of the same unit and the "
                            "Yggdrasil front (owner's rule); 0 = every story point", false, ValStFast, RunStFast},
+    {"story.gates", "action", "0.23.45 [0|1|2]: the DLC 2 story stickies now (scene 9611 played, triggers 10026 / 10516 "
+                              "entered, machine power on / turned off, ceremony visits, objective count) and the gate of D2 "
+                              "19 / 30 / 37 / 53 (read only); 0|1|2 sets [Story] Gates", true, ValStGates, RunStGates},
 };
 const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"Story-Kette", "Story chain", "-", "story_chain", kQbGroup, -1, kQcNone, 0, 0, 0},
@@ -1573,6 +1758,8 @@ const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"Bis Zeremonie V2 (D2 37)", "Up to ceremony V2 (D2 37)", "story.to", "2 37", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"Schnell (nur letzter CP je Bereich)", "Fast (last CP per area only)", "story.fast", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
+    {"Story-Stand (Sticky-Werte)", "Story state (sticky values)", "story.gates", "", kQbAction, -1, kQcNone, 0, kQbWhite,
+     0},
     {"Anhalten", "Stop", "story.stop", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Stand", "State", "story.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"Liste (Log)", "List (log)", "story.list", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
@@ -1674,6 +1861,7 @@ const QbHelp kStoryHelp[] = {   TRUMENU_MODULE_TABLE(Story, HELP)
     {"story.step", "", "Genau ein Story-Punkt weiter (mit Sicherung)|Exactly one story point on (with backup)"},
     {"story.to", "*", "Kette \303\274ber Trigger / Portale bis Punkt n|Chain across triggers / portals up to point n"},
     {"story.fast", "", "Nur letzter CP je Bereich, Yggdrasil zum Ende|Only the last CP per area, Yggdrasil to the end"},
+    {"story.gates", "", "Story-Werte im Spielstand, was D2 19/30/37/53 tun|Story values in the save, what D2 19/30/37/53 do"},
     {"story.go", "*", "Sicherung, dann Lara zu diesem Story-Punkt|Backup, then Lara to this story point"},
     {"trigger.list", "*", "N\303\244chste Trigger, alle im TruMenu.log|Nearest triggers, all in TruMenu.log"},
     {"trigger.go", "", "Befehlszeile: Trigger-Id; au\303\237en absetzen, hinein|Command line: trigger id; outside, then in"},
