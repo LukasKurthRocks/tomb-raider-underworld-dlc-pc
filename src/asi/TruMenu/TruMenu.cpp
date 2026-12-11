@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.63 (build LVS1 2026-12-11, level.start without the DLC 2 intro again: "
+const char *const kVersion = "TruMenu 0.23.64 (build SRCH1 2026-12-11, a search field at the top of the big window: "
+    "while it holds text the window shows one flat list of the hits of every page instead of the pages (bar rows with the "
+    "modules' rows, Fixes switches, items without a bar row, TruMenu.ini keys), each operable as on its page; every word "
+    "in a label DE / EN, id, item text, short help or INI key, word groups (cine -> cutscene / intro / prolog ...), the "
+    "short texts before the long item texts; Ctrl+F, A on the field = the command bar's on-screen keyboard for it, menu.search <text> / "
+    "menu.searchkeys over TruLink; before: 0.23.63 LVS1 2026-12-11, level.start without the DLC 2 intro again: "
     "level.start <unit> 0 nointro (or [Levels] StartNoIntro=1, row Chapters -> 'DLC start without the intro') sets the "
     "played mark of the DLC 2 intro 11291 (sticky int 0:11291 key 5968) from 0 to 1 right after f27's new game data and "
     "on the loading screen - the unit script 20089 of dlc_level2_start / dlc_yggdrasil_hall01 then takes its "
@@ -51536,6 +51541,10 @@ void ValTmRestartKeys(char *o, size_t n) {
 void ValMenuGoto(char *o, size_t n);
 bool RunMenuGoto(const char *arg, char *o, size_t n);
 bool RunKeyRow(const char *arg, char *o, size_t n);
+// 0.23.64 (SRCH1): menu.search / menu.searchkeys (section "0.23.64 menu search" before DrawMenu)
+void ValMenuSearch(char *o, size_t n);
+bool RunMenuSearch(const char *arg, char *o, size_t n);
+bool RunMenuSearchKeys(const char *arg, char *o, size_t n);
 void ValModules(char *o, size_t n);
 bool ModuleRefuses(const Item *item, char *o, size_t n);   // true = the item's module / sub-module is off (o = reason)
 bool ModuleUnknownWhy(const char *id, char *o, size_t n);  // true = an id of a known module that is not built in
@@ -53437,6 +53446,15 @@ const Item kItems[] = {
                             "comment", false, ValMenuGoto, RunMenuGoto, kTmReading},
     {"settings.keyrow", "action", "0.23.13 <Section>:<Key>: the bar row of a TruMenu.ini key without jumping (page / group / "
                                   "row, the item and how it was found)", false, ValMenuGoto, RunKeyRow, kTmReading},
+    // 0.23.64 (SRCH1): the search field at the top of the big window (section "0.23.64 menu search")
+    {"menu.search", "action", "0.23.64 [<text>]: the big window's search field - the window opens and shows one flat list "
+                              "of the hits of every page (bar rows, Fixes switches, items without a row, TruMenu.ini keys; "
+                              "every word in a label DE / EN, id, item text, help or INI key; cine also finds cutscene / "
+                              "intro / prolog ...); the answer lists the hits; no text = empty field, the pages again",
+     false, ValMenuSearch, RunMenuSearch, kTmReading},
+    {"menu.searchkeys", "action", "0.23.64: the big window open and the on-screen keyboard for its search field (as A on "
+                                  "the field with the pad; Start / B = to the hits); [Cmd] Enabled=0 / Keyboard=0: only "
+                                  "the field's focus", false, nullptr, RunMenuSearchKeys, kTmReading},
     // 0.23.14 (ST2B): the list of bar page Configured as text (TruLink / log)
     {"settings.configured", "info", "0.23.14: every TruMenu.ini key whose value now (session value, else the file) differs "
                                     "from its default and the kept cheats - value, default, origin (INI / session / cheat "
@@ -54855,6 +54873,7 @@ struct OskTarget {
     void (*close)(bool byB);                 // the close key / B
     void (*edited)();                        // after every change of the line (the owner's selection / history state)
     const char *helpDe, *helpEn;             // the key line under the keyboard
+    bool noSuggestions;                      // 0.23.64 (SRCH1): no suggestion / history row (the search field)
 };
 void OskMenuRun();
 void OskMenuClose(bool byB);
@@ -54868,9 +54887,24 @@ const OskTarget g_oskMenu = {g_cmdBuf, OskMenuRun, OskMenuClose, OskMenuEdited,
                              "A type   X backspace   Y take suggestion   Start run   B close   LB / RB rows   L3 = "
                              "keyboard off   (a real keyboard works too)"};
 const OskTarget *g_osk = &g_oskMenu;         // the target of this frame's keyboard
+// 0.23.64 (SRCH1): the big window's search field (section "0.23.64 menu search" before DrawMenu) is a third target of
+// the command bar's keyboard: A on the field (pad) or menu.searchkeys opens it (g_cmdOskReq 3), the keys edit the search
+// text, the window filters while it changes; Start / B = keyboard closed, focus on the hits; no suggestions
+char g_srchBuf[kCmdLine] = "";
+void SrchOskRun();
+void SrchOskClose(bool byB);
+void SrchOskEdited();
+void SrchFocusField();                       // the search field takes the keyboard focus (cursor at the end)
+const OskTarget g_oskSearch = {g_srchBuf, SrchOskRun, SrchOskClose, SrchOskEdited,
+                               "A tippen   X l\303\266schen   Start / B = zu den Treffern   LB / RB Reihen   L3 = Tastatur "
+                               "aus   (echte Tastatur geht auch)",
+                               "A type   X backspace   Start / B = to the hits   LB / RB rows   L3 = keyboard off   (a real "
+                               "keyboard works too)",
+                               true};
+const OskTarget *g_oskBar = &g_oskMenu;      // 0.23.64 (SRCH1): what the bar's keyboard edits (menu line or search)
 
 bool OskHistoryMode() { return g_osk->buf[0] == 0; }
-int OskSugCount() { return OskHistoryMode() ? g_oskHistCount : g_sugCount; }
+int OskSugCount() { return g_osk->noSuggestions ? 0 : OskHistoryMode() ? g_oskHistCount : g_sugCount; }
 const char *OskSugShow(int i) { return OskHistoryMode() ? g_oskHist[i] : g_sug[i].show; }
 
 void OskEdited() {                           // after every change of the line
@@ -55072,7 +55106,9 @@ void DrawOsk(const OskTarget &t) {
         }
     } else {
         ImGui::SetCursorScreenPos(ImVec2(start.x, y + (keyH - ImGui::GetTextLineHeight()) * 0.5f));
-        ImGui::TextDisabled("%s", OskHistoryMode() ? "(no history yet - type an id)" : "(no matching id / value)");
+        ImGui::TextDisabled("%s", g_osk->noSuggestions ? "(search: the window above filters while you type / Suche: "
+                                  "das Fenster oben filtert beim Tippen)"
+                                  : OskHistoryMode() ? "(no history yet - type an id)" : "(no matching id / value)");
     }
     y += keyH + gap * 2.5f;
 
@@ -55119,7 +55155,7 @@ void DrawOsk(const OskTarget &t) {
 // the bar: a window directly under the menu window (always visible, outside the menu's scrolling)
 void DrawCmdBar(bool menuJustOpened) {
     if (!g_cmdEnabled || !g_menuRectOk) { g_cmdOwnPad = false; return; }
-    g_osk = &g_oskMenu;                      // 0.21.8: the keyboard below edits this bar's line
+    g_osk = g_oskBar;                        // 0.21.8: the keyboard below edits this bar's line (0.23.64: or the search)
     ImGuiIO &io = ImGui::GetIO();
     const ImGuiStyle &style = ImGui::GetStyle();
     bool barHadFocus = g_cmdOwnPad;
@@ -55133,9 +55169,13 @@ void DrawCmdBar(bool menuJustOpened) {
     // 0.7: FocusButton (L3) / cmd.keyboard - focus + on-screen keyboard; L3 again while it is open closes it
     LONG oskReq = InterlockedExchange(&g_cmdOskReq, 0);
     if (oskReq && !toPicker) {
+        g_oskBar = g_osk = oskReq == 3 ? &g_oskSearch : &g_oskMenu;   // 0.23.64 (SRCH1): 3 = the search field's
+        if (oskReq == 3) g_typeFocusFrames = 0;
         g_oskBackClosed = false;
         if (oskReq == 1 && g_oskOpen) {               // 0.7.1: also without the bar focus (no hover / focus state)
             g_oskOpen = false;
+        } else if (oskReq == 3 && !g_cmdKeyboard) {   // 0.23.64 (SRCH1): [Cmd] Keyboard=0 - only the field's focus
+            SrchFocusField();
         } else if (g_cmdKeyboard) {
             g_oskOpen = true;
             g_cmdPadMode = false;
@@ -55165,7 +55205,12 @@ void DrawCmdBar(bool menuJustOpened) {
         if (typed) io.InputQueueCharacters.resize(0);
         if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false)) { OskBackspace(); typed = true; }
         if (g_oskOpen && realKeys && !ImGui::IsKeyPressed(ImGuiKey_Escape, false)) typed = true;
-        if (typed) {
+        if (typed && g_osk == &g_oskSearch) {         // 0.23.64 (SRCH1): typing goes on in the search field
+            g_oskOpen = false;
+            g_oskBackClosed = false;
+            SrchFocusField();
+            Log(3, "osk: real keyboard -> search field");
+        } else if (typed) {
             if (g_oskOpen) {
                 g_oskOpen = false;
                 g_oskBackClosed = false;
@@ -55230,6 +55275,7 @@ void DrawCmdBar(bool menuJustOpened) {
                 if (g_cmdTextActive && g_cmdBuf[0]) { runNow = true; Out(note, noteSize, "A ran the typed line"); }
                 else if (g_cmdTextActive) { leave = true; Out(note, noteSize, "A on the empty line: focus into the menu"); }
                 else if (g_cmdKeyboard) {                // 0.7: A in the idle bar = the on-screen keyboard
+                    g_oskBar = g_osk = &g_oskMenu;       // 0.23.64 (SRCH1): for the bar's own line
                     g_oskOpen = true;
                     OskEdited();
                     g_oskRow = 3;
@@ -55320,6 +55366,7 @@ void DrawCmdBar(bool menuJustOpened) {
                 } else if (e & 0x0020) {                 // View: back to typing (0.7: on the on-screen keyboard)
                     g_cmdPadMode = false;
                     if (g_cmdKeyboard) {
+                        g_oskBar = g_osk = &g_oskMenu;   // 0.23.64 (SRCH1): for the bar's own line
                         g_oskOpen = true;
                         OskEdited();
                         g_oskRow = 3;
@@ -55357,8 +55404,8 @@ void DrawCmdBar(bool menuJustOpened) {
                                 "L3 = on-screen keyboard");
         }
         // 0.7 on-screen keyboard (0.7.1: the open keyboard owns the pad - FeedGamepad - whatever the focus / hover)
-        if (g_oskOpen) OskInput(g_oskMenu, e);
-        if (g_oskOpen) DrawOsk(g_oskMenu);
+        if (g_oskOpen) OskInput(*g_oskBar, e);       // 0.23.64 (SRCH1): the bar's line or the search field
+        if (g_oskOpen) DrawOsk(*g_oskBar);
         if (leave) CmdFocusMenu();
         focused = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
         if (!focused) { g_cmdPadMode = false; g_oskOpen = false; g_oskBackClosed = false; }
@@ -85826,6 +85873,577 @@ bool MenuPage(const char *label, const char *key, ImGuiTreeNodeFlags flags = 0) 
 }
 // ---- end of 0.22.19 open pages ----
 
+// ---- 0.23.64 (SRCH1, owner 2026-12-10 12:24: "oben im Menu noch eine Leiste ... alles auf die Suche runterbricht, ohne
+// Reiter und live filtert. Wenn ich CINE... eingebe wird alles mit cinema Objekten angezeigt"): menu search ----
+// A field at the top of the big window (always there, no INI key). While it holds text the window shows one flat list
+// of hits instead of the pages, each hit as the widget of its page (PageQbRow / SwMenuWidget / ItemWidget: checkbox,
+// value buttons, action - the same state and the same paths) with "(page > group)" behind it. Searched: every static
+// bar row of every page (the modules' rows included, the Tests page last, the jump rows menu.goto and the Fixes copies
+// left out), every switch of TruMenu.switches.txt, every item without a bar row and every TruMenu.ini key (its bar row
+// through TmKeyRow, else the key alone). A hit = every word of the text (any order, ASCII and umlaut case ignored) is in
+// one of its texts: row DE / EN, item id / argument, item text, short help DE|EN, the item's INI key; switch DE / EN,
+// plugin / section / key, hint DE / EN; key section / name. A word of 3+ letters that begins a word of a kSrchSyn group
+// (or that word begins it) also finds the group's other words (hits marked "~"). Order: the short texts first (direct,
+// then through the groups), then the long ones (item text, Item::ini, switch hints - they name many words in passing).
+// Keyboard: Ctrl+F focuses the field (text selected), Enter / Tab go to the hits, Esc empties the field. Pad: A on the
+// field opens the command bar's on-screen keyboard for it (target g_oskSearch; Start / B = to the hits); with [Cmd]
+// Enabled=0 or Keyboard=0 A gives the field the focus (a real keyboard then). TruLink: menu.search <text> (the hits as
+// text, the window opens), menu.searchkeys (the keyboard). Render thread, except SrchCollectLocked (g_srchLock).
+enum SrchKind { kSrRow = 0, kSrSwitch, kSrItem, kSrKey };
+struct SrchHit {
+    int kind;                                // SrchKind
+    int page, src;                           // kSrRow: bar page / row index; kSrKey: OptAt index
+    const char *id, *arg;                    // kSrRow: the row's item id / argument; kSrItem: the item id
+    char sw[112];                            // kSrSwitch: "<Plugin>:<Section>:<Key>"
+    bool related;                            // found only through a word group of kSrchSyn
+};
+const int kSrchMax = 200;                    // hits listed (window and menu.search)
+const int kSrchWords = 6;
+struct SrchQuery { char w[kSrchWords][48]; int group[kSrchWords]; int n; };
+// word groups (lower case, UTF-8); a member is matched as a part of a text
+const char *const kSrchSyn[][9] = {
+    {"cine", "cinematic", "cutscene", "zwischensequenz", "szene", "intro", "prolog", "movie", nullptr},
+    {"skip", "\303\274berspring", "auslass", "abbrech", nullptr},
+    {"save", "speicher", "spielstand", nullptr},
+    {"sound", "audio", "musik", "music", "voice", "stimme", nullptr},
+    {"enemy", "enemies", "gegner", "feind", "thrall", nullptr},
+    {"costume", "kost\303\274m", "outfit", nullptr},
+    {"weapon", "waffe", nullptr},
+    {"camera", "kamera", nullptr},
+    {"chapter", "kapitel", "level", "abschnitt", nullptr},
+    {"puzzle", "r\303\244tsel", nullptr},
+    {"light", "licht", nullptr},
+    {"hint", "hinweis", "tipp", nullptr},
+};
+const int kSrchSynN = static_cast<int>(sizeof(kSrchSyn) / sizeof(kSrchSyn[0]));
+struct SrchRowIx { short page, src; const Item *item; const char *help; };
+const int kSrchIxMax = 6000;
+SrchRowIx g_srchIx[kSrchIxMax];
+int g_srchIxN = -1;                          // -1 = not built (once, on the first search: the pages are fixed after
+                                             // QbPagesBuild)
+SRWLOCK g_srchLock = SRWLOCK_INIT;           // the index, menu.search's request / list, g_srchShown
+SrchHit g_srchHits[kSrchMax];                // the window's list (render thread builds it under g_srchLock)
+int g_srchHitN = 0;
+bool g_srchMore = false;                     // more hits than kSrchMax
+char g_srchShown[kCmdLine] = "";             // the text g_srchHits is for
+int g_srchSwN = -1;                          // g_swN at that build (sw.reload builds again)
+SrchHit g_srchLinkHits[kSrchMax];            // menu.search's list (g_srchLock)
+char g_srchReq[kCmdLine] = "";               // menu.search's text for the field (g_srchLock)
+volatile LONG g_srchReqSet = 0;
+volatile LONG g_srchFocusReq = 0;            // the field takes the keyboard focus in the next frame
+bool g_srchCursorEnd = false;                // ... with the cursor at the end (typing goes on, nothing selected)
+int g_srchCatch = 0;                         // frames the field takes queued characters until it is active
+int g_srchOwnFocus = 0;                      // frames after our own focus request (no "A from the pad" then)
+bool g_srchActive = false;                   // the field was active in the last frame
+
+// ASCII and Latin-1 umlauts (UTF-8 0xc3 0x80 .. 0x9e) folded to lower case
+unsigned char SrchFold(const unsigned char *s, size_t i) {
+    const unsigned char c = s[i];
+    if (c >= 'A' && c <= 'Z') return static_cast<unsigned char>(c + 32);
+    if (i && s[i - 1] == 0xc3 && c >= 0x80 && c <= 0x9e && c != 0x97) return static_cast<unsigned char>(c + 0x20);
+    return c;
+}
+bool SrchHas(const char *hay, const char *word) {
+    if (!hay || !word[0]) return false;
+    const unsigned char *h = reinterpret_cast<const unsigned char *>(hay);
+    const unsigned char *w = reinterpret_cast<const unsigned char *>(word);
+    const size_t wn = strlen(word);
+    for (size_t i = 0; h[i]; ++i) {
+        size_t k = 0;
+        while (k < wn && h[i + k] && SrchFold(h, i + k) == SrchFold(w, k)) ++k;
+        if (k == wn) return true;
+    }
+    return false;
+}
+// the kSrchSyn group of a word: it begins a member or a member begins it; -1 = none (or shorter than 3)
+int SrchGroupOf(const char *word) {
+    const size_t wn = strlen(word);
+    if (wn < 3) return -1;
+    for (int g = 0; g < kSrchSynN; ++g)
+        for (int m = 0; kSrchSyn[g][m]; ++m) {
+            const size_t mn = strlen(kSrchSyn[g][m]);
+            if (!_strnicmp(word, kSrchSyn[g][m], wn < mn ? wn : mn)) return g;
+        }
+    return -1;
+}
+void SrchParse(const char *text, SrchQuery *q) {
+    q->n = 0;
+    const char *p = text;
+    while (*p && q->n < kSrchWords) {
+        while (*p == ' ') ++p;
+        size_t len = 0;
+        while (p[len] && p[len] != ' ') ++len;
+        if (!len) break;
+        Out(q->w[q->n], sizeof(q->w[0]), "%.*s", static_cast<int>(len), p);
+        q->group[q->n] = SrchGroupOf(q->w[q->n]);
+        ++q->n;
+        p += len;
+    }
+}
+bool SrchWordIn(const SrchQuery &q, int k, const char *const *f, int fn, bool related) {
+    for (int i = 0; i < fn; ++i)
+        if (SrchHas(f[i], q.w[k])) return true;
+    if (!related || q.group[k] < 0) return false;
+    for (int m = 0; kSrchSyn[q.group[k]][m]; ++m)
+        for (int i = 0; i < fn; ++i)
+            if (SrchHas(f[i], kSrchSyn[q.group[k]][m])) return true;
+    return false;
+}
+bool SrchMatch(const SrchQuery &q, const char *const *f, int fn, bool related) {
+    for (int k = 0; k < q.n; ++k)
+        if (!SrchWordIn(q, k, f, fn, related)) return false;
+    return q.n > 0;
+}
+
+// g_srchLock held: every searched bar row once, its item and help looked up once
+bool SrchRowSkip(const QbRow &r) {
+    return r.kind == kQbLabel || r.kind == kQbGroup || r.kind == kQbNote || r.kind == kQbSwitch || !r.id || !r.de ||
+           !r.en || !r.arg || !strcmp(r.id, "-") || !_stricmp(r.id, "menu.goto");
+}
+void SrchIxPage(int p) {
+    const QbPage &pg = kQbPages[p];
+    for (int i = 0; pg.rows && i < pg.n && g_srchIxN < kSrchIxMax; ++i) {
+        const QbRow &r = pg.rows[i];
+        if (SrchRowSkip(r)) continue;
+        SrchRowIx &x = g_srchIx[g_srchIxN++];
+        x.page = static_cast<short>(p);
+        x.src = static_cast<short>(i);
+        x.item = FindItem(r.id);
+        x.help = QbHelpText(r.id, r.arg);
+    }
+}
+void SrchIxBuild() {
+    if (g_srchIxN >= 0) return;
+    g_srchIxN = 0;
+    for (int p = 0; p < kQbPageN; ++p)       // the Tests page last (as TmItemRow: the row of the item's own page first)
+        if (kQbPages[p].special != kQsTests) SrchIxPage(p);
+    for (int p = 0; p < kQbPageN; ++p)
+        if (kQbPages[p].special == kQsTests) SrchIxPage(p);
+    Log(2, "search: %d bar rows indexed%s", g_srchIxN, g_srchIxN >= kSrchIxMax ? " - index full, later rows not searched" : "");
+}
+
+struct SrchList { SrchHit *hits; int n, max; bool more; };
+SrchHit *SrchNew(SrchList &l, int kind, bool related) {
+    if (l.n >= l.max) { l.more = true; return nullptr; }
+    SrchHit &h = l.hits[l.n++];
+    memset(&h, 0, sizeof(h));
+    h.kind = kind;
+    h.related = related;
+    return &h;
+}
+bool SrchHasRow(const SrchList &l, const char *id, const char *arg) {
+    for (int k = 0; k < l.n; ++k)
+        if (l.hits[k].kind == kSrRow && !_stricmp(l.hits[k].id, id) && !strcmp(l.hits[k].arg, arg)) return true;
+    return false;
+}
+void SrchAddRow(SrchList &l, int page, int src, bool related) {
+    const QbRow &r = kQbPages[page].rows[src];
+    if (SrchHasRow(l, r.id, r.arg)) return;
+    SrchHit *h = SrchNew(l, kSrRow, related);
+    if (!h) return;
+    h->page = page;
+    h->src = src;
+    h->id = r.id;
+    h->arg = r.arg;
+}
+// longs = also the long texts (item text, INI key; switch hints) - a later tier, they name many words in passing
+void SrchRows(const SrchQuery &q, SrchList &l, bool related, bool longs) {
+    for (int k = 0; k < g_srchIxN && !l.more; ++k) {
+        const SrchRowIx &x = g_srchIx[k];
+        const QbRow &r = kQbPages[x.page].rows[x.src];
+        const char *f[] = {r.de, r.en, r.id, r.arg, x.help, x.item ? x.item->label : nullptr, x.item ? x.item->ini : nullptr};
+        if (SrchMatch(q, f, longs ? 7 : 5, related)) SrchAddRow(l, x.page, x.src, related);
+    }
+}
+bool SrchHasSwitch(const SrchList &l, const char *name) {
+    for (int k = 0; k < l.n; ++k)
+        if (l.hits[k].kind == kSrSwitch && !_stricmp(l.hits[k].sw, name)) return true;
+    return false;
+}
+void SrchSwitches(const SrchQuery &q, SrchList &l, bool related, bool longs) {
+    EnterCriticalSection(&g_swLock);
+    for (int i = 0; i < g_swN && !l.more; ++i) {
+        const SwRow &s = g_sw[i];
+        const char *f[] = {s.de, s.en, s.plugin, s.section, s.key, s.hint, s.hintEn};
+        if (!SrchMatch(q, f, longs ? 7 : 5, related) || SrchHasSwitch(l, s.target + 4)) continue;
+        SrchHit *h = SrchNew(l, kSrSwitch, related);
+        if (h) strncpy_s(h->sw, sizeof(h->sw), s.target + 4, _TRUNCATE);
+    }
+    LeaveCriticalSection(&g_swLock);
+}
+bool SrchItemHasRow(const Item *it) {
+    for (int k = 0; k < g_srchIxN; ++k)
+        if (g_srchIx[k].item == it) return true;
+    return false;
+}
+bool SrchHasItem(const SrchList &l, const char *id) {
+    for (int k = 0; k < l.n; ++k)
+        if (l.hits[k].kind == kSrItem && !_stricmp(l.hits[k].id, id)) return true;
+    return false;
+}
+void SrchItems(const SrchQuery &q, SrchList &l, bool related, bool longs) {
+    for (int i = 0; i < ItemCount() && !l.more; ++i) {
+        const Item &it = ItemAt(i);
+        if (!it.id || it.id[0] == '@' || !strcmp(it.type, "todo")) continue;
+        const char *f[] = {it.id, it.label, it.ini};
+        if (!SrchMatch(q, f, longs ? 3 : 1, related) || SrchItemHasRow(&it) || SrchHasItem(l, it.id)) continue;
+        SrchHit *h = SrchNew(l, kSrItem, related);
+        if (h) h->id = it.id;
+    }
+}
+bool SrchHasKey(const SrchList &l, int index) {
+    for (int k = 0; k < l.n; ++k)
+        if (l.hits[k].kind == kSrKey && l.hits[k].src == index) return true;
+    return false;
+}
+void SrchKeys(const SrchQuery &q, SrchList &l, bool related) {
+    for (int i = 0; i < OptCount() && !l.more; ++i) {
+        const OptDef &d = OptAt(i);
+        if (!strcmp(d.section, "@module")) continue;
+        const char *f[] = {d.section, d.key};
+        if (!SrchMatch(q, f, 2, related)) continue;
+        int page = -1, src = -1;
+        const char *itemId = nullptr, *how = nullptr;
+        if (TmKeyRow(d.section, d.key, &page, &src, &itemId, &how) && page >= 0 && page < kQbPageN &&
+            kQbPages[page].rows && src >= 0 && src < kQbPages[page].n && !SrchRowSkip(kQbPages[page].rows[src])) {
+            SrchAddRow(l, page, src, related);
+            continue;
+        }
+        if (SrchHasKey(l, i)) continue;
+        SrchHit *h = SrchNew(l, kSrKey, related);
+        if (h) h->src = i;
+    }
+}
+// g_srchLock held (any thread): the hits of a text in four tiers - the short texts (labels, ids, help, switch names,
+// INI keys) direct, then through the word groups; then the long texts (item text, Item::ini, switch hints) direct, then
+// through the word groups
+int SrchCollectLocked(const char *text, SrchHit *hits, int max, bool *more) {
+    SrchIxBuild();
+    SrchQuery q;
+    SrchParse(text, &q);
+    SrchList l = {hits, 0, max, false};
+    bool groups = false, keys = false;
+    for (int k = 0; k < q.n; ++k) {
+        groups = groups || q.group[k] >= 0;
+        keys = keys || strlen(q.w[k]) >= 3;       // the key pass asks TmKeyRow - not for one or two letters
+    }
+    for (int tier = 0; q.n && tier < 4 && !l.more; ++tier) {
+        const bool related = (tier & 1) != 0, longs = tier >= 2;
+        if (related && !groups) continue;
+        SrchRows(q, l, related, longs);
+        SrchSwitches(q, l, related, longs);
+        SrchItems(q, l, related, longs);
+        if (keys && !longs) SrchKeys(q, l, related);
+    }
+    *more = l.more;
+    return l.n;
+}
+bool SrchBlank(const char *text) {
+    while (*text == ' ') ++text;
+    return !*text;
+}
+
+// render thread: the window's list for the field's text (again when the text or the switch table changed)
+void SrchRefresh() {
+    if (!strcmp(g_srchShown, g_srchBuf) && g_srchSwN == g_swN) return;
+    AcquireSRWLockExclusive(&g_srchLock);
+    strncpy_s(g_srchShown, sizeof(g_srchShown), g_srchBuf, _TRUNCATE);
+    g_srchSwN = g_swN;
+    g_srchHitN = SrchCollectLocked(g_srchShown, g_srchHits, kSrchMax, &g_srchMore);
+    ReleaseSRWLockExclusive(&g_srchLock);
+    Log(3, "search '%s': %d hits%s", g_srchShown, g_srchHitN, g_srchMore ? " (more)" : "");
+}
+void SrchFocusField() {
+    InterlockedExchange(&g_srchFocusReq, 1);
+    g_srchCursorEnd = true;
+    g_srchCatch = 20;
+}
+// the keyboard's Start / B (and Start on an empty line does nothing, as for the bar): keyboard closed, focus on the
+// window - the field keeps the nav cursor, Down = the first hit
+void SrchToHits() {
+    g_oskOpen = false;
+    g_oskBackClosed = false;
+    CmdFocusMenu();
+}
+void SrchOskRun() { SrchToHits(); }
+void SrchOskClose(bool) { SrchToHits(); }
+void SrchOskEdited() {}                      // the window filters every frame from g_srchBuf
+int SrchCallback(ImGuiInputTextCallbackData *data) {
+    if (!g_srchCursorEnd) return 0;
+    g_srchCursorEnd = false;
+    data->CursorPos = data->SelectionStart = data->SelectionEnd = data->BufTextLen;
+    return 0;
+}
+// menu.search's text into the field (the field stops editing first, else ImGui keeps its own copy)
+void SrchTakeRequest() {
+    if (g_srchActive) ImGui::ClearActiveID();
+    AcquireSRWLockExclusive(&g_srchLock);
+    strncpy_s(g_srchBuf, sizeof(g_srchBuf), g_srchReq, _TRUNCATE);
+    InterlockedExchange(&g_srchReqSet, 0);
+    ReleaseSRWLockExclusive(&g_srchLock);
+}
+// characters typed before the field is active (after the on-screen keyboard): into the line, true = ask for the focus
+bool SrchCatchChars() {
+    if (g_srchCatch <= 0) return false;
+    if (g_srchActive) { g_srchCatch = 0; return false; }
+    --g_srchCatch;
+    ImGuiIO &io = ImGui::GetIO();
+    size_t used = strlen(g_srchBuf);
+    for (int i = 0; i < io.InputQueueCharacters.Size; ++i) {
+        const ImWchar c = io.InputQueueCharacters[i];
+        if (c < 32 || c >= 127 || used + 1 >= sizeof(g_srchBuf)) continue;
+        g_srchBuf[used++] = static_cast<char>(c);
+        g_srchBuf[used] = 0;
+    }
+    io.InputQueueCharacters.resize(0);
+    if (ImGui::IsKeyPressed(ImGuiKey_Backspace, false) && used) g_srchBuf[used - 1] = 0;
+    return true;
+}
+// the field at the top of the window; true = it holds a text (the window shows the hits instead of the pages)
+bool SrchBar() {
+    ImGuiIO &io = ImGui::GetIO();
+    if (g_srchOwnFocus > 0) --g_srchOwnFocus;
+    if (g_srchReqSet) SrchTakeRequest();
+    bool focus = InterlockedExchange(&g_srchFocusReq, 0) != 0 || (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false));
+    if (SrchCatchChars()) focus = true;
+    if (focus) {
+        ImGui::SetKeyboardFocusHere();
+        g_srchOwnFocus = 3;
+    }
+    const bool text = !SrchBlank(g_srchBuf);
+    const ImGuiStyle &style = ImGui::GetStyle();
+    const float clear = g_srchBuf[0] ? ImGui::CalcTextSize("x").x + style.FramePadding.x * 2.0f + style.ItemSpacing.x : 0.0f;
+    ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - clear);
+    ImGui::InputTextWithHint("##srch", "Suche / Search  (Strg+F / Ctrl+F, Pad: A = Tastatur / keyboard) - alle Seiten / "
+                             "all pages, live", g_srchBuf, sizeof(g_srchBuf),
+                             ImGuiInputTextFlags_EscapeClearsAll | ImGuiInputTextFlags_CallbackAlways, SrchCallback);
+    TraceItem("search field", false);
+    g_srchActive = ImGui::IsItemActive();
+    // A from the pad on the field (ImGui's pad A only "tweaks" a text field, it never starts typing) or Y (ImGui's pad
+    // "input": the field became active): the command bar's on-screen keyboard for it - not after our own focus request
+    const bool padA = !g_srchActive && ImGui::IsItemFocused() && ImGui::IsKeyPressed(ImGuiKey_GamepadFaceDown, false);
+    const bool padY = ImGui::IsItemActivated() && GImGui->ActiveIdSource == ImGuiInputSource_Gamepad;
+    if ((padA || padY) && g_srchOwnFocus <= 0 && g_cmdEnabled && g_cmdKeyboard) {
+        if (g_srchActive) ImGui::ClearActiveID();
+        g_srchActive = false;
+        InterlockedExchange(&g_cmdOskReq, 3);
+        Log(2, "search: A on the field - on-screen keyboard");
+    }
+    if (g_srchBuf[0]) {
+        ImGui::SameLine();
+        if (TmButton("x###srchclear")) g_srchBuf[0] = 0;
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Suche leeren / clear the search (Esc)");
+    }
+    return text;
+}
+// an item without a bar row: bool = ItemWidget (checkbox with its value); info = a button that reads the value once
+// (as the kQbInfo rows); else a button that runs it with "" - no value read every frame (some items list a lot)
+void SrchItemWidget(const char *id) {
+    const Item *it = FindItem(id);
+    if (!it) return;
+    if (!strcmp(it->type, "bool")) { ItemWidget(id); return; }
+    static char shown[300] = "";
+    static const char *shownId = nullptr;
+    const bool info = !strcmp(it->type, "info");
+    char label[200];
+    Out(label, sizeof(label), "%.90s%s  [%s]%s###srit", it->label, strlen(it->label) > 90 ? "..." : "", id,
+        info ? "  (?)" : "");
+    if (TmButton(label)) {
+        if (!info) {
+            QueueItem(id, "");
+        } else {
+            if (!ItemValueText(id, shown, sizeof(shown))) Out(shown, sizeof(shown), "?");
+            shownId = id;
+        }
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", it->label);
+    FavKey(id);
+    if (info && shownId == id) ImGui::TextWrapped("   %s", shown);
+}
+// where a hit lives, in the bar language: "(page > group)"
+void SrchRowWhere(const SrchHit &h, bool de, char *o, size_t n) {
+    const QbPage &pg = kQbPages[h.page];
+    int heads[8] = {};
+    const int hn = QbHeadsAbove(pg, h.src, heads, 8);
+    if (!hn) { Out(o, n, "(%s)", de ? pg.de : pg.en); return; }
+    const QbRow &g = pg.rows[heads[hn - 1]];
+    Out(o, n, "(%s > %s)", de ? pg.de : pg.en, de ? g.de : g.en);
+}
+void SrchDrawHit(const SrchHit &h, char *pending, size_t pendingN, char *favReq, size_t favN) {
+    const bool de = g_qbLang == 0;
+    char where[160] = "";
+    if (h.kind == kSrRow) {
+        const QbPage &pg = kQbPages[h.page];
+        if (!pg.rows || h.src >= pg.n) return;
+        PageQbRow(pg.rows[h.src], h.page, h.src);
+        SrchRowWhere(h, de, where, sizeof(where));
+    } else if (h.kind == kSrSwitch) {
+        EnterCriticalSection(&g_swLock);
+        const int i = SwFindLocked(h.sw);
+        if (i >= 0) {
+            SwMenuWidget(i, pending, pendingN, favReq, favN);
+            const int g = g_sw[i].group;
+            const bool known = g >= 0 && g < g_swGroupN;
+            Out(where, sizeof(where), "(Fixes > %s)", known ? (de ? g_swGroup[g].de : g_swGroup[g].en) : "-");
+        }
+        LeaveCriticalSection(&g_swLock);
+        if (i < 0) return;
+    } else if (h.kind == kSrItem) {
+        SrchItemWidget(h.id);
+        Out(where, sizeof(where), "%s", de ? "(Befehl ohne Leistenzeile)" : "(command without a bar row)");
+    } else {
+        const OptDef &d = OptAt(h.src);
+        ImGui::Text("[%s] %s  (%s %s)", d.section, d.key, de ? "Vorgabe" : "default", d.def);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", d.comment);
+        Out(where, sizeof(where), "%s", de ? "(nur TruMenu.ini, keine Zeile)" : "(TruMenu.ini only, no row)");
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s%s", h.related ? "~ " : "", where);
+}
+// the hits in place of the pages
+void SrchResults() {
+    SrchRefresh();
+    SwRefresh();
+    const bool de = g_qbLang == 0;
+    if (!g_srchHitN) {
+        ImGui::TextDisabled("%s '%s'%s", de ? "keine Treffer f\303\274r" : "no hits for", g_srchShown,
+                            de ? " - Feld leeren (Esc) = alle Seiten" : " - empty the field (Esc) = all pages");
+        return;
+    }
+    ImGui::TextDisabled("%d%s %s '%s'%s", g_srchHitN, g_srchMore ? "+" : "", de ? "Treffer f\303\274r" : "hits for",
+                        g_srchShown, de ? " - ~ = verwandtes Wort; Feld leeren (Esc) = alle Seiten"
+                                        : " - ~ = related word; empty the field (Esc) = all pages");
+    char pending[160] = "", favReq[112] = "";
+    ImGui::PushID("srch");
+    for (int k = 0; k < g_srchHitN; ++k) {
+        ImGui::PushID(k);
+        SrchDrawHit(g_srchHits[k], pending, sizeof(pending), favReq, sizeof(favReq));
+        ImGui::PopID();
+    }
+    ImGui::PopID();
+    SwMenuAfter(pending, favReq);
+    if (g_srchMore) ImGui::TextDisabled("%s %d%s", de ? "... mehr als" : "... more than", kSrchMax,
+                                        de ? " - weiter tippen grenzt ein" : " - type more to narrow it");
+}
+// menu.search [<text>]: the field's text (the window opens; none = empty field, the pages again) and the hits as text
+void ValMenuSearch(char *o, size_t n) {
+    AcquireSRWLockShared(&g_srchLock);
+    Out(o, n, "'%s'", g_srchShown);
+    ReleaseSRWLockShared(&g_srchLock);
+}
+void SrchHitText(const SrchHit &h, char *o, size_t n) {
+    if (h.kind == kSrRow) {
+        const QbPage &pg = kQbPages[h.page];
+        const QbRow &r = pg.rows[h.src];
+        Out(o, n, "%s%s [%s%s%s] (%s)", h.related ? "~" : "", r.en, r.id, r.arg[0] ? " " : "", r.arg, pg.en);
+    } else if (h.kind == kSrSwitch) {
+        Out(o, n, "%sswitch %s (Fixes)", h.related ? "~" : "", h.sw);
+    } else if (h.kind == kSrItem) {
+        Out(o, n, "%sitem %s (no bar row)", h.related ? "~" : "", h.id);
+    } else {
+        const OptDef &d = OptAt(h.src);
+        Out(o, n, "%skey [%s] %s (TruMenu.ini only)", h.related ? "~" : "", d.section, d.key);
+    }
+}
+bool RunMenuSearch(const char *arg, char *o, size_t n) {
+    char text[kCmdLine];
+    strncpy_s(text, sizeof(text), arg ? arg : "", _TRUNCATE);
+    AcquireSRWLockExclusive(&g_srchLock);
+    strncpy_s(g_srchReq, sizeof(g_srchReq), text, _TRUNCATE);
+    InterlockedExchange(&g_srchReqSet, 1);
+    bool more = false;
+    const int hits = SrchBlank(text) ? 0 : SrchCollectLocked(text, g_srchLinkHits, kSrchMax, &more);
+    size_t used = 0;
+    o[0] = 0;
+    LabelAdd(o, n, &used, "menu.search '%s': %d hit(s)%s", text, hits, more ? " (more, list cut)" : "");
+    for (int k = 0; k < hits; ++k) {
+        char one[260];
+        SrchHitText(g_srchLinkHits[k], one, sizeof(one));
+        LabelAdd(o, n, &used, "%s %s", k ? ";" : ":", one);
+    }
+    ReleaseSRWLockExclusive(&g_srchLock);
+    if (SrchBlank(text)) LabelAdd(o, n, &used, " - field empty, the window shows its pages");
+    if (!SrchBlank(text) && !g_menuOpen) ToggleMenu("menu.search");
+    Log(2, "menu.search '%s': %d hit(s)%s", text, hits, more ? " (more)" : "");
+    return true;
+}
+// menu.searchkeys: the window open, the on-screen keyboard for the search field (as A on the field)
+bool RunMenuSearchKeys(const char *, char *o, size_t n) {
+    if (!g_menuOpen) ToggleMenu("menu.searchkeys");
+    if (!g_cmdEnabled || !g_cmdKeyboard) {
+        InterlockedExchange(&g_srchFocusReq, 1);
+        Out(o, n, "menu.searchkeys: no on-screen keyboard ([Cmd] Enabled %d, Keyboard %d) - the search field has the focus "
+                  "(a real keyboard)", g_cmdEnabled, g_cmdKeyboard);
+        return true;
+    }
+    InterlockedExchange(&g_cmdOskReq, 3);
+    Out(o, n, "menu.searchkeys: on-screen keyboard open for the search field (Start / B = to the hits)");
+    return true;
+}
+// ---- end of 0.23.64 menu search ----
+
+// the pages of the big window (0.23.64: out of DrawMenu - the search shows its hits in their place)
+void DrawMenuPages() {
+    // 0.4: TO TEST first, only while the list holds rows
+    int open04, ok04, fail04, skip04, total04;
+    TestCounts(&open04, &ok04, &fail04, &skip04, &total04);
+    if (total04) {
+        char header[96];
+        _snprintf_s(header, sizeof(header), _TRUNCATE, "TO TEST (%d open, %d ok, %d fail, %d skip)###totest", open04, ok04,
+                    fail04, skip04);
+        ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.55f, 0.35f, 0.05f, 1.0f));
+        bool show = MenuPage(header, "totest", ImGuiTreeNodeFlags_DefaultOpen);
+        ImGui::PopStyleColor();
+        if (show) PageTests();
+    }
+    {                                                                   // 0.8 Regression page
+        int ro = 0, rk = 0, rf = 0, rs = 0;
+        EnterCriticalSection(&g_testLock);
+        for (int l = 0; l < kRegLists; ++l) {
+            if (g_regSel != 2 && g_regSel != l) continue;
+            int o2, k2, f2, s2;
+            RegCountsLocked(l, &o2, &k2, &f2, &s2);
+            ro += o2; rk += k2; rf += f2; rs += s2;
+        }
+        LeaveCriticalSection(&g_testLock);
+        char header[112];
+        _snprintf_s(header, sizeof(header), _TRUNCATE, "Regression %s (%d open, %d ok, %d fail, %d skip)###regress",
+                    g_regSel == 2 ? "DLC 1 + DLC 2" : g_regSel ? "DLC 2" : "DLC 1", ro, rk, rf, rs);
+        if (MenuPage(header, "regress")) PageRegress();
+    }
+    // 0.22.19: every page through MenuPage (its key in [Menu] OpenPages, kMpPages)
+    if (MenuPage("Quick access / Favourites", "quick", ImGuiTreeNodeFlags_DefaultOpen)) PageFavourites();
+    if (MenuPage("Status", "status")) PageStatus();
+    if (MenuPage("Developer menu (original)", "devmenu")) PageDev();
+    if (MenuPage("Time / player / HUD", "timeplayer")) PageTimePlayer();
+    if (MenuPage("Instances", "instances")) PageInstances();
+    if (MenuPage("Outfits (live switch)", "costumelive")) PageCostumeLive();
+    if (MenuPage("Debug / Log", "log")) PageLog();
+    if (MenuPage("Media: videos", "videos")) PageMedia();
+    if (MenuPage("Media: music (srmusic)###musicpage", "music")) PageMusic();             // 0.9
+    if (MenuPage("Saves (backup / restore / export / import)###savespage", "saves")) PageSaves();   // 0.9
+    if (MenuPage("Settings", "settings")) PageSettings();
+    if (MenuPage("Overlay: Lara's position", "overlay")) PageOverlay();
+    if (MenuPage("Accessibility / Barrierefreiheit (0.18)###access", "access")) PageAccess();   // 0.18 skeleton
+    if (MenuPage("Arachnophobia, camera shake / Arachnophobie, Kamera (0.21)###arachno", "arachno")) PageArachno();
+    if (MenuPage("Co-op / Koop (planned / geplant, 0.21)###coop", "coop")) PageCoop();
+    if (MenuPage("AI / KI: enemies ignore Lara (0.19)###aipage", "ai")) PageAi();             // 0.19 Dumme KI
+    if (MenuPage("Fixes: plugin switches / Plugin-Schalter (0.21.5)###fixes", "fixes")) PageSwitches();   // 0.21.5
+    if (MenuPage("Quick bar pages / Schnellleiste-Seiten (0.21.5)###qbpages", "qbpages")) PageQbAll();   // 0.21.5
+    if (MenuPage("Free camera", "camera")) PageCamera();
+    if (MenuPage("Cheat / flight", "cheat")) PageCheat();
+    if (MenuPage("Cheats (2007 prototype evaluation)", "cheats")) PageCheats();   // 0.8
+    if (MenuPage("Markup / collision draw", "markup")) PageMarkup();
+    if (MenuPage("Debug view / Debug-Ansicht (0.12 - 0.16)###debugview", "debugview")) PageDebugView();   // 0.14 - 0.16
+    if (MenuPage("Level select", "level")) PageLevel();
+    if (MenuPage("Outfits (next level load)", "outfits")) PageOutfits();
+    if (MenuPage("Achievements / Erfolge (0.22.34)###achpage", "achievements")) PageAchievements();   // 0.22.34 Q20
+    if (MenuPage("Dev channel", "devchannel")) {
+        ImGui::TextWrapped("tru.exe has no developer channel (TCP 9264 is FMOD's profiler).");
+        Todo("re-enable the compiled-out log stub 0x6457a0 (filtered by channel id) and show it here.");
+    }
+}
+
 void DrawMenu() {
     ImGuiViewport *vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(ImVec2(vp->WorkPos.x + 40.0f, vp->WorkPos.y + 40.0f), ImGuiCond_FirstUseEver);
@@ -85855,66 +86473,8 @@ void DrawMenu() {
     g_rowY = InterlockedExchange(&g_testY, 0) != 0 && !notDrawn;
     g_rowFocusAny = false;
     if (began) {
-        // 0.4: TO TEST first, only while the list holds rows
-        int open04, ok04, fail04, skip04, total04;
-        TestCounts(&open04, &ok04, &fail04, &skip04, &total04);
-        bool testShown = false;
-        if (total04) {
-            char header[96];
-            _snprintf_s(header, sizeof(header), _TRUNCATE, "TO TEST (%d open, %d ok, %d fail, %d skip)###totest", open04,
-                        ok04, fail04, skip04);
-            ImGui::PushStyleColor(ImGuiCol_Header, ImVec4(0.55f, 0.35f, 0.05f, 1.0f));
-            bool show = MenuPage(header, "totest", ImGuiTreeNodeFlags_DefaultOpen);
-            ImGui::PopStyleColor();
-            if (show) { PageTests(); testShown = true; }
-        }
-        (void)testShown;
-        {                                                                   // 0.8 Regression page
-            int ro = 0, rk = 0, rf = 0, rs = 0;
-            EnterCriticalSection(&g_testLock);
-            for (int l = 0; l < kRegLists; ++l) {
-                if (g_regSel != 2 && g_regSel != l) continue;
-                int o2, k2, f2, s2;
-                RegCountsLocked(l, &o2, &k2, &f2, &s2);
-                ro += o2; rk += k2; rf += f2; rs += s2;
-            }
-            LeaveCriticalSection(&g_testLock);
-            char header[112];
-            _snprintf_s(header, sizeof(header), _TRUNCATE, "Regression %s (%d open, %d ok, %d fail, %d skip)###regress",
-                        g_regSel == 2 ? "DLC 1 + DLC 2" : g_regSel ? "DLC 2" : "DLC 1", ro, rk, rf, rs);
-            if (MenuPage(header, "regress")) PageRegress();
-        }
-        // 0.22.19: every page through MenuPage (its key in [Menu] OpenPages, kMpPages)
-        if (MenuPage("Quick access / Favourites", "quick", ImGuiTreeNodeFlags_DefaultOpen)) PageFavourites();
-        if (MenuPage("Status", "status")) PageStatus();
-        if (MenuPage("Developer menu (original)", "devmenu")) PageDev();
-        if (MenuPage("Time / player / HUD", "timeplayer")) PageTimePlayer();
-        if (MenuPage("Instances", "instances")) PageInstances();
-        if (MenuPage("Outfits (live switch)", "costumelive")) PageCostumeLive();
-        if (MenuPage("Debug / Log", "log")) PageLog();
-        if (MenuPage("Media: videos", "videos")) PageMedia();
-        if (MenuPage("Media: music (srmusic)###musicpage", "music")) PageMusic();             // 0.9
-        if (MenuPage("Saves (backup / restore / export / import)###savespage", "saves")) PageSaves();   // 0.9
-        if (MenuPage("Settings", "settings")) PageSettings();
-        if (MenuPage("Overlay: Lara's position", "overlay")) PageOverlay();
-        if (MenuPage("Accessibility / Barrierefreiheit (0.18)###access", "access")) PageAccess();   // 0.18 skeleton
-        if (MenuPage("Arachnophobia, camera shake / Arachnophobie, Kamera (0.21)###arachno", "arachno")) PageArachno();
-        if (MenuPage("Co-op / Koop (planned / geplant, 0.21)###coop", "coop")) PageCoop();
-        if (MenuPage("AI / KI: enemies ignore Lara (0.19)###aipage", "ai")) PageAi();             // 0.19 Dumme KI
-        if (MenuPage("Fixes: plugin switches / Plugin-Schalter (0.21.5)###fixes", "fixes")) PageSwitches();   // 0.21.5
-        if (MenuPage("Quick bar pages / Schnellleiste-Seiten (0.21.5)###qbpages", "qbpages")) PageQbAll();   // 0.21.5
-        if (MenuPage("Free camera", "camera")) PageCamera();
-        if (MenuPage("Cheat / flight", "cheat")) PageCheat();
-        if (MenuPage("Cheats (2007 prototype evaluation)", "cheats")) PageCheats();   // 0.8
-        if (MenuPage("Markup / collision draw", "markup")) PageMarkup();
-        if (MenuPage("Debug view / Debug-Ansicht (0.12 - 0.16)###debugview", "debugview")) PageDebugView();   // 0.14 - 0.16
-        if (MenuPage("Level select", "level")) PageLevel();
-        if (MenuPage("Outfits (next level load)", "outfits")) PageOutfits();
-        if (MenuPage("Achievements / Erfolge (0.22.34)###achpage", "achievements")) PageAchievements();   // 0.22.34 Q20
-        if (MenuPage("Dev channel", "devchannel")) {
-            ImGui::TextWrapped("tru.exe has no developer channel (TCP 9264 is FMOD's profiler).");
-            Todo("re-enable the compiled-out log stub 0x6457a0 (filtered by channel id) and show it here.");
-        }
+        if (SrchBar()) SrchResults();        // 0.23.64 (SRCH1): a search text = the hits in place of the pages
+        else DrawMenuPages();
         ImGui::Separator();
         Text("last action: %s", g_lastAction);
         if (TmButton("Close menu")) open = false;

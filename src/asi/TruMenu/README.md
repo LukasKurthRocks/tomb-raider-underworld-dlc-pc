@@ -2974,6 +2974,61 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.64 - SRCH1: a search field at the top of the big window (2026-12-11)
+
+Built on 0.23.63 into the workspace folder `local_results/srch1_1112/build` (not installed, not played). Origin: the
+owner 2026-12-10 12:24: "a bar at the top of the menu: when I look for a setting, everything breaks down to the search
+while I type, without tabs, filtered live - CINE... shows everything with cinema objects, e.g. the prologue skip or the
+cutscene skip". Workspace `docs\Befund-SRCH1-1112.md`.
+
+* **The field** sits at the top of the big window, always (no INI key). Empty = the pages as before. With text the
+  window shows **one flat list of hits instead of the pages** (no headers, no tabs), each hit as the widget of its page
+  - `PageQbRow` (checkbox, value buttons, choices, confirm buttons, info), `SwMenuWidget` (Fixes switch with `sw.set`)
+  or for an item without a bar row `SrchItemWidget` (bool = `ItemWidget`, an action = a button, an info item = a
+  button that reads its value once on a press - no value read every frame) - so a hit is operated exactly as on its
+  page; behind it in grey "(page > group)" in the bar language. At most 200 hits ("200+": type more).
+* **What is searched**: every static row of every quick-bar page (the modules' rows included; headings, notes, the
+  Fixes copies `kQbSwitch` and the jump rows `menu.goto` left out; page Tests last), every switch of
+  `TruMenu.switches.txt`, every item without a bar row and every `TruMenu.ini` key (its bar row through `TmKeyRow`, else
+  the key alone, "TruMenu.ini only"). A hit = **every word** of the text (any order; ASCII and umlauts without case) is
+  in one of its texts: label DE / EN, item id / argument, short help DE|EN, switch plugin / section / key; later tiers
+  also the long texts (item text, `Item::ini`, switch hints).
+* **Word groups** `kSrchSyn`: a word of 3+ letters that begins a group word (or the other way round) also finds the
+  other words of the group, marked "~": cine / cinematic / cutscene / Zwischensequenz / Szene / intro / prolog / movie;
+  skip / ueberspring / auslass / abbrech; save / speicher / Spielstand; sound / audio / Musik / music / voice / Stimme;
+  enemy / Gegner / Feind / thrall; costume / Kostuem / outfit; weapon / Waffe; camera / Kamera; chapter / Kapitel /
+  level / Abschnitt; puzzle / Raetsel; light / Licht; hint / Hinweis / Tipp. Order: short texts direct, short texts
+  through the groups, long texts direct, long texts through the groups. "cine" (offline, `work/srch1_1112/
+  tmp_srch1_hits.py`): first the cine.* / cutscene rows (hold B = skip, unlock locked cutscenes, hold / step / mark),
+  the Fixes switch CinematicParam, the `[Cine]` / `[Shot] OnCine*` keys, then "~" the prologue chapter row, "DLC 2
+  start without the intro", the TruQoL start-up intro skip ...
+* **Keyboard**: Ctrl+F focuses the field (text selected); Enter or Tab leaves it to the hits (arrows / Tab), Esc empties
+  it (pages again; Esc on the empty field leaves it). The field has the text input: the game gets no keys while typing.
+* **Pad**: the field is the window's first row - A on it opens the command bar's **on-screen keyboard** (0.7) for the
+  search (third keyboard target `g_oskSearch`, no suggestion row): A types, X deletes, the list filters with every key,
+  **Start or B = keyboard closed, focus back in the window** (nav cursor on the field, D-pad down = the first hit), L3
+  closes it too. A real keyboard key while it is open goes on in the field. `[Cmd] Enabled=0` or `[Cmd] Keyboard=0`:
+  A gives the field the focus (keyboard only).
+* **TruLink**: `menu.search <text>` opens the window with that text and answers the hits (`label [id arg] (page)`,
+  `switch <Plugin>:<Section>:<Key>`, `item <id>`, `key [Section] Key`, "~" = through a word group); `menu.search`
+  without text empties the field; `menu.searchkeys` = the on-screen keyboard for the field (as A on it).
+* Modules off / plugins missing: rows of a module that is off are hidden (`[Modules] HideOff`) or grey with the reason
+  as on their page (PageQbRow / QbWhy), its items answer "module <Name> off"; a switch whose plugin INI is missing is
+  grey ("no INI"), nothing is written. No byte check, no game code, no INI key. `DrawMenuPages` = the former page list
+  of `DrawMenu` (unchanged).
+
+### TO TEST 0.23.64
+
+| # | Test (our exe, menu open in a level; workspace `docs\Testliste-SRCH1-1112.md`) | expected |
+|---|---|---|
+| SRCH1 T1 | open the menu | the field "Suche / Search ..." is the first row, the pages below as before |
+| SRCH1 T2 | Ctrl+F, type `cine` | the pages vanish; "N hits for 'cine'"; first the cutscene rows (Time / flow: "Cutscene: hold B = skip", "Unlock locked cutscenes"), later "~" rows ("Prologue (Croft Manor)", "DLC 2 start without the intro", switch "Skip start-up intro") |
+| SRCH1 T3 | in that list tick "Cutscene: hold B = skip" off and on again | `menu cine.holdbskip` (TruLink) shows the value change; the row looks as on page Time / flow |
+| SRCH1 T4 | Esc in the field; Ctrl+F, `levels nointro`, Enter, arrow down | Esc: pages back; then one row "DLC 2 start without the intro (as played)" (+ key line), arrow down reaches it |
+| SRCH1 T5 | pad: D-pad to the field, A; type `chunk` on the on-screen keyboard; Start; D-pad down | keyboard under the menu, the list filters per key (switch "Chunk: ..." of Fixes), Start closes it, D-pad down = first hit, A operates it |
+| SRCH1 T6 | TruLink `menu menu.search cine`, then `menu menu.search`, then `menu menu.searchkeys` | answer `menu.search 'cine': N hit(s): ...` as in T2; empty = pages again; the keyboard opens for the field |
+| SRCH1 T7 | `[Modules] Pad=0` (restart), search `hold b` | no crash; the module Pad rows hidden or grey with "module Pad off"; the other hits work |
+
 ## 0.23.63 - LVS1: level.start without the DLC 2 intro again (2026-12-11)
 
 Built on 0.23.62 into the workspace folder `local_results/lvs1_1112/build` (not installed, not played). Origin: the

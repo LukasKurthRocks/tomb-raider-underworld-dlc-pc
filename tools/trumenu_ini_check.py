@@ -2717,10 +2717,12 @@ def check_0218(ini_path, switches_path):
                  'void OskInput(', 'void DrawOsk('):
         if 'g_cmdBuf' in fn_body(src, head) or 'g_oskOpen' in fn_body(src, head):
             problems.append('TruMenu.cpp: %s...) must edit the target (g_osk), not the menu bar' % head)
-    if 'DrawOsk(g_oskQc)' not in qc or 'OskInput(g_oskQc, e)' not in qc or 'DrawOsk(g_oskMenu)' not in \
-            fn_body(src, 'void DrawCmdBar('):
+    # 0.23.64 (SRCH1): the menu bar draws the keyboard for g_oskBar (its own line g_oskMenu or the search g_oskSearch)
+    bar = fn_body(src, 'void DrawCmdBar(')
+    if 'DrawOsk(g_oskQc)' not in qc or 'OskInput(g_oskQc, e)' not in qc or \
+            ('DrawOsk(g_oskMenu)' not in bar and 'DrawOsk(*g_oskBar)' not in bar):
         problems.append('TruMenu.cpp: the menu bar (g_oskMenu) and the quick command line (g_oskQc) must use the keyboard')
-    if 'g_osk = &g_oskMenu;' not in fn_body(src, 'void DrawCmdBar('):
+    if 'g_osk = &g_oskMenu;' not in bar and 'g_osk = g_oskBar;' not in bar:
         problems.append('TruMenu.cpp: DrawCmdBar must set the keyboard target first')
     if 'const WORD kQcOskOwn = 0x0010;' not in src or 'down & ~s.passed & ~qcOsk' not in fn_body(src, 'WORD QbPad(') or \
             'kQcOskOwn' not in fn_body(src, 'extern "C" __declspec(dllexport) DWORD __cdecl TruMenuPadBlock('):
@@ -3210,7 +3212,8 @@ def check_02219(ini_path, switches_path):
     mp = re.findall(r'"([a-z0-9]+)"', m.group(1)) if m else []
     if not mp: problems.append('TruMenu.cpp: kMpPages missing')
     if len(set(mp)) != len(mp): problems.append('TruMenu.cpp: kMpPages holds a key twice')
-    dm = re.sub(r'//[^\n]*', '', fn_body(src, 'void DrawMenu('))
+    # 0.23.64 (SRCH1): the page headers are in DrawMenuPages (DrawMenu shows the search hits in their place)
+    dm = re.sub(r'//[^\n]*', '', fn_body(src, 'void DrawMenu(') + fn_body(src, 'void DrawMenuPages('))
     if 'TmCollapsingHeader(' in dm or 'ImGui::CollapsingHeader(' in dm:
         problems.append('TruMenu.cpp: DrawMenu still draws a page header without MenuPage')
     used = re.findall(r'MenuPage\((?:"(?:[^"\\]|\\.)*"|header), "([a-z0-9]+)"', dm)
@@ -14880,6 +14883,79 @@ def check_lvs1():
                      'the loading screen, never over 2; row Chapters; README T1 - T4)'
 
 
+def check_srch1():
+    """0.23.64 (SRCH1, workspace docs/Befund-SRCH1-1112.md): search field at the top of the big window.
+    1 kVersion starts with 0.23.64 SRCH1 and keeps the 0.23.63 LVS1 part.
+    2 DrawMenu: the field first, the hits in place of the pages (DrawMenuPages holds the page headers).
+    3 the hits are the pages' own widgets (PageQbRow, SwMenuWidget + SwMenuAfter, ItemWidget) - no second copy of a row.
+    4 SrchCollectLocked searches rows, switches, items and keys; SrchRowSkip leaves out headings, notes, the Fixes copies
+      (kQbSwitch) and the jump rows menu.goto; word group 0 = cine with cutscene / intro / prolog.
+    5 keyboard: g_oskSearch (no suggestions) is the bar keyboard's target for g_cmdOskReq 3; the field asks for it only
+      on a gamepad activation and not after its own focus request; Ctrl+F focuses the field.
+    6 items menu.search / menu.searchkeys (kTmReading), no new INI key (no KOPTS_CHANGES row 0.23.64).
+    7 README section 0.23.64 with TO TEST SRCH1 T1 - T7."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.64 (build SRCH1' not in ver and '0.23.64 SRCH1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.64 (build SRCH1" or keep its part')
+    if '0.23.63 LVS1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.63 LVS1 part')
+    core = open(CPP, encoding='utf-8').read()
+    dm = re.sub(r'//[^\n]*', '', fn_body(core, 'void DrawMenu('))
+    if 'if (SrchBar()) SrchResults();' not in dm or 'else DrawMenuPages();' not in dm:
+        problems.append('TruMenu.cpp: DrawMenu must draw SrchBar first and the hits (SrchResults) in place of DrawMenuPages')
+    hit = fn_body(core, 'void SrchDrawHit(')
+    for need in ('PageQbRow(pg.rows[h.src], h.page, h.src);', 'SwMenuWidget(i, pending, pendingN, favReq, favN);',
+                 'SrchItemWidget(h.id);', 'EnterCriticalSection(&g_swLock);', 'LeaveCriticalSection(&g_swLock);'):
+        if need not in hit: problems.append('TruMenu.cpp: SrchDrawHit must hold %r (the page widgets)' % need)
+    siw = fn_body(core, 'void SrchItemWidget(')
+    if 'ItemWidget(id);' not in siw or 'QueueItem(id, "");' not in siw or 'ItemValueText(id, shown, sizeof(shown))' not in siw:
+        problems.append('TruMenu.cpp: SrchItemWidget must use ItemWidget for bool items, QueueItem for actions and read '
+                        'an info value only on a press')
+    if 'SwMenuAfter(pending, favReq);' not in fn_body(core, 'void SrchResults('):
+        problems.append('TruMenu.cpp: SrchResults must hand the switch presses to SwMenuAfter')
+    col = fn_body(core, 'int SrchCollectLocked(')
+    for need in ('SrchRows(q, l, related, longs);', 'SrchSwitches(q, l, related, longs);',
+                 'SrchItems(q, l, related, longs);', 'if (keys && !longs) SrchKeys(q, l, related);', 'SrchIxBuild();'):
+        if need not in col: problems.append('TruMenu.cpp: SrchCollectLocked must hold %r' % need)
+    skip = fn_body(core, 'bool SrchRowSkip(')
+    for need in ('kQbLabel', 'kQbGroup', 'kQbNote', 'kQbSwitch', '"menu.goto"'):
+        if need not in skip: problems.append('TruMenu.cpp: SrchRowSkip must leave out %s rows' % need)
+    m = re.search(r'const char \*const kSrchSyn\[\]\[\d+\] = \{\s*\{([^}]*)\}', core)
+    first = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    if not first or first[0] != 'cine' or not {'cutscene', 'intro', 'prolog'} <= set(first):
+        problems.append('TruMenu.cpp: kSrchSyn group 0 must be cine with cutscene / intro / prolog (has %s)' % first)
+    if not re.search(r'const OskTarget g_oskSearch = \{g_srchBuf, SrchOskRun, SrchOskClose, SrchOskEdited,.*?\btrue\};',
+                     core, re.S):
+        problems.append('TruMenu.cpp: g_oskSearch (g_srchBuf, no suggestions) missing')
+    if 'g_osk->noSuggestions ? 0 :' not in fn_body(core, 'int OskSugCount('):
+        problems.append('TruMenu.cpp: OskSugCount must give 0 for a target without suggestions')
+    bar = fn_body(core, 'void DrawCmdBar(')
+    for need in ("g_oskBar = g_osk = oskReq == 3 ? &g_oskSearch : &g_oskMenu;", 'OskInput(*g_oskBar, e);',
+                 'DrawOsk(*g_oskBar);', 'if (typed && g_osk == &g_oskSearch) {'):
+        if need not in bar: problems.append('TruMenu.cpp: DrawCmdBar must hold %r (SRCH1)' % need)
+    sb = fn_body(core, 'bool SrchBar(')
+    for need in ('ImGui::IsKeyPressed(ImGuiKey_F, false)', 'GImGui->ActiveIdSource == ImGuiInputSource_Gamepad',
+                 'g_srchOwnFocus <= 0', 'InterlockedExchange(&g_cmdOskReq, 3);', 'ImGuiInputTextFlags_EscapeClearsAll'):
+        if need not in sb: problems.append('TruMenu.cpp: SrchBar must hold %r' % need)
+    for item, run in (('menu.search', 'RunMenuSearch'), ('menu.searchkeys', 'RunMenuSearchKeys')):
+        if not re.search(r'\{"%s", "action", .*?false, \w+, %s, kTmReading\}' % (re.escape(item), run), core, re.S):
+            problems.append('TruMenu.cpp: item %s (action, %s, kTmReading) missing' % (item, run))
+    if any(v == '0.23.64' for v, _, _ in KOPTS_CHANGES):
+        problems.append('KOPTS_CHANGES: SRCH1 adds no INI key (no row 0.23.64)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.64 - SRCH1' not in readme or '\n### TO TEST 0.23.64' not in readme:
+        problems.append('README.md: section "## 0.23.64 - SRCH1 ..." with "### TO TEST 0.23.64" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.64', '\n## ')
+        for k in range(1, 8):
+            if 'SRCH1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.64 must name SRCH1 T%d' % k)
+    return problems, 'SRCH1 (search field at the top of the big window: hits of every page as their own widgets in ' \
+                     'place of the pages, word groups, Ctrl+F, pad A = the bar keyboard for it, menu.search / ' \
+                     'menu.searchkeys; README T1 - T7)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -16967,6 +17043,10 @@ def main(argv):
     for p in cproblemslvs1: print('QLVS1 %s' % p)
     if not cproblemslvs1: print('ok: 0.23.63 %s' % csummarylvs1)
     problems += cproblemslvs1
+    cproblemssrch1, csummarysrch1 = check_srch1()   # 0.23.64 (SRCH1)
+    for p in cproblemssrch1: print('QSRCH1 %s' % p)
+    if not cproblemssrch1: print('ok: 0.23.64 %s' % csummarysrch1)
+    problems += cproblemssrch1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
