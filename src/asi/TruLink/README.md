@@ -10,6 +10,26 @@ Version 0.3 - built and checked with `dumpbin` only, not yet tried in the game (
 `diff`) to find unknown values (health, ammo, walking speed) live without a debugger - see
 [Memory search](#memory-search-03).
 
+## 0.5.7: perf.snap, perf.watch, perf.purge (2026-12-11)
+
+Built 2026-12-11 into the workspace (`local_results/perf1_1112/build`), **not installed, not tried in the game**. Three
+short names for TruMenu 0.23.59's module Perf - the same path as `menu perf.<x> ...` (TruMenuInvoke); an older TruMenu
+answers its "unknown item" error, nothing else changes.
+
+| Command | Answer |
+|---|---|
+| `perf.snap` | one line: fps, frame ms split (Present call / TruMenu / rest), draws, texture memory, instances, bodies, chunkdolls, stream requests, heap, unit, Lara, camera |
+| `perf.watch <s>` | a `[Perf]` line once a second for `<s>` seconds (0 stops); with `[TruLink] Broadcast=1` they reach `wait.event [Perf] <s>` |
+| `perf.purge [list \| enemies \| <name part> [apply]]` | TruMenu's object purge test (game thread) |
+
+### TO TEST 0.5.7
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | `ping`, `help` | `pong TruLink 0.5.7`; the help names perf.snap / perf.watch / perf.purge |
+| 2 | `perf.snap`, then `menu perf.snap` | the same kind of line both times |
+| 3 | `perf.watch 10`, second connection `wait.event [Perf] 5` | `ok event after ... [Perf] ...` |
+
 ## 0.5.6: game.status, wait.state, broadcast + wait.event, several clients (2026-12-09)
 
 Built 2026-12-09 into the workspace (`/W4`, 0 warnings; MD5 `56cfa1daf066ffc6f1cd007549bc804b`, 308 224 bytes),

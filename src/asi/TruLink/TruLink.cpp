@@ -56,7 +56,9 @@
 
 namespace {
 
-const char kVersion[] = "0.5.6";           // 0.5.6 (TL1): game.status, wait.state, broadcast of TruMenu's log lines
+const char kVersion[] = "0.5.7";           // 0.5.7 (PERF1): perf.snap / perf.watch / perf.purge = menu perf.* (TruMenu
+                                           // 0.23.59 module Perf);
+                                           // 0.5.6 (TL1): game.status, wait.state, broadcast of TruMenu's log lines
                                            // ([TruLink] Broadcast) + wait.event, 1 + MaxWaiters clients at a time;
                                            // 0.5.5 (TRB4, M35): write.journal / write.undo, hold, pointer chains
                                            // in addresses + addr, named patches (patch.load / on / off / list / drop);
@@ -638,6 +640,8 @@ void CmdHelp() {
               "                              or err timeout + the status; the connection waits, others go on\n"
               "wait.event <pattern> <s>      ([TruLink] Broadcast=1) the first new TruMenu.log line containing <pattern>\n"
               "                              (case ignored) or err timeout; 1 + MaxWaiters connections at a time\n"
+              "perf.snap | perf.watch <s> | perf.purge [list|enemies|<name> [apply]]   TruMenu 0.23.59 module Perf (the\n"
+              "                              same as menu perf.*): one line now | a [Perf] line a second | object purge\n"
               "scan <type> eq|ne|gt|lt <v> | range <lo> <hi> | unknown [tol x] [align 1|2|4] [at <addr> <len>]\n"
               "                              first scan of writable memory; types u8 s8 u16 s16 u32 s32 float\n"
               "scan next eq|ne|gt|lt <v> | range <lo> <hi> | changed | unchanged | increased | decreased |\n"
@@ -1084,6 +1088,16 @@ void CmdObjMsg(char **tok, int count) {
     char *t[6] = {tok[0], const_cast<char *>("obj.msg"), tok[1], tok[2], count > 3 ? tok[3] : const_cast<char *>("0"), nullptr};
     Log(1, "obj.msg %s %s %s -> TruMenu obj.msg", tok[1], tok[2], count > 3 ? tok[3] : "0");
     CmdMenu(t, 5);
+}
+// ---- 0.5.7 (PERF1) perf.snap / perf.watch <s> / perf.purge ...: TruMenu 0.23.59's module Perf items, the same path as
+// "menu perf.<x> ..." (TruMenu answers "err ... unknown item" when it is older) ----
+void CmdPerf(char **tok, int count) {
+    char *t[24];
+    t[0] = tok[0];
+    t[1] = tok[0];                                             // the item id is the command itself (perf.snap ...)
+    int n = 2;
+    for (int i = 1; i < count && n < 24; ++i) t[n++] = tok[i];
+    CmdMenu(t, n);
 }
 // ---- 0.5.1 mark.*: notes under TruMenu's labels (README "mark.note (needs TruMenu)") ----
 // TruMenu 0.22.56 exports TruMenuNote(intro, text, flags) / TruMenuNoteClear(intro | 0xffffffff) / TruMenuNoteList(out,
@@ -3824,6 +3838,8 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "wait.event")) CmdWaitEvent(tok, count);   // 0.5.6 (TL1)
     else if (!_stricmp(cmd, "wait.state")) CmdWaitState(tok, count);
     else if (!_stricmp(cmd, "game.status")) CmdGameStatus();
+    else if (!_stricmp(cmd, "perf.snap") || !_stricmp(cmd, "perf.watch") || !_stricmp(cmd, "perf.purge"))
+        CmdPerf(tok, count);                                    // 0.5.7 (PERF1)
     else if (!_stricmp(cmd, "obj.msg")) CmdObjMsg(tok, count);   // 0.5.3
     else if (!_stricmp(cmd, "scan")) CmdScan(tok, count);
     else if (!_stricmp(cmd, "watch")) CmdWatch(tok, count, force);
@@ -4093,5 +4109,5 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so TruLink's own "modules" command and other tools can identify the plugin
 extern "C" __declspec(dllexport) const char *TruLinkVersion() {
-    return "TruLink 0.5.6 (127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop; 0.5.6: game.status, wait.state, broadcast + wait.event, 1 + MaxWaiters clients)";
+    return "TruLink 0.5.7 (0.5.7: perf.snap / perf.watch / perf.purge = menu perf.* of TruMenu 0.23.59; 127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop; 0.5.6: game.status, wait.state, broadcast + wait.event, 1 + MaxWaiters clients)";
 }
