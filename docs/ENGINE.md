@@ -1365,7 +1365,11 @@ words of records no tune points to (+0x46d0 / +0x48f0 / +0x4b0c: u32 instead of 
 0x8217b700 (`relink`, equal); TU PlayerHP = `[[0x829be4a8]+0x3efac]` (Befund-DLC-Schwierigkeit-1111 §2). Lara's damage
 0x6f4f70 multiplies by `[[0xe7ee50]+0x24]` entry +0xc (by difficulty); in the PC runs of 10.12. every `[Death] hit`
 lowered the health by exactly its amount (factor 1.0). Xbox max 2000 against PC 2600: inputs not read ⬜ (TruLink:
-`read c59264 1`, `read <P+3efa4> 1`, `read <P+3ef10> 1`, `read e7ba38 1`).
+`read c59264 1`, `read <P+3efa4> 1`, `read <P+3ef10> 1`, `read e7ba38 1`). Corrected (DIF1, 2026-12-11, §13.10):
+0x822a4f60 is the retail address of TU 0x822a1f88 (not this function); the TU twin of 0x6e7990 is **0x823e8408**
+(retail 0x823e5d88), and the TU drops the bonus factor while the doppelganger flag tracker +0x1244 is set (DLC 2). The
+damage entry +0xc is indexed by the fixed legacy option 0x22 (always Medium = 1.0), not by a tailoring value - hence the
+factor 1.0. 2000 x 1.3 = 2600 fits PlayerHP Easy (1.3) or a bonus of 0.3 🔶 (the reads above decide).
 
 ### 13.6 Chunkdoll (type 0x3b) and the physics pool
 
@@ -1500,6 +1504,26 @@ Plugin TruMenu 0.19 "dumb AI" `[AI] Dumb` / `NoInvestigate` / `NoAttack`. Source
 Tools: `tools/anim_slot_resolve.py` (slot -> table -> section per object DTP, melee records both readings), byte checks
 `work/animlab_1011/precheck_animlab.txt` (38, `tools/pe_bytes_check.py`: 38 / 0). Sources: `Befund-Animationslabor-1011.md`,
 `Plan-Animationslabor-1011.md`.
+
+### 13.10 Difficulty: player tailoring and the fixed legacy table (DIF1, 2026-12-11, static)
+
+Read with `tools/pe_disp_scan.py`, `pe_dis.py`, `pe_callers.py`, `pe_option_table.py` on the unpatched PC exe and
+`tools/ppc_imm_scan.py` (immediates 0xef98..0xefbc), `ppc_dis128.py` on the TU image; values from the data with the
+finding's tool (`Befund-DIF1-1112.md`). Nothing live.
+
+| Item | PC | TU | St |
+|---|---|---|---|
+| Fields | game block `[0xc59264]` (save block 6, so saved with every save and in the checkpoint snapshot `[0xc59268]`): +0x3ef98 **EnemyHP**, +0x3ef9c **AmmoAdj**, +0x3efa0 applied AmmoAdj (copy), +0x3efa4 **PlayerHP**, +0x3efa8 **SavingGrabAdj**, +0x3efac fifth value (no name string, no metric), byte +0x3efb0 **MetaIcon**, byte +0x3efb1 **TrainingText**, +0x3ef94 (written by the new game: 0x556b2a 0x6e76c0(1), 0x556c7f; read only by native f18). Init 0x6e7500 (all 1) from the new-game block 0x556c85; f27 0x77e170 keeps +0x3ef98..+0x3efb1 over it | `[0x829be4a8]` +8 (+0x3efa0..+0x3efb9, +0x3ef9c); init inline in 0x821fe9a8 | ✅ |
+| Natives | class `uiexperienceadjustmentmenu` (PC script 8:108 = TU 8:120, binder 0x7aede0): f4 set TrainingText 0x6e7560 (then 0x5a4890(100)), f5 set MetaIcon 0x715e50 (0 -> 0x714de0), f6..f10 set the five values 0x6e75a0 / 5e0 / 620 / 660 / 6a0 (0..2 only), f11 / f12 get the two bytes (f12 wrapper 0x7a1130 also calls 0x77c550), f13..f17 get the five values 0x6e7710..0x6e7750, f18 get +0x3ef94 0x6e76e0 | same function numbers | ✅ |
+| EnemyHP | 0x620cc0: enemy max LP = health record tune+0x3c float +0 / +4 / +8 by the step (0x6e77b0; <= 0 -> +4; no record -> 1.0); 0x634020 brain ctor stores the step at brain +0x2c84 (0x6341b5); brain update 0x638d40 (vtable 0x8abbb8): step changed -> LP *= newMax / oldMax, +0x2c84 = step (0x638d6f..0x638def), so a change applies to living enemies too | 0x822f8c18 (same, step test inline), 0x822d50a0, 0x822db190 | ✅ |
+| AmmoAdj | 0x6e7760(object data) -> s16 +0xe6 / +0xe4 / +0xe2 (step 0 / 1 / 2) = ammo cap of that weapon / ammo object; users 0x6cb11a, 0x6ce134, 0x6e808a (clamp to the cap), 0x6e8186, 0x6f5fde..0x6f6008 (pickup: add s16 +0xe8 up to the cap), 0x6f6131 / 0x6f6149, 0x7161cc. 0x6f57f0 / 0x715ef0 copy AmmoAdj to +0x3efa0; 0x6ee930(weapon 0..5) reads it: Lara's tuning `[[0xe7f094]+0x50]` s16 +0x848 + 2w (easy) / +0x85c + 2w (medium) / +0x852 + 2w (hard), weapon 5 always +0x866 | 0x823e8a60 = 0x6ee930 (only a field shift in the tune) | ✅ code / ⬜ values |
+| PlayerHP | Lara's max health = `[[0xe7ee50]+0x24]` entry [PlayerHP] +8 (1.3 / 1.0 / 0.8) x tune +0x44; 0x6e7990 also x (1 + `[P+0x3ef10]` / `[0xe7ba38]`) (0x5d6170), 0x6e7960 without (one caller 0x7777f1). Step change rescales the health: 0x6f529a compares `[0xfadf64]` (old step) and multiplies by newMax / oldMax | **TU 0x823e8408 (= 0x6e7990, retail 0x823e5d88) leaves the bonus out while tracker `[0x829892b0]` +0x1244 (doppelganger, DLC 2) is set** - PC always adds it; not ported (`tu_coverage` open) | ✅ static |
+| SavingGrabAdj | 0x75e5c0 (state handler in table 0x8b0f40, tracker +0xee8 == 1): button prompt 0x70cc50 with the time `[[0xe7ee50]+0x24]` entry [SavingGrabAdj] +0x14 (90 / 50 / 15) + `[[0xfad764]+0x2e0]`; 0x70cc50 adds nothing while MetaIcon is 0 | 0x82460d10 same | ✅ code / 🔶 unit of the time |
+| Fifth value +0x3efac | no exe reader; only native f17 | +0x3efb4 the same | ✅ |
+| Legacy difficulty index | **0x5d9e50** = int(option 0x22 `[0x8ab648]`), 3 -> 1. Option 0x22 (callback 0x5d5050 -> P+0x214 / P+0x212) is written only by the new game (0x556b23, 1.0) and the profile load (0x556fe4, from P+0x212); no script native -> **always 1 (Medium)**. Users of the same table `[[0xe7ee50]+0x24]`: +0 via 0x63fc00 (0x64db17) and 0x641438 (x an int), +4 via 0x64dbc1 / 0x641458 (x a float; 0x6411b0 / 0x64da60, callers 0x6674e4 / 0x668379 / 0x66842f), +0xc via 0x6e7840 (0x72ffd5 lethal-fall test 0x72fe20) and 0x6f4fac (**damage to Lara** 0x6f4f70, not with its no-scale flag) and 0x7300e5, +0x10 via 0x613d40 (0x621180: random 0..99 against s16 x factor) | TU 0x823e8158 (= 0x6f4f70) reads the option table 0x8275a968 +0x110 = option 0x22, 3 -> 1 - the same | ✅ static / 🔶 meaning of +0 / +4 / +0x10 |
+| Table `[[0xe7ee50]+0x24]` (GlobalInfo +0x24, generalbank DTP 2) | Easy 2 / 0.5 / 1.3 / 0.5 / 4.2 / 90; Medium 1 / 1 / 1 / 1 / 3.6 / 50; Hard 0.6 / 1.3 / 0.8 / 1.3 / 2.2 / 15 (+0 .. +0x14) | equal | ✅ data |
+| Enemy health records (tune+0x3c, easy / medium / hard; Xbox = PC) | viking_thrall 350 / 500 / 575, yeti_thrall 770 / 1100 / 1320, merc 320 / 450 / 540, knight_thrall (DLC 1) 350 / 500 / 575, viking_thrall_dlc2_ and the tutorial thrall 250 / 500 / 750, yeti_thrall_dlc2_ 500 / 750 / 1000, yeti_thrall_armored_dlc2_ 750 / 1000 / 1500 | | ✅ data |
+| No other reader | the readers above are all exe readers of the fields (displacement scan) and of the getters (call scan): nothing for hints, auto-aim, checkpoints or spawns; the generator code (section 10) reads none of them. Script callers (every DRM of the archives, external relocations to the class's function entries): generalbank PC 8:39 = TU 8:40 (the tailoring menu: set f4..f9, get f11..f16), PC 8:121 = TU 8:109 (sets f6..f10, gets f18), PC-only 8:262 (sets f6..f9, gets f11..f16), TU 8:134 (main-menu DLC start reset, f9); f11 from PC 8:9 / TU 8:10 and DLC scripts (20089, 21240, 23101, 23118, 24540, 25393 - TrainingText only); **f17 (fifth value) only from Croft Manor script PC 12059 = TU 16422** (`l3_main_bedroom`, `l3_chamberrockhall`) | same | ✅ static |
 
 ---
 
