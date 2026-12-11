@@ -5437,6 +5437,7 @@ KOPTS_CHANGES = (
     ('0.23.55', ('Restart:BackupSaves', 'Restart:WaitMs'), ()),   # (RS3) module Restart: restart.now
     ('0.23.59', ('Perf:Broadcast', 'Perf:Overlay', 'Perf:OverlayPosition', 'Perf:Draws'), ()),   # (PERF1) module Perf
     ('0.23.61', ('Sound:ReadCache',), ()),   # (PERF3) W7Readable: 8 readable ranges (1) or the 0.22.92 one (0)
+    ('0.23.63', ('Levels:StartNoIntro',), ()),   # (LVS1) level.start: the DLC 2 intro as already played
 )
 
 
@@ -5851,8 +5852,10 @@ def check_02246():
     for want in ('int select = given >= 0 ? given : MissionSelectArg(unit);', 'if (given == 0 && !g_outfitRuleOk) {'):
         if want not in ls: problems.append('TruMenu.cpp: RunLevelStart must hold %s' % want)
     # 0.22.58 (S1): a third word "mark" is allowed - the usage rule then reads words > 3 || (words == 3 && !mark) || ...
+    # 0.23.63 (LVS1): "mark" and / or "nointro" - words > 4 || (words >= 3 && known != words - 2) || ...
     if 'words > 2 || (words == 2 && given < 0)' not in ls and \
-            'words > 3 || (words == 3 && !mark) || (words == 2 && given < 0)' not in ls:
+            'words > 3 || (words == 3 && !mark) || (words == 2 && given < 0)' not in ls and \
+            'if (words > 4 || (words >= 3 && known != words - 2) || (words == 2 && given < 0) ||' not in ls:
         problems.append('TruMenu.cpp: RunLevelStart must refuse extra words (words > 2 / > 3 with mark)')
     sc = fn_body(src, 'void ShortcutTick(')
     if 'if (!_strnicmp(step, "level.start ", 12)) {' not in sc or 'StartUnitName(u, g_scWaitUnit, sizeof(g_scWaitUnit))' \
@@ -14811,6 +14814,72 @@ def check_cst2():
                      'the doppelganger, flag line after the costume reload; README T1 - T4)'
 
 
+def check_lvs1():
+    """0.23.63 (LVS1, workspace docs/Befund-LVS1-1112.md): level.start without the DLC 2 intro again.
+    1 kVersion starts with 0.23.63 LVS1 and keeps the 0.23.62 CST2 part.
+    2 kNiIntros = intro 11291 for dlc_level2_start and dlc_yggdrasil_hall01 only (no DLC 1, no base unit).
+    3 NiKeep writes 1 only over a 0 (UiMarkGet / UiMarkSet, never over the 2 of a playing intro).
+    4 RunLevelStart: the words mark / nointro, noIntro = the word or [Levels] StartNoIntro, NiArm after LevelStartInGame
+      and after MissionCall; UiTick calls NiTick; NiTick writes on the loading screen (main state 2) and in the first
+      15 s of play.
+    5 item level.nointro (Val / Run, IniKeepInt Levels StartNoIntro), the bar row on page Chapters, INI read at the start,
+      KOPTS_CHANGES 0.23.63 = Levels:StartNoIntro.
+    6 README section 0.23.63 with TO TEST LVS1 T1 - T4."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.63 (build LVS1' not in ver and '0.23.63 LVS1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.63 (build LVS1" or keep its part')
+    if '0.23.62 CST2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.62 CST2 part')
+    core = open(CPP, encoding='utf-8').read()
+    tab = core[core.find('const NiIntro kNiIntros[] = {'):]
+    tab = tab[:tab.find('};')]
+    rows = re.findall(r'\{(\d+), "([a-z0-9_]+)"\}', tab)
+    if sorted(rows) != [('11291', 'dlc_level2_start'), ('11291', 'dlc_yggdrasil_hall01')]:
+        problems.append('TruMenu.cpp: kNiIntros must be 11291 for dlc_level2_start / dlc_yggdrasil_hall01 only (has %s)' % rows)
+    keep = fn_body(core, 'int NiKeep(')
+    if 'if (r != 1 || *v != 0) return r;' not in keep or '*wrote = UiMarkSet(h, 1);' not in keep or \
+            keep.find('if (r != 1 || *v != 0) return r;') > keep.find('*wrote = UiMarkSet(h, 1);'):
+        problems.append('TruMenu.cpp: NiKeep must write 1 only over a read 0')
+    ls = re.sub(r'//[^\n]*', '', fn_body(core, 'bool RunLevelStart('))
+    for need in ('const bool noIntro = noIntroWord || g_lvNoIntro != 0;', 'if (ok && noIntro) NiArm(name, noIntroWord, o, n);',
+                 'if (noIntro) NiArm(unit, noIntroWord, o, n);', '[mark] "', '"[nointro]"'):
+        if need not in ls: problems.append('TruMenu.cpp: RunLevelStart must hold %r (LVS1)' % need)
+    if not 0 <= ls.find('MissionCall(args, select)') < ls.find('if (noIntro) NiArm(unit, noIntroWord, o, n);'):
+        problems.append('TruMenu.cpp: RunLevelStart must arm nointro after MissionCall (f27 cleared the marks)')
+    if not 0 <= ls.find('LevelStartInGame(name, given, o, n);') < ls.find('if (ok && noIntro) NiArm('):
+        problems.append('TruMenu.cpp: RunLevelStart must arm nointro after LevelStartInGame')
+    if 'NiTick(state);' not in fn_body(core, 'void UiTick('):
+        problems.append('TruMenu.cpp: UiTick must call NiTick')
+    tick = fn_body(core, 'void NiTick(')
+    for need in ('if (state == 2) {', 'if (state == 1 && g_ni.seen2) {', 'if (now - g_ni.tick1 < 15000) return;',
+                 'r = NiKeep(g_ni.intro, &v, &wrote);'):
+        if need not in tick: problems.append('TruMenu.cpp: NiTick must hold %r (LVS1)' % need)
+    if 'IniKeepInt("Levels", "StartNoIntro", on ? 1 : 0);' not in fn_body(core, 'bool RunLvNoIntro('):
+        problems.append('TruMenu.cpp: RunLvNoIntro must write [Levels] StartNoIntro')
+    if 'InterlockedExchange(&g_lvNoIntro, OptInt(ini, "Levels", "StartNoIntro") != 0 ? 1 : 0);' not in core:
+        problems.append('TruMenu.cpp: [Levels] StartNoIntro must be read at the start')
+    if not re.search(r'\{"level\.nointro", "bool", .*?false, ValLvNoIntro, RunLvNoIntro\}', core, re.S):
+        problems.append('TruMenu.cpp: item level.nointro (bool, ValLvNoIntro / RunLvNoIntro) missing')
+    a = core.find('const QbRow kQbChapters[] = {')
+    chap = core[a:core.find('\n};', a)] if a >= 0 else ''
+    if '"level.nointro", "", kQbBool,' not in chap:
+        problems.append('TruMenu.cpp: page Chapters needs the bool row level.nointro')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.63' for k in add}
+    if got != {'Levels:StartNoIntro'}:
+        problems.append('KOPTS_CHANGES: 0.23.63 must add Levels:StartNoIntro (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.63 - LVS1' not in readme or '\n### TO TEST 0.23.63' not in readme:
+        problems.append('README.md: section "## 0.23.63 - LVS1 ..." with "### TO TEST 0.23.63" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.63', '\n## ')
+        for k in range(1, 5):
+            if 'LVS1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.63 must name LVS1 T%d' % k)
+    return problems, 'LVS1 (level.start nointro / [Levels] StartNoIntro: DLC 2 intro 11291 mark 0 -> 1 after f27 and on ' \
+                     'the loading screen, never over 2; row Chapters; README T1 - T4)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -16894,6 +16963,10 @@ def main(argv):
     for p in cproblemscst2: print('QCST2 %s' % p)
     if not cproblemscst2: print('ok: 0.23.62 %s' % csummarycst2)
     problems += cproblemscst2
+    cproblemslvs1, csummarylvs1 = check_lvs1()   # 0.23.63 (LVS1)
+    for p in cproblemslvs1: print('QLVS1 %s' % p)
+    if not cproblemslvs1: print('ok: 0.23.63 %s' % csummarylvs1)
+    problems += cproblemslvs1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

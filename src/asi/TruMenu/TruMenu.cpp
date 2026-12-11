@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.62 (build CST2 2026-12-11, costume switch in DLC 2: the doppelganger flag "
+const char *const kVersion = "TruMenu 0.23.63 (build LVS1 2026-12-11, level.start without the DLC 2 intro again: "
+    "level.start <unit> 0 nointro (or [Levels] StartNoIntro=1, row Chapters -> 'DLC start without the intro') sets the "
+    "played mark of the DLC 2 intro 11291 (sticky int 0:11291 key 5968) from 0 to 1 right after f27's new game data and "
+    "on the loading screen - the unit script 20089 of dlc_level2_start / dlc_yggdrasil_hall01 then takes its "
+    "already-played branch as on a Continue; never over a 2 (playing); DLC 1 and base units unmarked; before: "
+    "0.23.62 CST2 2026-12-11, costume switch in DLC 2: the doppelganger flag "
     "lives in the game tracker every player birth builds anew, so a switch to dlc_doppel_costume_a (type record 31, base "
     "init on PC and TU) clears it - as on the TU, no shadow power in that body; the way back costume.set "
     "doppelganger_casual now takes the real 857 in a DLC 2 unit (the unit default lara_doppelganger, not the flag) and "
@@ -691,6 +696,9 @@ const OptDef kOpts[] = {
     {"Levels", "OutfitRule", "1", "level.start: 1 = as the title update's mission menu: dlc_level2_start (and "
                                   "dlc_level4..6_start) start without the outfit /\nweapon selection, every other unit "
                                   "with it; 0 = as the PC mission menu (script 104): always with the selection"},
+    {"Levels", "StartNoIntro", "0", "0.23.63 (level.nointro): 1 = every level.start of dlc_level2_start / "
+                                    "dlc_yggdrasil_hall01 marks the DLC 2 intro as played (as a Continue: no intro);\n"
+                                    "0 = only with the word nointro (level.start <unit> 0 nointro)"},
     {"Log", "Overlay", "0", "1 = log lines (Tru*.log tails, script prints) in the bottom-left corner from the start"},
     {"Log", "Lines", "12", "lines on the Debug / Log page and in the overlay, 1 .. 64"},
     {"Log", "Script", "0", "1 = redirect the game's 8 script print / log natives to the log page from the start (patches 5 "
@@ -7447,7 +7455,13 @@ bool LevelStartInGame(const char *name, int given, char *o, size_t n) {
     if (g_menuOpen) ToggleMenu("level start");
     return true;
 }
-// game thread (queued): level.start [dlc2|dlc1|<unit>] [0|1]
+// 0.23.63 (LVS1): [Levels] StartNoIntro (level.nointro) and the keeper of the DLC 2 intro's played mark (section
+// "0.23.63 level.start nointro", after UiTick)
+volatile LONG g_lvNoIntro = 0;
+void NiArm(const char *unit, bool asked, char *note, size_t nn);
+// game thread (queued): level.start [dlc2|dlc1|<unit>] [0|1] [mark] [nointro]
+// 0.23.63 (LVS1): the word "nointro" (after the 0 / 1, alone or with "mark", either order) or [Levels] StartNoIntro=1 =
+// the DLC 2 intro's played mark goes 0 -> 1 right after f27 and on the loading screen (NiArm), as a Continue has it
 // 0.22.46: an optional second word is f27's own 2nd argument (the outfit / weapon selection byte [0xfae8d9], 0x77e193):
 // 0 = none (as the title update starts dlc_level2..6_start), 1 = the selection; without it the 0.7.2 rule decides.
 // arena.go from the main menu uses "level.start <unit> 0" (a fixed start without a screen to answer).
@@ -7458,18 +7472,25 @@ bool RunLevelStart(const char *arg, char *o, size_t n) {
     }
     static char unit[64];                        // the game keeps no pointer to it (copied to GameTracker+0x38)
     static DWORD args[4];                        // DataValue block of f27: unit, 1, 0, 1
-    char name[64], first[64] = "", second[8] = "", extra[8] = "", more[4] = "";
-    const int words = arg ? sscanf_s(arg, "%63s %7s %7s %3s", first, static_cast<unsigned>(sizeof(first)), second,
+    char name[64], first[64] = "", second[8] = "", extra[8] = "", more[8] = "", over[4] = "";
+    const int words = arg ? sscanf_s(arg, "%63s %7s %7s %7s %3s", first, static_cast<unsigned>(sizeof(first)), second,
                                      static_cast<unsigned>(sizeof(second)), extra, static_cast<unsigned>(sizeof(extra)), more,
-                                     static_cast<unsigned>(sizeof(more))) : 0;
+                                     static_cast<unsigned>(sizeof(more)), over, static_cast<unsigned>(sizeof(over))) : 0;
     const int given = words >= 2 && !strcmp(second, "0") ? 0 : words >= 2 && !strcmp(second, "1") ? 1 : -1;   // 0.22.46
     // 0.22.58 (S1): a third word "mark" = the fresh unit start of [Chapter] UnitFresh - the played marks of the loaded
     // level-start intros (TruMenu.unitintros.txt, not the target's own) kept at 1 while the loading screen is up (ImArm)
-    const bool mark = words == 3 && given >= 0 && !_stricmp(extra, "mark");
-    if (words > 3 || (words == 3 && !mark) || (words == 2 && given < 0) || !StartUnitName(first, name, sizeof(name))) {
-        Out(o, n, "usage: level.start [dlc2|dlc1|<unit name a-z 0-9 _ ->] [0|1 = outfit / weapon selection off / on] [mark]");
+    // 0.23.63 (LVS1): "nointro" as the third or fourth word (with "mark" the other one)
+    const bool mark = words >= 3 && given >= 0 && (!_stricmp(extra, "mark") || (words == 4 && !_stricmp(more, "mark")));
+    const bool noIntroWord = words >= 3 && given >= 0 &&
+                             (!_stricmp(extra, "nointro") || (words == 4 && !_stricmp(more, "nointro")));
+    const int known = (mark ? 1 : 0) + (noIntroWord ? 1 : 0);
+    if (words > 4 || (words >= 3 && known != words - 2) || (words == 2 && given < 0) ||
+        !StartUnitName(first, name, sizeof(name))) {
+        Out(o, n, "usage: level.start [dlc2|dlc1|<unit name a-z 0-9 _ ->] [0|1 = outfit / weapon selection off / on] [mark] "
+                  "[nointro]");
         return false;
     }
+    const bool noIntro = noIntroWord || g_lvNoIntro != 0;   // 0.23.63 (LVS1)
     if (given == 0 && !g_outfitRuleOk) {         // 0.22.46: the byte f27 writes must be the checked one
         Out(o, n, "level.start %s 0: refused - f27 / selection byte code did not match (0.7.2 check), only the rule's "
             "start is safe", name);
@@ -7485,6 +7506,7 @@ bool RunLevelStart(const char *arg, char *o, size_t n) {
     if (state == 1 && InLevel()) {               // 0.22.51 (h): the pause menu's DLC start
         const bool ok = LevelStartInGame(name, given, o, n);
         if (ok && mark) ImArm(name);             // 0.22.58 (S1)
+        if (ok && noIntro) NiArm(name, noIntroWord, o, n);   // 0.23.63 (LVS1): f27 ran (new game data, marks 0)
         return ok;
     }
     if (state != 10) {
@@ -7514,6 +7536,7 @@ bool RunLevelStart(const char *arg, char *o, size_t n) {
         : select ? (g_outfitRule && g_outfitRuleOk ? "outfit / weapon selection - as the title update for this unit"
                                                    : "outfit / weapon selection - PC script 104 rule")
                  : "no outfit / weapon selection - title update rule, [Levels] OutfitRule=1");
+    if (noIntro) NiArm(unit, noIntroWord, o, n);   // 0.23.63 (LVS1): after the answer, it appends its note
     if (g_menuOpen) ToggleMenu("level start");
     return true;
 }
@@ -35865,13 +35888,156 @@ void CrTick(DWORD state) {                   // game thread (ChTick)
     g_cr.armed = false;
 }
 void CcTick(DWORD state);                    // 0.22.69 (B4): chapter.cp watch, checkpoint table, sonar.cplabels (below)
+void NiTick(DWORD state);                    // 0.23.63 (LVS1): level.start nointro (below)
 void UiTick(DWORD state) {                   // game thread (ChTick: Render and PadHook)
     ImTick(state);
     WdTick();
     CrTick(state);
     CcTick(state);
+    NiTick(state);
 }
 // ---- end of 0.22.58 chapter / loading ----
+
+// ---- 0.23.63 (LVS1) level.start nointro: the DLC 2 intro as already played, the way a Continue has it ----
+// Workspace docs\Befund-LVS1-1112.md. The unit script 20089 (carried by dlc_level2_start and dlc_yggdrasil_hall01,
+// installed DRMs; tools/script_string_find.py "special fade-in case for cine", tools/intro_script_read.py) runs, in its
+// state 1 (f5, entered on mc_CinematicData 102), PlayCinematic (vt 57 = 3523 f0) on instanceref m33 = intro 11291 (the
+// cinematic_object of dlc_level2_start, script 24707 : 3523), then reads 11291's stickyint +64 (key 0x1750 = 5968,
+// init block of 3523 m8): == 1 -> the already-played branch (send "donewaiting" 102, "special fade-in case for cine",
+// sound groups on, hint_20 after 1 s), else it waits for the cinematic. 3523 f0 plays only while that mark is 0 (sets
+// 2 = playing; Cine_End leaves 1). A Continue restores the mark from the save (1): logs 2026-12-09 20:45 / 22:46,
+// 2026-12-10 00:01 / 03:59 (front end 4 "Continue pressed", dlc_level2_start) and 2026-12-06 13:41 / 14:17 / 17:03
+// (dlc_yggdrasil_hall01) print "Cine already played" + "special fade-in case for cine", the loading screen fades as
+// before (in DLC 2 the fade does not wait for this intro: "ABOUT TO FADE OUT" comes 0.5 - 2.5 s before its Cine_Start).
+// f27(unit, s, 0, 1) runs the new-game block 0x556940 synchronously (0x77e283): 0x555280 -> 0x4aebe0 -> 0x4aeb90
+// zeroes every int / bool / float sticky value and leaves the finder entries (count +0) alone, and nothing on the way
+// to the level (main state 2 0x5de2b0, the in-level request 0x5df8c0) clears or restores them again (callers of
+// 0x556940: 0x556dad / 0x556dc3 SAVE_Init, 0x556ebf version mismatch, 0x77e283; of SAVE_RestoreGame 0x557130 only the
+// restarts / save loads). So right after f27 the mark reads 0 when the entry exists (the intro was bound once in this
+// game run) - TruMenu sets 1 there and keeps it 0 -> 1 in every loading-screen frame and the first 15 s of play (for an
+// entry the cinematic binds late); a 2 (the intro started) is never touched. DLC 1 (dlc_level1_start, script 20068,
+// intro 10656) and the base level-start intros are not marked: no Continue proof for DLC 1 (its intro ends in
+// dlc_caverns), and a base intro's own unit holds the loading screen when the intro was played (ENGINE 11, case (c)).
+struct NiIntro { DWORD intro; const char *unit; };
+const NiIntro kNiIntros[] = {
+    {11291, "dlc_level2_start"},             // own unit of the cinematic_object
+    {11291, "dlc_yggdrasil_hall01"},         // carries the same unit script 20089 (the intro plays from hall01 too)
+};
+struct NiState { bool armed, seen2; DWORD intro, tick, tick1; int writes; char unit[64], how[24]; };
+NiState g_ni = {false, false, 0, 0, 0, 0, "", ""};
+DWORD NiIntroOf(const char *unit) {
+    for (const NiIntro &r : kNiIntros)
+        if (unit && !_stricmp(r.unit, unit)) return r.intro;
+    return 0;
+}
+// the mark of intro now: 1 = read (*v), 0 = not bound, -1 = no store; when it is 0 it goes to 1 (*wrote)
+int NiKeep(DWORD intro, LONG *v, bool *wrote) {
+    StHit h = {};
+    *wrote = false;
+    const int r = UiMarkGet(intro, v, &h);
+    if (r != 1 || *v != 0) return r;
+    *wrote = UiMarkSet(h, 1);
+    if (*wrote) *v = 1;
+    return r;
+}
+// game thread, right after f27 (RunLevelStart / LevelStartInGame); appends its note to the answer o
+void NiArm(const char *unit, bool asked, char *o, size_t n) {
+    char note[260];
+    const DWORD intro = NiIntroOf(unit);
+    if (!intro) {
+        const bool dlc1 = !_stricmp(unit, "dlc_level1_start");
+        if (asked || dlc1)
+            Out(note, sizeof(note), dlc1 ? "nointro: the DLC 1 intro is not marked (no Continue proof; its end takes Lara "
+                                           "into dlc_caverns) - it plays"
+                                         : "nointro: %s carries no DLC 2 level-start intro - nothing to mark", unit);
+        else note[0] = 0;
+        if (note[0]) Log(1, "0.23.63 level.start %s: %s", unit, note);
+    } else if (!g_stOk) {
+        Out(note, sizeof(note), "nointro: sticky checks failed - intro %lu not marked, it plays", intro);
+        Log(0, "0.23.63 level.start %s: %s", unit, note);
+    } else {
+        LONG v = -1;
+        bool wrote = false;
+        const int r = NiKeep(intro, &v, &wrote);
+        if (wrote)
+            Out(note, sizeof(note), "nointro: intro %lu played mark 0 -> 1 (sticky int 0:%lu key %u) - the unit script takes "
+                                    "its already-played branch, as on a Continue", intro, intro, kUiPlayedKey);
+        else if (r == 1)
+            Out(note, sizeof(note), "nointro: intro %lu played mark %ld right after f27 (expected 0) - left alone", intro, v);
+        else if (!r)
+            Out(note, sizeof(note), "nointro: intro %lu not bound yet in this game run - kept on the loading screen if it "
+                                    "binds there, else it plays once", intro);
+        else
+            Out(note, sizeof(note), "nointro: intro %lu - sticky store not readable (%s)", intro, g_stWhy);
+        g_ni.armed = true;
+        g_ni.seen2 = false;
+        g_ni.intro = intro;
+        g_ni.tick = GetTickCount();
+        g_ni.tick1 = 0;
+        g_ni.writes = wrote ? 1 : 0;
+        strncpy_s(g_ni.unit, sizeof(g_ni.unit), unit, _TRUNCATE);
+        strncpy_s(g_ni.how, sizeof(g_ni.how), asked ? "word nointro" : "[Levels] StartNoIntro", _TRUNCATE);
+        Log(1, "0.23.63 level.start %s (%s, src=%s): %s; keeper armed (loading screen + 15 s of play)", unit, g_ni.how,
+            ShotSource("level.start"), note);
+    }
+    if (!note[0]) return;
+    const size_t used = strlen(o);
+    if (used + 3 < n) Out(o + used, n - used, "; %s", note);
+}
+void NiTick(DWORD state) {                   // game thread (UiTick)
+    if (!g_ni.armed) return;
+    const DWORD now = GetTickCount();
+    LONG v = -1;
+    bool wrote = false;
+    int r = 0;
+    if (state == 2) {
+        g_ni.seen2 = true;
+        r = NiKeep(g_ni.intro, &v, &wrote);
+        if (wrote && !g_ni.writes++)
+            Log(1, "0.23.63 nointro %s: intro %lu played mark 0 -> 1 on the loading screen (bound there)", g_ni.unit, g_ni.intro);
+        return;
+    }
+    if (state == 1 && g_ni.seen2) {
+        if (!g_ni.tick1) g_ni.tick1 = now;
+        r = NiKeep(g_ni.intro, &v, &wrote);
+        if (wrote && !g_ni.writes++)
+            Log(1, "0.23.63 nointro %s: intro %lu played mark 0 -> 1 in play (%.1f s after the loading screen)", g_ni.unit,
+                g_ni.intro, static_cast<double>(now - g_ni.tick1) / 1000.0);
+        if (now - g_ni.tick1 < 15000) return;
+        g_ni.armed = false;
+        Log(v == 1 ? 1 : 0, "0.23.63 nointro %s (%s): end, intro %lu mark %s after 15 s of play, %d write(s) - %s",
+            g_ni.unit, g_ni.how, g_ni.intro, r == 1 ? (v == 1 ? "1" : v == 2 ? "2" : "other") : r ? "?" : "unbound",
+            g_ni.writes, r == 1 && v == 1 ? "the intro did not play (already-played branch)"
+                         : r == 1 && v == 2 ? "the intro started before the mark could be set (it was 0 at PlayCinematic)"
+                                            : "not kept");
+        return;
+    }
+    if (now - g_ni.tick > 60000) {
+        g_ni.armed = false;
+        Log(0, "0.23.63 nointro %s: no loading screen + play within 60 s - keeper off, %d write(s)", g_ni.unit, g_ni.writes);
+    }
+}
+// level.nointro [0|1]: [Levels] StartNoIntro
+void ValLvNoIntro(char *o, size_t n) {
+    LONG v = -1;
+    StHit h = {};
+    const int r = g_stOk ? UiMarkGet(kNiIntros[0].intro, &v, &h) : -1;
+    char m[16];
+    if (r == 1) Out(m, sizeof(m), "%ld", v);
+    else Out(m, sizeof(m), "%s", r ? "?" : "unbound");
+    Out(o, n, "%ld (%s; DLC 2 intro %lu mark now %s)", static_cast<LONG>(g_lvNoIntro), g_lvNoIntro
+        ? "every level.start of dlc_level2_start / dlc_yggdrasil_hall01 without the intro" : "only with the word nointro",
+        kNiIntros[0].intro, m);
+}
+bool RunLvNoIntro(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_lvNoIntro != 0);
+    InterlockedExchange(&g_lvNoIntro, on ? 1 : 0);
+    IniKeepInt("Levels", "StartNoIntro", on ? 1 : 0);
+    Log(1, "level.nointro %d: [Levels] StartNoIntro=%d written - level.start of dlc_level2_start / dlc_yggdrasil_hall01 %s",
+        on ? 1 : 0, on ? 1 : 0, on ? "marks the DLC 2 intro as played (no intro, as a Continue)" : "plays the intro (default)");
+    Out(o, n, "level.nointro %d", on ? 1 : 0);
+    return true;
+}
 
 // ======================================================================================================================
 // ---- 0.22.90 (M44e-4 part 1): the exe stage tucf next to TruMenu's autosave / Continue gates ----
@@ -51834,6 +52000,11 @@ const Item kItems[] = {
                               "argument given (arena.go: 0); 0.22.51 in a level: dlc1 / dlc2 = the pause menu's DLC "
                               "start (RegisterAcceptChanges case 8 as the title update)", true,
      ValLevelStart, RunLevelStart},
+    // 0.23.63 (LVS1)
+    {"level.nointro", "bool", "0.23.63: [Levels] StartNoIntro - 1 = every level.start of dlc_level2_start / "
+                              "dlc_yggdrasil_hall01 sets the DLC 2 intro's played mark (sticky int 0:11291 key 5968) 0 -> 1 "
+                              "after f27 and on the loading screen: no intro, as a Continue; 0 (default) = only with "
+                              "level.start <unit> 0 nointro", false, ValLvNoIntro, RunLvNoIntro},
     // 0.3: costume.list / costume.set are the live outfit cycle now; the 0.2 "chosen for the next level load" items
     // are costume.records / costume.choose* (costume.setreload / costume.reset keep their 0.2 meaning)
     {"costume.list", "info", "outfit cycle list GlobalInfo [0xe7ee50]+4: object-id name", false, ValGlobalCostumes, nullptr},
@@ -54171,6 +54342,7 @@ const CmdDanger kCmdDanger[] = {
     {"player.die", "Lara stirbt", "Lara dies"},
     {"level.load", "l\303\244dt ein Level (Story-Stand!)", "loads a level (story state!)"},
     {"level.start", "startet eine Mission neu", "starts a mission"},
+    {"level.nointro", "DLC-2-Start ohne Intro (als gespielt)", "DLC 2 start without the intro (as played)"},   // 0.23.63
     {"level.reload", "l\303\244dt die Unit neu (Stand bleibt)", "reloads the unit (state kept)"},   // 0.22.58 (S5)
     {"unit.enter", "wechselt Laras Abschnitt (Spiel-Wechsel)", "switches Lara's unit (the game's own switch)"},   // 0.22.76
     {"unit.here", "wechselt Laras Abschnitt (Spiel-Wechsel)", "switches Lara's unit (the game's own switch)"},    // 0.22.76
@@ -58394,6 +58566,9 @@ const QbRow kQbChapters[] = {
      kQbChapter, kQfConfirm | kQfBackup},
     {"DLC 2 Laras Schatten", "DLC 2 Lara's Shadow", "level.load", "dlc_level2_start", kQbAction, -1, kQcNone, 0,
      kQbChapter, kQfConfirm | kQfBackup},
+    // 0.23.63 (LVS1): [Levels] StartNoIntro - DLC 2 starts (dlc_level2_start / dlc_yggdrasil_hall01) as a Continue
+    {"DLC-2-Start ohne Intro (als gespielt)", "DLC 2 start without the intro (as played)", "level.nointro", "", kQbBool, -1,
+     kQcNone, 0, kQbChapter, 0},
     // 0.22.62 (S1 c, live 18.11.: only through TruLink): puzzle displays next to "Raetsel in der Naehe" below
     {"R\303\244tsel-Anzeigen", "Puzzle displays", "-", "chap_pzview", kQbGroup, -1, kQcNone, 0, kQbChapter, 0},
     {"Thor-S\303\244ule: Bereiche am Boden", "Thor pillar: areas on the floor", "puzzle.thor", "", kQbBool, -1, kQcNone, 0,
@@ -86740,6 +86915,7 @@ void ReadOptions(const char *dir) {
     g_autoStartDelay = OptInt(ini, "Test", "AutoStartDelay");
     if (g_autoStartDelay < 1 || g_autoStartDelay > 60) g_autoStartDelay = atoi(OptDefault("Test", "AutoStartDelay"));
     g_outfitRule = OptInt(ini, "Levels", "OutfitRule") != 0;                  // 0.7.2
+    InterlockedExchange(&g_lvNoIntro, OptInt(ini, "Levels", "StartNoIntro") != 0 ? 1 : 0);   // 0.23.63 (LVS1): default 0
     EnterCriticalSection(&g_logRingLock);                                    // 0.7.2 overlay filter
     OptString(ini, "Log", "OverlaySources", g_ovlSources, sizeof(g_ovlSources));
     OptString(ini, "Log", "OverlayExclude", g_ovlExclude, sizeof(g_ovlExclude));

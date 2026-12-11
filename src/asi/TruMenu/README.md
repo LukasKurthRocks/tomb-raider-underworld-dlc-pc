@@ -2974,6 +2974,53 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.63 - LVS1: level.start without the DLC 2 intro again (2026-12-11)
+
+Built on 0.23.62 into the workspace folder `local_results/lvs1_1112/build` (not installed, not played). Origin: the
+owner 2026-12-10 (D1 finisher test): "the DLC intro plays in hall - set it as already played"; `level.start
+dlc_yggdrasil_hall01 0` played the 45 s DLC 2 intro each time (log 2026-12-10 14:38: Cine_Start 14:38:25.859, Cine_End
+14:39:10.794). Workspace `docs\Befund-LVS1-1112.md`.
+
+* **How the game decides (data + logs)**: the unit script 20089 (carried by `dlc_level2_start` and
+  `dlc_yggdrasil_hall01`; `tools/script_string_find.py` "special fade-in case for cine" over the 21 DLC units, then
+  `tools/intro_script_read.py`) runs in its state 1 PlayCinematic (vt 57, 3523 f0) on intro **11291** (the
+  `cinematic_object` of `dlc_level2_start`, script 24707 : 3523) and then reads 11291's stickyint +64 (key 0x1750 =
+  **5968**): **== 1 -> the already-played branch** ("donewaiting", "special fade-in case for cine", sound groups on,
+  hint_20), else it waits for the cinematic. 3523 f0 plays only while the mark is 0 (sets 2 = playing). A Continue
+  restores 1 from the save: "Cine already played" + "special fade-in case for cine" on `dlc_level2_start` (2026-12-09
+  20:45 / 22:46, 2026-12-10 00:01 / 03:59, front end 4 "Continue pressed") and on `dlc_yggdrasil_hall01` (2026-12-06
+  13:41 / 14:17 / 17:03). In DLC 2 the loading screen fades 0.5 - 2.5 s **before** this intro starts, so a set mark
+  holds nothing. `dlc_yggdrasil_hall02` carries no level-start intro (no intro in the hall02 starts of 2026-12-10 /
+  11). The second word `0` is only f27's outfit selection argument; the 4th argument 1 is the new game data.
+* **Why the start always replays it (static)**: f27 runs the new-game block 0x556940 synchronously (0x77e283), whose
+  arena clear 0x555280 calls 0x4aebe0 -> **0x4aeb90**: every int / bool / float sticky value = 0, the finder entries
+  (owner / key / kind, count +0) stay. Callers of 0x556940: SAVE_Init 0x556dad / 0x556dc3, the version-mismatch path
+  0x556ebf, f27 0x77e283; SAVE_RestoreGame 0x557130 only from the restarts / save loads - nothing between f27 and the
+  level clears or restores the stickies again.
+* **Fix (default off)**: `level.start <unit> 0 nointro` (also with `mark`, either order) or `[Levels] StartNoIntro=1`
+  (`level.nointro`, bar row Chapters -> "DLC 2 start without the intro (as played)"): right after f27 TruMenu sets the
+  mark of 11291 from **0 to 1** (the game's int set + notification 0x4af740, as `sticky.set`), and keeps it 0 -> 1 in
+  every loading-screen frame and the first 15 s of play (an entry that binds late); a 2 (the intro started) is never
+  touched. Only `dlc_level2_start` / `dlc_yggdrasil_hall01`; DLC 1 (`dlc_level1_start`, script 20068, intro 10656) is
+  not marked (no Continue proof, its intro ends in `dlc_caverns`), base units not (a base level-start intro's own unit
+  holds the loading screen when the intro was played, ENGINE 11 case (c)). Log: `0.23.63 level.start <unit> (word
+  nointro, src=...): nointro: intro 11291 played mark 0 -> 1 (sticky int 0:11291 key 5968) - ...`, at the end `0.23.63
+  nointro <unit> (...): end, intro 11291 mark 1 after 15 s of play, n write(s) - the intro did not play
+  (already-played branch)`. Not bound yet (first DLC 2 start of a game run): the answer says so and the intro plays once.
+* Skipped with the intro: its Cine_End steps (Lara warped to the cinematic object, "Checkpoint Set at end of cine", the
+  objective reveal); Lara stays at the unit start (as the already-played branch of a fresh start).
+* No new byte check (the sticky code of 0.22.58 `UiMarkGet` / `UiMarkSet` with `g_stOk`); INI key `[Levels]
+  StartNoIntro` (default 0), item `level.nointro`.
+
+### TO TEST 0.23.63
+
+| # | Test (our exe, main menu or a DLC 2 level, TruLink; workspace `docs\Testliste-LVS1-1112.md`) | expected |
+|---|---|---|
+| LVS1 T1 | `menu level.start dlc_yggdrasil_hall01 0` (control, no word) | answer without `nointro`; Cine_Start ~2.5 s after the fade, `game.status` cine for ~45 s |
+| LVS1 T2 | then `menu level.start dlc_yggdrasil_hall01 0 nointro` | answer `...; nointro: intro 11291 played mark 0 -> 1 ...`; script lines "Cine already played" + "special fade-in case for cine"; `game.status` level, Lara control yes within ~1 s of the fade; end line `mark 1 ... the intro did not play` |
+| LVS1 T3 | `menu level.start dlc_yggdrasil_hall02 0 nointro` | answer `...; nointro: dlc_yggdrasil_hall02 carries no DLC 2 level-start intro - nothing to mark`; no cine (as without the word) |
+| LVS1 T4 | `menu level.nointro 1`, `menu level.start dlc2`; afterwards `menu level.nointro 0` | `[Levels] StartNoIntro=1` written; DLC 2 start without the intro (lines as T2); `level.nointro` shows the mark 1; back to 0 |
+
 ## 0.23.62 - CST2: costume switch in DLC 2 - the doppelganger flag, the way back to 857 (2026-12-11)
 
 Built on 0.23.61 into the workspace folder `local_results/cst2_1112/build` (not installed, not played). Origin: live
