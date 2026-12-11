@@ -201,7 +201,9 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
   uidebug    tools/uidebugtext_fix.py      init words of `uidebugtext` script members = the PC layout of the Xbox word
              (script_learn.uidebug_words; the converter applies it since PF1, this step repairs older trees); only the
              words the tool plans as `fix` are written, UNEXPECTED / LAYOUT words never (uireauth owns +0x10b8 = the PC
-             base word 0x100 in 45 copies; g_pda's ported scripts are LAYOUT)
+             base word 0x100 in 45 copies; g_pda's ported scripts are LAYOUT); DFX2: g_pda is never written (owner
+             tools/gpda_port.py; the rule's u32 swap of 2 u16 Symbol paths in script 26427 crashed the game, tru.exe
+             0x4c94ac) and inline u16 array words (Symbol paths) are kept in every DRM
   unitintro  tools/unit_intro_id_fix.py    UnderWaterRay record +0 = the DLC intro id (not the u32-swapped word) and
              intro record +0x70 raw (base proof `unit_intro_id_fix.py proof`, PC base; once per process, SystemExit when
              it fails); a DRM with an UNEXPECTED / AMBIGUOUS word is left and logged NOT PAIRED
@@ -334,6 +336,14 @@ ALL = ALL + T2F_STEPS
 # record +0 / intro +0x70, jump record +0x2c), which no earlier step rules
 DFX1_STEPS = ('uidebug', 'unitintro', 'jumpflags')
 ALL = ALL + DFX1_STEPS
+# 2026-12-11 (DFX2, workspace docs Befund-DFX2-1112.md): the uidebug step crashed the game. Its rule wrote 5 words of
+# g_pda script 26427 (the PDA port, tools/gpda_port.py `new93`); 2 of them are inline u16 Symbol paths {u32 n, u16 *,
+# u16[n]} that tru.exe resolves by name (0x4c9410 -> 0x4d08e0, script_learn.path_words): the rule byte-swapped them as
+# u32 (element 0 of {0x14f6} became 0) - 0x4d08e0 returned its zeroed local, 0x4c94ac read slot 2 of a NULL vtable
+# (live 2026-12-11 04:37, the crash of 2026-11-14 that gpda_port.u16_paths fixed). So: g_pda belongs to
+# tools/gpda_port.py (its gates own every init word and path of the ported scripts) and is never written here, and in
+# every other DRM the words of an inline u16 array (count + data, tools/script_u16array_check.arrays) are kept.
+UIDEBUG_SKIP = {'g_pda.drm'}
 
 
 def quiet(fn, *a):
@@ -1251,23 +1261,45 @@ class Steps:
     # ---- 2026-12-11 (DFX1, workspace docs Befund-DFX1-1112.md): upstream rules taken over
     def s_uidebug(self, rel, xf, XD, cur):
         """uidebugtext init words (tools/uidebugtext_fix.py plan): the words planned `fix` (PC word = a converter fault
-        form of the Xbox word) are set to the PC layout; UNEXPECTED / LAYOUT are only logged, never written"""
+        form of the Xbox word) are set to the PC layout; UNEXPECTED / LAYOUT are only logged, never written. DFX2: g_pda
+        (UIDEBUG_SKIP) is left to tools/gpda_port.py, and words of inline u16 arrays (Symbol paths) are kept"""
+        if os.path.basename(rel).lower() in UIDEBUG_SKIP: return None, None
         import uidebugtext_fix as UD
         PD = DW.read(cur, 'le')
         info = UD.plan(XD, PD)
-        todo, stop = UD.todo_rows(info), UD.stop_rows(info)
+        todo, kept = self._uidebug_unpath(XD, UD, UD.todo_rows(info))
+        stop = UD.stop_rows(info)
         tail = ''
         if stop or info['layout']: tail = '; kept: %d UNEXPECTED (%s), %d layout' % (len(stop), ', '.join(
             'script %d +0x%x' % (r[1], r[2]) for r in stop[:4]), len(info['layout']))
+        if kept: tail += '; kept: %d u16 array word(s) (%s)' % (len(kept), ', '.join(
+            'script %d +0x%x' % (r[1], r[2]) for r in kept[:4]))
         if not todo: return None, ('uidebug %s: 0 words%s' % (rel, tail)) if tail else None
         secs = {}
         for k, sid, o, xw, pw, want, _ in todo:
             b = secs.setdefault(k, bytearray(PD.sections[k].data)); b[o:o + 4] = want
         for k, b in secs.items(): PD.sections[k].data = bytes(b)
         new = encode(PD, cur)
-        left = UD.todo_rows(UD.plan(XD, DW.read(new, 'le')))
+        left = self._uidebug_unpath(XD, UD, UD.todo_rows(UD.plan(XD, DW.read(new, 'le'))))[0]
         return new, 'uidebug %s: %d words (%s)%s; re-plan %d' % (rel, len(todo), self._wlist(
             'script %d +0x%x %s -> %s' % (r[1], r[2], r[4].hex(), r[5].hex()) for r in todo), tail, len(left))
+
+    @staticmethod
+    def _uidebug_unpath(XD, UD, rows):
+        """DFX2: split the uidebug `fix` rows into (to write, kept): a word that is the count or a data word of an
+        inline u16 array of the Xbox script section (tools/script_u16array_check.arrays: {u32 n, internal pointer to
+        the next word, u16[n]}) is a Symbol path that tru.exe resolves by name - never a u32 / float / colour"""
+        from script_u16array_check import arrays
+        xs = UD.scripts(XD, 'be')
+        inside = {}
+        for sid in {r[1] for r in rows}:
+            x = xs[sid][1]
+            inside[sid] = set()
+            for co, n, t, words in arrays(x.data, x.rel):
+                inside[sid].add(co)
+                inside[sid].update(t + 4 * k for k in range(words))
+        keep = [r for r in rows if r[2] in inside[r[1]]]
+        return [r for r in rows if r[2] not in inside[r[1]]], keep
 
     def s_unitintro(self, rel, xf, XD, cur):
         """UnderWaterRay ids / intro +0x70 of unit DRMs (tools/unit_intro_id_fix.py fix_drm, all rules); base proof once

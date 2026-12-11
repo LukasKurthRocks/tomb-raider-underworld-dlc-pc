@@ -496,7 +496,8 @@ for _s in T2F_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # uidebug / unitintro / jumpflags (2026-12-11, DFX1, workspace docs Befund-DFX1-1112.md): upstream rules our chain
 # lacked (tools/uidebugtext_fix.py, unit_intro_id_fix.py, jump_flags_fix.py, taken over unchanged), after halfswap,
 # before uirecord; each writes only its own words (uidebugtext init leaves without uireauth's +0x10b8, UnderWaterRay
-# record +0 / intro +0x70, jump record +0x2c)
+# record +0 / intro +0x70, jump record +0x2c); DFX2: uidebug never writes g_pda (dlc_struct_fixes.UIDEBUG_SKIP, the
+# swapped Symbol paths crashed the game) nor inline u16 array words
 DFX1_STEPS = ('uidebug', 'unitintro', 'jumpflags')
 for _s in DFX1_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 

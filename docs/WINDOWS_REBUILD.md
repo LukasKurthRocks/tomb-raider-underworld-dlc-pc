@@ -2741,6 +2741,12 @@ basis for converting DLC 2 (*Lara's Shadow*) with the same pipeline.
      units, jumpflags 1 word (jump 115); the standalone tools give the same numbers (`uidebugtext_fix scan`: 145 of
      NAB1's 148 words were already installed with PFX on 06.12.; `unit_intro_id_fix scan` 11, `fix` 11 files, re-scan
      0). Base proof of `unit_intro_id_fix` not rerun here (it reads the PC base game; upstream's pinned counts).
+   * **DFX2 (2026-12-11): `uidebug` never writes g_pda, and keeps inline u16 array words.** The 5 g_pda words crashed
+     the game (live, goo room, tru.exe `0x004c94ac`, NULL vtable after `0x4d08e0`): 2 of them (script 26427 +0x59c0 /
+     +0x59d8) are u16 Symbol paths that the rule swapped as u32 - ENGINE row "uidebug rule on g_pda's Symbol paths".
+     g_pda belongs to `tools/gpda_port.py` (`UIDEBUG_SKIP`); in other DRMs `_uidebug_unpath` drops rows inside
+     `script_u16array_check.arrays` (0 such rows on the installed copy and on the pre-PFX snapshot; the snapshot still
+     plans its 145 words in 24 DRMs).
 
 ## The "VM" in upstream (what it was, what we do instead)
 
