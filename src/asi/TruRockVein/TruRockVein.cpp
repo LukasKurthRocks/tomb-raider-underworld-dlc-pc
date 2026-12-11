@@ -174,6 +174,22 @@
 // back to 0x5d859b = the PC's own fan angle), tru+0x1d975c (9 bytes `test ah,5 / jp`, ProbeBestStub). Options
 // [LedgeProbe] Translate (1.) and BestEdge (2.), default 1: both 0 at the start = nothing patched; else read again
 // at run time at most once a second (in the setup hook). Log lines on the first case of each kind.
+//
+// 0.14 (2026-12-11, CLB1; docs Befund-CLB1-1112): exe stages of the upstream chain for the parts above, recognised by
+// positive proof only (never by a mere byte difference):
+//   * stage 46 `climb` (section .tuclb, marker "CLB1" at +4, mask dword at +0, default 0x0f): the ledge-corner site
+//     0x74e814 jumps to an entry `test byte ptr [<mask>], 0x01` and the call 0x74eaed goes into .tuclb -> 0.11 steps back;
+//     0x6fa855 jumps to an entry with bit 0x02 -> 0.12 steps back; 0x5d84ad jumps to an entry with bit 0x08 (the edge
+//     setup, which also carries bit 0x04) and 0x5d8596 / 0x5d975c jump into .tuclb -> 0.13 steps back. One line each
+//     "in the exe (stage 46 climb, bit n, on / off)"; the exe's mask bit is then the switch, not the .ini. The stage keeps
+//     counters (+0x14 nudges, +0x18 jump-target TU cases, +0x1c stick probes): the chart probe (game thread) logs the
+//     first change of each and, at LogLevel 2, every power of two - the live proof that the exe part ran.
+//   * stage 7 `up.s7.wallrun` holds the TNode attach point (0.8) itself: 0x707fc8 jumps to its cave 0x123f5cb, which
+//     subtracts K2 [0x123d9b4]. With 474.075 (stage 45 `k2`) the plugin steps back with "in the exe (stage 45 k2)". With
+//     the stage 7 value 2.024233 (the word at TU 0x8208e5ac; the TU loads 0x8207e5ac = 474.075) and [RockVein]
+//     ChainK2=1 (default, TU value) it writes 474.075 into [0x123d9b4] once at the start (the cave's only reader is
+//     0x123f62d) - the run-time form of stage 45; ChainK2=0 leaves the chain value. Before 0.14 the plugin stepped back
+//     there by the byte mismatch alone and the chain played with 2.024233.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -351,6 +367,7 @@ char g_iniPath[MAX_PATH];               // 0.12: TruRockVein.ini, for the run-ti
 int g_probeTranslate = 1;               // 0.13: TU stick probe of the edge check ([LedgeProbe] Translate, live)
 int g_probeBest = 1;                    // 0.13: TU best-edge rule of the edge check ([LedgeProbe] BestEdge, live)
 char g_probeIni[MAX_PATH];              // 0.13: TruRockVein.ini for the run-time re-read of [LedgeProbe]
+int g_chainK2 = 1;                      // 0.14: stage 7 cave with K2 2.024233 -> write 474.075 ([RockVein] ChainK2)
 FILETIME g_probeIniTime;
 DWORD g_facingNext = kFacingNext, g_facingEdge = kFacingEdge, g_moveNext = kMoveNext, g_moveWall = kMoveWall;
 DWORD g_chartTickNext = kChartTickNext;
@@ -631,6 +648,7 @@ void ReadOptions(const char *dir) {
     g_chartTo = GetPrivateProfileIntA("RockVein", "ChartLogTo", 1510, ini);
     g_jumpGeometry = GetPrivateProfileIntA("RockVein", "JumpGeometry", 1, ini);
     g_skipGeometry = GetPrivateProfileIntA("RockVein", "SkipGeometry", 1, ini);
+    g_chainK2 = GetPrivateProfileIntA("RockVein", "ChainK2", 1, ini);                 // 0.14
     g_sapTranslate = GetPrivateProfileIntA("SweepAndPrune", "Translate", 1, ini);   // 0.10
     g_ledgeCorner = GetPrivateProfileIntA("LedgeCorner", "Translate", 1, ini);      // 0.11
     g_jumpTarget = GetPrivateProfileIntA("JumpTarget", "Translate", 1, ini);        // 0.12
@@ -1122,8 +1140,11 @@ int RecordIndex(const BYTE *machine, DWORD rec) {
 struct ChartLast { const BYTE *machine; DWORD rec; };
 ChartLast g_chartLasts[8];
 
+void ClbPoll();                             // 0.14: counters of exe stage 46 (defined with the stage helpers below)
+
 void __stdcall ChartTick(const BYTE *machine) {
     if (!g_sapChecked) SapControl();        // 0.10: once, on the first update that sees the SAP core
+    ClbPoll();                              // 0.14: before the ChartLog test - the probe may run for the stage alone
     if (!g_chartLog) return;                // 0.10: the probe may run for the SweepAndPrune control alone
     ReportGeometryHits();                   // 0.8
     __try {
@@ -1503,6 +1524,116 @@ __declspec(naked) void Corner2Stub() {
     }
 }
 
+// ---- 0.14: exe stages 45 `k2` / 46 `climb` of the upstream chain (positive proof only) ----
+const BYTE kClbLedge = 0x01, kClbJump = 0x02, kClbStick = 0x04, kClbBest = 0x08;   // .tuclb mask bits
+struct ClbStage { bool found; DWORD va; };
+ClbStage g_clb = {false, 0};
+DWORD g_clbSeen[3] = {0, 0, 0};             // last logged counter values (nudges, jump-target cases, stick probes)
+
+const BYTE *FindSection(const char *name) {
+    const BYTE *base = reinterpret_cast<const BYTE *>(kImageBase);
+    const DWORD pe = *reinterpret_cast<const DWORD *>(base + 0x3c);
+    const WORD count = *reinterpret_cast<const WORD *>(base + pe + 6);
+    const WORD optSize = *reinterpret_cast<const WORD *>(base + pe + 20);
+    const BYTE *sec = base + pe + 24 + optSize;
+    for (WORD i = 0; i < count; ++i, sec += 40) {
+        if (strncmp(reinterpret_cast<const char *>(sec), name, 8) != 0) continue;
+        return base + *reinterpret_cast<const DWORD *>(sec + 12);
+    }
+    return nullptr;
+}
+
+void FindClbStage() {
+    __try {
+        const BYTE *s = FindSection(".tuclb");
+        if (!s || memcmp(s + 4, "CLB1", 4) != 0) return;
+        g_clb.found = true;
+        g_clb.va = reinterpret_cast<DWORD>(s);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        g_clb.found = false;
+    }
+}
+
+// target of a `jmp rel32` (0xe9) / `call rel32` (0xe8) at `at`, else 0
+DWORD BranchTarget(DWORD at, BYTE op) {
+    const BYTE *p = reinterpret_cast<const BYTE *>(at);
+    if (p[0] != op) return 0;
+    return at + 5 + *reinterpret_cast<const DWORD *>(p + 1);
+}
+
+bool ClbInSection(DWORD to) { return g_clb.found && to >= g_clb.va + 0x100 && to < g_clb.va + 0x1000; }
+
+// an entry of stage 46 that starts with `test byte ptr [<.tuclb mask>], <bit>` (f6 05 <va> <bit>)
+bool ClbEntry(DWORD to, BYTE bit) {
+    if (!ClbInSection(to)) return false;
+    const BYTE *p = reinterpret_cast<const BYTE *>(to);
+    return p[0] == 0xf6 && p[1] == 0x05 && *reinterpret_cast<const DWORD *>(p + 2) == g_clb.va && p[6] == bit;
+}
+
+const char *ClbBit(BYTE bit) {
+    return (*reinterpret_cast<const volatile BYTE *>(g_clb.va) & bit) ? "on" : "off";
+}
+
+// game thread (chart probe): the stage's counters - first change of each, at LogLevel 2 every power of two
+void ClbPoll() {
+    if (!g_clb.found) return;
+    static const char *const names[3] = {"ledge corner: nudges", "jump target: title-update vertical-segment cases",
+                                         "edge probe: stick probes"};
+    for (int i = 0; i < 3; ++i) {
+        const DWORD n = *reinterpret_cast<const volatile DWORD *>(g_clb.va + 0x14 + 4 * i);
+        if (n == g_clbSeen[i]) continue;
+        const bool first = g_clbSeen[i] == 0;
+        g_clbSeen[i] = n;
+        if (first || (g_logLevel >= 2 && (n & (n - 1)) == 0))
+            Log(1, "%s in the exe (stage 46 climb, counter 0x%08lx = %lu)", names[i], g_clb.va + 0x14 + 4 * i, n);
+    }
+}
+
+// stage 7 (up.s7.wallrun) TNode cave: 0 = not there, 1 = K2 474.075 (stage 45), 2 = K2 2.024233, 3 = other K2
+const DWORD kS7Cave = 0x0123f5cb, kS7K1 = 0x0123d9b0, kS7K2 = 0x0123d9b4, kS7K2Use = 0x0123f62d;
+const DWORD kS7K2Chain = 0x40018d08;      // 2.024233 = the word at TU 0x8208e5ac
+const char *const kS7CaveHex = "89d9 e86eed37ff 83f816 7568";   // mov ecx,ebx; call 0x5be340 (type); cmp eax,16h; jne
+const char *const kS7K2UseHex = "f30f5c15b4d92301";              // subss xmm2,[0x123d9b4]
+int ChainK2State() {
+    if (BranchTarget(kTNodeAt, 0xe9) != kS7Cave || !FindSection(".tuext")) return 0;
+    __try {
+        if (!HexBytesAt(kS7Cave, kS7CaveHex) || !HexBytesAt(kS7K2Use, kS7K2UseHex) ||
+            *reinterpret_cast<const DWORD *>(kS7K1) != kTuOffsetBits)
+            return 0;
+        const DWORD k2 = *reinterpret_cast<const DWORD *>(kS7K2);
+        return k2 == kTuDropBits ? 1 : (k2 == kS7K2Chain ? 2 : 3);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 0;
+    }
+}
+
+// TNode attach point with the stage 7 cave: step back with proof, fix K2 when the chain has the wrong value
+bool ChainK2() {
+    const int state = ChainK2State();
+    if (state == 0) return false;
+    if (state == 1) {
+        Log(1, "TNode attach point: in the exe (stage 7 cave 0x%08lx with K2 [0x%08lx] = 474.075, stage 45 k2) - its "
+               "type-22 branch not added", kS7Cave, kS7K2);
+        return true;
+    }
+    if (state == 3) {
+        Log(0, "TNode attach point: stage 7 cave 0x%08lx with an unknown K2 0x%08lx - left as it is, branch not added",
+            kS7Cave, *reinterpret_cast<const DWORD *>(kS7K2));
+        return true;
+    }
+    if (!g_chainK2) {
+        Log(1, "TNode attach point: stage 7 cave 0x%08lx has K2 2.024233 (TU 474.075; stage 45 k2 missing) - [RockVein] "
+               "ChainK2=0, left as it is", kS7Cave);
+        return true;
+    }
+    if (WriteCode(kS7K2, reinterpret_cast<const BYTE *>(&kTuDropBits), 4))
+        Log(1, "TNode attach point: stage 7 cave 0x%08lx had K2 2.024233 (stage 45 k2 missing) - K2 [0x%08lx] set to "
+               "474.075 in memory (TU 0x8207e5ac; [RockVein] ChainK2=1); the cave computes the type-22 point", kS7Cave, kS7K2);
+    else
+        Log(0, "TNode attach point: K2 [0x%08lx] not written (VirtualProtect %lu)", kS7K2, GetLastError());
+    return true;
+}
+
 void PatchJumpGeometry() {
     struct Piece { const char *name; DWORD check; const char *hex; DWORD at; const void *stub; int len; };
     const Piece pieces[5] = {
@@ -1518,6 +1649,7 @@ void PatchJumpGeometry() {
     int written = 0;
     for (int i = 0; i < 5; ++i) {
         const Piece &p = pieces[i];
+        if (i == 1 && ChainK2()) continue;  // 0.14: stage 7 cave at the site (positive proof), K2 checked / fixed
         if ((i == 1 && !tnodeFrame) || (i == 2 && !boneFrame) || !HexBytesAt(p.check, p.hex)) {
             Log(0, "%s at 0x%08lx does not match - its type-22 branch not added", p.name, p.at);
             continue;
@@ -1688,6 +1820,12 @@ __declspec(naked) void LookAheadReuse() {
 }
 
 void PatchLedgeCorner() {
+    if (ClbEntry(BranchTarget(kLedgeAt, 0xe9), kClbLedge) && ClbInSection(BranchTarget(kLookSite, 0xe8))) {
+        Log(1, "ledge corner: in the exe (stage 46 climb, .tuclb bit 0x01, %s) - 0x%08lx jumps and 0x%08lx calls into "
+               ".tuclb; plugin hook not set (the exe's mask bit is the switch, [LedgeCorner] Translate is not used)",
+            ClbBit(kClbLedge), kLedgeAt, kLookSite);
+        return;
+    }
     if (!g_ledgeCorner) {
         Log(1, "ledge corner: Translate=0 - PC ledge code kept (no title-update nudge)");
         return;
@@ -1856,6 +1994,11 @@ __declspec(naked) void JumpTargetStub() {
 }
 
 void PatchJumpTarget() {
+    if (ClbEntry(BranchTarget(kJtAt, 0xe9), kClbJump)) {
+        Log(1, "jump target: in the exe (stage 46 climb, .tuclb bit 0x02, %s) - 0x%08lx jumps into .tuclb; plugin hook "
+               "not set (the exe's mask bit is the switch, [JumpTarget] Translate is not used)", ClbBit(kClbJump), kJtAt);
+        return;
+    }
     if (!g_jumpTarget) {
         Log(1, "jump target: Translate=0 - PC jump targeting kept (vertical segments: max(t, 0), 1 target)");
         return;
@@ -2128,6 +2271,13 @@ __declspec(naked) void ProbeBestStub() {
 }
 
 void PatchLedgeProbe() {
+    if (ClbEntry(BranchTarget(kProbeSetup, 0xe9), kClbBest) && ClbInSection(BranchTarget(kProbeLoop, 0xe9)) &&
+        ClbInSection(BranchTarget(kProbeBest, 0xe9))) {
+        Log(1, "edge probe: in the exe (stage 46 climb, .tuclb bit 0x04 stick probe %s, bit 0x08 best edge %s) - 0x%08lx / "
+               "0x%08lx / 0x%08lx jump into .tuclb; plugin hooks not set (the exe's mask bits are the switch, [LedgeProbe] "
+               "is not used)", ClbBit(kClbStick), ClbBit(kClbBest), kProbeSetup, kProbeLoop, kProbeBest);
+        return;
+    }
     if (!g_probeTranslate && !g_probeBest) {
         Log(1, "edge probe: [LedgeProbe] Translate=0 and BestEdge=0 at the start - PC edge check kept (not patched)");
         return;
@@ -2220,16 +2370,20 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruRockVein.log", dir);
     strncpy_s(g_dir, sizeof(g_dir), dir, _TRUNCATE);
     ReadOptions(dir);
-    Log(1, "TruRockVein 0.13.1 loaded (enabled %d, log level %d, log unhandled %d, bad values %d, default conditions %d, "
+    Log(1, "TruRockVein 0.14.0 loaded (enabled %d, log level %d, log unhandled %d, bad values %d, default conditions %d, "
         "markup types %d, markup slots %d, null-box guard %d, markup action 608 %d, attach geometry %d, state 420 slot 1 %d, "
         "chart log %d, jump geometry %d, skip geometry %d, SweepAndPrune translate %d, ledge corner translate %d, "
-        "jump target translate %d)",
+        "jump target translate %d, chain K2 %d)",
         g_enabled, g_logLevel, g_logUnhandled, g_logBadValues, g_logDefaultConditions, g_markupTypes, g_markupSlots,
         g_nullBoxGuard, g_markupAction608, g_attachGeometry, g_state420Slot1, g_chartLog, g_jumpGeometry, g_skipGeometry,
-        g_sapTranslate, g_ledgeCorner, g_jumpTarget);
+        g_sapTranslate, g_ledgeCorner, g_jumpTarget, g_chainK2);
     if (!g_enabled) { Log(1, "disabled by TruRockVein.ini - nothing patched"); return; }
     DWORD base = static_cast<DWORD>(reinterpret_cast<DWORD_PTR>(GetModuleHandleA(nullptr)));
     if (base != kImageBase) { Log(0, "image base 0x%08lx, expected 0x%08lx - not patched", base, kImageBase); return; }
+    FindClbStage();                         // 0.14: exe stage 46 `climb` (section .tuclb, marker CLB1)
+    if (g_clb.found)
+        Log(1, "exe stage 46 climb found: section .tuclb at 0x%08lx, mask 0x%08lx (parts recognised per site below)",
+            g_clb.va, *reinterpret_cast<const DWORD *>(g_clb.va));
     PatchSweepAndPrune();                   // 0.10: first - it must run before the game init (checks itself)
     if (g_markupTypes) PatchMarkupTypes();
     if (g_markupSlots || g_nullBoxGuard) PatchSlots();
@@ -2237,7 +2391,7 @@ void Start(HMODULE self) {
     if (g_nullBoxGuard) PatchPointOnBox();
     if (g_attachGeometry) PatchAttachGeometry();
     if (g_state420Slot1) PatchState420();
-    if (g_chartLog || g_sapTranslate) PatchChartLog();   // 0.10: also the SweepAndPrune control's first-frame probe
+    if (g_chartLog || g_sapTranslate || g_clb.found) PatchChartLog();   // 0.10 SAP control, 0.14 stage 46 counters
     if (g_jumpGeometry) PatchJumpGeometry();
     if (g_skipGeometry) PatchSkipGeometry();
     PatchLedgeCorner();                     // 0.11 (logs Translate=0 itself)
@@ -2272,4 +2426,4 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 }
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
-extern "C" __declspec(dllexport) const char *TruRockVeinVersion() { return "TruRockVein 0.13.1 (markup conditions 607 / 608, chart probes, markup types 22 / 23, TU slot type checks, markup action 608, type-22 facing / wall movement, state 420 slot 1, chart log, type-22 jump geometry, type-22 fifth geometry function, SweepAndPrune limits as the title update, ledge-corner nudge as the title update, jump targets on vertical segments as the title update, edge probe as the title update; 0.13.1: dated log lines)"; }
+extern "C" __declspec(dllexport) const char *TruRockVeinVersion() { return "TruRockVein 0.14.0 (markup conditions 607 / 608, chart probes, markup types 22 / 23, TU slot type checks, markup action 608, type-22 facing / wall movement, state 420 slot 1, chart log, type-22 jump geometry, type-22 fifth geometry function, SweepAndPrune limits as the title update, ledge-corner nudge as the title update, jump targets on vertical segments as the title update, edge probe as the title update; 0.13.1: dated log lines; 0.14: steps back for exe stages 45 k2 / 46 climb with proof, fixes the chain's K2)"; }

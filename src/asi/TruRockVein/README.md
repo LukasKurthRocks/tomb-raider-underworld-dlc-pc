@@ -6,6 +6,28 @@ finding 43). 0.1 played 2026-10-30 (patched, never asked - see 0.2); 0.2 built 2
 also the title update's SweepAndPrune limits of the markup manager (section 0.10), since 0.11 its ledge-corner nudge,
 since 0.12 its jump targets on vertical segments (pillar jumps) - base-game fixes the PC never got.
 
+## 0.14.0: exe stages 45 `k2` / 46 `climb`, the chain's K2 (CLB1, 2026-12-11)
+
+Built 2026-12-11 into the workspace package `clb1_1112\build` (md5 `ef53b803187ed452a8704986f01db375`), not installed,
+not played. The proposed exe stages (branches `lukas/stage-k2-45`, `lukas/stage-climb-46`) take over parts of this
+plugin; 0.14 steps back only with positive proof:
+
+| Part | proof in the exe | 0.14 |
+|---|---|---|
+| ledge corner (0.11) | 0x74e814 `jmp` to a `.tuclb` entry `test byte ptr [<mask>], 0x01`, 0x74eaed `call` into `.tuclb` (marker `CLB1`) | "ledge corner: in the exe (stage 46 climb, .tuclb bit 0x01, on / off)", no hook |
+| jump targets (0.12) | 0x6fa855 `jmp` to an entry with bit 0x02 | "jump target: in the exe (stage 46 climb, .tuclb bit 0x02, ...)", no hook |
+| edge probe (0.13) | 0x5d84ad `jmp` to an entry with bit 0x08, 0x5d8596 / 0x5d975c `jmp` into `.tuclb` | "edge probe: in the exe (stage 46 climb, bit 0x04 ..., bit 0x08 ...)", no hooks |
+| TNode attach point (0.8) | 0x707fc8 `jmp 0x123f5cb` (stage 7 cave), cave bytes, K1 | K2 474.075 (stage 45): "in the exe (... stage 45 k2)"; K2 2.024233: writes 474.075 into 0x123d9b4 (`[RockVein] ChainK2=1`, default) |
+
+With stage 46 the chart probe also logs the stage's counters (`.tuclb` +0x14 nudges, +0x18 jump-target TU cases, +0x1c
+stick probes): "... in the exe (stage 46 climb, counter 0x... = n)" on the first change, at LogLevel 2 every power of
+two. Without the stages everything is 0.13.1.
+
+| # | TO TEST 0.14.0 | expected |
+|---|---|---|
+| 1 | chain exe (stage 42 or 44) with 0.14: start, read the log from the last `session start` | `loaded` names 0.14.0 and `chain K2 1`; "TNode attach point: stage 7 cave 0x0123f5cb had K2 2.024233 ... set to 474.075"; ledge corner / jump target / edge probe "added" as in 0.13.1 |
+| 2 | stage 46 exe with 0.14 | "exe stage 46 climb found", three "in the exe (stage 46 climb ...)" lines, "TNode attach point: in the exe (... stage 45 k2)"; while climbing the counter lines |
+
 ## 0.13.1: dated log lines (Q107, 2026-11-12)
 
 Built 2026-11-12 into `work\asi\i_1211\TruRockVein`, not installed, not played. Only the log format changed (shared
