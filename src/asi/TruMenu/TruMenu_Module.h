@@ -327,6 +327,14 @@ extern int (*g_loadScreen)();
 // none), kind = what the last ended load was ("level load", "death reload", "loading screen, main state 1"). Any thread
 // (module Loading's lock inside). Set by module Loading; nullptr = no module (then module Story uses its old waits).
 extern int (*g_loadState)(LONG *loads, DWORD *endAt, char *kind, size_t kn);
+// 0.23.65 (GFX2): module Graphics' file redirect (data A/B). Module Loading's RequestRead pass-through (MultiFS slot +0)
+// asks it before the game's RequestRead 0x473600: the name to pass on - the request's own name, or a name kept for the
+// process (the alternate folder). fs = the MultiFS. Main thread. Set by module Graphics (nullptr = no module).
+extern const char *(*g_fileRedirect)(void *fs, const char *name);
+// 0.23.65 (GFX2): 1 = module Loading's RequestRead pass-through is in the MultiFS slot (set by module Loading)
+extern volatile LONG g_fileReadHooked;
+// 0.23.65 (GFX2): one DWORD of HKCU\...\Tomb Raider: Underworld\Graphics (the core's gfx.next reader); false = none
+bool GnRead(const char *name, DWORD *v);
 // 0.23.44 (TRV1d): an item's value text as the bar shows it ("1", "0", ...); false = unknown item (core)
 bool ItemValueText(const char *id, char *o, size_t n);
 // 0.23.46 (MEMO1): module Mem's window "Memory / graphics" (sub-module View). g_memViewWant: render thread, every Present

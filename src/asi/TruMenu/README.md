@@ -2974,6 +2974,58 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.65 - GFX2: module Graphics - data A/B per file group, depth of field live with a guard (2026-12-11)
+
+Built on 0.23.64 into the workspace folder `local_results/gfx2_1112/build` (not installed, not played). Origin: the
+owner 2026-12-11 ~10:5x "Kannst du aus Bloom und den Grafiksachen Schalter machen?" -> "gern" (page Graphics, switches
+per group by file redirection, DoF live switch with guard, A/B helper, test list). Workspace `docs\Befund-GFX2-1112.md`.
+
+* **Module Graphics** (`TruMenu_Graphics.cpp`, `[Modules] Graphics`), rows as group "Graphics A/B (kit / our port)" on
+  page Game settings below "Picture / graphics (live)" (a page of its own would need the 21-page limit `g_qbRow[21]`
+  raised). Sub-module **Ab**: `gfx.ab.bloom` (dlc_fx_bloom.drm), `gfx.ab.doppel` (doppelganger_casual.drm),
+  `gfx.ab.thralls` (viking_thrall_dlc2_, viking_thrall_tutorial_dlc2_, yeti_thrall_dlc2_, yeti_thrall_armored_dlc2_) -
+  1 = "kit": the game's request of such a DRM is answered from `mods\<[Graphics] Folder>\` (default `mods\gfxkit\`);
+  `gfx.ab <group>|s1|all|check [ours|kit]` is the TruLink form (`menu gfx.ab bloom kit`; s1 = doppel + thralls, the
+  file-safe DRMs of the eitr / glow / refraction PR group), `gfx.ab.state` the state with hits per file.
+* **Where it hooks**: module Loading's pass-through in MultiFS slot +0 (0x8440ec, RequestRead 0x473600) asks
+  `g_fileRedirect` before it calls the game's function. A DRM load (0x551470) calls `[0x9ce278]` (the resolver,
+  RequestRead 0x553290 -> inner MultiFS vf+0 at 0x5532d4) with `(receiver, name, 0)` and no size query before; the
+  tracker keeps the original name. The redirect inserts the folder before the file name (`<dir>gfxkit\<file>`) and passes
+  that name on only when (1) the group is on kit, (2) the file's md5 in the folder is the recorded kit md5 (checked at
+  every switch to kit and at the start, `gfx.ab check`), (3) the MultiFS FileExists 0x472bc0 (vtable +8) says yes - the
+  first child whose FileExists is true answers (ModLoader's HookFileSystem is the front child). Else the game loads its
+  own file and a log line says why. The alternate names are kept for the process (32 slots). With a group on kit the
+  first DRM request name is logged once (the form of the names; static reading: below the root folder, as the
+  ModLoader names, not seen live).
+* **Only whole files, only file-safe groups**: files proven to load with our other data - dlc_fx_bloom (DFX2 smoke, 12
+  units), doppelganger_casual (GFX1 goo room A/B), the four thralls. Not offered: dlc_doppel_costume_a (not proven),
+  unit DRMs (light column, machine room, vertex-shader groups - a kit unit DRM brings its own instance data).
+* **When**: from the next load of the file. A DRM that is still loaded is not requested again (0x54eea0 finds it); a
+  death reload requested no files (CST2 log, load #2 = wait loop L5: 0 files), `cp.reload` presumably the same (not
+  seen) - use `level.start <unit> 0`.
+* Sub-module **Dof**: `gfx.dofguard 1|0` writes the DoF byte dm+0x182 ([0xad75e4], = active block +0x26) directly (no
+  rebuild, the LUT stays) and only while every PCColorDOFEffect has its LUT: PCRenderDevice `[0xa1407c]` +0xfdd4 =
+  post-effect manager (listener +4, its +0xfdd0), effects at +0xc / +0x10, LUT effect+0x1534 - made only when the game
+  created the device with DoF and FS on (0x5174bb); LUT 0 = the 0x523ae6 crash of finding 17t. Grey otherwise with the
+  reason (device made with DoF 0: registry `EnableDepthOfField` 1 - workspace `Set-TruDisplay.ps1 -DepthOfField On`
+  with the game off - and a restart; `gfx.next` has no DoF row). `gfx.dofstate`: DoF / FS bytes, registry
+  `EnableDepthOfField` / `EnableFullscreenEffects`, registry image +0x26, manager, LUT A / B, why grey. The core's
+  `gfx.dof` (ApplySettings rebuild) stays unchanged.
+* Byte checks: `kGxRedirChecks` 7 rows, `kGxDofChecks` 16 rows - both 0 differences on our exe ba0568fb and chain stage
+  42 c0730dfb (`work/gfx2_1112/tmp_gfx2_bytecheck.py`). INI `[Graphics] Folder / Bloom / Doppel / Thralls` (the group
+  keys session-only). Checker `check_gfx2`.
+
+### TO TEST 0.23.65
+
+| # | Test (our exe; workspace `docs\Testliste-GFX2-1112.md`) | expected |
+|---|---|---|
+| GFX2 T1 | start; TruMenu.log; `menu gfx.ab.state` | line `0.23.65 module Graphics: redirect checks ok (7 rows), DoF checks ok (16 rows) ... read hook in`; state "redirect ready", files "missing" before the folder is filled |
+| GFX2 T2 | fill `mods\gfxkit\` with the helper; `menu gfx.ab check` | six files "ok" (md5 = kit) |
+| GFX2 T3 | goo room start: shot ours, `menu gfx.ab doppel kit`, `menu level.start dlc2_goo_room 0`, shot, `menu pad.press RB 2000`, shot | log `[Graphics] doppel: '...doppelganger_casual.drm' -> '...gfxkit\doppelganger_casual.drm'`, hits 1; the outfit / glow as in the kit |
+| GFX2 T4 | machine room, view on column 11688, bloom ours / kit | log line for dlc_fx_bloom.drm; expected (not seen): the bloom effect at the column only with ours (kit: set 3 reads effect id 0) |
+| GFX2 T5 | hall02 thrall, thralls ours / kit | four thrall files redirected (log), thrall bodies / glow as in the kit; no crash |
+| GFX2 T6 | registry DoF 0: `menu gfx.dofstate`, `menu gfx.dofguard 1`; then registry EnableDepthOfField 1 (game off), restart, `gfx.dofguard 0` / `1` | first: refused "LUT missing", no crash; after the restart: far objects blurred with 1, sharp with 0, LUT A / B != 0 |
+
 ## 0.23.64 - SRCH1: a search field at the top of the big window (2026-12-11)
 
 Built on 0.23.63 into the workspace folder `local_results/srch1_1112/build` (not installed, not played). Origin: the

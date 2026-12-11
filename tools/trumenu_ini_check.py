@@ -5441,6 +5441,7 @@ KOPTS_CHANGES = (
     ('0.23.59', ('Perf:Broadcast', 'Perf:Overlay', 'Perf:OverlayPosition', 'Perf:Draws'), ()),   # (PERF1) module Perf
     ('0.23.61', ('Sound:ReadCache',), ()),   # (PERF3) W7Readable: 8 readable ranges (1) or the 0.22.92 one (0)
     ('0.23.63', ('Levels:StartNoIntro',), ()),   # (LVS1) level.start: the DLC 2 intro as already played
+    ('0.23.65', ('Graphics:Folder', 'Graphics:Bloom', 'Graphics:Doppel', 'Graphics:Thralls'), ()),   # (GFX2) module Graphics
 )
 
 
@@ -14956,6 +14957,85 @@ def check_srch1():
                      'menu.searchkeys; README T1 - T7)'
 
 
+def check_gfx2():
+    """0.23.65 (GFX2, workspace docs/Befund-GFX2-1112.md): module Graphics - data A/B per file group, guarded DoF.
+    1 kVersion starts with 0.23.65 GFX2 and keeps the 0.23.64 SRCH1 part.
+    2 TruMenu_Graphics.cpp registers "Graphics" (four tables, kTmKnown row, the four marker rows in the core).
+    3 module Loading's RequestRead pass-through asks g_fileRedirect before the game's RequestRead and calls the game's
+      function with the answer; LdHooks publishes g_fileReadHooked; the core defines both, TruMenu_Module.h declares
+      them and GnRead.
+    4 the redirect: only through the MultiFS FileExists 0x472bc0 (GxFsExists) and only for files whose state is ok
+      (md5 = the recorded kit md5, 32 hex digits each); kGxFiles = the six file-safe kit files.
+    5 gfx.dofguard writes dm+0x182 only after GxDofWhy (LUT +0x1534 of every effect), on the game thread, kTmReading.
+    6 [Graphics] keys in KOPTS_CHANGES 0.23.65; the three group keys are kTmSession.
+    7 README section 0.23.65 with TO TEST GFX2 T1 - T6."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.65 (build GFX2' not in ver and '0.23.65 GFX2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.65 (build GFX2" or keep its part')
+    if '0.23.64 SRCH1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.64 SRCH1 part')
+    core = open(CPP, encoding='utf-8').read()
+    folder = os.path.dirname(CPP)
+    gx = open(os.path.join(folder, 'TruMenu_Graphics.cpp'), encoding='utf-8').read()
+    ld = open(os.path.join(folder, 'TruMenu_Loading.cpp'), encoding='utf-8').read()
+    hdr = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'TmRegistrar g_graphicsRegistrar(kGraphicsModule);' not in gx:
+        problems.append('TruMenu_Graphics.cpp: module Graphics not registered')
+    if '{"Graphics", "gfx.ab", "TruMenu_Graphics.cpp"}' not in core:
+        problems.append('TruMenu.cpp: kTmKnown must list module Graphics (gfx.ab)')
+    for kind in ('OPTS', 'ITEMS', 'ROWS', 'HELP'):
+        if 'TRUMENU_MODULE_%s("Graphics")' % kind not in core:
+            problems.append('TruMenu.cpp: marker row TRUMENU_MODULE_%s("Graphics") missing' % kind)
+    hook = fn_body(ld, 'DWORD __fastcall LdReadHook(')
+    a, b = hook.find('redirect(fs, asked)'), hook.find('reinterpret_cast<LdReadFn>(kLdRead)(fs, receiver, name, offset)')
+    if a < 0 or b < 0 or a > b or 'g_fileRedirect' not in hook:
+        problems.append('TruMenu_Loading.cpp: LdReadHook must ask g_fileRedirect before the game\'s RequestRead and pass '
+                        'its answer on')
+    if 'InterlockedExchange(&g_fileReadHooked, g_ldReadIn ? 1 : 0);' not in fn_body(ld, 'void LdHooks('):
+        problems.append('TruMenu_Loading.cpp: LdHooks must publish g_fileReadHooked')
+    for need in ('extern const char *(*g_fileRedirect)(void *fs, const char *name);', 'extern volatile LONG g_fileReadHooked;',
+                 'bool GnRead(const char *name, DWORD *v);'):
+        if need not in hdr: problems.append('TruMenu_Module.h: %s missing' % need)
+    for need in ('const char *(*g_fileRedirect)(void *, const char *) = nullptr;', 'volatile LONG g_fileReadHooked = 0;'):
+        if need not in core: problems.append('TruMenu.cpp: %s missing' % need)
+    red = fn_body(gx, 'const char *GxRedirect(')
+    for need in ('g_gxState[file] != kGfOk', 'GxFsExists(fs, alt)', 'g_gxKit[kGxFiles[file].group]'):
+        if need not in red: problems.append('TruMenu_Graphics.cpp: GxRedirect must hold %r' % need)
+    if 'kGxFileExists = 0x00472bc0' not in gx or '{0x008440f4, "c02b4700"}' not in gx:
+        problems.append('TruMenu_Graphics.cpp: FileExists 0x472bc0 (MultiFS vtable +8) and its check row missing')
+    files = re.findall(r'\{"([a-z0-9_]+\.drm)", "([0-9a-f]+)", (\d)\}', gx)
+    want = {'dlc_fx_bloom.drm', 'doppelganger_casual.drm', 'viking_thrall_dlc2_.drm', 'viking_thrall_tutorial_dlc2_.drm',
+            'yeti_thrall_dlc2_.drm', 'yeti_thrall_armored_dlc2_.drm'}
+    if {f for f, _, _ in files} != want or any(len(m) != 32 for _, m, _ in files):
+        problems.append('TruMenu_Graphics.cpp: kGxFiles must be the six file-safe kit files with a 32-digit md5 (has %s)'
+                        % [f for f, _, _ in files])
+    run = fn_body(gx, 'bool RunGxDof(')
+    a, b = run.find('GxDofWhy(d, why, sizeof(why))'), run.find('WriteBytes(d.dm + 0x182')
+    if a < 0 or b < 0 or a > b:
+        problems.append('TruMenu_Graphics.cpp: RunGxDof must ask GxDofWhy (LUT) before it writes dm+0x182')
+    if 'd.lut[k]' not in fn_body(gx, 'bool GxDofWhy(') or 'kGxLutOff = 0x1534' not in gx:
+        problems.append('TruMenu_Graphics.cpp: GxDofWhy must grey the switch while an effect has no LUT (+0x1534)')
+    if not re.search(r'\{"gfx\.dofguard", "bool", .*?true, ValGxDof, RunGxDof, kTmReading\}', gx, re.S):
+        problems.append('TruMenu_Graphics.cpp: item gfx.dofguard (bool, game thread, kTmReading) missing')
+    for key in ('Bloom', 'Doppel', 'Thralls'):
+        if not re.search(r'\{"Graphics", "%s", "0", .*?kTmSession\}' % key, gx, re.S):
+            problems.append('TruMenu_Graphics.cpp: [Graphics] %s must default to 0 and be kTmSession' % key)
+    rows = [r for v, r, _ in KOPTS_CHANGES if v == '0.23.65']
+    if not rows or set(rows[0]) != {'Graphics:Folder', 'Graphics:Bloom', 'Graphics:Doppel', 'Graphics:Thralls'}:
+        problems.append('KOPTS_CHANGES: row 0.23.65 must add the four [Graphics] keys')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.65 - GFX2' not in readme or '\n### TO TEST 0.23.65' not in readme:
+        problems.append('README.md: section "## 0.23.65 - GFX2 ..." with "### TO TEST 0.23.65" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.65', '\n## ')
+        for k in range(1, 7):
+            if 'GFX2 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.65 must name GFX2 T%d' % k)
+    return problems, 'GFX2 (module Graphics: data A/B over module Loading\'s read hook - six file-safe kit files, md5, ' \
+                     'FileExists guard; gfx.dofguard only with the LUT; README T1 - T6)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -17047,6 +17127,10 @@ def main(argv):
     for p in cproblemssrch1: print('QSRCH1 %s' % p)
     if not cproblemssrch1: print('ok: 0.23.64 %s' % csummarysrch1)
     problems += cproblemssrch1
+    cproblemsgfx2, csummarygfx2 = check_gfx2()   # 0.23.65 (GFX2)
+    for p in cproblemsgfx2: print('QGFX2 %s' % p)
+    if not cproblemsgfx2: print('ok: 0.23.65 %s' % csummarygfx2)
+    problems += cproblemsgfx2
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

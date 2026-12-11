@@ -503,7 +503,10 @@ void LdPass(DWORD now, int loop, double ms, DWORD state, char *begun, size_t n) 
 }
 
 // ---- the three slot functions ----
-DWORD __fastcall LdReadHook(void *fs, void *, DWORD receiver, const char *name, DWORD offset) {
+DWORD __fastcall LdReadHook(void *fs, void *, DWORD receiver, const char *asked, DWORD offset) {
+    // 0.23.65 (GFX2): module Graphics may answer the request from its alternate folder (data A/B) - the only change
+    const char *(*const redirect)(void *, const char *) = g_fileRedirect;
+    const char *name = redirect && asked ? redirect(fs, asked) : asked;
     const DWORD req = reinterpret_cast<LdReadFn>(kLdRead)(fs, receiver, name, offset);
     InterlockedIncrement(&g_ldReads);
     const DWORD now = GetTickCount();
@@ -580,6 +583,7 @@ void LdHooks(bool on) {
     LdSlot(kLdSlotRead, kLdRead, reinterpret_cast<DWORD>(&LdReadHook), on, &g_ldReadIn, "RequestRead");
     LdSlot(kLdSlotUpdate, kLdUpdate, reinterpret_cast<DWORD>(&LdUpdateHook), on, &g_ldUpdIn, "Update");
     LdSlot(kLdSlotOpen, kLdOpen, reinterpret_cast<DWORD>(&LdOpenHook), on, &g_ldOpenIn, "OpenFile");
+    InterlockedExchange(&g_fileReadHooked, g_ldReadIn ? 1 : 0);   // 0.23.65 (GFX2): module Graphics' redirect rides on it
 }
 
 // ---- drawing (render thread, TruMenu's Present) ----

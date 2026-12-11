@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.64 (build SRCH1 2026-12-11, a search field at the top of the big window: "
+const char *const kVersion = "TruMenu 0.23.65 (build GFX2 2026-12-11, module Graphics: data A/B per file group - "
+    "gfx.ab bloom|doppel|thralls|s1|all ours|kit answers the game's request of a group's DRM from mods\\gfxkit\\ (module "
+    "Loading's RequestRead pass-through, only files with the recorded kit md5 and only when the game's file system sees "
+    "the alternate; from the next load), gfx.dofguard = depth of field live by its byte dm+0x182, only while every DoF "
+    "effect has its LUT (effect+0x1534), gfx.dofstate with the registry values; before: "
+    "0.23.64 SRCH1 2026-12-11, a search field at the top of the big window: "
     "while it holds text the window shows one flat list of the hits of every page instead of the pages (bar rows with the "
     "modules' rows, Fixes switches, items without a bar row, TruMenu.ini keys), each operable as on its page; every word "
     "in a label DE / EN, id, item text, short help or INI key, word groups (cine -> cutscene / intro / prolog ...), the "
@@ -1655,6 +1660,7 @@ const OptDef kOpts[] = {
                                   "Read at the start"},
     TRUMENU_MODULE_OPTS("Restart"),          // 0.23.55 (RS3): [Restart] BackupSaves / WaitMs - TruMenu_Restart.cpp kRestartOpts
     TRUMENU_MODULE_OPTS("Perf"),             // 0.23.59 (PERF1): [Perf] Broadcast / Overlay / ... - TruMenu_Perf.cpp kPerfOpts
+    TRUMENU_MODULE_OPTS("Graphics"),         // 0.23.65 (GFX2): [Graphics] Folder / Bloom / Doppel / Thralls - TruMenu_Graphics.cpp
 };
 const char *const kIniHeader = "TruMenu.asi options - put next to tru.exe together with TruMenu.asi (optional; defaults below)";
 
@@ -51707,6 +51713,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Restart"),
     // 0.23.59 (PERF1): perf.snap / .watch / .broadcast / .overlay / .overlaypos / .purge / .state - TruMenu_Perf.cpp
     TRUMENU_MODULE_ITEMS("Perf"),
+    // 0.23.65 (GFX2): gfx.ab / .bloom / .doppel / .thralls / .state, gfx.dofguard / .dofstate - TruMenu_Graphics.cpp
+    TRUMENU_MODULE_ITEMS("Graphics"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -57941,6 +57949,7 @@ const QbRow kQbSettings[] = {
     {"Seitenverh\303\244ltnis", "Aspect ratio", "gfx.aspect", "", kQbValue, -1, kQcNone, kQvGfx3, kQbBlue, 0},
     {"Grafik speichern", "Save graphics", "gfx.save", "", kQbAction, -1, kQcNone, 0, kQbRed, kQfConfirm},
     {"Grafik: Stand", "Graphics: status", "gfx.status", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
+    TRUMENU_MODULE_ROWS("Graphics"),         // 0.23.65 (GFX2): group "Graphics A/B (kit / our port)" + guarded DoF
     // coordinator 2026-11-10 (owner wish): every "Reset" / "Neustart" setting of the finding's table 2.3 that TruMenu cannot
     // switch live yet - greyed placeholder rows with the value now (QbWhy: needs a D3D reset), so they are not forgotten
     {"Braucht D3D-Reset (geplant)", "Needs a D3D reset (planned)", "-", "set_reset", kQbGroup, -1, kQcNone, 0, kQbGrey, 0},
@@ -59957,6 +59966,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Costume"),          // 0.23.53 (CS2): costume.introreset / ... - TruMenu_Costume.cpp kCostumeHelp
     TRUMENU_MODULE_HELP("Restart"),          // 0.23.55 (RS3): restart.now - TruMenu_Restart.cpp kRestartHelp
     TRUMENU_MODULE_HELP("Perf"),             // 0.23.59 (PERF1): perf.* - TruMenu_Perf.cpp kPerfHelp
+    TRUMENU_MODULE_HELP("Graphics"),         // 0.23.65 (GFX2): gfx.ab.*, gfx.dofguard - TruMenu_Graphics.cpp kGraphicsHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -59998,6 +60008,8 @@ const TmKnown kTmKnown[] = {
                                                       // exit code 0x5253); game.quit stays a core item
     {"Perf", "perf.", "TruMenu_Perf.cpp"},         // 0.23.59 (PERF1): sub-modules Meter (perf.snap / .watch / [Perf]
                                                    // lines / overlay line), Purge (perf.purge: list, kill flag 0x20)
+    {"Graphics", "gfx.ab", "TruMenu_Graphics.cpp"},   // 0.23.65 (GFX2): sub-modules Ab (data A/B per file group over
+                                                      // module Loading's read hook), Dof (gfx.dofguard, gfx.dofstate)
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)
@@ -86630,6 +86642,8 @@ bool (*g_loadWant)() = nullptr;              // 0.23.41 (LDB1): TruMenu_Module.h
 void (*g_loadDraw)() = nullptr;
 int (*g_loadScreen)() = nullptr;             // 0.23.43 (LDB1b): TruMenu_Module.h; set by module Pad, read by Loading
 int (*g_loadState)(LONG *, DWORD *, char *, size_t) = nullptr;   // 0.23.44 (TRV1d): set by Loading, read by Story
+const char *(*g_fileRedirect)(void *, const char *) = nullptr;   // 0.23.65 (GFX2): set by Graphics, asked by Loading
+volatile LONG g_fileReadHooked = 0;                              // 0.23.65 (GFX2): set by Loading
 bool (*g_memViewWant)() = nullptr;           // 0.23.46 (MEMO1): TruMenu_Module.h; set by module Mem (sub-module View)
 void (*g_memViewDraw)(void *) = nullptr;
 bool (*g_perfPresent)(void *) = nullptr;     // 0.23.59 (PERF1): TruMenu_Module.h; set by module Perf
