@@ -373,5 +373,20 @@ extern bool (*g_perfPresent)(void *device);
 extern void (*g_perfDraw)();
 // module Mem's cheap heap header (no walk): MB in use, room at the top, reserve; any thread. Set by module Mem.
 extern bool (*g_memHeapBrief)(double *usedMb, double *roomMb, double *reserveMb);
+// 0.23.60 (PERF2): PadHook's parts - every call site of PadHook (each tick, each module's gameTick, the queued items) has
+// a slot with its QPC ticks, marks and the access violations on the game thread inside it (counting handler on); totals
+// so far, the module takes deltas. A slot keeps its index; name nullptr = being taken (skip it).
+struct TmPadPart {
+    const char *name, *kind;                  // kind "" or "module "; a tick's name is its call text ("ChTick()")
+    LONG64 qpc;
+    LONG calls, faults;
+    DWORD lastCode, lastAddr;                 // the last fault in that part: code address, data address
+};
+extern volatile LONG g_perfParts;             // set by module Perf: time the parts now (one flag test per site when 0)
+int TmPadParts(TmPadPart *out, int max);      // any thread; returns the slots filled (in slot order)
+LONG TmPadPartsFull();                        // sites not counted because the table was full
+void TmFaultCount(bool on);                   // the counting vectored handler on / off (module Perf start / shutdown)
+bool TmFaultCounting();
+LONG TmFaultsAll();                           // access violations of the process while the handler is on
 
 }  // namespace trumenu

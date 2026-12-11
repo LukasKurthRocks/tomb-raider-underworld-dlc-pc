@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.59 (build PERF1 2026-12-11, module Perf: perf.snap (one line: fps, frame ms "
+const char *const kVersion = "TruMenu 0.23.60 (build PERF2 2026-12-11, PadHook part timing: every tick, module gameTick "
+    "and the queued items of PadHook have their own time while module Perf's meter is in use - 'pad parts' (top 5, ms per "
+    "frame) in the [Perf] line and perf.snap, every part every 10th watched second, the overlay row names the top part; a "
+    "vectored handler that only counts access violations (process and per part, last code / data address); before: "
+    "0.23.59 PERF1 2026-12-11, module Perf: perf.snap (one line: fps, frame ms "
     "split into the game's Present call / TruMenu's own Render and PadHook / the rest, device draw calls and primitives, "
     "texture memory, live instances of the pool, physics bodies, chunkdolls, open stream requests, heap, camera), "
     "perf.watch <s> / [Perf] Broadcast: a [Perf] line once a second, perf.overlay: one overlay row, perf.purge: list / "
@@ -2640,6 +2644,178 @@ void (*g_padMix)(DWORD index, PadState *state, DWORD result, bool byGame) = null
 // 0.23.37 (TRV1c): module Pad's held left stick for module Story's walk (TruMenu_Module.h; nullptr = no module Pad)
 bool (*g_padSteer)(int deg, int pct, LONG *polls, char *why, size_t n) = nullptr;
 
+// ---- 0.23.60 (PERF2): PadHook's parts (module Perf: "pad parts" in the [Perf] line and perf.snap) ----
+// Live 2026-12-11 01:23 - 01:32 (workspace docs\Befund-PERF1-1112.md "Live-Test"): PadHook's own time grew from 1.5 - 2.5
+// ms to 33 - 72 ms per frame after player.die and the reload, the game's world unchanged; which part was not measured.
+// While module Perf's meter is in use (g_perfParts) every call site in PadHook - each tick, each module's gameTick, the
+// queued items - adds the QPC ticks since the previous mark to its own slot (off: one thread-local test per site, no
+// allocation ever; a slot is taken at the site's first mark and kept). A counting vectored handler (module Perf on)
+// counts access violations - of the whole process, and per part those on the marking thread inside that part, with
+// the last fault's code and data address: a guarded read that faults every frame costs the kernel's exception path plus
+// every other plugin's handler. It handles nothing (always EXCEPTION_CONTINUE_SEARCH).
+struct PfPartSlot {
+    const char *volatile name;                // the site's name ("ChTick()", "module Golden"; nullptr = being taken)
+    const char *kind;                         // "" or "module "
+    volatile LONG64 qpc;                      // QPC ticks so far
+    volatile LONG calls, faults;              // marks / access violations so far
+    volatile DWORD lastCode, lastAddr;        // the last fault in this part: code address, data address
+};
+const int kPfPartMax = 160;
+PfPartSlot g_pfPart[kPfPartMax];
+volatile LONG g_pfPartN = 0, g_pfPartFull = 0;
+volatile LONG g_perfParts = 0;                // module Perf: time PadHook's parts now (meter in use)
+volatile LONG g_pfFaultsAll = 0;              // access violations of the process while the handler is on
+void *g_pfVeh = nullptr;
+__declspec(thread) LONG64 t_pfMark = 0;       // QPC of this thread's last mark (0 = no part timing here now)
+__declspec(thread) LONG t_pfFaults = 0, t_pfFaultSeen = 0;   // access violations on this thread / at its last mark
+__declspec(thread) DWORD t_pfFaultCode = 0, t_pfFaultAddr = 0;
+LONG WINAPI PfFaultCount(EXCEPTION_POINTERS *e) {
+    const EXCEPTION_RECORD *r = e ? e->ExceptionRecord : nullptr;
+    if (!r || r->ExceptionCode != EXCEPTION_ACCESS_VIOLATION) return EXCEPTION_CONTINUE_SEARCH;
+    InterlockedIncrement(&g_pfFaultsAll);
+    ++t_pfFaults;
+    t_pfFaultCode = reinterpret_cast<DWORD>(r->ExceptionAddress);
+    t_pfFaultAddr = r->NumberParameters >= 2 ? static_cast<DWORD>(r->ExceptionInformation[1]) : 0;
+    return EXCEPTION_CONTINUE_SEARCH;
+}
+// slot index + 1 for a site (0 = none yet); -1 = the table is full (the site stays uncounted)
+int PfPartTake(const char *name, const char *kind) {
+    if (g_pfPartN >= kPfPartMax) { InterlockedIncrement(&g_pfPartFull); return -1; }
+    const LONG k = InterlockedIncrement(&g_pfPartN) - 1;
+    if (k >= kPfPartMax) { InterlockedIncrement(&g_pfPartFull); return -1; }
+    g_pfPart[k].kind = kind;
+    g_pfPart[k].name = name;                  // volatile store after the kind (a reader skips nullptr)
+    return k + 1;
+}
+// the time since this thread's last mark (and its faults) to the site's slot
+void PfPartMark(int *slot, const char *name, const char *kind) {
+    if (!t_pfMark) return;
+    LARGE_INTEGER now;
+    QueryPerformanceCounter(&now);
+    if (!*slot) *slot = PfPartTake(name, kind);
+    const LONG faults = t_pfFaults - t_pfFaultSeen;
+    if (*slot > 0) {
+        PfPartSlot &s = g_pfPart[*slot - 1];
+        InterlockedExchangeAdd64(&s.qpc, now.QuadPart - t_pfMark);
+        InterlockedIncrement(&s.calls);
+        if (faults) {
+            InterlockedExchangeAdd(&s.faults, faults);
+            s.lastCode = t_pfFaultCode;
+            s.lastAddr = t_pfFaultAddr;
+        }
+    }
+    t_pfFaultSeen = t_pfFaults;
+    t_pfMark = now.QuadPart;
+}
+#define PF_PART(name) do { static int s_pfSlot = 0; PfPartMark(&s_pfSlot, name, ""); } while (0)
+// one slot per expansion site (PF_SITE below: __COUNTER__ gives each site its own instantiation)
+template <int N> void PfMarkAt(const char *name) {
+    static int slot = 0;
+    PfPartMark(&slot, name, "");
+}
+#define PF_SITE(name) PfMarkAt<__COUNTER__>(name)
+int TmPadParts(TmPadPart *out, int max) {
+    const LONG n = g_pfPartN < kPfPartMax ? g_pfPartN : kPfPartMax;
+    int used = 0;
+    for (LONG k = 0; k < n && used < max; ++k) {
+        const PfPartSlot &s = g_pfPart[k];
+        TmPadPart &o = out[used++];
+        o.name = s.name;
+        o.kind = s.name ? s.kind : "";
+        o.qpc = InterlockedCompareExchange64(const_cast<volatile LONG64 *>(&s.qpc), 0, 0);
+        o.calls = s.calls;
+        o.faults = s.faults;
+        o.lastCode = s.lastCode;
+        o.lastAddr = s.lastAddr;
+    }
+    return used;
+}
+LONG TmFaultsAll() { return g_pfFaultsAll; }
+LONG TmPadPartsFull() { return g_pfPartFull; }
+void TmFaultCount(bool on) {
+    if (on && !g_pfVeh) g_pfVeh = AddVectoredExceptionHandler(1, PfFaultCount);
+    if (!on && g_pfVeh) {
+        RemoveVectoredExceptionHandler(g_pfVeh);
+        g_pfVeh = nullptr;
+    }
+}
+bool TmFaultCounting() { return g_pfVeh != nullptr; }
+// Inside PadHook every tick call is followed by its own mark: each name below stands for "the call, then the mark of
+// this site" (a macro is not expanded again inside its own replacement, so the inner name is the real function). The
+// lines of PadHook stay as they are (tools/trumenu_ini_check.py reads them); #undef right after PadHook, so the
+// definitions and every other caller stay plain.
+#define PF_WRAP(fn, ...) (fn(__VA_ARGS__), PF_SITE(#fn))
+#define ChTick(...) PF_WRAP(ChTick, __VA_ARGS__)
+#define SnTick(...) PF_WRAP(SnTick, __VA_ARGS__)
+#define SoundFreezeTick(...) PF_WRAP(SoundFreezeTick, __VA_ARGS__)
+#define ShaderClockTick(...) PF_WRAP(ShaderClockTick, __VA_ARGS__)
+#define NaTick(...) PF_WRAP(NaTick, __VA_ARGS__)
+#define SkTick(...) PF_WRAP(SkTick, __VA_ARGS__)
+#define SoTick(...) PF_WRAP(SoTick, __VA_ARGS__)
+#define S5Tick(...) PF_WRAP(S5Tick, __VA_ARGS__)
+#define W9Tick(...) PF_WRAP(W9Tick, __VA_ARGS__)
+#define W10Tick(...) PF_WRAP(W10Tick, __VA_ARGS__)
+#define UiRtTick(...) PF_WRAP(UiRtTick, __VA_ARGS__)
+#define AsTick(...) PF_WRAP(AsTick, __VA_ARGS__)
+#define As2Tick(...) PF_WRAP(As2Tick, __VA_ARGS__)
+#define IgTick(...) PF_WRAP(IgTick, __VA_ARGS__)
+#define LowReadTick(...) PF_WRAP(LowReadTick, __VA_ARGS__)
+#define ToastGameTick(...) PF_WRAP(ToastGameTick, __VA_ARGS__)
+#define FlgTick(...) PF_WRAP(FlgTick, __VA_ARGS__)
+#define EsTick(...) PF_WRAP(EsTick, __VA_ARGS__)
+#define LpTick(...) PF_WRAP(LpTick, __VA_ARGS__)
+#define LbSoloTick(...) PF_WRAP(LbSoloTick, __VA_ARGS__)
+#define UmTick(...) PF_WRAP(UmTick, __VA_ARGS__)
+#define EtTick(...) PF_WRAP(EtTick, __VA_ARGS__)
+#define FlOffTick(...) PF_WRAP(FlOffTick, __VA_ARGS__)
+#define UnstuckVelTick(...) PF_WRAP(UnstuckVelTick, __VA_ARGS__)
+#define FlightTick(...) PF_WRAP(FlightTick, __VA_ARGS__)
+#define WeaponsTick(...) PF_WRAP(WeaponsTick, __VA_ARGS__)
+#define CosValidTick(...) PF_WRAP(CosValidTick, __VA_ARGS__)
+#define JtTick(...) PF_WRAP(JtTick, __VA_ARGS__)
+#define PzGameTick(...) PF_WRAP(PzGameTick, __VA_ARGS__)
+#define FlTick(...) PF_WRAP(FlTick, __VA_ARGS__)
+#define MdTick(...) PF_WRAP(MdTick, __VA_ARGS__)
+#define ThTick(...) PF_WRAP(ThTick, __VA_ARGS__)
+#define CnwTick(...) PF_WRAP(CnwTick, __VA_ARGS__)
+#define PchTick(...) PF_WRAP(PchTick, __VA_ARGS__)
+#define B1Tick(...) PF_WRAP(B1Tick, __VA_ARGS__)
+#define B5Tick(...) PF_WRAP(B5Tick, __VA_ARGS__)
+#define B6Tick(...) PF_WRAP(B6Tick, __VA_ARGS__)
+#define B7Tick(...) PF_WRAP(B7Tick, __VA_ARGS__)
+#define InvincibleTick(...) PF_WRAP(InvincibleTick, __VA_ARGS__)
+#define NoDamageTick(...) PF_WRAP(NoDamageTick, __VA_ARGS__)
+#define CheatsTick(...) PF_WRAP(CheatsTick, __VA_ARGS__)
+#define TmCheatsTick(...) PF_WRAP(TmCheatsTick, __VA_ARGS__)
+#define TmLinksTick(...) PF_WRAP(TmLinksTick, __VA_ARGS__)
+#define SetStartCheckTick(...) PF_WRAP(SetStartCheckTick, __VA_ARGS__)
+#define DsStartTick(...) PF_WRAP(DsStartTick, __VA_ARGS__)
+#define SaveLoadTick(...) PF_WRAP(SaveLoadTick, __VA_ARGS__)
+#define AiTick(...) PF_WRAP(AiTick, __VA_ARGS__)
+#define SndMuteTick(...) PF_WRAP(SndMuteTick, __VA_ARGS__)
+#define SgTick(...) PF_WRAP(SgTick, __VA_ARGS__)
+#define TrbGameTick(...) PF_WRAP(TrbGameTick, __VA_ARGS__)
+#define ArTick(...) PF_WRAP(ArTick, __VA_ARGS__)
+#define CsTick(...) PF_WRAP(CsTick, __VA_ARGS__)
+#define CnTick(...) PF_WRAP(CnTick, __VA_ARGS__)
+#define SrTick(...) PF_WRAP(SrTick, __VA_ARGS__)
+#define GsTick(...) PF_WRAP(GsTick, __VA_ARGS__)
+#define AwTick(...) PF_WRAP(AwTick, __VA_ARGS__)
+#define CtTick(...) PF_WRAP(CtTick, __VA_ARGS__)
+#define FtTick(...) PF_WRAP(FtTick, __VA_ARGS__)
+#define AmTick(...) PF_WRAP(AmTick, __VA_ARGS__)
+#define LxTick(...) PF_WRAP(LxTick, __VA_ARGS__)
+#define LsTick(...) PF_WRAP(LsTick, __VA_ARGS__)
+#define LcTick(...) PF_WRAP(LcTick, __VA_ARGS__)
+#define LdTick(...) PF_WRAP(LdTick, __VA_ARGS__)
+#define AkTick(...) PF_WRAP(AkTick, __VA_ARGS__)
+#define PhTick(...) PF_WRAP(PhTick, __VA_ARGS__)
+#define AdmTick(...) PF_WRAP(AdmTick, __VA_ARGS__)
+#define NavTick(...) PF_WRAP(NavTick, __VA_ARGS__)
+#define SafeGroundTick(...) PF_WRAP(SafeGroundTick, __VA_ARGS__)
+#define FallWatchTick(...) PF_WRAP(FallWatchTick, __VA_ARGS__)
+#define SvTick(...) PF_WRAP(SvTick, __VA_ARGS__)
+
 DWORD WINAPI PadHook(DWORD index, PadState *state) {
     if (t_padDepth > 0) {                     // re-entered through another plugin's wrapper: no second pass
         XInputGetStateFn real = RealXInput();
@@ -2654,7 +2830,11 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
     DWORD result = original ? original(index, state) : ERROR_DEVICE_NOT_CONNECTED;
     QueryPerformanceCounter(&pfX1);
     --t_padDepth;
+    const LONG64 pfOuter = t_pfMark;          // 0.23.60 (PERF2): a PadHook inside a tick keeps the outer marks going
+    t_pfMark = g_perfParts ? pfX1.QuadPart : 0;
+    t_pfFaultSeen = t_pfFaults;
     if (g_padMix && state) g_padMix(index, state, result, CalledByGame(caller));   // 0.23.5 (PAD1): pad.press / pad.seq
+    PF_PART("pad mix (module Pad)");
     bool connected = result == ERROR_SUCCESS && state;
     PadState copy = {};
     if (connected) copy = *state;
@@ -2662,6 +2842,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
     const WORD b1Raw = connected ? copy.wButtons : 0;   // 0.22.67 (B1 N10 V1): the raw XInput buttons of this poll
     WORD qbClear = 0, qbInject = 0;
     int neutral = OnPad(index, connected, &copy, 0, &qbClear, &qbInject);
+    PF_PART("OnPad");
     if (connected) {                          // 0.22.71 (B6 M2, quick.triggers): LT / RT belong to the open bar (OnPad
         B6TrigKeep(state, &copy);             // has stored the raw poll for QuickTick); flight gets none either
     }
@@ -2678,11 +2859,13 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
             state->sThumbLY = ly;
         }
     }
+    PF_PART("pad state (B6TrigKeep, HjSourceClear)");
     g_lastPadHookTick = GetTickCount();
     if (g_reqPending) {                       // game thread; the game clock may stand still (front end, pause)
         if (CalledByGame(caller) || !g_presentOriginal) RunPending();   // (no Present hook: as 0.21.1)
         else DeferPending(caller);            // 0.21.2: another pad hook is outside - the Present hook runs it
     }
+    PF_PART("RunPending (queued items)");
     ChTick();                                 // 0.22.56: stale camera hints while loading (P3 fix 1), every poll
     SnTick();                                // 0.20.1 sound list (cheap while off: one flag; else once per RefreshMs)
     SoundFreezeTick();                        // 0.10.3: every poll - the game clock stands still while paused
@@ -2700,6 +2883,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         const WORD as3Clear = As3PadTick(index, b1Raw);   // (after As2Tick: its As3Tick has read the menu state)
         if (as3Clear) state->wButtons = static_cast<WORD>(state->wButtons & ~as3Clear);
     }
+    PF_PART("As3PadTick");
     IgTick();                                 // 0.22.81 (DG1b): the id guard counter, one read per second
     LowReadTick();                            // 0.22.80 (AB2): one [LowRead] line per new caller (cheap: a count)
     ToastGameTick();                          // 0.22.80 (ER0): the toast sound request (cheap: one flag)
@@ -2762,12 +2946,85 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         FallWatchTick();                      // 0.22.24: fall watch lines / fall net (after the ring sample)
         SvTick();                             // 0.22.27: [Log] Save (cheap while off: one flag, the switch once a second)
     }
+    PF_PART("PadHook (rest)");
+    t_pfMark = 0;
     LARGE_INTEGER pfOut;                      // 0.23.59 (PERF1): own time = all - the real poll
     QueryPerformanceCounter(&pfOut);
     InterlockedExchangeAdd64(&g_pfQpcPad, (pfOut.QuadPart - pfIn.QuadPart) - (pfX1.QuadPart - pfX0.QuadPart));
     InterlockedIncrement(&g_pfPadCalls);
+    if (pfOuter) t_pfMark = pfOut.QuadPart;   // 0.23.60: the outer PadHook's next mark counts from here
     return result;
 }
+#undef ChTick
+#undef SnTick
+#undef SoundFreezeTick
+#undef ShaderClockTick
+#undef NaTick
+#undef SkTick
+#undef SoTick
+#undef S5Tick
+#undef W9Tick
+#undef W10Tick
+#undef UiRtTick
+#undef AsTick
+#undef As2Tick
+#undef IgTick
+#undef LowReadTick
+#undef ToastGameTick
+#undef FlgTick
+#undef EsTick
+#undef LpTick
+#undef LbSoloTick
+#undef UmTick
+#undef EtTick
+#undef FlOffTick
+#undef UnstuckVelTick
+#undef FlightTick
+#undef WeaponsTick
+#undef CosValidTick
+#undef JtTick
+#undef PzGameTick
+#undef FlTick
+#undef MdTick
+#undef ThTick
+#undef CnwTick
+#undef PchTick
+#undef B1Tick
+#undef B5Tick
+#undef B6Tick
+#undef B7Tick
+#undef InvincibleTick
+#undef NoDamageTick
+#undef CheatsTick
+#undef TmCheatsTick
+#undef TmLinksTick
+#undef SetStartCheckTick
+#undef DsStartTick
+#undef SaveLoadTick
+#undef AiTick
+#undef SndMuteTick
+#undef SgTick
+#undef TrbGameTick
+#undef ArTick
+#undef CsTick
+#undef CnTick
+#undef SrTick
+#undef GsTick
+#undef AwTick
+#undef CtTick
+#undef FtTick
+#undef AmTick
+#undef LxTick
+#undef LsTick
+#undef LcTick
+#undef LdTick
+#undef AkTick
+#undef PhTick
+#undef AdmTick
+#undef NavTick
+#undef SafeGroundTick
+#undef FallWatchTick
+#undef SvTick
 
 FARPROC WINAPI GetProcHook(HMODULE module, LPCSTR name) {
     GetProcAddressFn original = g_getProcOriginal;
@@ -59805,9 +60062,13 @@ void ModulesStart() {
         if (g_tm[k].on && g_tm[k].def->start) g_tm[k].def->start();
     }
 }
+int g_tmPfSlot[kTmMax] = {};                 // 0.23.60 (PERF2): each module's pad part (slot + 1, 0 = none yet)
 void ModulesGameTick() {
-    for (int k = 0; k < g_tmN; ++k)
-        if (g_tm[k].on && g_tm[k].def->gameTick) g_tm[k].def->gameTick();
+    for (int k = 0; k < g_tmN; ++k) {
+        if (!g_tm[k].on || !g_tm[k].def->gameTick) continue;
+        g_tm[k].def->gameTick();
+        PfPartMark(&g_tmPfSlot[k], g_tm[k].def->name, "module ");
+    }
 }
 // 0.23.53 (CS2): TmModule::beforeRestart / liveRepair (module Costume) - RunCpReload / B5AfterSwitch
 void ModulesBeforeRestart(const char *what) {
@@ -59834,9 +60095,12 @@ void DpadTick();                             // 0.22.98 (GS6), section "[DLC2] D
 void HnTick();                               // 0.22.99 (GS7), section "[Hints] NoFreeze"
 void GsFrameTick() {
     DpadTick();
+    PF_PART("DpadTick");                     // 0.23.60 (PERF2): a mark after each tick (PadHook's part timing)
     HnTick();
+    PF_PART("HnTick");
     WvDrmTick();                             // 0.23.0 (GI1): the give lists' .drm check, one name per frame
-    ModulesGameTick();
+    PF_PART("WvDrmTick");
+    ModulesGameTick();                       // 0.23.60: a mark per module ("module <name>")
 }
 // reward.reset's value (0.22.98 .. 0.23.0: the golden shotgun's state, ValGoldenState)
 void ValRewardReset(char *o, size_t n) {

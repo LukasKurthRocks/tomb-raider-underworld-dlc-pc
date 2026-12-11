@@ -14591,6 +14591,81 @@ def check_perf1():
                      'RmDeviceDraw, perf.purge kill flag 0x20 only with apply; README T1 - T8)'
 
 
+# every tick PadHook calls by name: each must be wrapped by the PF_WRAP block before PadHook and #undef'd after it
+PERF2_TICKS = ('ChTick', 'SnTick', 'SoundFreezeTick', 'ShaderClockTick', 'NaTick', 'SkTick', 'SoTick', 'S5Tick', 'W9Tick',
+               'W10Tick', 'UiRtTick', 'AsTick', 'As2Tick', 'IgTick', 'LowReadTick', 'ToastGameTick', 'FlgTick', 'EsTick',
+               'LpTick', 'LbSoloTick', 'UmTick', 'EtTick', 'FlOffTick', 'UnstuckVelTick', 'FlightTick', 'WeaponsTick',
+               'CosValidTick', 'JtTick', 'PzGameTick', 'FlTick', 'MdTick', 'ThTick', 'CnwTick', 'PchTick', 'B1Tick',
+               'B5Tick', 'B6Tick', 'B7Tick', 'InvincibleTick', 'NoDamageTick', 'CheatsTick', 'TmCheatsTick',
+               'TmLinksTick', 'SetStartCheckTick', 'DsStartTick', 'SaveLoadTick', 'AiTick', 'SndMuteTick', 'SgTick',
+               'TrbGameTick', 'ArTick', 'CsTick', 'CnTick', 'SrTick', 'GsTick', 'AwTick', 'CtTick', 'FtTick', 'AmTick',
+               'LxTick', 'LsTick', 'LcTick', 'LdTick', 'AkTick', 'PhTick', 'AdmTick', 'NavTick', 'SafeGroundTick',
+               'FallWatchTick', 'SvTick')
+
+
+def check_perf2():
+    """0.23.60 (PERF2, workspace docs/Befund-PERF2-1112.md): PadHook part timing and an access violation counter.
+    1 kVersion starts with 0.23.60 PERF2 and keeps the 0.23.59 PERF1 part.
+    2 TruMenu_Module.h declares TmPadPart, g_perfParts, TmPadParts, TmPadPartsFull, TmFaultCount, TmFaultCounting,
+      TmFaultsAll.
+    3 Core: the handler only counts (EXCEPTION_CONTINUE_SEARCH, no other return); PadHook starts the marks after the real
+      poll only while g_perfParts and ends them; every tick PadHook calls has its PF_WRAP line before PadHook and its
+      #undef after it, and every PadHook tick name is in that list (a new tick needs a wrap line); GsFrameTick marks
+      DpadTick / HnTick / WvDrmTick, ModulesGameTick each module.
+    4 TruMenu_Perf.cpp: g_perfParts follows PfActive, the handler on in PfStart / off in PfShutdown, pad parts in the
+      [Perf] text, the all-parts line.
+    5 README section 0.23.60 with TO TEST PERF2 T1 - T4."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.60 (build PERF2' not in ver and '0.23.60 PERF2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.60 (build PERF2" or keep its part')
+    if '0.23.59 PERF1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.59 PERF1 part')
+    folder = os.path.dirname(CPP)
+    head = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('struct TmPadPart {', 'extern volatile LONG g_perfParts;', 'int TmPadParts(TmPadPart *out, int max);',
+                 'LONG TmPadPartsFull();', 'void TmFaultCount(bool on);', 'bool TmFaultCounting();', 'LONG TmFaultsAll();'):
+        if need not in head: problems.append('TruMenu_Module.h: %r missing (PERF2)' % need)
+    core = open(CPP, encoding='utf-8').read()
+    veh = fn_body(core, 'LONG WINAPI PfFaultCount(')
+    if 'return EXCEPTION_CONTINUE_EXECUTION' in veh or veh.count('return ') != veh.count('return EXCEPTION_CONTINUE_SEARCH;'):
+        problems.append('TruMenu.cpp: PfFaultCount must only count (every return EXCEPTION_CONTINUE_SEARCH)')
+    if 'AddVectoredExceptionHandler(1, PfFaultCount)' not in core or 'RemoveVectoredExceptionHandler(g_pfVeh);' not in core:
+        problems.append('TruMenu.cpp: TmFaultCount must add / remove the counting handler')
+    pad = fn_body(core, 'DWORD WINAPI PadHook(')
+    for need in ('t_pfMark = g_perfParts ? pfX1.QuadPart : 0;', 'PF_PART("PadHook (rest)");', 't_pfMark = 0;'):
+        if need not in pad: problems.append('TruMenu.cpp: PadHook must hold %r (PERF2)' % need)
+    start, end = core.find('#define PF_WRAP(fn, ...)'), core.find('DWORD WINAPI PadHook(')
+    after = core[core.find('\n}', end):][:4000]
+    for t in PERF2_TICKS:
+        if '#define %s(...) PF_WRAP(%s, __VA_ARGS__)' % (t, t) not in core[start:end]:
+            problems.append('TruMenu.cpp: no PF_WRAP line for %s before PadHook (PERF2)' % t)
+        if '#undef %s\n' % t not in after:
+            problems.append('TruMenu.cpp: no #undef %s right after PadHook (PERF2)' % t)
+    called = set(re.findall(r'\b([A-Z]\w*Tick)\(', pad)) - {'As3PadTick', 'GsFrameTick', 'GetTickCount'}
+    for t in sorted(called - set(PERF2_TICKS)):
+        problems.append('TruMenu.cpp: PadHook calls %s without a PF_WRAP line (add it to the block and PERF2_TICKS)' % t)
+    frame = fn_body(core, 'void GsFrameTick(')
+    for need in ('PF_PART("DpadTick");', 'PF_PART("HnTick");', 'PF_PART("WvDrmTick");'):
+        if need not in frame: problems.append('TruMenu.cpp: GsFrameTick must hold %r (PERF2)' % need)
+    if 'PfPartMark(&g_tmPfSlot[k], g_tm[k].def->name, "module ");' not in fn_body(core, 'void ModulesGameTick('):
+        problems.append('TruMenu.cpp: ModulesGameTick must mark each module (PERF2)')
+    pf = open(os.path.join(folder, 'TruMenu_Perf.cpp'), encoding='utf-8').read()
+    for need in ('InterlockedExchange(&g_perfParts, active ? 1 : 0);', 'TmFaultCount(true);', 'TmFaultCount(false);',
+                 'pad parts: %s', 'void PfPartsAllLine(', 'PfPartsWindow(&w, c);'):
+        if need not in pf: problems.append('TruMenu_Perf.cpp: %r missing (PERF2)' % need)
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.60 - PERF2' not in readme or '\n### TO TEST 0.23.60' not in readme:
+        problems.append('README.md: section "## 0.23.60 - PERF2 ..." with "### TO TEST 0.23.60" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.60', '\n## ')
+        for k in range(1, 5):
+            if 'PERF2 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.60 must name PERF2 T%d' % k)
+    return problems, 'PERF2 (PadHook part timing: %d wrapped ticks + marks, modules, counting handler only; README T1 - T4)' \
+        % len(PERF2_TICKS)
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -16662,6 +16737,10 @@ def main(argv):
     for p in cproblemsperf1: print('QPERF1 %s' % p)
     if not cproblemsperf1: print('ok: 0.23.59 %s' % csummaryperf1)
     problems += cproblemsperf1
+    cproblemsperf2, csummaryperf2 = check_perf2()   # 0.23.60 (PERF2)
+    for p in cproblemsperf2: print('QPERF2 %s' % p)
+    if not cproblemsperf2: print('ok: 0.23.60 %s' % csummaryperf2)
+    problems += cproblemsperf2
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

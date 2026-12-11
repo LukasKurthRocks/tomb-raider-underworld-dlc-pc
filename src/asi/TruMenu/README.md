@@ -2974,6 +2974,44 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.60 - PERF2: PadHook part timing, access violation counter (2026-12-11)
+
+Built on 0.23.59 into the workspace folder `local_results/perf2_1112/build` (not installed, not played). Origin: the
+PERF1 live test 2026-12-11 01:23 - 01:32 (workspace `docs\Befund-PERF1-1112.md` "Live-Test"): TruMenu's own PadHook
+time (`pad` in the `[Perf]` line) was 1.5 - 2.5 ms per frame after the level start and after `cp.reload`, but 33 - 72 ms
+after `player.die` and the reload (goo room, Lara on the same platform, draws / instances / bodies / heap the same; fps
+29 -> 12); `cp.reload` after the death does not heal it, the nine debug layers are not it. Which part of PadHook was not
+measured. A static search found no proven cause (workspace `docs\Befund-PERF2-1112.md`), so this build names the part.
+
+* **Pad parts** (core, only while module Perf's meter is in use - `perf.watch`, `[Perf] Broadcast`, the overlay row, 5 s
+  after `perf.snap`; otherwise one thread-local test per site): every call site in PadHook adds the QPC ticks since the
+  previous mark to its own slot - `pad mix (module Pad)`, `OnPad`, `pad state (B6TrigKeep, HjSourceClear)`,
+  `RunPending (queued items)`, each per-poll tick (ChTick .. ToastGameTick), `As3PadTick`, each per-frame tick
+  (FlgTick .. SvTick), inside GsFrameTick DpadTick / HnTick / WvDrmTick and **each module's gameTick** (`module
+  Golden`, `module Costume`, ...), `PadHook (rest)`. The lines of PadHook are unchanged: a block of function-like macros
+  right before PadHook makes every tick name "the call, then the mark of this site" (`PF_WRAP`, one slot per site
+  through `__COUNTER__`), `#undef` right after it. 160 slots, no allocation.
+* **`[Perf]` line and `perf.snap`**: new field `pad parts: <name> <ms per frame> (<n> faults), ...` - the top 5 by time
+  - and `access violations <n> (<m> in PadHook)` for that second. Every 10th watched second (2nd, 12th, 22nd ...) one
+  more line `[Perf] pad parts (this second, ms per frame / marks / faults): ...` with every part over 0.05 ms or with
+  faults; a part with faults names the last one: `last at TruMenu+0x<rva> reading 0x<address>` (look the RVA up in the
+  build's map file). The overlay row ends `| pad top <part> <ms>`.
+* **Access violation counter**: module Perf places a vectored exception handler at its start (removed at shutdown)
+  that only counts `EXCEPTION_ACCESS_VIOLATION` - for the process and, on the thread inside a timed PadHook part, for
+  that part - and keeps the last code / data address; it always returns `EXCEPTION_CONTINUE_SEARCH` (nothing handled,
+  nothing continued, the other handlers and exit traces see every exception as before). Start line `0.23.60 module
+  Perf: PadHook part timing ...; access violation counter on (...)`.
+* No new INI key, no new item, no game write, no new byte check.
+
+### TO TEST 0.23.60
+
+| # | Test (our exe, goo room, TruLink; workspace `docs\Testliste-PERF2-1112.md`) | expected |
+|---|---|---|
+| PERF2 T1 | start, ~15 s | log `0.23.60 module Perf: PadHook part timing ...; access violation counter on` |
+| PERF2 T2 | `cheat.flight 1`, teleport `12202 -83 -14448`, `menu perf.watch 20` | `[Perf]` lines with `pad parts: ...` (sum of the five <= `pad`), `access violations n (m in PadHook)`; the 2nd line followed by `[Perf] pad parts (this second ...)` |
+| PERF2 T3 | `menu player.die`, after the reload the same teleport, `menu perf.watch 20` | `pad` 33 - 72 ms as in PERF1; the top part of `pad parts` holds most of it - its name and faults are the result |
+| PERF2 T4 | `menu perf.overlay 1` after T3 | the row ends `pad top <part> <ms>` (the same part as T3) |
+
 ## 0.23.59 - PERF1: module Perf - performance numbers while the game runs, object purge test (2026-12-11)
 
 Built on 0.23.58 into the workspace folder `local_results/perf1_1112/build` (not installed, not played). Origin: after
