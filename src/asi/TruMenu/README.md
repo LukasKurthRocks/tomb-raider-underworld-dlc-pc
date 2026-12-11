@@ -2994,8 +2994,9 @@ measured. A static search found no proven cause (workspace `docs\Befund-PERF2-11
 * **`[Perf]` line and `perf.snap`**: new field `pad parts: <name> <ms per frame> (<n> faults), ...` - the top 5 by time
   - and `access violations <n> (<m> in PadHook)` for that second. Every 10th watched second (2nd, 12th, 22nd ...) one
   more line `[Perf] pad parts (this second, ms per frame / marks / faults): ...` with every part over 0.05 ms or with
-  faults; a part with faults names the last one: `last at TruMenu+0x<rva> reading 0x<address>` (look the RVA up in the
-  build's map file). The overlay row ends `| pad top <part> <ms>`.
+  faults; a part with faults names the last one: `last at TruMenu+0x<rva> reading 0x<address>` (the build writes no map
+  file; the RVA is mostly a shared read helper - the part's name and the address read are the evidence). The overlay
+  row ends `| pad top <part> <ms>`.
 * **Access violation counter**: module Perf places a vectored exception handler at its start (removed at shutdown)
   that only counts `EXCEPTION_ACCESS_VIOLATION` - for the process and, on the thread inside a timed PadHook part, for
   that part - and keeps the last code / data address; it always returns `EXCEPTION_CONTINUE_SEARCH` (nothing handled,
