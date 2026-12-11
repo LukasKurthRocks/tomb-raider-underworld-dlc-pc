@@ -12808,8 +12808,9 @@ def check_02329():
         problems.append('TruMenu.cpp: ShotFrame must wait through GcShotHold for clean shots')
     if 'GcCheck();' not in src:
         problems.append('TruMenu.cpp: GcCheck() must run at the start')
-    for need in ('{"Menu", "HideGameCursor", "1", ', '{"Menu", "HideGameCursorWay", "3", ',
-                 'g_gcHide = OptInt(ini, "Menu", "HideGameCursor")', 'g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay")',
+    # 0.23.66 (CUR3): HideGameCursor 0 / 1 / 2 with the default 2 (check_tmb1); the key and its read stay
+    for need in ('{"Menu", "HideGameCursor", "2", ', '{"Menu", "HideGameCursorWay", "3", ',
+                 'OptInt(ini, "Menu", "HideGameCursor")', 'g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay")',
                  '{"menu.hidegamecursor", "bool", ', '"menu.hidegamecursor", "", kQbBool',
                  '{"menu.hidegamecursor", "", "',
                  'if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced && !g_gcDrawPlaced) return GcRowWhy();',
@@ -15036,6 +15037,141 @@ def check_gfx2():
                      'FileExists guard; gfx.dofguard only with the LUT; README T1 - T6)'
 
 
+# 0.23.66 (TMB1): what Render may still draw while view.clean is on - only what the owner opens himself
+TMB1_CLEAN_DRAWS = {'DrawQuick', 'DrawQuickCmd', 'DrawMenu', 'DrawRadial'}
+# INI writers a TruMenu module / header must not call (they write through IniKeep / IniKeepInt = TmIniWrite)
+TMB1_INI_APIS = ('WritePrivateProfileString', 'WritePrivateProfileSection', 'WriteProfileString', 'WriteProfileSection',
+                 'WritePrivateProfileStruct')
+
+
+def cut_blocks(text, head):
+    """text without every block that starts with head ('if (!clean) {') up to its matching closing brace"""
+    while True:
+        a = text.find(head)
+        if a < 0: return text
+        depth, i = 0, a + len(head) - 1
+        while i < len(text):
+            depth += {'{': 1, '}': -1}.get(text[i], 0)
+            if depth == 0: break
+            i += 1
+        text = text[:a] + text[i + 1:]
+
+
+def tmb1_ini_api_problems(folder):
+    """TMS2 rest (0.23.66): no INI write API in the module sources / headers of TruMenu, no other write API in
+    TruMenu.cpp, the whole-file write of TruMenu.ini only in RunSettingsReset (settings.reset, with a backup)"""
+    problems = []
+    names = sorted(f for f in os.listdir(folder) if f.endswith(('.cpp', '.h')) and f != 'TruMenu.cpp')
+    for name in names:
+        text = re.sub(r'//[^\n]*', '', open(os.path.join(folder, name), encoding='utf-8').read())
+        for api in TMB1_INI_APIS:
+            if api in text:
+                problems.append('%s: %s - a module writes TruMenu.ini only through IniKeep / IniKeepInt (TmIniWrite: '
+                                'KeepSettingsOnClose / KeepCheatsOnClose decide)' % (name, api))
+    core = re.sub(r'//[^\n]*', '', open(CPP, encoding='utf-8').read())
+    for api in TMB1_INI_APIS[1:]:
+        if api in core: problems.append('TruMenu.cpp: %s - only WritePrivateProfileStringA in TmIniWrite / '
+                                        'SettingsFlush' % api)
+    whole = len(re.findall(r'fopen_s\(&\w+, g_iniPath, "[wa]', core))
+    reset = re.sub(r'//[^\n]*', '', fn_body(core, 'bool RunSettingsReset('))
+    if whole != 1 or len(re.findall(r'fopen_s\(&\w+, g_iniPath, "wb"', reset)) != 1 or \
+            'CopyFileA(g_iniPath, backup, TRUE)' not in reset:
+        problems.append('TruMenu.cpp: TruMenu.ini is written as a whole file only by RunSettingsReset, after its '
+                        'backup (%d whole-file writes)' % whole)
+    return problems
+
+
+def check_tmb1():
+    """0.23.66 (TMB1, workspace docs/Befund-TMB1-1112.md): one build for CUR3, the TMS2 rest and view.clean.
+    1 kVersion starts with 0.23.66 TMB1 and keeps the 0.23.65 GFX2 part.
+    2 CUR3: [Menu] HideGameCursor 0 / 1 / 2 (default 2) read as three values; GcHideNow hides in mode 2 while the last
+      device g_glDevice is not keyboard / mouse; the device is tracked with DeviceGlyphs or mode 2 (GlTracking in
+      GlPadSeen and WndProcHook); both rows set the key through GcSetMode (TmIniWrite); item / row / help / grey rule
+      menu.gamecursordevice; GcShotHold forces the hiding for a clean shot unless mode 1.
+    3 TMS2 rest: tmb1_ini_api_problems (module sources / headers, other write APIs, the whole-file write).
+    4 view.clean: g_viewClean, item (bool, kTmSession), row next to the shots, help row; Render returns early while
+      clean unless the menu / ring / open bar draws, every other draw of Render sits in an if (!clean) block;
+      QuickWantsDraw, GcHideNow and WM_SETCURSOR know it.
+    5 no new INI key (no KOPTS_CHANGES row 0.23.66).
+    6 README section 0.23.66 with TO TEST TMB1 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.66 (build TMB1' not in ver and '0.23.66 TMB1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.66 (build TMB1" or keep its part')
+    if '0.23.65 GFX2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.65 GFX2 part')
+    # 2 CUR3
+    if not re.search(r'\{"Menu", "HideGameCursor", "2", ', src):
+        problems.append('TruMenu.cpp: kOpts [Menu] HideGameCursor must default to 2 (CUR3: follows the device)')
+    ro = fn_body(src, 'void ReadOptions(')
+    if 'g_gcHide = gcMode == 2 ? 2 : gcMode ? 1 : 0;' not in ro:
+        problems.append('TruMenu.cpp: ReadOptions must read HideGameCursor as 0 / 1 / 2')
+    hide = fn_body(src, 'bool GcHideNow(')
+    for need in ('if (g_viewClean) return true;', 'if (mode == 1) return true;', 'mode == 2 && g_glDevice != 2'):
+        if need not in hide: problems.append('TruMenu.cpp: GcHideNow must hold %r' % need)
+    if 'return g_glDevGlyphs || g_gcHide == 2;' not in fn_body(src, 'bool GlTracking('):
+        problems.append('TruMenu.cpp: GlTracking must track the device with DeviceGlyphs or HideGameCursor 2')
+    if 'if (!GlTracking()) return;' not in fn_body(src, 'void GlPadSeen(') or \
+            'if (GlTracking()) GlWndSeen(hwnd, msg, wParam, lParam);' not in fn_body(src, 'LRESULT CALLBACK WndProcHook('):
+        problems.append('TruMenu.cpp: GlPadSeen and WndProcHook must ask GlTracking (device also for CUR3)')
+    gsm = fn_body(src, 'bool GcSetMode(')
+    if 'TmIniWrite("Menu", "HideGameCursor", value, g_iniPath)' not in gsm or 'InterlockedExchange(&g_gcHide, mode)' not in gsm:
+        problems.append('TruMenu.cpp: GcSetMode must set g_gcHide and write [Menu] HideGameCursor through TmIniWrite')
+    if 'GcSetMode(2, "menu.hidegamecursor"' not in fn_body(src, 'bool RunHideGameCursor(') or \
+            'GcSetMode(BoolArg(arg, g_gcHide == 2) ? 2 : 0, "menu.gamecursordevice"' not in \
+            fn_body(src, 'bool RunGameCursorDevice('):
+        problems.append('TruMenu.cpp: menu.hidegamecursor 2 / device and menu.gamecursordevice must set mode 2')
+    for need in ('{"menu.gamecursordevice", "bool", ', 'ValGameCursorDevice, RunGameCursorDevice}',
+                 '"menu.gamecursordevice", "",\n     kQbBool', '{"menu.gamecursordevice", "", "',
+                 'if (!_stricmp(id, "menu.gamecursordevice") && !g_gcPlaced && !g_gcDrawPlaced) return GcRowWhy();'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (menu.gamecursordevice)' % need)
+    if 'if (!g_gcPlaced || g_gcHide == 1) return false;' not in fn_body(src, 'bool GcShotHold('):
+        problems.append('TruMenu.cpp: GcShotHold must force the hiding for a clean shot unless HideGameCursor 1')
+    # 3 TMS2 rest
+    problems += tmb1_ini_api_problems(os.path.dirname(CPP))
+    # 4 view.clean
+    if 'volatile LONG g_viewClean = 0;' not in src:
+        problems.append('TruMenu.cpp: g_viewClean missing')
+    if not re.search(r'\{"view\.clean", "bool", .*?false, ValViewClean, RunViewClean, kTmSession\}', src, re.S):
+        problems.append('TruMenu.cpp: item view.clean (bool, render-free runner, kTmSession) missing')
+    if 'TmIniWrite(' in fn_body(src, 'bool RunViewClean(') or 'IniKeep' in fn_body(src, 'bool RunViewClean('):
+        problems.append('TruMenu.cpp: RunViewClean must write nothing (session only)')
+    for need in ('"view.clean", "", kQbBool', '{"view.clean", "", "'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (view.clean row / help)' % need)
+    render = re.sub(r'//[^\n]*', '', fn_body(src, 'void Render('))
+    a = render.find('const bool clean = g_viewClean != 0;')
+    b = render.find('if (clean && !g_menuOpen && !g_radOpen && !quickDraw) return;')
+    if a < 0 or b < a:
+        problems.append('TruMenu.cpp: Render must read view.clean and return early unless menu / ring / open bar draw')
+    else:
+        rest = cut_blocks(render[b:], 'if (!clean) {')
+        left = {f for f in re.findall(r'\b(\w*Draw\w*)\(', rest) if not f.endswith('WantsDraw')} - \
+            {'ImGui_ImplDX9_RenderDrawData', 'GetDrawData'}
+        if left - TMB1_CLEAN_DRAWS:
+            problems.append('TruMenu.cpp: Render draws %s outside an if (!clean) block (view.clean)'
+                            % ', '.join(sorted(left - TMB1_CLEAN_DRAWS)))
+        if 'DrawLabels()' not in render[b:] or 'DrawFlightHint()' not in render[b:]:
+            problems.append('TruMenu.cpp: Render must still draw the overlays while view.clean is off')
+    if '!g_viewClean && g_qbShowClosed' not in fn_body(src, 'bool QuickWantsDraw('):
+        problems.append('TruMenu.cpp: QuickWantsDraw must leave out the closed bar line while view.clean')
+    if '|| (g_viewClean && LOWORD(lParam) == HTCLIENT)' not in fn_body(src, 'LRESULT CALLBACK WndProcHook('):
+        problems.append('TruMenu.cpp: WndProcHook must hide the Windows cursor over the picture while view.clean')
+    # 5 no new key
+    if any(v == '0.23.66' for v, _, _ in KOPTS_CHANGES):
+        problems.append('KOPTS_CHANGES: TMB1 adds no INI key (no row 0.23.66)')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.66 - TMB1' not in readme or '\n### TO TEST 0.23.66' not in readme:
+        problems.append('README.md: section "## 0.23.66 - TMB1 ..." with "### TO TEST 0.23.66" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.66', '\n## ')
+        for k in range(1, 9):
+            if 'TMB1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.66 must name TMB1 T%d' % k)
+    return problems, 'TMB1 (CUR3 game pointer follows the device, HideGameCursor 2 default; TMS2 rest: no INI write ' \
+                     'API in the modules, whole-file write only in settings.reset; view.clean session only, Render ' \
+                     'draws only menu / ring / open bar while on; README T1 - T8)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -17131,6 +17267,10 @@ def main(argv):
     for p in cproblemsgfx2: print('QGFX2 %s' % p)
     if not cproblemsgfx2: print('ok: 0.23.65 %s' % csummarygfx2)
     problems += cproblemsgfx2
+    cproblemstmb1, csummarytmb1 = check_tmb1()   # 0.23.66 (TMB1)
+    for p in cproblemstmb1: print('QTMB1 %s' % p)
+    if not cproblemstmb1: print('ok: 0.23.66 %s' % csummarytmb1)
+    problems += cproblemstmb1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

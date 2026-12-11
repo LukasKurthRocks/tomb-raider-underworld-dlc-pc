@@ -2974,6 +2974,56 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.66 - TMB1: game pointer follows the input device, view.clean for videos, INI write rule (2026-12-11)
+
+Built on 0.23.65 into the workspace folder `local_results/tmb1_1112/build` (not installed, not played). One build for
+the waiting items CUR3, TMS2, SND2 and the trailer plan's clean picture. Workspace `docs\Befund-TMB1-1112.md`.
+
+* **CUR3 - the blue game pointer follows the input device.** The owner 2026-12-10 with 0.23.29 (`HideGameCursor 1`):
+  "jetzt ist die Maus komplett weg. Können wir das bewegen mit der Maus und das einblenden an das Umschalten zwischen
+  Controller und Maus/tastatur hängen?" `[Menu] HideGameCursor` takes 0 / 1 / 2: **2 (the new default)** = hidden
+  while the pad is the last used device and before any input, drawn again at once when the mouse moves or a key is
+  pressed (the game itself fades the pointer in only while its UI mouse moved - a key alone keeps an invisible pointer
+  invisible). The device is the one of the 0.22.30 device glyphs (`g_glDevice`: the game's raw pad poll, the window's
+  keys / mouse buttons / wheel / moves away from the client centre); it is now also tracked while `[Input]
+  DeviceGlyphs=0` (`GlTracking`). 1 = always hidden (as 0.23.29), 0 = as the game does. Rows on page TruMenu -> Menu:
+  "Game pointer off (blue arrow)" (`menu.hidegamecursor`, on = 1) and the new "Game pointer only with mouse /
+  keyboard" (`menu.gamecursordevice`, on = 2); switching one on switches the other off; off = 0. TruLink:
+  `menu menu.hidegamecursor 2` (or `device`). Both write the key through `TmIniWrite` (KeepSettingsOnClose decides).
+  A clean shot forces the hiding unless the mode is 1 (mode 2 may be drawing it at that moment). An installed
+  TruMenu.ini with `HideGameCursor=1` keeps 1 - the row or the INI switch it to 2.
+* **TMS2 (rest)** - the display switches (`DvPersistKey` / `DvPersistNav` / NameMatch / NameColour) and `[Cheats]
+  State` already go through `TmIniWrite` since 0.23.16 (the old Persist keys only read). New: the checker rule covers
+  every TruMenu source - no INI write API (`WritePrivateProfileString*`, `WriteProfileString*`, `...Section`,
+  `...Struct`) in a module source or header (modules write through `IniKeep` / `IniKeepInt`), none but
+  `WritePrivateProfileStringA` in TruMenu.cpp (in `TmIniWrite` / `SettingsFlush` only, checked since 0.23.16), and the
+  whole-file write of TruMenu.ini only in `RunSettingsReset` after its backup.
+* **SND2** - nothing new: the A/B rows were renamed after the DSP2 list in 0.23.16 (landing 22711 / 22713, voice 26183,
+  calls 22714 for 77, `badwater` 22709 out) and turned into game guides in 0.23.25 (SND3: those four get no voice from
+  the menu); `snd.ab s<id>` stays.
+* **view.clean 1|0** (workspace `docs\Trailer-Plan-1212.md` section 3.3: the closed bar line "Debug: 10 on" and the
+  flight hint had no live switch). On: nothing of TruMenu is drawn - every label, box and the debug view, the closed
+  bar line, the overlay / log / guard / sound / perf / memory lines, flight hint, cutscene badge, hint countdown, hold-B
+  circle, teaser line / icon, loading bar, toasts; the game's blue pointer and the Windows cursor over the picture are
+  hidden too. The big menu, the ring and the opened bar still draw (the owner opens them himself). No switch changes:
+  0 shows everything as it was. Session only (`kTmSession`, no INI key, nothing written); the modules' ticks (perf
+  meter, loading history) run on. Row Character -> Shots -> "Clean picture (video: nothing of TruMenu)". Log line
+  `view.clean 1 (src=...)`.
+* Checker `check_tmb1` (and `check_02329` follows the default 2).
+
+### TO TEST 0.23.66
+
+| # | Test (our exe; workspace `docs\Testliste-TMB1-1112.md`) | expected |
+|---|---|---|
+| TMB1 T1 | start; TruMenu.log; `menu menu.gamecursordevice` | line `0.23.29 menu.hidegamecursor: natives ok ..., draw ok ... [Menu] HideGameCursor 2`; value `1 ([Menu] HideGameCursor 2; last device none, ...)` |
+| TMB1 T2 | main menu: `menu pad.press A 100` (or stick); look at the picture | log `glyphs: last device ... -> pad`; no blue pointer; `pad hides` grows |
+| TMB1 T3 | move the real mouse over the picture | the pointer is there at once; log `glyphs: last device pad -> keyboard / mouse (mouse move ...)` |
+| TMB1 T4 | page TruMenu -> Menu -> "Game pointer off (blue arrow)" on, move the mouse; then "Game pointer only with mouse / keyboard" on | first: no pointer even with the mouse (mode 1); second: back to mode 2, the first row off; TruMenu.ini `HideGameCursor` follows KeepSettingsOnClose |
+| TMB1 T5 | `menu menu.keepsettings 0`, `menu dbg.collect 1`, `menu game.quit` (or close) | TruMenu.ini md5 unchanged (session only); with KeepSettingsOnClose 1 the key `[Debug] Collect=1` is written |
+| TMB1 T6 | in a level: `cheat.flight 1`, `perf.overlay 1`, `overlay.position 1`, `[Debug] Enabled=1`; `menu view.clean 1`; `menu shot.save ui tmb1_clean` | the ui shot shows the game only: no "Debug: n on" line, no flight hint, no perf / position line, no blue pointer |
+| TMB1 T7 | `menu view.clean 0`; `menu shot.save ui tmb1_back` | every line from T6 is back unchanged; no INI change (md5) |
+| TMB1 T8 | `view.clean 1`, open the quick bar and the big menu, close them | both draw while open, nothing after the close; `menu view.clean` = `1 (frames drawn clean ...)` |
+
 ## 0.23.65 - GFX2: module Graphics - data A/B per file group, depth of field live with a guard (2026-12-11)
 
 Built on 0.23.64 into the workspace folder `local_results/gfx2_1112/build` (not installed, not played). Origin: the

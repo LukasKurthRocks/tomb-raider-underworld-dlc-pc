@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.65 (build GFX2 2026-12-11, module Graphics: data A/B per file group - "
+const char *const kVersion = "TruMenu 0.23.66 (build TMB1 2026-12-11, the game's blue pointer follows the input device "
+    "([Menu] HideGameCursor 2, the new default, row menu.gamecursordevice: hidden on pad and before any input, drawn at "
+    "once when the mouse moves or a key is pressed), view.clean 1|0 = nothing of TruMenu in the picture for a video "
+    "(closed bar line, flight hint, labels, boxes, lines, toasts, blue pointer, Windows cursor; menu / ring / open bar "
+    "still draw; session only, 0 = all as before), the INI write rule over every TruMenu source; before: "
+    "0.23.65 GFX2 2026-12-11, module Graphics: data A/B per file group - "
     "gfx.ab bloom|doppel|thralls|s1|all ours|kit answers the game's request of a group's DRM from mods\\gfxkit\\ (module "
     "Loading's RequestRead pass-through, only files with the recorded kit md5 and only when the game's file system sees "
     "the alternate; from the next load), gfx.dofguard = depth of field live by its byte dm+0x182, only while every DoF "
@@ -560,11 +565,12 @@ const OptDef kOpts[] = {
     {"Menu", "HideCursor", "0", "0.21.1 (menu.hidecursor): 1 = no mouse cursor over the game picture while the menu is "
                                 "closed (WM_SETCURSOR in the\nclient area answered with none - for pad play; the game "
                                 "memory is not touched); 0 = the game's cursor as before"},
-    {"Menu", "HideGameCursor", "1", "0.23.29 (menu.hidegamecursor): 1 = the game's own UI mouse pointer (the blue arrow "
-                                    "drawn by 0x4832a0) is not drawn (CUR2):\nthe draw is skipped and the scripts are "
-                                    "told there is no mouse (HideGameCursorWay); the "
-                                    "menus' hover / click code keeps the real mouse; 0 = as the game does (shot.save\n"
-                                    "clean hides it for the picture either way)"},
+    {"Menu", "HideGameCursor", "2", "0.23.29 (menu.hidegamecursor): 1 = the game's own UI mouse pointer (the blue arrow "
+                                    "drawn by 0x4832a0) is never drawn, the scripts\nare told there is no mouse "
+                                    "(HideGameCursorWay), hover / click keep the real mouse; 0 = as the game does; "
+                                    "0.23.66 (CUR3,\nmenu.gamecursordevice): 2 = follows the input device - hidden while "
+                                    "the pad is the last used device (and before any input),\ndrawn at once when the "
+                                    "mouse moves (shot.save clean hides it either way)"},
     {"Menu", "HideGameCursorWay", "3", "0.23.29: how menu.hidegamecursor hides it - bit 1 = the scripts' 'mouse active' "
                                        "answers no, bit 2 = the scripts'\nmouse position lies outside the picture; 3 = "
                                        "both (for a live A/B test: 1 or 2 alone); CUR2: the pointer's draw is\nskipped "
@@ -1998,7 +2004,8 @@ volatile LONG g_stop = 0;
 volatile LONG g_menuOpen = 0;
 volatile LONG g_menuJustOpened = 0;
 volatile LONG g_overlay = 0;
-volatile LONG g_ovLaraIn = 1;            // 0.18 [Menu] OverlayLaraIn (overlay.larain): the "Lara in" line of the overlay
+volatile LONG g_viewClean = 0;           // 0.23.66 (TMB1) view.clean: nothing of TruMenu drawn but what is opened (session)
+volatile LONG g_ovLaraIn = 1;           // 0.18 [Menu] OverlayLaraIn (overlay.larain): the "Lara in" line of the overlay
 volatile LONG g_ovFacing = 1;            // 0.22.83 [Menu] OverlayFacing (overlay.facing): degrees + facing, camera line
 volatile LONG g_guardOverlay = 0;       // TruGuard status in the top-right corner (opt-in, plugin is optional)
 volatile LONG g_testFocus = 0;          // 0.4: a TO TEST row had the nav focus last frame (X / Y go to the row)
@@ -2642,8 +2649,11 @@ void GlDevice(LONG dev, const char *why, DWORD detail) {
     Log(n <= 20 ? 1 : 2, "glyphs: last device %s -> %s (%s 0x%lx; switch %ld)", GlDeviceName(before), GlDeviceName(dev),
         why, detail, n);
 }
+extern volatile LONG g_gcHide;               // 0.23.29 menu.hidegamecursor; CUR3: 2 = follows the last device
+// 0.23.66 (CUR3): the last device is also tracked for [Menu] HideGameCursor 2 while [Input] DeviceGlyphs=0
+bool GlTracking() { return g_glDevGlyphs || g_gcHide == 2; }
 void GlPadSeen(const PadState &s) {
-    if (!g_glDevGlyphs) return;
+    if (!GlTracking()) return;
     const int lx = s.sThumbLX, ly = s.sThumbLY, rx = s.sThumbRX, ry = s.sThumbRY;
     if (s.wButtons) GlDevice(1, "pad buttons", s.wButtons);
     else if (s.bLeftTrigger > 30 || s.bRightTrigger > 30) GlDevice(1, "pad trigger", (s.bLeftTrigger << 8) | s.bRightTrigger);
@@ -3406,11 +3416,13 @@ bool IsKeyMessage(UINT msg) {
 }
 
 LRESULT CALLBACK WndProcHook(HWND hwnd, UINT msg, WPARAM wParam, LPARAM lParam) {
-    if (g_glDevGlyphs) GlWndSeen(hwnd, msg, wParam, lParam);   // 0.22.30 Q95: key / mouse -> last device keyboard
+    if (GlTracking()) GlWndSeen(hwnd, msg, wParam, lParam);   // 0.22.30 Q95: key / mouse -> last device; CUR3: + mode 2
     B6FocusMsg(hwnd, msg, wParam, lParam);       // 0.22.71 (B6 Q2): [Focus] activation / focus messages (log only)
     // 0.21.1 [Menu] HideCursor: over the game picture no cursor while the menu is closed (the borders keep theirs);
     // 0.22.70 (B5 P2, live 20.11. 23:53: the pause menu had no cursor): only in play, not in game menus / pause / loading
-    if (msg == WM_SETCURSOR && g_hideCursor && !g_menuOpen && LOWORD(lParam) == HTCLIENT && B5InPlay()) {
+    // 0.23.66 (TMB1) view.clean: no Windows cursor over the picture either (a screen recorder draws it), everywhere
+    if (msg == WM_SETCURSOR && !g_menuOpen &&
+        ((g_hideCursor && LOWORD(lParam) == HTCLIENT && B5InPlay()) || (g_viewClean && LOWORD(lParam) == HTCLIENT))) {
         SetCursor(nullptr);
         return TRUE;
     }
@@ -41432,7 +41444,7 @@ const DWORD kGcActiveSite = 0x004b2360, kGcXSite = 0x004b1fa3, kGcYSite = 0x004b
 const DWORD kGcActiveFn = 0x00482740, kGcXFn = 0x0059a860, kGcYFn = 0x0059a870;
 const float kGcOff = -4096.0f;               // script position while hidden: far left / above the picture
 const int kGcShotFrames = 3;                 // Presents a clean shot waits while the hiding is forced
-volatile LONG g_gcHide = 1, g_gcWay = 3;     // [Menu] HideGameCursor (default 1), [Menu] HideGameCursorWay (bits 1 | 2)
+volatile LONG g_gcHide = 2, g_gcWay = 3;     // [Menu] HideGameCursor 0 / 1 / 2 (CUR3, default 2), HideGameCursorWay bits
 volatile LONG g_gcForceUntil = 0;            // GetTickCount() until which a clean shot forces the hiding
 volatile LONG g_gcActiveCalls = 0, g_gcPosCalls = 0, g_gcHidden = 0, g_gcShotHolds = 0;
 int g_gcHoldFrames = 0;                      // render thread (GcShotHold)
@@ -41440,8 +41452,17 @@ bool g_gcPlaced = false;
 char g_gcWhy[96] = "not checked yet";
 typedef int(__cdecl *GcIntFn)();
 typedef float(__cdecl *GcFloatFn)();
+// 0.23.66 (CUR3, owner 2026-12-10: "Können wir das bewegen mit der Maus und das einblenden an das Umschalten zwischen
+// Controller und Maus/tastatur hängen?"): HideGameCursor 2 follows the last used device of the 0.22.30 device glyphs
+// (g_glDevice, also tracked while [Input] DeviceGlyphs=0): hidden on pad and before any input, drawn on keyboard / mouse.
+// TMB1 view.clean hides it too (a video).
+volatile LONG g_gcDevHides = 0;              // CUR3: answers "hidden" because the pad was the last device
 bool GcHideNow() {
-    return g_gcHide || static_cast<LONG>(g_gcForceUntil - static_cast<LONG>(GetTickCount())) > 0;
+    if (g_viewClean) return true;            // TMB1 view.clean
+    const LONG mode = g_gcHide;
+    if (mode == 1) return true;
+    if (mode == 2 && g_glDevice != 2) { InterlockedIncrement(&g_gcDevHides); return true; }   // CUR3: pad / none yet
+    return static_cast<LONG>(g_gcForceUntil - static_cast<LONG>(GetTickCount())) > 0;
 }
 int GcHoverFilter(int active);               // CUR2, below
 int __cdecl GcIsActive() {                   // game thread (script native 0x3b): mouse on && moved
@@ -41560,26 +41581,70 @@ void GcCheck() {                             // start (after M211Check): checks,
 }
 void ValHideGameCursor(char *o, size_t n) {
     if (!g_gcPlaced && !g_gcDrawPlaced) { Out(o, n, "off - %s / %s", g_gcWhy, g_gcDrawWhy); return; }
-    Out(o, n, "%ld (way %ld; script asks: active %ld, hidden %ld, position %ld; clean shots held %ld; draws skipped "
-        "%ld [%s]; hover %ld, resting held %ld)", static_cast<LONG>(g_gcHide), static_cast<LONG>(g_gcWay),
+    Out(o, n, "%ld (way %ld; last device %s, pad hides %ld; script asks: active %ld, hidden %ld, position %ld; clean "
+        "shots held %ld; draws skipped %ld [%s]; hover %ld, resting held %ld)", static_cast<LONG>(g_gcHide),
+        static_cast<LONG>(g_gcWay), GlDeviceName(g_glDevice), static_cast<LONG>(g_gcDevHides),
         static_cast<LONG>(g_gcActiveCalls), static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls),
         static_cast<LONG>(g_gcShotHolds), static_cast<LONG>(g_gcDrawSkips), g_gcDrawPlaced ? "draw ok" : g_gcDrawWhy,
         static_cast<LONG>(g_gcHoverSel), static_cast<LONG>(g_gcRestHeld));
 }
-bool RunHideGameCursor(const char *arg, char *o, size_t n) {
+const char *GcModeText(LONG mode) {
+    return mode == 2 ? "follows the device (pad: hidden, keyboard / mouse: drawn)" : mode == 1 ?
+        "the game's UI pointer is not drawn (scripts see no mouse)" :
+        "the game's UI pointer as before (clean shots still hide it)";
+}
+// CUR3: one setter for both rows - menu.hidegamecursor (1 = always hidden) and menu.gamecursordevice (2 = by device)
+bool GcSetMode(LONG mode, const char *item, char *o, size_t n) {
     if (!g_gcPlaced && !g_gcDrawPlaced) { Out(o, n, "disabled: %s / %s", g_gcWhy, g_gcDrawWhy); return false; }
-    const bool on = BoolArg(arg, g_gcHide != 0);
-    InterlockedExchange(&g_gcHide, on ? 1 : 0);
-    if (g_iniPath[0]) TmIniWrite("Menu", "HideGameCursor", on ? "1" : "0", g_iniPath);
-    Log(1, "menu.hidegamecursor %d (src=%s): %s; script asks so far: active %ld (hidden %ld), position %ld", on ? 1 : 0,
-        ShotSource("menu.hidegamecursor"), on ? "the game's UI pointer is not placed (scripts see no mouse)" :
-        "the game's UI pointer as before (clean shots still hide it)", static_cast<LONG>(g_gcActiveCalls),
-        static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls));
-    Out(o, n, "menu.hidegamecursor %d", on ? 1 : 0);
+    InterlockedExchange(&g_gcHide, mode);
+    const char value[2] = {static_cast<char>('0' + mode), 0};
+    if (g_iniPath[0]) TmIniWrite("Menu", "HideGameCursor", value, g_iniPath);
+    Log(1, "%s -> [Menu] HideGameCursor %ld (src=%s): %s; last device %s; script asks so far: active %ld (hidden %ld), "
+        "position %ld", item, mode, ShotSource(item), GcModeText(mode), GlDeviceName(g_glDevice),
+        static_cast<LONG>(g_gcActiveCalls), static_cast<LONG>(g_gcHidden), static_cast<LONG>(g_gcPosCalls));
+    Out(o, n, "%s %ld", item, mode);
     return true;
+}
+// 1|0 (0.23.29); 0.23.66 (CUR3): also 2 or "device" = follow the device; a bar press sends 1 / 0 (the row is on at 1)
+bool RunHideGameCursor(const char *arg, char *o, size_t n) {
+    if (arg && (!strcmp(arg, "2") || !_stricmp(arg, "device"))) return GcSetMode(2, "menu.hidegamecursor", o, n);
+    return GcSetMode(BoolArg(arg, g_gcHide == 1) ? 1 : 0, "menu.hidegamecursor", o, n);
+}
+// 0.23.66 (CUR3): the row "Game pointer only with mouse / keyboard" - on = 2, off = 0 (as the game does)
+void ValGameCursorDevice(char *o, size_t n) {
+    if (!g_gcPlaced && !g_gcDrawPlaced) { Out(o, n, "off - %s / %s", g_gcWhy, g_gcDrawWhy); return; }
+    Out(o, n, "%d ([Menu] HideGameCursor %ld; last device %s, pad hides %ld)", g_gcHide == 2 ? 1 : 0,
+        static_cast<LONG>(g_gcHide), GlDeviceName(g_glDevice), static_cast<LONG>(g_gcDevHides));
+}
+bool RunGameCursorDevice(const char *arg, char *o, size_t n) {
+    return GcSetMode(BoolArg(arg, g_gcHide == 2) ? 2 : 0, "menu.gamecursordevice", o, n);
 }
 const char *GcRowWhy() { return g_gcPlaced || g_gcDrawPlaced ? "" : g_gcWhy; }   // CUR2: either way places it
 // ---- end of 0.23.29 menu.hidegamecursor ----
+
+// ---- 0.23.66 (TMB1) view.clean: a clean picture for a video (workspace docs\Trailer-Plan-1212.md section 3.3) ----
+// The closed bar line ("Debug: 10 on"), the flight hint and a few more had no live switch - only INI keys read at the
+// start. view.clean 1 draws nothing of TruMenu in the picture: Render (Present) skips every label, box, debug view,
+// overlay / log / sound / perf / memory line, hint, loading bar and toast; the bar's closed line (QuickWantsDraw), the
+// game's blue pointer (GcHideNow) and the Windows cursor over the picture (WM_SETCURSOR) go too. What the owner opens
+// himself (big menu, ring, open bar) still draws. Nothing is switched off: every switch keeps its state, view.clean 0
+// shows all of it again as before. Session only (kTmSession) - no INI key, nothing written; the module ticks run on.
+volatile LONG g_viewCleanFrames = 0;         // Presents drawn clean so far (render thread)
+void ValViewClean(char *o, size_t n) {
+    Out(o, n, "%ld (frames drawn clean since the last switch-on: %ld)", static_cast<LONG>(g_viewClean),
+        static_cast<LONG>(g_viewCleanFrames));
+}
+bool RunViewClean(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_viewClean != 0);
+    const LONG before = InterlockedExchange(&g_viewClean, on ? 1 : 0);
+    if (on && !before) InterlockedExchange(&g_viewCleanFrames, 0);
+    Log(1, "view.clean %d (src=%s): %s", on ? 1 : 0, ShotSource("view.clean"),
+        on ? "nothing of TruMenu drawn but the menu / ring / open bar; blue pointer and Windows cursor hidden; every "
+             "switch keeps its state" : "TruMenu's drawing as set again (no switch was changed)");
+    Out(o, n, "view.clean %d", on ? 1 : 0);
+    return true;
+}
+// ---- end of 0.23.66 view.clean ----
 
 // ---- 0.21.4 hall02 counter (Lukas live 2026-11-07, docs\Befund-Hall02-Zaehler-Drift-0711.md E2 / E5) ----
 // Report docs\Befund-TruMenu-0214-0711.md; every byte check of this section is pinned in work\asi\menu0214\
@@ -42838,7 +42903,7 @@ void ShotCapture(IDirect3DDevice9 *device, const ShotReq &r) {
 // clean shot waits this Present. With the switch off and the sites placed, a clean request forces the hiding (600 ms,
 // renewed while it waits) for kGcShotFrames Presents, so the scripts have run with it before the capture.
 bool GcShotHold() {
-    if (!g_gcPlaced || g_gcHide) return false;
+    if (!g_gcPlaced || g_gcHide == 1) return false;   // 0.23.66 (CUR3): mode 2 may draw it now (keyboard / mouse)
     bool clean = false;
     EnterCriticalSection(&g_shotLock);
     for (int i = 0; i < g_shotQueueCount && !clean; ++i) clean = !g_shotQueue[i].ui;
@@ -52253,6 +52318,11 @@ const Item kItems[] = {
                             "answer waits for the copy (2 s)", false, ValShot, RunShotSave},
     {"shot.status", "info", "0.10.5: [Shot] options, folder, shots written / failed / refused, last file and last error",
      false, ValShot, nullptr},
+    {"view.clean", "bool", "0.23.66 (TMB1) 1|0: a clean picture for a video - nothing of TruMenu drawn (labels, boxes, "
+                           "debug view, the closed bar line 'Debug: n on', flight hint, overlay / log / sound / perf / "
+                           "memory lines, hints, loading bar, toasts), the game's blue pointer and the Windows cursor "
+                           "hidden; the menu, the ring and the open bar still draw. No switch changes, 0 = all as before; "
+                           "session only, nothing written", false, ValViewClean, RunViewClean, kTmSession},
     {"claude.mark", "action", "0.10.5 <now|good|bug|gfx|sound|stutter>: TruMenu.log line 'claude.mark <kind>: <time> unit= "
                               "pos= step= shot= src=' + a clean shot named <kind> (ring level Claude; [Shot] Hotkey = "
                               "now)", false, ValMarks, RunClaudeMark},
@@ -53372,9 +53442,15 @@ const Item kItems[] = {
                                 "loading ([Cursor] line on each change)", false, ValHideCursor, RunHideCursor},
     {"menu.hidegamecursor", "bool", "0.23.29 (CUR1) 1|0: the game's own UI mouse pointer (the blue arrow of its menu "
                                     "scripts) not drawn - the scripts see no mouse, the menus' hover / click code keeps "
-                                    "it ([Menu] HideGameCursor, default 1, kept in TruMenu.ini; HideGameCursorWay bits); "
-                                    "shot.save clean hides it for the picture either way", false, ValHideGameCursor,
+                                    "it ([Menu] HideGameCursor, kept in TruMenu.ini; HideGameCursorWay bits); "
+                                    "shot.save clean hides it for the picture either way; 0.23.66 (CUR3): 2 or 'device' "
+                                    "= follows the input device (menu.gamecursordevice)", false, ValHideGameCursor,
      RunHideGameCursor},
+    {"menu.gamecursordevice", "bool", "0.23.66 (CUR3) 1|0: the game's UI pointer follows the last used input device "
+                                      "([Menu] HideGameCursor 2, the default) - hidden while the pad is in use and "
+                                      "before any input, drawn again at once when the mouse moves or a key is pressed "
+                                      "(the device of the 0.22.30 glyphs, also tracked with DeviceGlyphs 0); 0 = as the "
+                                      "game does (HideGameCursor 0)", false, ValGameCursorDevice, RunGameCursorDevice},
     {"menu.noattract", "bool", "0.22.20 1|0 ([Menu] NoAttract, kept in TruMenu.ini): no teaser video (attract mode) after "
                                "the idle time in the main menu - the AttractTimer clock (generalbank script 60) is held "
                                "at 0 through the clock update slot 0x84584c, the background stays; no argument = report",
@@ -55819,6 +55895,7 @@ const char *RadialWhy(const RadItem &e) {
     if ((!_stricmp(id, "arena.load") || !_stricmp(id, "arena.unload")) && !QlCheck()) return g_qlWhy;   // 0.22.33
     if ((!_stricmp(id, "fix.hall02") || !_stricmp(id, "thrall.scriptval")) && !g_h2Ok) return g_h2Why;   // 0.21.4
     if (!_stricmp(id, "menu.hidegamecursor") && !g_gcPlaced && !g_gcDrawPlaced) return GcRowWhy();   // CUR1, CUR2
+    if (!_stricmp(id, "menu.gamecursordevice") && !g_gcPlaced && !g_gcDrawPlaced) return GcRowWhy();   // CUR3
     if (!_strnicmp(id, "arachno.", 8) || !_strnicmp(id, "cam.", 4)) {   // 0.21: byte checks of the part
         const char *m21Why = M21RadWhy(id);
         if (m21Why[0]) return m21Why;
@@ -58165,6 +58242,8 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Fotos", "Shots", "-", "fig_shots", kQbGroup, -1, kQcNone, 0, kQbGrey, 0},
     {"Foto mit UI", "Shot with UI", "shot.save", "ui", kQbAction, -1, kQcNone, 0, kQbGrey, 0},
     {"Foto sauber", "Clean shot", "shot.save", "clean", kQbAction, -1, kQcNone, 0, kQbGrey, 0},
+    {"Sauberes Bild (Video: nichts von TruMenu)", "Clean picture (video: nothing of TruMenu)", "view.clean", "", kQbBool,
+     -1, kQcNone, 0, kQbGrey, 0},            // 0.23.66 (TMB1)
     // 0.22.33 (group K, F1 / Q78): photo mode = the game's FreeCamera + world pause + HUD off
     {"Foto-Modus an (Freikamera)", "Photo mode on (free camera)", "photo.on", "", kQbAction, -1, kQcNone, 0, kQbPlayer, 0},
     {"Foto-Modus: Foto", "Photo mode: shot", "photo.shot", "", kQbAction, -1, kQcNone, 0, kQbGrey, 0},
@@ -59520,6 +59599,8 @@ const QbRow kQbTm[] = {
     {"Mauszeiger aus", "Mouse cursor off", "menu.hidecursor", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},   // 0.21.1
     {"Spiel-Mauszeiger aus (blauer Pfeil)", "Game pointer off (blue arrow)", "menu.hidegamecursor", "", kQbBool, -1,
      kQcNone, 0, kQbGrey, 0},                // 0.23.29 (CUR1)
+    {"Spiel-Mauszeiger nur bei Maus / Tastatur", "Game pointer only with mouse / keyboard", "menu.gamecursordevice", "",
+     kQbBool, -1, kQcNone, 0, kQbGrey, 0},   // 0.23.66 (CUR3)
     {"Schnellschalter (offen)", "Quick bar (open)", "quick.open", "", kQbBool, -1, kQcNone, 0, kQbGrey, 0},
     {"Spiel anhalten, solange das Men\303\274 offen ist", "Pause the game while the menu is open", "menu.pausegame", "",
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},
@@ -59776,6 +59857,8 @@ const QbHelp kQbHelp[] = {
     {"menu.hidecursor", "", "Kein Mauszeiger \303\274ber dem Spielbild|No mouse cursor over the game picture"},
     {"menu.hidegamecursor", "", "Kein blauer Zeiger des Spiels (Bilder, Pad-Spiel)|No blue game pointer (pictures, pad "
                                 "play)"},   // 0.23.29 (CUR1)
+    {"menu.gamecursordevice", "", "Blauer Zeiger nur bei Maus / Tastatur, bei Pad weg|Blue pointer with mouse / keyboard "
+                                  "only, gone on pad"},   // 0.23.66 (CUR3)
     {"menu.noattract", "", "Kein Teaser-Video nach Leerlauf im Hauptmen\303\274|No teaser video after idle in the main "
                            "menu"},   // 0.22.20
     {"menu.attracttimer", "", "Zeit bis zum Teaser im Hauptmen\303\274 - blinkt beim Alarm|Time to the teaser in the main "
@@ -59903,6 +59986,7 @@ const QbHelp kQbHelp[] = {
     {"snd.hooks", "", "Quellen-Hooks V1 / E1: an / aus, Z\303\244hler|Source hooks V1 / E1: on / off, counters"},
     {"shot.save", "*", "Foto jetzt; Taste F11 ([Shot] Hotkey) = Marke + Foto|Shot now; key F11 ([Shot] Hotkey) = mark + "
                        "shot"},
+    {"view.clean", "", "Nichts von TruMenu im Bild, 0 = alles wie vorher|Nothing of TruMenu in the picture, 0 = as before"},
     {"level.load", "*", "Hauptmen\303\274: Missionsstart; im Level: Sicherung + laden|Main menu: mission start; in a level: "
                         "backup + load"},   // 0.22.50 D
     // 0.21.11 page Rettung (the rows with "..." open the quick command line: type the argument, A runs it)
@@ -62787,7 +62871,7 @@ void QuickTick() {
 // the closed line ([Quick] ShowClosed) only with the debug view enabled and in a level; the open bar always
 bool QuickWantsDraw() {
     if (!g_qbEnabled) return false;
-    return g_qbOpen || (g_qbShowClosed && g_debugEnabled && InLevel());
+    return g_qbOpen || (!g_viewClean && g_qbShowClosed && g_debugEnabled && InLevel());   // TMB1: view.clean
 }
 
 bool QbFootHint(int page, int sel, bool de, char *o, size_t n);   // 0.21.6, section "0.21.6 costumes"
@@ -86943,6 +87027,10 @@ void Render(IDirect3DDevice9 *device) {
     bool (*const pfPresent)(void *) = g_perfPresent;   // 0.23.59 (PERF1): module Perf's second tick + overlay line
     void (*const pfDrawFn)() = g_perfDraw;
     const bool pfDraw = pfPresent && pfPresent(device) && pfDrawFn;
+    // 0.23.66 (TMB1) view.clean: the module ticks above have run; only what the owner opens (menu, ring, open bar) draws
+    const bool clean = g_viewClean != 0;
+    if (clean) InterlockedIncrement(&g_viewCleanFrames);
+    if (clean && !g_menuOpen && !g_radOpen && !quickDraw) return;
     if (!loadDraw && !toastDraw && !chDraw && !pfDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
         !mvDraw && !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4):
@@ -86981,45 +87069,51 @@ void Render(IDirect3DDevice9 *device) {
     TraceBegin();                                // 0.8.1 input trace: this frame's record + the edges so far
     FeedGamepad(io);
     ImGui::NewFrame();
-    if (ArWantsDraw()) ArDrawPictures(device);   // 0.21 spider pictures (background draw list, under every label)
-    if (g_drawMarkup) DrawMarkup();
-    if (g_cslOn) DrawSonarCp();                  // 0.22.69 (B4 2) checkpoint labels in map-only sonar units
-    if (g_lblOn) DrawLabels();                   // 0.13 Thrall-Labels (foreground draw list)
-    if (g_shOn) DrawShaderLabels();              // 0.21.7 shader labels (terrain batches: file vs live status)
-    if (g_lcLabels) DrawLightCut();              // 0.22.10 light cut: summary line + labels at dropped lights
-    if (g_epOn) DrawEnemyPanel();                // 0.22.11 Gegneranzeige (right edge)
-    if (g_fbOn) DrawFallBox();                   // 0.22.59 (R1 point 7b) fall height box (bottom left)
-    if (g_pbOn) DrawPowerBox();                  // 0.22.71 (B6 M12) shadow power box (top right)
-    if (b7Draw) DrawB7();                        // 0.22.72 (B7 M21 / M24) input overlay (bottom left), guard notice
-    if (g_nlOn) DrawNavLabels();                 // 0.21.7 navmesh labels (areas of the drawn layers + legend)
-    // 0.14 debug view; 0.22.56 notes; 0.22.59 hints; 0.22.60 arcs
-    const bool dvArcs = (g_mdArcs && (g_mdArcN || g_mdTrailN)) || (g_thOn && ThReady()) ||   // 0.22.61: + Thor areas
-                        (g_jpOn && g_jpShowOn);                                              // 0.22.62: + jump preview
-    const bool dvHit = g_htOn && g_ubOk;     // 0.22.78 (B3 M41): hit target markers, default on
-    if (DvAnyOn() || g_ntAlways || (g_pzHints && g_pzInfoHints) || dvArcs || g_kiPlates || dvHit) DrawDebugView();
-    // 0.21.7 uber labels (gates / platforms: state + time left); 0.22.42 (W3): after the debug view - they avoid its
-    // labels and join a label of the same instance instead of covering it
-    if (g_ubOn) DrawUberLabels();
-    if (g_dvOn[kDvLegend]) DrawDebugLegend();    // 0.14 legend (foreground, top right)
-    if (quickDraw) DrawQuick();                  // 0.17 quick-toggle bar (foreground, left edge)
+    if (!clean) {                                // 0.23.66 (TMB1) view.clean: no label, box or debug view of ours
+        if (ArWantsDraw()) ArDrawPictures(device);   // 0.21 spider pictures (background draw list, under every label)
+        if (g_drawMarkup) DrawMarkup();
+        if (g_cslOn) DrawSonarCp();              // 0.22.69 (B4 2) checkpoint labels in map-only sonar units
+        if (g_lblOn) DrawLabels();               // 0.13 Thrall-Labels (foreground draw list)
+        if (g_shOn) DrawShaderLabels();          // 0.21.7 shader labels (terrain batches: file vs live status)
+        if (g_lcLabels) DrawLightCut();          // 0.22.10 light cut: summary line + labels at dropped lights
+        if (g_epOn) DrawEnemyPanel();            // 0.22.11 Gegneranzeige (right edge)
+        if (g_fbOn) DrawFallBox();               // 0.22.59 (R1 point 7b) fall height box (bottom left)
+        if (g_pbOn) DrawPowerBox();              // 0.22.71 (B6 M12) shadow power box (top right)
+        if (b7Draw) DrawB7();                    // 0.22.72 (B7 M21 / M24) input overlay (bottom left), guard notice
+        if (g_nlOn) DrawNavLabels();             // 0.21.7 navmesh labels (areas of the drawn layers + legend)
+        // 0.14 debug view; 0.22.56 notes; 0.22.59 hints; 0.22.60 arcs
+        const bool dvArcs = (g_mdArcs && (g_mdArcN || g_mdTrailN)) || (g_thOn && ThReady()) ||   // 0.22.61: + Thor
+                            (g_jpOn && g_jpShowOn);                                              // 0.22.62: + jump preview
+        const bool dvHit = g_htOn && g_ubOk;     // 0.22.78 (B3 M41): hit target markers, default on
+        if (DvAnyOn() || g_ntAlways || (g_pzHints && g_pzInfoHints) || dvArcs || g_kiPlates || dvHit) DrawDebugView();
+        // 0.21.7 uber labels (gates / platforms: state + time left); 0.22.42 (W3): after the debug view - they avoid its
+        // labels and join a label of the same instance instead of covering it
+        if (g_ubOn) DrawUberLabels();
+        if (g_dvOn[kDvLegend]) DrawDebugLegend();   // 0.14 legend (foreground, top right)
+    }
+    if (quickDraw) DrawQuick();                 // 0.17 quick-toggle bar (foreground, left edge)
     if (quickDraw && g_qcOpen && !g_menuOpen) DrawQuickCmd();   // 0.21.6 quick command line (right of the bar)
-    if (g_overlay) DrawOverlay();
-    if (g_logOverlay) DrawLogOverlay();
-    if (g_guardOverlay) DrawGuardOverlay();
-    if (g_snOn) DrawSoundList();                 // 0.20.1 sound list ([Sound] Position, default bottom left)
-    if (mvDraw) mvDrawFn(device);                // 0.23.46 (MEMO1): module Mem's window ([Mem] ViewPosition corner)
-    if (pfDraw) pfDrawFn();                      // 0.23.59 (PERF1): module Perf's overlay line ([Perf] OverlayPosition)
-    if (flowDraw) DrawFlowOverlay();             // 0.11
-    if (flightHint) DrawFlightHint();            // 0.21.6: after the sound list / flow line (it keeps above them)
-    if (cnBadge) DrawCnBadge();                  // 0.22.1: "|| Szene angehalten" top centre
-    if (hintCd) DrawHintCountdown();             // 0.23.24 (HN4): "Hinweis: noch 4.2 s" + bar, top centre below it
-    if (chDraw) chDrawFn();                      // 0.23.51 (CSK1): hold-B circle (bottom right)
-    if (ntDraw) DrawNt();                        // 0.22.21: teaser timer line ([Menu] AttractTimerPosition corner)
-    if (atDraw) DrawAt(ntDraw);                  // 0.22.39: attract icon top right (below the timer box when that is tr)
-    if (loadDraw) loadDrawFn();                  // 0.23.41 (LDB1): the loading bar (module Loading), below the menu
+    if (!clean) {                                // 0.23.66 (TMB1) view.clean: no line, box, hint or bar of ours
+        if (g_overlay) DrawOverlay();
+        if (g_logOverlay) DrawLogOverlay();
+        if (g_guardOverlay) DrawGuardOverlay();
+        if (g_snOn) DrawSoundList();             // 0.20.1 sound list ([Sound] Position, default bottom left)
+        if (mvDraw) mvDrawFn(device);            // 0.23.46 (MEMO1): module Mem's window ([Mem] ViewPosition corner)
+        if (pfDraw) pfDrawFn();                  // 0.23.59 (PERF1): module Perf's overlay line ([Perf] OverlayPosition)
+        if (flowDraw) DrawFlowOverlay();         // 0.11
+        if (flightHint) DrawFlightHint();        // 0.21.6: after the sound list / flow line (it keeps above them)
+        if (cnBadge) DrawCnBadge();              // 0.22.1: "|| Szene angehalten" top centre
+        if (hintCd) DrawHintCountdown();         // 0.23.24 (HN4): "Hinweis: noch 4.2 s" + bar, top centre below it
+        if (chDraw) chDrawFn();                  // 0.23.51 (CSK1): hold-B circle (bottom right)
+        if (ntDraw) DrawNt();                    // 0.22.21: teaser timer line ([Menu] AttractTimerPosition corner)
+        if (atDraw) DrawAt(ntDraw);              // 0.22.39: attract icon top right (below the timer box when that is tr)
+        if (loadDraw) loadDrawFn();              // 0.23.41 (LDB1): the loading bar (module Loading), below the menu
+    }
     if (g_menuOpen) DrawMenu();
     if (g_menuOpen) TraceEnd();
-    if (toastDraw) DrawToast(device);            // 0.22.80 (ER0): foreground draw list, above the menu
+    if (!clean) {                                // 0.23.66 (TMB1) view.clean: no toast either
+        if (toastDraw) DrawToast(device);        // 0.22.80 (ER0): foreground draw list, above the menu
+    }
     if (g_radOpen && !g_menuOpen) DrawRadial();  // 0.10: foreground draw list, no ImGui window
     // 0.7.1: g_oskOpen is kept on close (owner decision 2026-11-02: the keyboard comes back with the menu when it was
     // open at the last close - in 0.7 only by chance, when Render returned before this line)
@@ -87464,7 +87558,8 @@ void ReadOptions(const char *dir) {
     // 0.7
     g_freeMouse = OptInt(ini, "Menu", "FreeMouse");
     g_hideCursor = OptInt(ini, "Menu", "HideCursor") ? 1 : 0;   // 0.21.1
-    g_gcHide = OptInt(ini, "Menu", "HideGameCursor") ? 1 : 0;   // 0.23.29 (CUR1), default 1
+    const int gcMode = OptInt(ini, "Menu", "HideGameCursor");   // 0.23.29 (CUR1); 0.23.66 (CUR3): 0 / 1 / 2, default 2
+    g_gcHide = gcMode == 2 ? 2 : gcMode ? 1 : 0;
     g_gcWay = OptInt(ini, "Menu", "HideGameCursorWay") & 3;     // 0.23.29: bits 1 | 2, default 3; CUR2: 0 = scripts
                                                                 // keep the real mouse, only the draw is skipped
     g_gcHoverSel = OptInt(ini, "Menu", "MouseHoverSelects") ? 1 : 0;   // CUR2, default 1
