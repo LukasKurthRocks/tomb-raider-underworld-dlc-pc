@@ -7436,7 +7436,10 @@ def check_02255():
         problems.append('TruMenu.cpp: cp.jump must end with cheat.flight 0 ifon when flight was off')
     # ---- (4) costume 857
     cb = fn_body(src, 'bool CosBlocked(')
-    for want in ('"doppelganger_casual"', 'ReadDword(0x00fadb58, &tracker)', 'ReadByte(tracker + 0x1244, &dg) && dg) return false;'):
+    # 0.23.62 (CST2): the flag read may sit in CosDoppelLevel (flag or DLC 2 unit), see check_cst2
+    flag = ('ReadDword(0x00fadb58, &tracker)', 'ReadByte(tracker + 0x1244, &dg) && dg) return false;')
+    wants = ('"doppelganger_casual"',) + (('if (CosDoppelLevel()) return false;',) if 'CosDoppelLevel()' in cb else flag)
+    for want in wants:
         if want not in cb: problems.append('TruMenu.cpp: CosBlocked lacks %s' % want)
     sc = re.sub(r'//[^\n]*', '', fn_body(src, 'bool SwitchCostume('))
     if not 0 <= sc.find('CosBlocked(target,') < sc.find('reinterpret_cast<VoidFn>(kCostumeSwitch)()'):
@@ -14740,6 +14743,72 @@ def check_perf3():
                      'counters in the [Perf] line; README T1 - T4)'
 
 
+def check_cst2():
+    """0.23.62 (CST2, workspace docs/Befund-CST2-1112.md): costume switch in DLC 2 and the doppelganger flag.
+    1 kVersion starts with 0.23.62 CST2 and keeps the 0.23.61 PERF3 part.
+    2 CosDoppelLevel = flag or DLC 2 unit (unit default lara_doppelganger); CosRedirect and CosBlocked use it.
+    3 SwitchCostume says "no shadow power" for another body in a DLC 2 unit (CosDlc2BodyNote) before 0x6f0a90.
+    4 B5CosTick logs the flag after the costume reload (CosReloadFlagLine: "doppelganger flag restored").
+    5 module Costume: TmPlayerBody (declared in TruMenu_Module.h) widens the intro test; BeforeRestart with the doppelganger
+      = IntroReset mode 1 (not skipped); the guard runs with the doppelganger too.
+    6 README section 0.23.62 with TO TEST CST2 T1 - T4."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.62 (build CST2' not in ver and '0.23.62 CST2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.62 (build CST2" or keep its part')
+    if '0.23.61 PERF3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.61 PERF3 part')
+    core = open(CPP, encoding='utf-8').read()
+    unit = fn_body(core, 'bool CosDoppelUnit(')
+    if 'UnitDefaultCostume(&unit)' not in unit or '!_stricmp(name, "lara_doppelganger")' not in unit:
+        problems.append('TruMenu.cpp: CosDoppelUnit must test the unit default costume against lara_doppelganger')
+    if 'bool CosDoppelLevel() { return CosDoppelFlag() || CosDoppelUnit(); }' not in core:
+        problems.append('TruMenu.cpp: CosDoppelLevel must be the flag or the DLC 2 unit')
+    if 'if (!CosIsDoppel(id) || CosDoppelLevel() || (g_dgLive && DgOk())) return 0;' not in fn_body(core, 'int CosRedirect('):
+        problems.append('TruMenu.cpp: CosRedirect must keep the real 857 in a DLC 2 unit (CosDoppelLevel)')
+    sc = re.sub(r'//[^\n]*', '', fn_body(core, 'bool SwitchCostume('))
+    if not 0 <= sc.find('CosDlc2BodyNote(clone > 0 ? clone : target, note, sizeof(note));') < \
+            sc.find('reinterpret_cast<VoidFn>(kCostumeSwitch)()'):
+        problems.append('TruMenu.cpp: SwitchCostume must call CosDlc2BodyNote before 0x6f0a90')
+    note = fn_body(core, 'void CosDlc2BodyNote(')
+    if 'if (id <= 0 || CosIsDoppel(id) || !CosDoppelUnit()) return;' not in note:
+        problems.append('TruMenu.cpp: CosDlc2BodyNote must speak only for another body in a DLC 2 unit')
+    line = fn_body(core, 'void CosReloadFlagLine(')
+    for need in ('if (!CosDoppelUnit()) return;', 'costume reload: doppelganger flag restored (',
+                 'ReadByte(tracker + 0x1244, &dg)', 'if (read && dg) {'):
+        if need not in line: problems.append('TruMenu.cpp: CosReloadFlagLine must hold %r' % need)
+    tick = fn_body(core, 'void B5CosTick(')
+    if not 0 <= tick.find('CosReloadFlagLine(player, cur);') < tick.find('B5StaleLine("after the reload"'):
+        problems.append('TruMenu.cpp: B5CosTick must log the flag after the reload (CosReloadFlagLine)')
+    body = fn_body(core, 'bool TmPlayerBody(')
+    if 'TypeRecord(i, rec, sizeof(rec), &player)' not in body or 'return player;' not in body:
+        problems.append('TruMenu.cpp: TmPlayerBody must take the first type record of the name (player f2)')
+    folder = os.path.dirname(CPP)
+    head = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'bool TmPlayerBody(int id);' not in head:
+        problems.append('TruMenu_Module.h: TmPlayerBody missing (CST2)')
+    cos = open(os.path.join(folder, 'TruMenu_Costume.cpp'), encoding='utf-8').read()
+    if 'if (!InPlayerList(obj) && !TmPlayerBody(obj)) return false;' not in fn_body(cos, 'bool IntroResetOne('):
+        problems.append('TruMenu_Costume.cpp: IntroResetOne must accept a player body outside the player list (CST2)')
+    br = fn_body(cos, 'void BeforeRestart(')
+    if 'const int r = IntroReset(what, 1);' not in br or 'no intro reset' in br:
+        problems.append('TruMenu_Costume.cpp: BeforeRestart must run IntroReset mode 1 while the doppelganger plays (CST2)')
+    if 'CosDoppelFlag()' in fn_body(cos, 'void CostumeTick('):
+        problems.append('TruMenu_Costume.cpp: the guard must run while the doppelganger plays too (CST2)')
+    if any(v == '0.23.62' for v, _a, _r in KOPTS_CHANGES):
+        problems.append('KOPTS_CHANGES: 0.23.62 adds no INI key')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.62 - CST2' not in readme or '\n### TO TEST 0.23.62' not in readme:
+        problems.append('README.md: section "## 0.23.62 - CST2 ..." with "### TO TEST 0.23.62" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.62', '\n## ')
+        for k in range(1, 5):
+            if 'CST2 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.62 must name CST2 T%d' % k)
+    return problems, 'CST2 (DLC 2 unit = doppelganger level, real 857 on the way back, intro reset of 1031 / mode 1 with ' \
+                     'the doppelganger, flag line after the costume reload; README T1 - T4)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -16819,6 +16888,10 @@ def main(argv):
     for p in cproblemsperf3: print('QPERF3 %s' % p)
     if not cproblemsperf3: print('ok: 0.23.61 %s' % csummaryperf3)
     problems += cproblemsperf3
+    cproblemscst2, csummarycst2 = check_cst2()   # 0.23.62 (CST2)
+    for p in cproblemscst2: print('QCST2 %s' % p)
+    if not cproblemscst2: print('ok: 0.23.62 %s' % csummarycst2)
+    problems += cproblemscst2
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

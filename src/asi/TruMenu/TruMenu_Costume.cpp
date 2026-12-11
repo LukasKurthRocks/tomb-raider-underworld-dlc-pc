@@ -26,8 +26,11 @@
 //                pointer, compound / array members) -> the old way: checkpoint reload, now with IntroReset.
 // Not here (stays in TruMenu.cpp for now): costume.set / next / list / choose*, the live switch SwitchCostume, K1
 // (checkpoint costume keep), B5 (switch + reload: B5AfterSwitch, B5CosTick, B5StaleScan), DoppelLive. Core hooks:
-// TmModule::beforeRestart (RunCpReload) and TmModule::liveRepair (B5AfterSwitch). DLC 2 with the doppelganger playing
-// stays out (857 / 1031 and their reload are untested; TruDlc2Player CostumeResetIntoDlc2 handles DLC 2 entry).
+// TmModule::beforeRestart (RunCpReload) and TmModule::liveRepair (B5AfterSwitch). DLC 2 with the doppelganger playing:
+// up to 0.23.61 left out; 0.23.62 (CST2, workspace docs\Befund-CST2-1112.md) resets there only intros with another
+// costume than the worn one (mode 1, before a restart and in the guard), and a placed player body that is no
+// player-list id (1031 dlc_doppel_costume_a) counts as a player intro (TmPlayerBody). TruDlc2Player
+// CostumeResetIntoDlc2 handles DLC 2 entry.
 #include "TruMenu_Module.h"
 #include <stdlib.h>
 #include <string.h>
@@ -164,7 +167,10 @@ bool IntroResetOne(DWORD entry, DWORD intro, DWORD index, DWORD player, DWORD cu
     if (!ReadWord(intro + 0x50, &obj) || !ReadDword(intro + 0x58, &id)) return false;
     if (id != 0xffffffffUL || obj == player || !obj) return false;    // only intros the placement rewrote
     if (mode == 1 && obj == cur) return false;                        // the guard: still the worn costume
-    if (!InPlayerList(obj)) return false;
+    // 0.23.62 (CST2): or another player body - 1031 dlc_doppel_costume_a is no player-list id, so after its placement
+    // (DLC 2, R4 2026-12-10 23:36) the intro held 1031 and a way back to 857 would find neither 36 nor 857 (fatal box
+    // 0x855138); the unit dump 0x5c1900 skips only [0xe7f1c4] and list ids, so 36 there is the symmetric state again
+    if (!InPlayerList(obj) && !TmPlayerBody(obj)) return false;
     const WORD want = static_cast<WORD>(player);
     if (!WriteBytes(intro + 0x50, &want, sizeof(want))) {
         Log(0, "[Costume] player intro reset (%s): write at 0x%08lx FAILED", why, intro + 0x50);
@@ -396,7 +402,14 @@ bool LiveRepair(const char *what, DWORD oldPlayer, DWORD oldSo, DWORD newPlayer,
 
 // ---- hooks ----
 void BeforeRestart(const char *what) {        // core: RunCpReload, just before 0x80000 (game thread)
-    if (CosDoppelFlag()) { Log(1, "[Costume] %s: doppelganger plays - no intro reset", what); return; }
+    // 0.23.62 (CST2): the doppelganger plays - only intros with another costume than the worn one (mode 1: none in a
+    // plain DLC 2 reload, as up to 0.23.61; after a switch back 1031 -> 857 the intro that holds 1031)
+    if (CosDoppelFlag()) {
+        const int r = IntroReset(what, 1);
+        if (r <= 0) Log(1, "[Costume] %s: doppelganger plays - no intro with another costume, nothing reset", what);
+        HoldWorn(what);
+        return;
+    }
     IntroReset(what, 0);
     HoldWorn(what);
 }
@@ -405,7 +418,8 @@ void CostumeTick() {                           // once per game frame (module on
     if (now - g_cf.guardAt < 1000) return;
     g_cf.guardAt = now;
     DWORD state = 0;
-    if (!ReadDword(kMainState, &state) || state != 1 || !Rd(kPlayerPtr) || CosDoppelFlag()) return;
+    // 0.23.62 (CST2): also while the doppelganger plays (mode 1 leaves the worn costume's intro alone)
+    if (!ReadDword(kMainState, &state) || state != 1 || !Rd(kPlayerPtr)) return;
     if (g_introGuard) IntroReset("guard", 1);   // a death after a live switch takes the same placement path
     HoldWorn("guard");
 }

@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.61 (build PERF3 2026-12-11, sound tick after a death: W7Readable kept one "
+const char *const kVersion = "TruMenu 0.23.62 (build CST2 2026-12-11, costume switch in DLC 2: the doppelganger flag "
+    "lives in the game tracker every player birth builds anew, so a switch to dlc_doppel_costume_a (type record 31, base "
+    "init on PC and TU) clears it - as on the TU, no shadow power in that body; the way back costume.set "
+    "doppelganger_casual now takes the real 857 in a DLC 2 unit (the unit default lara_doppelganger, not the flag) and "
+    "its reload resets the intro that holds 1031 (a player body outside the player list); line 'costume reload: "
+    "doppelganger flag restored' after the reload; before: "
+    "0.23.61 PERF3 2026-12-11, sound tick after a death: W7Readable kept one "
     "readable memory range per thread, and VirtualQuery scans every page to the end of its run (measured 0.4 - 1.8 ms "
     "per call in a 256 MB heap) - a voice walk whose object links change regions asked it for every link; now 8 ranges "
     "per thread widened to their allocation ([Sound] ReadCache, live; 0 = the one range of 0.22.92); SnTick's parts as "
@@ -4186,6 +4192,16 @@ bool TypeRecord(int index, char *name, size_t size, bool *player) {
     *player = f2 == kPlayerF2;
     return true;
 }
+// 0.23.62 (CST2, module Costume): the object is a player body - the first type record with its name (as tru+0x1bf0e0)
+// has the player's f2 (also dlc_doppel_costume_a..d, which are not in the player list [[0xe7ee50]+4])
+bool TmPlayerBody(int id) {
+    char obj[64], rec[64];
+    if (id <= 0 || !ObjectName(id, obj, sizeof(obj))) return false;
+    bool player = false;
+    for (int i = 0; TypeRecord(i, rec, sizeof(rec), &player); ++i)
+        if (!_stricmp(rec, obj)) return player;
+    return false;
+}
 
 // type of an object name as tru+0x1bf0e0: the first record with that name, -1 if none
 int TypeIndexOf(const char *name) {
@@ -6242,6 +6258,19 @@ bool CosDoppelFlag() {
     BYTE dg = 0;
     return ReadDword(0x00fadb58, &tracker) && tracker && ReadByte(tracker + 0x1244, &dg) && dg;
 }
+// 0.23.62 (CST2, live 2026-12-10 23:36 JMP68 R4, workspace docs\Befund-CST2-1112.md): the flag is no level test. It lives
+// in the game tracker that every player birth builds anew (base init 0x721f80 -> 0x722445 -> constructor 0x71c2d0 =
+// memset; TU 0x82412ca0 -> 0x82413878), and only the doppelganger_casual record sets it again (DoppelgangerInit, TU
+// 0x82412c48 / 0x82412c84). A live switch to any other body clears it - dlc_doppel_costume_a is type record 31 with the
+// base init on PC (0x8abd8c) and TU (0x8275b19c) alike. A doppelganger level = a DLC 2 unit: its default costume (unit
+// data +0x70 -> +0x294, the level load's fallback 0x5de379) is lara_doppelganger (TruDlc2Player's CostumeReset test).
+bool CosDoppelUnit() {
+    DWORD unit = 0;
+    char name[64];
+    const int def = UnitDefaultCostume(&unit);
+    return def > 0 && ObjectName(def, name, sizeof(name)) && !_stricmp(name, "lara_doppelganger");
+}
+bool CosDoppelLevel() { return CosDoppelFlag() || CosDoppelUnit(); }
 // the clone's object id by name (again only when the object name table moved: ObjectId walks ~1000 names), 0 = none
 int CosDoppelClone() {
     static volatile LONG names = 1, id = 0;
@@ -6254,8 +6283,10 @@ int CosDoppelClone() {
     return static_cast<int>(id);
 }
 // fix A: the id a live switch to id really takes (the clone), 0 = no redirect (no 857, DLC 2 setup, or option B)
+// 0.23.62 (CST2): "DLC 2 setup" = CosDoppelLevel (the unit), not the flag alone - after a switch to the clone in DLC 2
+// the flag is 0 and the way back to 857 went to the clone again ("already worn")
 int CosRedirect(int id) {
-    if (!CosIsDoppel(id) || CosDoppelFlag() || (g_dgLive && DgOk())) return 0;
+    if (!CosIsDoppel(id) || CosDoppelLevel() || (g_dgLive && DgOk())) return 0;
     return CosDoppelClone();
 }
 int CosOffered(WORD id);                     // 0.21.7, bar page Kostueme (below)
@@ -6263,9 +6294,8 @@ bool CosValidCall(WORD id);                  // 0.21.7, same section (game threa
 bool CosBlocked(int id, bool de, char *o, size_t n) {
     char name[64];
     if (id <= 0 || !ObjectName(id, name, sizeof(name)) || _stricmp(name, "doppelganger_casual")) return false;
-    DWORD tracker = 0, now = 0;
-    BYTE dg = 0;
-    if (ReadDword(0x00fadb58, &tracker) && tracker && ReadByte(tracker + 0x1244, &dg) && dg) return false;
+    DWORD now = 0;
+    if (CosDoppelLevel()) return false;      // 0.23.62 (CST2): the DLC 2 unit, also while the flag is 0 (clone worn)
     if (ReadDword(kCostumeNow, &now) && static_cast<int>(now) == id) return false;   // already worn: nothing switches
     if (g_dgLive && DgOk()) return false;    // 0.22.58 option B: the real 857 with the slot-0 check
     const int clone = CosDoppelClone();      // 0.22.58 fix A: redirected to the clone (unless the game refused it)
@@ -6279,6 +6309,19 @@ void K1AfterSwitch(const char *what);        // 0.22.67 (B1 K1), section "0.22.6
 void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReload, char *note, size_t nn);   // 0.22.70 (B5 P1)
 struct DgLive { int phase; int frames; DWORD prev; int target; };   // phase 1 = before message 35, 2 = slot-0 check
 DgLive g_dg = {0, 0, 0, 0};
+// 0.23.62 (CST2): a switch in a DLC 2 unit to a body that is not doppelganger_casual - as on the TU no shadow power (its
+// birth builds a new game tracker, flag 0, and its type record has no DoppelgangerInit); said in the log and the answer
+void CosDlc2BodyNote(int id, char *note, size_t nn) {
+    if (id <= 0 || CosIsDoppel(id) || !CosDoppelUnit()) return;
+    char nm[96];
+    IdName(id, nm, sizeof(nm));
+    Log(1, "0.23.62 costume: %s in a DLC 2 unit - no shadow power in this body, as on the TU: its birth builds a new game "
+        "tracker (base init 0x721f80 = TU 0x82412ca0, memset: doppelganger flag 0) and only doppelganger_casual's type "
+        "record runs DoppelgangerInit (TU 0x82412c48); costume.set doppelganger_casual brings it back", nm);
+    const size_t used = strlen(note);
+    if (used + 1 < nn) Out(note + used, nn - used, "; DLC 2: no shadow power in this costume (as the TU) - costume.set "
+                                                   "doppelganger_casual brings it back");
+}
 bool SwitchCostume(int id, char *o, size_t n) {
     if (!g_switchOk || !g_postOk || !g_experimental) { Out(o, n, "costume switch not verified / experimental off"); return false; }
     if (!InLevel()) { Out(o, n, "needs a level"); return false; }
@@ -6338,6 +6381,7 @@ bool SwitchCostume(int id, char *o, size_t n) {
                 Out(note, sizeof(note), "; DoppelLive: +0x390 = 0 before message 35, slot-0 check");
             }
         }
+        CosDlc2BodyNote(clone > 0 ? clone : target, note, sizeof(note));   // 0.23.62 (CST2)
     }
     DWORD oldPlayer = 0;                     // 0.22.70 (B5 P1): the old Lara and her script object (stale refs check)
     ReadDword(kPlayerPtr, &oldPlayer);
@@ -74295,7 +74339,8 @@ void B5Check() {
 // costume from +0x20c (0x556fbd). The K1 guard of 0.22.67 runs first unchanged (it requests the old checkpoint costume
 // with a reference; after the write it sees +0x20c = current and switches itself off). costume.live 1 (session) = the
 // old live switch alone. The doppelganger costumes (857 / clone 1031) stay live: their reload is untested (K12: 1031 is
-// not in the player list). Diagnosis after every switch: [Costume] stale Lara refs = the members of every instance's
+// not in the player list). 0.23.62 (CST2): that is the redirect outside DLC 2 only; in a DLC 2 unit 857 is the real one
+// and every switch reloads (the R4 switch to 1031 and its reload ran 2026-12-10 23:36). Diagnosis after every switch: [Costume] stale Lara refs = the members of every instance's
 // script object (whole class chain, data block [so+0xc]) that hold the old Lara script object or the old Lara instance.
 volatile LONG g_b5CosLive = 0;               // costume.live (session, default 0 = switch + reload)
 bool ModulesLiveRepair(const char *what, DWORD oldPlayer, DWORD oldSo, DWORD newPlayer, DWORD newSo, char *note, size_t nn);
@@ -74424,6 +74469,30 @@ void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReloa
     Log(1, "[Costume] %s: costume %lu in +0x20c, the checkpoint reload follows (weapons message first)", what, cur);
     if (note) Out(note, nn, "; checkpoint reload follows (costume kept in +0x20c)");
 }
+// 0.23.62 (CST2): after the costume reload in a DLC 2 unit - the doppelganger flag of the new body's game tracker, read
+// back (positive proof only: the byte itself)
+void CosReloadFlagLine(DWORD player, DWORD cur) {
+    if (!CosDoppelUnit()) return;
+    DWORD tracker = 0;
+    BYTE dg = 0;
+    const bool read = ReadDword(0x00fadb58, &tracker) && tracker && ReadByte(tracker + 0x1244, &dg);
+    char nm[96];
+    IdName(static_cast<int>(cur), nm, sizeof(nm));
+    if (read && dg) {
+        Log(1, "costume reload: doppelganger flag restored (game tracker 0x%08lx +0x1244 = %u, Lara 0x%08lx, costume %s - "
+            "DoppelgangerInit ran as at a level start, TU 0x82412c84)", tracker, static_cast<unsigned>(dg), player, nm);
+        return;
+    }
+    if (CosIsDoppel(static_cast<int>(cur))) {
+        Log(0, "costume reload: doppelganger flag NOT restored (game tracker 0x%08lx +0x1244 %s, Lara 0x%08lx, costume %s) - "
+            "DoppelgangerInit did not run for this body (TruDlc2Player.log 'DoppelgangerInit finished')", tracker,
+            read ? "= 0" : "not readable", player, nm);
+        return;
+    }
+    Log(1, "costume reload: doppelganger flag 0 in costume %s (game tracker 0x%08lx, Lara 0x%08lx) - as on the TU: only "
+        "doppelganger_casual's type record runs DoppelgangerInit (TU record 31 dlc_doppel_costume_a: base init 0x82412ca0); "
+        "costume.set doppelganger_casual brings the shadow power back", nm, tracker, player);
+}
 void B5CosTick(DWORD now) {
     B5Cos &c = g_b5cos;
     if (!c.phase) return;
@@ -74456,6 +74525,7 @@ void B5CosTick(DWORD now) {
     if (player && player != c.player && state == 1 && now - c.at > 500) {
         Log(cur == static_cast<DWORD>(c.id) ? 1 : 0, "[Costume] after the reload (%.1f s): Lara 0x%08lx, costume %lu %s", (now - c.at) / 1000.0,
             player, cur, cur == static_cast<DWORD>(c.id) ? "kept" : "LOST (not the chosen one)");
+        CosReloadFlagLine(player, cur);      // 0.23.62 (CST2)
         B5StaleLine("after the reload", c.oldPlayer, c.oldSo, c.swSo);
         c.phase = 0;
     } else if (now - c.at > 30000) {

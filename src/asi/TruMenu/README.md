@@ -2974,6 +2974,50 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.62 - CST2: costume switch in DLC 2 - the doppelganger flag, the way back to 857 (2026-12-11)
+
+Built on 0.23.61 into the workspace folder `local_results/cst2_1112/build` (not installed, not played). Origin: live
+2026-12-10 23:36 (workspace `docs\Befund-JMP68-1012.md` R4): `menu costume.set dlc_doppel_costume_a` in the goo room,
+then no shadow power (TruDlc2Player `new game tracker 2 ... doppelganger flag 1 -> 0`, no `DoppelgangerInit finished`
+after it). Workspace `docs\Befund-CST2-1112.md`.
+
+* **Cause (code + log)**: the flag `[[0xfadb58]+0x1244]` lives in the game tracker, and every player birth builds a new
+  one (base init 0x721f80 -> call 0x722445 -> constructor 0x71c2d0 = memset 0x1310; TU 0x82412ca0 -> 0x82413878). Only
+  the `doppelganger_casual` type record sets it again (DoppelgangerInit, TU 0x82412c48 / store 0x82412c84). The live
+  switch 0x6f0a90 births the new body at once, so the switch itself cleared the flag (TruDlc2Player 23:36:05.588, before
+  TruMenu's K1 line 05.685 right after 0x6f0a90); the reload then births 1031 again. `dlc_doppel_costume_a` is type
+  record 31 with the base init on PC (0x8abd8c, also on the stage 42 exe) **and on the TU** (0x8275b19c, init
+  0x82412ca0; `tools/player_type_table.py`): as on the TU, that body has no shadow power. Not a reload fault.
+* **What was wrong in TruMenu**: (a) the way back - `costume.set doppelganger_casual` with the clone worn: fix A
+  (0.22.58) keyed "DLC 2 setup" on the flag, which the clone's birth had cleared, so 857 was redirected to the clone
+  again ("already worn") - no way back to the shadow power short of a level start; (b) after the reload the unit's
+  player intro held 1031 (the placement 0x5d41c7..0x5d41d8 writes the current costume), which is no player-list id, so
+  fix 4.1's intro reset skipped it, and BeforeRestart skipped the reset whenever the flag was set - a switch back to 857
+  plus its reload would have found neither 36 nor 857 (fatal box 0x855138 "Couldn't find a player object."); (c) the
+  switch said nothing about the lost shadow power.
+* **Fix (TU default, no INI key)**: `CosDoppelLevel` = the flag **or** a DLC 2 unit (the unit default costume, unit
+  data +0x70 -> +0x294 as the level load's fallback 0x5de379, is `lara_doppelganger` - TruDlc2Player's CostumeReset
+  test); fix A (CosRedirect) and CosBlocked use it, so in a DLC 2 unit `costume.set doppelganger_casual` takes the real
+  857 and its reload births it with DoppelgangerInit. Module Costume: `TmPlayerBody` (the object's first type record
+  has the player's f2) counts a placed player body outside the player list (1031) as a player intro; BeforeRestart and
+  the once-a-second guard run IntroReset mode 1 while the doppelganger plays (only intros with another costume than the
+  worn one - none in a plain DLC 2 reload, so that path stays as up to 0.23.61). `CosDlc2BodyNote`: a switch in a DLC 2
+  unit to another body logs `0.23.62 costume: <name> in a DLC 2 unit - no shadow power in this body, as on the TU ...`
+  and says so in the answer. After the costume reload (B5, the `[Costume] after the reload` line) in a DLC 2 unit one
+  line with the flag read back: `costume reload: doppelganger flag restored (game tracker ... +0x1244 = 1, Lara ...,
+  costume ... doppelganger_casual ...)`, else `... flag 0 in costume <name> ... as on the TU` (another body) or
+  `... flag NOT restored ...` (857 without the flag = a fault).
+* No new byte check (the unit default uses the core's checked `kUnitLookup` / `kDefaultCostume`), no INI key, no item.
+
+### TO TEST 0.23.62
+
+| # | Test (our exe, goo room, TruLink; workspace `docs\Testliste-CST2-1112.md`) | expected |
+|---|---|---|
+| CST2 T1 | `menu level.start dlc2_goo_room`, then `read [[0xfadb58]+0x1244] 1` | `01`; TruDlc2Player.log `DoppelgangerInit finished` |
+| CST2 T2 | `menu costume.set dlc_doppel_costume_a` | log `0.23.62 costume: ... no shadow power in this body, as on the TU`; after the reload `costume reload: doppelganger flag 0 in costume ... dlc_doppel_costume_a ... as on the TU`; read `00` |
+| CST2 T3 | `menu costume.set doppelganger_casual` | no `fix A` clone line; the reload: `[Costume] player intro reset (cp.reload): ... object 1031 -> 36`, then `costume reload: doppelganger flag restored (...)`; read `01`; TruShadowPower active |
+| CST2 T4 | T2 again, then `menu player.die`; after the restart T3 and `menu player.die` | no fatal box "Couldn't find a player object."; after each death the costume of the switch, flag `00` (1031) / `01` (857) |
+
 ## 0.23.61 - PERF3: the sound tick after a death - readable ranges, SnTick parts, sound counters (2026-12-11)
 
 Built on 0.23.60 into the workspace folder `local_results/perf3_1112/build` (not installed, not played). Origin: the
