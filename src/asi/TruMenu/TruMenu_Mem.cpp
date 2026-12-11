@@ -179,6 +179,18 @@ void MmWalk(MmStat *s) {
     s->ms = f.QuadPart ? 1000.0 * static_cast<double>(t1.QuadPart - t0.QuadPart) / static_cast<double>(f.QuadPart) : 0.0;
 }
 
+// 0.23.59 (PERF1): g_memHeapBrief - the header only (in use = heap +0x20, room at the top, reserve), no walk; any thread
+bool MmBrief(double *usedMb, double *roomMb, double *reserveMb) {
+    if (!g_mmOk) return false;
+    MmStat s;
+    char why[160];
+    if (!MmHeader(&s, why, sizeof(why))) return false;
+    *usedMb = Mb(s.usedCtr);
+    *roomMb = Mb(s.room);
+    *reserveMb = Mb(static_cast<double>(s.resEnd - s.base));
+    return true;
+}
+
 // one [Mem] line (and the warning); o = the same line for the caller
 bool MmMeasure(const char *why, char *o, size_t n) {
     MmStat s;
@@ -1606,6 +1618,7 @@ void MmStart() {
     if (g_baOk && g_baLog) BaSlot(true);
     if (g_boOk && g_boReadOn) BoSwitch(true);
     MvStart();                                // 0.23.46 (MEMO1): sub-module View
+    g_memHeapBrief = MmBrief;                 // 0.23.59 (PERF1): module Perf's heap numbers (header only)
     char outside[160];
     BoText(outside, sizeof(outside));
     Log(1, "0.23.38 module Mem: mem.heap %s; [Mem] Log %ld, DelayMs %ld, WarnMB %ld; 0.23.40 BigAlloc %s, hook %s, "
@@ -1616,6 +1629,7 @@ void MmStart() {
 void MmShutdown() {
     g_memViewWant = nullptr;                  // 0.23.46 (MEMO1): no window after the unload
     g_memViewDraw = nullptr;
+    g_memHeapBrief = nullptr;                 // 0.23.59 (PERF1)
     if (g_baIn) BaSlot(false);
     InterlockedExchange(&g_boOn, 0);
     if (!g_boFreeIn) return;

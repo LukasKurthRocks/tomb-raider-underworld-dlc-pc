@@ -5433,6 +5433,7 @@ KOPTS_CHANGES = (
     ('0.23.53', ('Costume:IntroGuard', 'Costume:HoldRef'), ()),   # (CS2) module Costume: fix 4.1 guard, costume reference
     ('0.23.54', ('Cine:UnlockSkip',), ()),   # (CSK3) module Pad SkipUnlock: locked cutscenes skippable after loading
     ('0.23.55', ('Restart:BackupSaves', 'Restart:WaitMs'), ()),   # (RS3) module Restart: restart.now
+    ('0.23.59', ('Perf:Broadcast', 'Perf:Overlay', 'Perf:OverlayPosition', 'Perf:Draws'), ()),   # (PERF1) module Perf
 )
 
 
@@ -14514,6 +14515,82 @@ def check_chf1():
                      'tail before the three detours; ai.why distance in units / metres / flat / height; README T1 - T4)'
 
 
+def check_perf1():
+    """0.23.59 (PERF1, workspace docs/Befund-PERF1-1112.md): module Perf - live performance numbers and an object purge.
+    1 kVersion starts with 0.23.59 PERF1 and keeps the 0.23.58 CHF1 part.
+    2 TruMenu_Module.h declares TmPerfCounters, g_perfDraws, TmPerfRead, TmPerfDrawState, TmPhysCounts, TmObjectName,
+      g_perfPresent / g_perfDraw, g_memHeapBrief.
+    3 Core: kTmKnown row Perf, the four marker kinds; PresentHook and SwapPresentHook take PfPresentStart before Render and
+      PfPresentDone after the game's Present; PadHook adds its own time without the real poll; RmDeviceDraw counts while
+      g_perfDraws; RenderModeTick puts the device slots in for the draw count without [Debug] Enabled; Render asks
+      g_perfPresent every Present and draws g_perfDraw.
+    4 TruMenu_Perf.cpp: the three check tables, the kill flag 0x20 only with apply, never Lara / her children, at most 64,
+      [Perf] Broadcast / Overlay / OverlayPosition / Draws; module Mem sets g_memHeapBrief.
+    5 KOPTS_CHANGES 0.23.59; README TO TEST PERF1 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.59 (build PERF1' not in ver and '0.23.59 PERF1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.59 (build PERF1" or keep its part')
+    if '0.23.58 CHF1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.58 CHF1 part')
+    folder = os.path.dirname(CPP)
+    head = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    for need in ('struct TmPerfCounters {', 'extern volatile LONG g_perfDraws;', 'void TmPerfRead(TmPerfCounters *out);',
+                 'void TmPerfDrawState(char *o, size_t n);', 'bool TmPhysCounts(LONG *used, LONG *cap, LONG *chunkdolls);',
+                 'bool TmObjectName(int id, char *o, size_t n);', 'extern bool (*g_perfPresent)(void *device);',
+                 'extern void (*g_perfDraw)();', 'extern bool (*g_memHeapBrief)('):
+        if need not in head: problems.append('TruMenu_Module.h: %r missing (PERF1)' % need)
+    core = open(CPP, encoding='utf-8').read()
+    for need in ('{"Perf", "perf.", "TruMenu_Perf.cpp"}', 'TRUMENU_MODULE_OPTS("Perf")', 'TRUMENU_MODULE_ITEMS("Perf")',
+                 'TRUMENU_MODULE_ROWS("Perf")', 'TRUMENU_MODULE_HELP("Perf")'):
+        if need not in core: problems.append('TruMenu.cpp: %r missing (PERF1)' % need)
+    for fn in ('HRESULT STDMETHODCALLTYPE PresentHook(', 'HRESULT STDMETHODCALLTYPE SwapPresentHook('):
+        body = fn_body(core, fn)
+        order = [body.find(k) for k in ('PfPresentStart(&pfStart);', 'Render(device);', 'QueryPerformanceCounter(&pfMid);',
+                                        'PfPresentDone(pfStart, pfMid);')]
+        if min(order) < 0 or order != sorted(order):
+            problems.append('TruMenu.cpp: %s must run PfPresentStart -> Render -> pfMid -> the game\'s Present -> '
+                            'PfPresentDone' % fn.split()[-1])
+    pad = fn_body(core, 'DWORD WINAPI PadHook(')
+    if 'InterlockedExchangeAdd64(&g_pfQpcPad, (pfOut.QuadPart - pfIn.QuadPart) - (pfX1.QuadPart - pfX0.QuadPart));' \
+            not in pad:
+        problems.append('TruMenu.cpp: PadHook must add its own time without the real poll (PERF1)')
+    if 'if (g_perfDraws) {' not in core[core.find('HRESULT RmDeviceDraw('):core.find('HRESULT STDMETHODCALLTYPE RmDipHook(')]:
+        problems.append('TruMenu.cpp: RmDeviceDraw must count while g_perfDraws (PERF1)')
+    tick = fn_body(core, 'void RenderModeTick(')
+    for need in ('const bool perfDraws = g_perfDraws != 0;', 'if (perfWorld && perfDraws) want |= (1u << kRmDip) | (1u << kRmDp);'):
+        if need not in tick: problems.append('TruMenu.cpp: RenderModeTick must hold %r (PERF1)' % need)
+    render = fn_body(core, 'void Render(')
+    for need in ('const bool pfDraw = pfPresent && pfPresent(device) && pfDrawFn;', 'if (pfDraw) pfDrawFn();'):
+        if need not in render: problems.append('TruMenu.cpp: Render must hold %r (PERF1)' % need)
+    pf = open(os.path.join(folder, 'TruMenu_Perf.cpp'), encoding='utf-8').read()
+    for need in ('const PfCheck kPfPoolChecks[] = {', 'const PfCheck kPfStreamChecks[] = {', 'const PfCheck kPfPurgeChecks[] = {',
+                 'const DWORD kPfKill = 0x20, kPfSkip = 0x20 | 0x20000 | 0x400;', 'kPfMarkMax = 64',
+                 'if (!x.id || x.inst == player || (player && x.parent == player) || (x.flags & kPfSkip)) return false;',
+                 'const bool apply = mode && !strcmp(mode, "apply");', '{"Perf", "Broadcast", "0", ',
+                 '{"Perf", "Overlay", "0", ', '{"Perf", "OverlayPosition", "4", ', '{"Perf", "Draws", "1", ',
+                 'TmRegistrar g_perfRegistrar(kPerfModule);'):
+        if need not in pf: problems.append('TruMenu_Perf.cpp: %r missing (PERF1)' % need[:60])
+    if 'WriteBytes(' in pf.replace('if (!WriteBytes(x.inst + 0x14, &flags, sizeof(flags))) return false;', ''):
+        problems.append('TruMenu_Perf.cpp: the only write must be the kill flag in PfMarkOne')
+    mem = open(os.path.join(folder, 'TruMenu_Mem.cpp'), encoding='utf-8').read()
+    if 'g_memHeapBrief = MmBrief;' not in mem or 'g_memHeapBrief = nullptr;' not in mem:
+        problems.append('TruMenu_Mem.cpp: MmStart must set g_memHeapBrief, MmShutdown clear it (PERF1)')
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.59' for k in add}
+    if got != {'Perf:Broadcast', 'Perf:Overlay', 'Perf:OverlayPosition', 'Perf:Draws'}:
+        problems.append('KOPTS_CHANGES: 0.23.59 must add the four [Perf] keys (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.59 - PERF1' not in readme or '\n### TO TEST 0.23.59' not in readme:
+        problems.append('README.md: section "## 0.23.59 - PERF1 ..." with "### TO TEST 0.23.59" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.59', '\n## ')
+        for k in range(1, 9):
+            if 'PERF1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.59 must name PERF1 T%d' % k)
+    return problems, 'PERF1 (module Perf: perf.snap / watch / [Perf] lines / overlay row, counters in Present / PadHook / ' \
+                     'RmDeviceDraw, perf.purge kill flag 0x20 only with apply; README T1 - T8)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -16581,6 +16658,10 @@ def main(argv):
     for p in cproblemschf1: print('QCHF1 %s' % p)
     if not cproblemschf1: print('ok: 0.23.58 %s' % csummarychf1)
     problems += cproblemschf1
+    cproblemsperf1, csummaryperf1 = check_perf1()   # 0.23.59 (PERF1)
+    for p in cproblemsperf1: print('QPERF1 %s' % p)
+    if not cproblemsperf1: print('ok: 0.23.59 %s' % csummaryperf1)
+    problems += cproblemsperf1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

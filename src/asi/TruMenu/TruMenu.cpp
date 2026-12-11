@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.58 (build CHF1 2026-12-10, [Hints] AcceptNoJump on the upstream chain exe: the "
+const char *const kVersion = "TruMenu 0.23.59 (build PERF1 2026-12-11, module Perf: perf.snap (one line: fps, frame ms "
+    "split into the game's Present call / TruMenu's own Render and PadHook / the rest, device draw calls and primitives, "
+    "texture memory, live instances of the pool, physics bodies, chunkdolls, open stream requests, heap, camera), "
+    "perf.watch <s> / [Perf] Broadcast: a [Perf] line once a second, perf.overlay: one overlay row, perf.purge: list / "
+    "kill flag 0x20 for the game's sweep 0x5bcbb0 (test switch, nothing automatic); core: perf counters in PresentHook / "
+    "PadHook / RmDeviceDraw, TmPerfRead, TmPhysCounts, g_perfPresent / g_perfDraw, module Mem g_memHeapBrief; before: "
+    "0.23.58 CHF1 2026-12-10, [Hints] AcceptNoJump on the upstream chain exe: the "
     "value function 0x7820e0 accepted as the K8 up.btnmap cave chain (fin 0x1242452 -> loge 0x1240ec0 -> PC tail, each "
     "cave only for key 150), so the three readers are wrapped there too; ai.why names its distance in units and metres "
     "(the label's formula) plus flat / height; before: 0.23.57 CHB 2026-12-10, upstream chain exe: camera shake (up.cs), ai.remove "
@@ -1615,6 +1621,7 @@ const OptDef kOpts[] = {
                                   "save.load runs. 0 = menu, command bar and favourites only (as 0.7.2 .. 0.23.8). "
                                   "Read at the start"},
     TRUMENU_MODULE_OPTS("Restart"),          // 0.23.55 (RS3): [Restart] BackupSaves / WaitMs - TruMenu_Restart.cpp kRestartOpts
+    TRUMENU_MODULE_OPTS("Perf"),             // 0.23.59 (PERF1): [Perf] Broadcast / Overlay / ... - TruMenu_Perf.cpp kPerfOpts
 };
 const char *const kIniHeader = "TruMenu.asi options - put next to tru.exe together with TruMenu.asi (optional; defaults below)";
 
@@ -2277,6 +2284,8 @@ extern int g_qbRecentMax;              // 0.21.1 bar state (section "0.17 quick 
 extern char g_qbClosed[1536];
 float HpMax(DWORD brain);              // 0.21.1: max LP the game's way (section "0.21.1 ai.kill"), <= 0 = unknown
 extern LONG g_phUsed, g_phCap;         // 0.21.1 physics bodies (bar count)
+extern volatile LONG64 g_pfQpcPad;     // 0.23.59 (PERF1): section "0.23.59 perf counters" (PadHook's own time)
+extern volatile LONG g_pfPadCalls;
 extern bool g_akOk, g_stOk, g_rkOk, g_phOk;   // 0.21.1 checks (section "0.21.1 ai.kill")
 extern char g_akWhy[96], g_stWhy[96], g_rkWhy[96], g_phWhy[96];
 extern bool g_spOk;                    // 0.21.1 enemy spawn
@@ -2637,9 +2646,13 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         return real ? real(index, state) : ERROR_DEVICE_NOT_CONNECTED;
     }
     const void *caller = _ReturnAddress();    // 0.21.2: the game (tru.exe) or another pad hook
+    LARGE_INTEGER pfIn, pfX0, pfX1;           // 0.23.59 (PERF1): TruMenu's own PadHook time (the real poll taken out)
+    QueryPerformanceCounter(&pfIn);
     ++t_padDepth;
     XInputGetStateFn original = g_padOriginal;
+    QueryPerformanceCounter(&pfX0);
     DWORD result = original ? original(index, state) : ERROR_DEVICE_NOT_CONNECTED;
+    QueryPerformanceCounter(&pfX1);
     --t_padDepth;
     if (g_padMix && state) g_padMix(index, state, result, CalledByGame(caller));   // 0.23.5 (PAD1): pad.press / pad.seq
     bool connected = result == ERROR_SUCCESS && state;
@@ -2749,6 +2762,10 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         FallWatchTick();                      // 0.22.24: fall watch lines / fall net (after the ring sample)
         SvTick();                             // 0.22.27: [Log] Save (cheap while off: one flag, the switch once a second)
     }
+    LARGE_INTEGER pfOut;                      // 0.23.59 (PERF1): own time = all - the real poll
+    QueryPerformanceCounter(&pfOut);
+    InterlockedExchangeAdd64(&g_pfQpcPad, (pfOut.QuadPart - pfIn.QuadPart) - (pfX1.QuadPart - pfX0.QuadPart));
+    InterlockedIncrement(&g_pfPadCalls);
     return result;
 }
 
@@ -11900,6 +11917,12 @@ DpBuf *g_dpFill = nullptr;                   // Present: the buffer DrawDebugVie
 LONG g_dpFillIndex = -1;
 volatile LONG g_dpFrame = 0;                 // Present counter (RenderModeTick)
 volatile LONG g_dpTick = 0;                  // 0.23.20 (TL1): GetTickCount of the last Present (DpTick; game.status)
+// 0.23.59 (PERF1): module Perf's counters (TruMenu_Module.h TmPerfCounters; written by PresentHook / SwapPresentHook,
+// PadHook and RmDeviceDraw, read by TmPerfRead - section "0.23.59 perf counters")
+volatile LONG g_perfDraws = 0;               // set by module Perf: the render mode counts device draws
+volatile LONG g_pfPresents = 0, g_pfPadCalls = 0, g_pfDraws = 0, g_pfPrims = 0;
+volatile LONG64 g_pfQpcRender = 0, g_pfQpcPresent = 0, g_pfQpcPad = 0, g_pfMaxGap = 0;
+LONG64 g_pfLastStart = 0;                    // render thread: QPC of the last Present start
 // 0.22.38 (PD) trigger edge keys: DvEdgeBegin(inst, pass) before DvDrawTrig, DvEdgeEnd after; every DvLine call in
 // between takes the next edge number (also one that is behind the camera, so the numbers stay put), g_dvEdgeRun
 // segments share one key (a sphere circle = 24 segments = one "edge")
@@ -13962,6 +13985,10 @@ void RmEdgeEnd(IDirect3DDevice9 *dev, DWORD sm) {
 }
 // one device draw: census, flat shader, draw, edge pass, the game's shader back
 template <typename F> HRESULT RmDeviceDraw(IDirect3DDevice9 *dev, UINT prims, bool indexed, F draw) {
+    if (g_perfDraws) {                       // 0.23.59 (PERF1): every device draw while module Perf counts (one writer)
+        g_pfDraws = g_pfDraws + 1;
+        g_pfPrims = g_pfPrims + static_cast<LONG>(prims);
+    }
     const RmCtx c = g_rmCtx;
     if (!c.thread || c.thread != GetCurrentThreadId()) {   // not inside a drawable (ImGui, HUD, effects, other threads)
         if (g_rmCsRun) ++(indexed ? g_rmCsOutDip : g_rmCsOutDp);
@@ -14226,16 +14253,22 @@ bool DpWantScene();
 void RenderModeTick(IDirect3DDevice9 *presented) {
     DpTick();                                // 0.16: frame counter / depth state (cheap)
     bool flat = g_rmFlat != 0, depth = DpWantScene();
-    if (!flat && !depth && !g_rmCensusReq && !g_rmCsRun && !RmSlotsOn()) return;
+    const bool perfDraws = g_perfDraws != 0;  // 0.23.59 (PERF1): module Perf counts device draws (no [Debug] Enabled)
+    if (!flat && !depth && !g_rmCensusReq && !g_rmCsRun && !perfDraws && !RmSlotsOn()) return;
     // the object the game draws with ([0xad75e4]+0x20, hooked by HookDevice) - also when the frame came through the
     // swap chain's Present (whose GetDevice may name the device behind a proxy)
     IDirect3DDevice9 *device = g_device ? g_device : presented;
     char why[160] = "";
     bool world = false;
-    if (!g_debugEnabled) Out(why, sizeof(why), "[Debug] Enabled=0");
+    if (!g_debugEnabled && !perfDraws) Out(why, sizeof(why), "[Debug] Enabled=0");
     else if (!g_rmOk) Out(why, sizeof(why), "pre-check failed: %s", g_rmWhy);
     else if (!device) Out(why, sizeof(why), "no device yet");
     else world = LabelWorldReady(why, sizeof(why));
+    const bool perfWorld = world;            // 0.23.59: the draw count needs the level only
+    if (world && !g_debugEnabled) {          // flat view / census / depth keep their [Debug] Enabled rule
+        world = false;
+        Out(why, sizeof(why), "[Debug] Enabled=0");
+    }
     if (device && world) {
         IDirect3DSurface9 *back = nullptr;
         if (SUCCEEDED(device->GetBackBuffer(0, 0, D3DBACKBUFFER_TYPE_MONO, &back)) && back) {
@@ -14273,10 +14306,14 @@ void RenderModeTick(IDirect3DDevice9 *presented) {
     DWORD want = 0;
     if (world && (flat || g_rmCsRun)) want = (1u << kRmTerrain) | (1u << kRmModel) | (1u << kRmDip) | (1u << kRmDp);
     if (world && (g_rmCsRun || depth)) want |= 1u << kRmScene;   // 0.16: also for the depth lines
-    char reason[80];
-    if (want) Out(reason, sizeof(reason), "%s%s%s%s%s", flat ? "flat view" : "", flat && g_rmCsRun ? " + " : "",
-                  g_rmCsRun ? "census" : "", (flat || g_rmCsRun) && depth ? " + " : "", depth ? "depth lines (0.16)" : "");
-    else Out(reason, sizeof(reason), "%s", !world ? why : "flat view off / census done / depth off");
+    const bool perfOnly = perfWorld && perfDraws && !want;
+    if (perfWorld && perfDraws) want |= (1u << kRmDip) | (1u << kRmDp);   // 0.23.59 (PERF1): the draw count
+    char reason[120];
+    if (perfOnly) Out(reason, sizeof(reason), "draw count (perf, 0.23.59)");
+    else if (want) Out(reason, sizeof(reason), "%s%s%s%s%s%s", flat ? "flat view" : "", flat && g_rmCsRun ? " + " : "",
+                       g_rmCsRun ? "census" : "", (flat || g_rmCsRun) && depth ? " + " : "", depth ? "depth lines (0.16)" : "",
+                       perfDraws && perfWorld ? " + draw count (perf)" : "");
+    else Out(reason, sizeof(reason), "%s", !perfWorld ? why : "flat view off / census done / depth off / no draw count");
     if (!RmApplySlots(device, want, reason)) {
         InterlockedExchange(&g_rmFlat, 0);
         if (g_rmCsRun) { g_rmCsRun = false; Log(0, "0.15 census cancelled - the slots could not be patched"); }
@@ -14312,6 +14349,44 @@ void RenderModeOnReset() {
 // unload: every slot back (no log; the process may be ending)
 void RenderModeShutdown() {
     for (int i = 0; i < kRmSlots; ++i) RmSlotOff(i);
+}
+
+// ---- 0.23.59 perf counters (PERF1, module Perf; TruMenu_Module.h) ----
+LONG64 PfRead64(volatile LONG64 *v) { return InterlockedCompareExchange64(v, 0, 0); }
+void TmPerfRead(TmPerfCounters *out) {
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    out->presents = g_pfPresents;
+    out->padCalls = g_pfPadCalls;
+    out->draws = g_pfDraws;
+    out->prims = g_pfPrims;
+    out->qpcRender = PfRead64(&g_pfQpcRender);
+    out->qpcPresent = PfRead64(&g_pfQpcPresent);
+    out->qpcPad = PfRead64(&g_pfQpcPad);
+    out->maxGap = InterlockedExchange64(&g_pfMaxGap, 0);
+    out->freq = f.QuadPart ? f.QuadPart : 1;
+}
+void TmPerfDrawState(char *o, size_t n) {
+    const bool slots = ((RmSlotsOn() >> kRmDip) & 1) != 0;
+    if (!g_perfDraws) { Out(o, n, "draw count off"); return; }
+    if (slots) { Out(o, n, ""); return; }
+    Out(o, n, "draw count waits: %s", g_rmWaitWhy[0] ? g_rmWaitWhy : "next Present in a level");
+}
+// PresentHook / SwapPresentHook: before TruMenu's work (start) and after it (mid) - QPC; the game's Present follows
+void PfPresentStart(LARGE_INTEGER *start) {
+    QueryPerformanceCounter(start);
+    const LONG64 last = g_pfLastStart;
+    g_pfLastStart = start->QuadPart;
+    if (!last) return;
+    const LONG64 gap = start->QuadPart - last;
+    if (gap > g_pfMaxGap) InterlockedExchange64(&g_pfMaxGap, gap);
+}
+void PfPresentDone(const LARGE_INTEGER &start, const LARGE_INTEGER &mid) {
+    LARGE_INTEGER end;
+    QueryPerformanceCounter(&end);
+    InterlockedExchangeAdd64(&g_pfQpcRender, mid.QuadPart - start.QuadPart);
+    InterlockedExchangeAdd64(&g_pfQpcPresent, end.QuadPart - mid.QuadPart);
+    InterlockedIncrement(&g_pfPresents);
 }
 
 // ---- items ----
@@ -39978,6 +40053,12 @@ bool PhRead(DWORD *phys, LONG *used, LONG *cap, DWORD *lock, LONG *chunk) {
     *chunk = static_cast<LONG>(k);
     return true;
 }
+// 0.23.59 (PERF1): module Perf - bodies used / capacity and the chunkdoll count (TruMenu_Module.h)
+bool TmPhysCounts(LONG *used, LONG *cap, LONG *chunkdolls) {
+    DWORD phys = 0, lock = 0;
+    return PhRead(&phys, used, cap, &lock, chunkdolls);
+}
+bool TmObjectName(int id, char *o, size_t n) { return ObjectName(id, o, n); }
 void ValPhStatus(char *o, size_t n) {
     DWORD phys = 0, lock = 0;
     LONG used = 0, cap = 0, chunk = 0;
@@ -50960,6 +51041,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Costume"),
     // 0.23.55 (RS3): restart.now / .state / .backup - TruMenu_Restart.cpp kRestartItems
     TRUMENU_MODULE_ITEMS("Restart"),
+    // 0.23.59 (PERF1): perf.snap / .watch / .broadcast / .overlay / .overlaypos / .purge / .state - TruMenu_Perf.cpp
+    TRUMENU_MODULE_ITEMS("Perf"),
     {"guard.status", "info", "TruGuard: mode, fault/dump counters, limits, log path", false, ValGuardStatus, nullptr},
     {"guard.count", "info", "TruGuard: exceptions seen in tru.exe / distinct sites", false, ValGuardCount, nullptr},
     {"guard.last", "info", "TruGuard: last fault site (tru offset, access, address, thread)", false, ValGuardLast,
@@ -57503,6 +57586,7 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
      kQfLine},
     {"Langsame Bilder: Zeilen je Sekunde ...", "Slow frames: lines a second ...", "frame.spikerate", "", kQbAction, -1,
      kQcNone, 0, kQbGrey, kQfLine},
+    TRUMENU_MODULE_ROWS("Perf"),             // 0.23.59 (PERF1): group "Performance (perf)" - TruMenu_Perf.cpp kPerfRows
     // 0.22.62 (S1 c): object data to the log (obj.track) - a diagnosis, not a display
     {"Objekt-Daten (Log)", "Object data (log)", "-", "dbg_track", kQbGroup, -1, kQcNone, 0, kQbGrey, 0},
     {"Objekt verfolgen ... (Id on|off)", "Track an object ... (id on|off)", "obj.track", "", kQbAction, -1, kQcNone, 0,
@@ -59161,6 +59245,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Camera"),           // 0.23.47 (CAM2b): cam.scene.* - TruMenu_Camera.cpp kCameraHelp
     TRUMENU_MODULE_HELP("Costume"),          // 0.23.53 (CS2): costume.introreset / ... - TruMenu_Costume.cpp kCostumeHelp
     TRUMENU_MODULE_HELP("Restart"),          // 0.23.55 (RS3): restart.now - TruMenu_Restart.cpp kRestartHelp
+    TRUMENU_MODULE_HELP("Perf"),             // 0.23.59 (PERF1): perf.* - TruMenu_Perf.cpp kPerfHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -59200,6 +59285,8 @@ const TmKnown kTmKnown[] = {
                                                          // way a); costume.set / live / next ... are still core items
     {"Restart", "restart.", "TruMenu_Restart.cpp"},   // 0.23.55 (RS3): sub-module Direct (restart.now: tru.exe again,
                                                       // exit code 0x5253); game.quit stays a core item
+    {"Perf", "perf.", "TruMenu_Perf.cpp"},         // 0.23.59 (PERF1): sub-modules Meter (perf.snap / .watch / [Perf]
+                                                   // lines / overlay line), Purge (perf.purge: list, kill flag 0x20)
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)
@@ -85288,6 +85375,9 @@ int (*g_loadScreen)() = nullptr;             // 0.23.43 (LDB1b): TruMenu_Module.
 int (*g_loadState)(LONG *, DWORD *, char *, size_t) = nullptr;   // 0.23.44 (TRV1d): set by Loading, read by Story
 bool (*g_memViewWant)() = nullptr;           // 0.23.46 (MEMO1): TruMenu_Module.h; set by module Mem (sub-module View)
 void (*g_memViewDraw)(void *) = nullptr;
+bool (*g_perfPresent)(void *) = nullptr;     // 0.23.59 (PERF1): TruMenu_Module.h; set by module Perf
+void (*g_perfDraw)() = nullptr;
+bool (*g_memHeapBrief)(double *, double *, double *) = nullptr;   // 0.23.59: set by module Mem (heap header, no walk)
 bool (*g_cineHoldWant)() = nullptr;          // 0.23.51 (CSK1): TruMenu_Module.h; set by module Pad (sub-module HoldSkip)
 void (*g_cineHoldDraw)() = nullptr;
 struct FtSpikeWin { LONG frames, slow, logged, skipped, pauses; double sumMs, slowSumMs, maxMs, ownMs; };
@@ -85579,7 +85669,10 @@ void Render(IDirect3DDevice9 *device) {
     bool (*const chWant)() = g_cineHoldWant;     // 0.23.51 (CSK1): module Pad's hold-B circle in a cutscene
     void (*const chDrawFn)() = g_cineHoldDraw;
     const bool chDraw = chWant && chDrawFn && chWant();
-    if (!loadDraw && !toastDraw && !chDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
+    bool (*const pfPresent)(void *) = g_perfPresent;   // 0.23.59 (PERF1): module Perf's second tick + overlay line
+    void (*const pfDrawFn)() = g_perfDraw;
+    const bool pfDraw = pfPresent && pfPresent(device) && pfDrawFn;
+    if (!loadDraw && !toastDraw && !chDraw && !pfDraw && !b7Draw && !g_menuOpen && !g_overlay && !g_logOverlay && !g_guardOverlay && !g_drawMarkup && !g_lblOn && !g_radOpen &&
         !flowDraw && !DvAnyOn() && !quickDraw && !g_snOn && !ArWantsDraw() && !LabelLayersOn() &&   // 0.21.7: + uber,
         !mvDraw && !flightHint && !hintCd && !atDraw && !cnBadge && !ntDraw)   // shader, navmesh labels; 0.23.24 (HN4):
         return;                                    // hintCd; 0.23.41 (LDB1): + loadDraw (first); 0.23.46 (MEMO1): + mvDraw
@@ -85644,6 +85737,7 @@ void Render(IDirect3DDevice9 *device) {
     if (g_guardOverlay) DrawGuardOverlay();
     if (g_snOn) DrawSoundList();                 // 0.20.1 sound list ([Sound] Position, default bottom left)
     if (mvDraw) mvDrawFn(device);                // 0.23.46 (MEMO1): module Mem's window ([Mem] ViewPosition corner)
+    if (pfDraw) pfDrawFn();                      // 0.23.59 (PERF1): module Perf's overlay line ([Perf] OverlayPosition)
     if (flowDraw) DrawFlowOverlay();             // 0.11
     if (flightHint) DrawFlightHint();            // 0.21.6: after the sound list / flow line (it keeps above them)
     if (cnBadge) DrawCnBadge();                  // 0.22.1: "|| Szene angehalten" top centre
@@ -85735,10 +85829,14 @@ HRESULT STDMETHODCALLTYPE PresentHook(IDirect3DDevice9 *device, const RECT *sour
     t_inDevPresent = 1;
     static bool seen = false;
     if (!seen) { seen = true; Log(1, "d3d9: first IDirect3DDevice9::Present call"); }
+    LARGE_INTEGER pfStart, pfMid;            // 0.23.59 (PERF1): TruMenu's own time / the game's Present call
+    PfPresentStart(&pfStart);
     ShotBeforeRender(device);                // 0.10.5: hotkey + clean shots (the frame without TruMenu)
     Render(device);
     ShotFrame(device, false);                // 0.10.5: shot.save ui / [Shot] Clean=0 (the frame as on screen)
+    QueryPerformanceCounter(&pfMid);
     const HRESULT hr = g_presentOriginal(device, source, dest, window, dirty);
+    PfPresentDone(pfStart, pfMid);
     t_inDevPresent = 0;
     return hr;
 }
@@ -85766,13 +85864,17 @@ HRESULT STDMETHODCALLTYPE SwapPresentHook(IDirect3DSwapChain9 *chain, const RECT
     static bool seen = false;
     if (!seen) { seen = true; Log(1, "d3d9: first IDirect3DSwapChain9::Present call"); }
     IDirect3DDevice9 *device = nullptr;
+    LARGE_INTEGER pfStart, pfMid;            // 0.23.59 (PERF1) as PresentHook
+    PfPresentStart(&pfStart);
     if (SUCCEEDED(chain->GetDevice(&device)) && device) {
         ShotBeforeRender(device);            // 0.10.5 as PresentHook
         Render(device);
         ShotFrame(device, false);
         device->Release();
     }
+    QueryPerformanceCounter(&pfMid);
     const HRESULT hr = g_swapPresentOriginal(chain, source, dest, window, dirty, flags);
+    PfPresentDone(pfStart, pfMid);
     t_inSwapPresent = 0;
     return hr;
 }

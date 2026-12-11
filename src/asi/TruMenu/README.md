@@ -2974,6 +2974,60 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.59 - PERF1: module Perf - performance numbers while the game runs, object purge test (2026-12-11)
+
+Built on 0.23.58 into the workspace folder `local_results/perf1_1112/build` (not installed, not played). Origin: after
+an in-level reload the goo room drops from 27 - 28 fps to 5 - 9 fps with `tru.exe` on one full core, the heap unchanged
+(workspace `docs\Befund-JMP68-1012.md`, live 10.12. 23:08 - 23:42); the owner asked for numbers read over TruLink "not
+only before or after, also during, like the broadcast lines" and for an object purge to test whether it helps.
+
+* **Core counters** (cheap, always on): PresentHook / SwapPresentHook take QPC before TruMenu's work and before the
+  game's Present call - TruMenu's own Render (+ shot hooks), the time inside the game's Present (d3d9, driver, a vsync
+  wait), the longest Present-to-Present gap; PadHook adds its own time with the real `XInputGetState` taken out.
+  Device draws: while module Perf asks (`g_perfDraws`), the render mode's pass-through sits in the device slots 82 / 81
+  (DrawIndexedPrimitive / DrawPrimitive) in a loaded level - also with `[Debug] Enabled=0` - and counts calls and
+  primitives; flat view / census / depth keep their `[Debug] Enabled` rule. `*UP` draws are not counted.
+* **perf.snap** (TruLink `perf.snap` or `menu perf.snap`): one line - fps, frames, game frames (module ticks), frame ms
+  and its split `Present call / TruMenu render + pad / rest` (rest = the game's own update and draw submit when PadHook
+  and Present run on one thread; the line says when they do not), the longest frame, draws / primitives per frame,
+  texture memory (`GetAvailableTextureMem`), live instances `[0xd98d50]` of the spawn budget 0x3fc (pool 1023 slots of
+  0x2f0), allocations `[0xd98d58]`, physics bodies / capacity, chunkdolls `[0xecfc70]`, open stream requests (MultiFS
+  list +0x580 behind `[0x9ce278]`), heap in use / top free (module Mem's header, no walk), unit, Lara, camera. A snap
+  starts the meter for 5 s; the first one after an idle time says so.
+* **perf.watch <s>** (0 .. 3600, no argument 60, 0 stops) / **`[Perf] Broadcast=1`** (`perf.broadcast`): the same as a
+  `[Perf]` line once a second (render thread, so loading screens are covered); TruLink 0.5.6 passes every TruMenu.log
+  line on with `[TruLink] Broadcast=1` (`wait.event [Perf] <s>`).
+* **perf.overlay** / `[Perf] Overlay`: one row `PERF fps ms (max) Present own rest | draws | inst | bodies chunk |
+  stream`, orange below 20 fps; corner `perf.overlaypos` / `[Perf] OverlayPosition` (0 bottom left .. 3 bottom right,
+  4 top centre = default). `perf.draws` / `[Perf] Draws` (default 1) switches the draw count.
+* **perf.purge** (game thread; a test switch, nothing automatic): `list` (default) = one `[Perf] purge list` line with
+  every object kind by count, flagged 0x20 / hidden 0x800, bodies, chunkdolls; `<name part>` (3+ letters) = dry run of
+  the matches; `<name part> apply` = kill flag 0x20 in instance +0x14 - the game's sweep INSTANCE_CleanUpInstanceList
+  0x5bcbb0 (twice per game frame from the level update 0x5d4520 and from GAMELOOP_Process) removes them through
+  ReallyRemoveInstance 0x5bc4e0, the same last step as unit unload and the enemy despawn. Never Lara, never an instance
+  whose parent +0x54 is Lara, nothing with 0x20 / 0x20000 / 0x400, at most 64 per call, only in play (main state 1, no
+  cinematic); one `[Perf] purge:` line per instance, `[Perf] purge result` 1 s later. `enemies` = `ai.remove all` (the
+  despawn path). 🔶 Removing an instance that a script or another instance still holds is guarded by the game's handle
+  stamp +0x44 (0x5b39d0) only - test on a scratch save.
+* **perf.state**: in use / idle, watch, broadcast, overlay, draws, render and game thread ids, byte checks.
+* Byte checks: instances 6 rows, stream requests 4, purge 6 (`TruMenu_Perf.cpp`); all match our exe `ba0568fb` and
+  the chain stage 42 `c0730dfb` (workspace `local_results\perf1_1112\bytecheck.txt`). Bar: Debug / display ->
+  Performance (perf).
+* Not built (no proven source): particles / effects, sound voices, other plugins' hook time, TruMenu's other hooks.
+
+### TO TEST 0.23.59
+
+| # | Test (our exe, goo room, TruLink) | expected |
+|---|---|---|
+| PERF1 T1 | start, ~15 s | log `0.23.59 module Perf: meter ready (...); checks: instances ok, stream requests ok, purge ok; heap from module Mem` |
+| PERF1 T2 | `menu perf.snap` twice 2 s apart (main menu, then in the level) | first `... (meter was idle ...)`, second a full line: fps ~30, draws > 0 in the level, `instances n / 1020`, `heap ... MB in use` |
+| PERF1 T3 | `menu perf.watch 60`, TruLink `wait.event [Perf] 5` | a `[Perf]` line every second for 60 s, then `[Perf] perf.watch ended` |
+| PERF1 T4 | `menu perf.overlay 1`, `menu perf.overlaypos` five times | one row top centre, then the corners in turn; `perf.overlay 0` hides it |
+| PERF1 T5 | `menu cp.reload`, teleport back, 60 s of `[Perf]` lines | compare fps / rest / draws / instances / bodies before and after the reload |
+| PERF1 T6 | `menu perf.purge list` | `[Perf] purge list: n instance(s) in k object kind(s) ...` by count |
+| PERF1 T7 | `menu perf.purge <name>` then `menu perf.purge <name> apply` (a kind from T6 that is not Lara's, scratch save) | dry run count = flagged count; `[Perf] purge result '<name>': x of x ... gone after 1 s` |
+| PERF1 T8 | `menu perf.state`; `menu perf.draws 0`, `menu perf.snap` | threads named (same id = one thread); `draws - (draw count off)` |
+
 ## 0.23.58 - CHF1: hint accept without a jump on the upstream chain exe, ai.why distance in metres (2026-12-10)
 
 Built on 0.23.57 into the workspace folder `local_results/chf1_1012/build` (not installed, not played). Origin: proof

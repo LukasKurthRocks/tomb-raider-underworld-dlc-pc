@@ -352,5 +352,26 @@ void ExitFlush(const char *why);              // game.quit's flush: flow line, T
                                               // TruMenu.log to the disk (no waits for a lock a hung thread may hold)
 const char *ExitBusyWhy(char *o, size_t n);   // why ending the process now could cut a save write or a level load
                                               // (game.quit over TruLink's guards); "" = it may end
+// 0.23.59 (PERF1): module Perf - live performance numbers (perf.snap, perf.watch, [Perf] lines, overlay line, purge).
+// The core counts, the module reads deltas. Render thread: g_pfPresents, the QPC ticks inside TruMenu's Render (+ the
+// shot hooks) and inside the game's Present call (d3d9 / driver, a vsync wait included), the longest Present-to-Present
+// gap; game thread: TruMenu's own PadHook work (the real XInputGetState call taken out). Device draws: while g_perfDraws
+// is set the render mode puts its pass-through into the device slots 82 / 81 (DrawIndexedPrimitive / DrawPrimitive) in a
+// loaded level (also without [Debug] Enabled) and counts calls / primitives. 32-bit counters wrap: take DWORD deltas.
+struct TmPerfCounters {
+    LONG presents, padCalls, draws, prims;
+    LONG64 qpcRender, qpcPresent, qpcPad, maxGap, freq;   // QPC ticks; maxGap = longest gap since the last TmPerfRead
+};
+extern volatile LONG g_perfDraws;             // set by module Perf: count device draws now
+void TmPerfRead(TmPerfCounters *out);         // any thread; maxGap starts again after the read
+void TmPerfDrawState(char *o, size_t n);      // the render mode's slots and why draws are not counted ("" = counted)
+bool TmPhysCounts(LONG *used, LONG *cap, LONG *chunkdolls);   // the core's PhRead (bodies, capacity, chunkdoll count)
+bool TmObjectName(int id, char *o, size_t n); // an object id's name (the core's ObjectName)
+// render thread, every Present before the core decides whether it draws: true = draw the overlay line this frame;
+// g_perfDraw draws it inside the ImGui frame after the memory window. Set by module Perf (nullptr = no module).
+extern bool (*g_perfPresent)(void *device);
+extern void (*g_perfDraw)();
+// module Mem's cheap heap header (no walk): MB in use, room at the top, reserve; any thread. Set by module Mem.
+extern bool (*g_memHeapBrief)(double *usedMb, double *roomMb, double *reserveMb);
 
 }  // namespace trumenu
