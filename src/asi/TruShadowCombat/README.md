@@ -1,4 +1,30 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.27)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.28)
+
+0.6.28 (2026-12-11, CDL1, offline build `local_results\cdl1_1112\build` in the workspace, not installed, not played).
+Origin: the owner on the chunkdoll limit (10.12.): "8 in PR, 12 durch uns setzbar" - 8 is the TU value in the exe stage
+(upstream PR #65), anything else our own setting.
+- `[Chunk] Limit` (default **8** = TU 0x82376700, 1..28, **live**) replaces the switch `Limit8` (still read when `Limit`
+  is missing: 1 -> 8, 0 -> 4). Written into the compare that decides: tru+0x296fae on the plain compare
+  (`cmp [0xecfc70], n / jl`, our exe and B289), or on an exe with stage 38 `combat` into the stage's own bit-2 compare
+  (0x124320f) - only after all 33 bytes of the stage code matched. The stage's mask bit 2 stays its switch (off = the
+  stage's compare with 4). Stage tu696f90 or an unknown form: nothing written, the exe's value wins (one line). A byte
+  changed by someone else (TruLink `write`) stops the plugin's writes for the run (one line).
+- **Body pool guard** (own, not TU - the TU has none): `[Chunk] PoolGuard=1` places a jump at tru+0x296fc5 (the build
+  branch after the limit compare, the same bytes on our exe and every stage exe). A chunkdoll is built only when at
+  least `[Chunk] MinFreeBodies` (default 40, live) of the 405 rigid bodies are free and the physics step does not hold
+  the lock; else the game's own "limit reached" path tru+0x296fb1 (no pieces) instead of the fatal "ChunkDoll: failed to
+  create geom".
+- Lines: `0.6.28 chunk limit (start): 4 -> 8 at 0x00696fae (the compare tru+0x296fa8)`, the summary `0.6.28 chunk limit
+  8 by this plugin ([Chunk] Limit) ...; pool guard placed at tru+0x296fc5 ...`, `0.6.28 chunk guard: chunkdoll REFUSED
+  ...`, the 0.6.9 chunk build line now with `bodies used a -> b of 405`; stage 38 start line names the limit and who set
+  it. Offline checker `local_results\cdl1_1112\tmp_cdl1_check.py` (7 exes, 35 / 35 PASS).
+
+| # | TO TEST CDL1 (0.6.28), our exe `ba0568fb` and stage exe 46 `ff579bbe` | expected log line |
+|---|---|---|
+| 1 | start, `[Chunk] Limit=8` | our exe: `0.6.28 chunk limit (start): 4 -> 8 at 0x00696fae`; stage exe: no write line (8 already), `0.6.28 chunk limit 8 by exe stage combat (.tucmb mask bit 2)`; both `pool guard placed at tru+0x296fc5` |
+| 2 | hall02, 10 - 15 thralls, `ai.kill all` | at most 8 chunkdolls at once (TruMenu `[Perf]` chunkdolls / `read32 0xecfc70`), `0.6.9 chunk build: ... LIMIT ABOVE 4 ACTED`, `bodies used a -> b` |
+| 3 | `[Chunk] Limit=12` while playing (INI or TruMenu row), again 15 thralls | `0.6.28 switches (run time): [Chunk] Limit 8 -> 12`, `0.6.28 chunk limit (run time): 8 -> 12 at ...`; up to 12 chunkdolls, no crash |
+| 4 | `[Chunk] MinFreeBodies=380` (test only), `ai.kill all` | the first 1 - 2 chunkdolls are built (about 8 bodies used before), then `0.6.28 chunk guard: chunkdoll REFUSED (#1) - n of 405 bodies free (need 380 ...)`; those thralls die without pieces, no crash; back to 40 |
 
 0.6.27 (2026-12-11, CMB3, offline build `local_results\cmb3_1012\build` in the workspace, not installed, not played).
 The MeleeAttack changes became the proposed exe stage 44 `melee` (branch `lukas/stage-melee-44`, on stage 43).

@@ -161,6 +161,13 @@
 //    T-M1 + T-M2 when the jump table entries 0 / 5 (0x66672c / 0x666740) and the jump 0x65c9ea all lead to bit-0x40
 //    entries, T-M3 when the vtable entry 0x859160 is a bit-0x80 entry: the plugin's 0.6.4 / H5 hooks are not placed
 //    then ("in the exe (stage 44, bit n, on / off)"); start lines "0.6.27 stage part 44/bit14 / 44/bit15".
+// 34. 0.6.28 (CDL1): [Chunk] Limit as a number instead of Limit8 (default 8 = TU, settable e.g. 12, 1..28, read again
+//    at run time; the old key Limit8 is read when Limit is missing). Written into the compare that decides: tru+0x296fae
+//    on the plain compare, or exe stage 38's own bit-2 compare (.tucmb+0x20f) after all 33 stage bytes matched - the
+//    stage's bit 2 stays its switch (clear = 4). Own body pool guard (not TU): the build branch tru+0x296fc5 asks the
+//    pool of 405 first and takes the game's "limit reached" path when fewer than [Chunk] MinFreeBodies (40) bodies are
+//    free or the physics step holds the lock ([Chunk] PoolGuard, on). The 0.6.9 chunk build line shows bodies before /
+//    after; the 0.6.7 start line and the stage 38 line name the limit and who set it.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -178,7 +185,10 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.27 (CMB3: exe stage 44 melee recognised - T-M1 + T-M2 / T-M3 step back "
+const char kVersion[] = "TruShadowCombat 0.6.28 (CDL1: [Chunk] Limit as a number - TU 8 by default, settable e.g. 12, "
+                        "live, also in exe stage 38's bit-2 compare after a byte-for-byte proof; body pool guard in front "
+                        "of every chunkdoll build ([Chunk] PoolGuard / MinFreeBodies, own guard, not TU); 0.6.27 CMB3: "
+                        "exe stage 44 melee recognised - T-M1 + T-M2 / T-M3 step back "
                         "with proof; 0.6.26 CMB3: exe stage 43 death recognised per part - 33 / 34 / 38 / "
                         "regeneration list / Land / T5 step back with proof; 0.6.25 LOG1: every exe stage part visible - start line per stage part, "
                         "read-only poll of the stage masks / cells, damage probe on up.dmg, chain log texts fixed, "
@@ -6520,13 +6530,32 @@ void SetupN4c() {
 //    call (0x822f788c) - not checked against the PC.
 // K-7: chunkdoll limit `cmp [0xecfc70], 4` at tru+0x296fa8 -> 8 as the TU 0x82376700 (retail 0x823769e0: 4). The
 //    counter has no array behind it (only inc tru+0x2970b8 / dec tru+0x296e5c / this compare); the rest of the TU
-//    function's head differs in its object call (not ported). Start only.
+//    function's head differs in its object call (not ported).
+// 0.6.28 (CDL1): [Chunk] Limit is a number (default 8 = TU, settable e.g. 12; read again at run time by the Q108 thread
+//    at most once a second; missing key: the 0.6.7 key Limit8 1 -> 8, 0 -> 4). The plugin writes the imm8 of the compare
+//    that decides: tru+0x296fae on the plain compare (`83 3d 70fcec00 <n> 7c 14`, PC 4 or an exe with 8), or on an exe
+//    with stage 38 combat the imm8 of the stage's bit-2 compare (.tucmb+0x20f), only when all 33 bytes of the stage code
+//    are the stage's (`test byte [mask], 4 / je / cmp 8 / jmp 0x696faf / cmp 4 / jmp 0x696faf`). The stage's bit 2 stays
+//    the switch: clear = its compare with 4 (the exe wins). Any other form (stage tu696f90, unknown): nothing written,
+//    the exe's value wins (one line). 1..28 (28 x 14 bodies = 392 of the pool's 405). The pool guard: 0.6.28 below.
 int g_hitMax = 3000;               // [Hit] MaxLines
-int g_chunkLimit8 = 1;             // [Chunk] Limit8 (start only)
+const LONG kChunkLimitMin = 1, kChunkLimitMax = 28, kChunkMinFreeLow = 14, kChunkMinFreeHigh = 405;
+volatile LONG g_chunkLimit = 8;    // [Chunk] Limit (0.6.28; read again at run time)
+volatile LONG g_chunkMinFree = 40; // [Chunk] MinFreeBodies (0.6.28; read again at run time)
+int g_chunkGuardOn = 1;            // [Chunk] PoolGuard (0.6.28; start only - places the jump at tru+0x296fc5)
+bool g_chunkGuardPlaced = false;
 // 0.6.8 / 0.6.10 placed by this plugin, or (0.6.25) the site jumps into .tucmb = exe stage 41 bit 4 / bit 5
 bool g_impulsePlaced = false, g_impulseExe = false, g_hitSpeedPlaced = false, g_hitSpeedExe = false;
 volatile LONG g_hitLines = 0;
-bool g_hitSelPlaced = false, g_hitKbPlaced = false, g_hitDecPlaced = false, g_chunk8Placed = false;
+bool g_hitSelPlaced = false, g_hitKbPlaced = false, g_hitDecPlaced = false;
+
+LONG ClampChunkLimit(int v) {
+    return v < kChunkLimitMin ? kChunkLimitMin : v > kChunkLimitMax ? kChunkLimitMax : v;
+}
+
+LONG ClampChunkMinFree(int v) {
+    return v < kChunkMinFreeLow ? kChunkMinFreeLow : v > kChunkMinFreeHigh ? kChunkMinFreeHigh : v;
+}
 const DWORD kHitSelect = 0x006159a0, kHitRedirect = 0x00613c70, kHitDecide = 0x00623410;
 const DWORD kSelCallDecide = 0x00623429, kSelCallReaction = 0x0063b157, kSelCallLaunch = 0x0064f338;
 const DWORD kDecideCall = 0x0063b183;
@@ -6569,10 +6598,37 @@ bool ExeLimitBitOn() {
     return g_exeChunkLimit == kLimitExe8;
 }
 
-// the limit the game uses now (the exe's mask can change at run time)
+// 0.6.28 (CDL1): where this plugin sets [Chunk] Limit - the imm8 of the deciding compare, 0 = nowhere (the exe wins)
+const DWORD kCombatLimitCave = 0x01243200, kCombatLimitImm = 0x0124320f;   // stage 38: code, imm8 of `cmp ..., 8`
+DWORD g_limitImmAt = 0;
+BYTE g_limitExeImm = 0;            // the value the exe brought at g_limitImmAt
+volatile LONG g_limitImmNow = -1;  // the byte as this plugin left it (-1 = not checked yet)
+bool g_limitApplyOk = false;       // false after a foreign change of the byte (e.g. a TruLink write): no more writes
+
+// stage 38 combat: all 33 bytes of the stage's limit code (TruMenu 0.23.57 kPhExeForms holds the same row)
+bool CombatLimitCaveProven(DWORD target) {
+    return target == kCombatLimitCave && IsCombatLimitCave(target) &&
+           HexAt(kCombatLimitCave, "f6050030240104 740c 833d70fcec0008 e99a3d45ff 833d70fcec0004 e98e3d45ff");
+}
+
+DWORD ChunkLimitImmSite() {
+    switch (g_exeChunkLimit) {
+    case kLimitPc4:
+    case kLimitExe8: return HexAt(kChunkLimitSite + 7, "7c14 8b4710") ? kChunkLimitImm : 0;
+    case kLimitStageCombat: return CombatLimitCaveProven(ChunkLimitJumpTarget()) ? kCombatLimitImm : 0;
+    default: return 0;
+    }
+}
+
+// the limit the game uses now (the exe's mask can change at run time; a stage with its bit clear compares with 4)
 int ChunkLimitNow() {
-    if (g_chunk8Placed) return 8;
-    return ExeLimitBitOn() ? 8 : 4;
+    if (g_exeChunkLimit == kLimitStageCombat || g_exeChunkLimit == kLimitStageTufin) {
+        if (!ExeLimitBitOn()) return 4;
+        return g_limitImmAt ? RdByte(reinterpret_cast<const void *>(g_limitImmAt)) : 8;
+    }
+    if (g_exeChunkLimit == kLimitPc4 || g_exeChunkLimit == kLimitExe8)
+        return RdByte(reinterpret_cast<const void *>(kChunkLimitImm));
+    return 4;
 }
 
 const char *ExeChunkLimitName() {
@@ -6582,6 +6638,45 @@ const char *ExeChunkLimitName() {
     case kLimitStageTufin: return "exe stage tu696f90 (fin mask bit 6)";
     default: return "PC compare with 4";
     }
+}
+
+// who set the value the game compares with now
+const char *ChunkLimitWho() {
+    if (g_limitImmAt && g_limitImmNow >= 0 && g_limitImmNow != g_limitExeImm) {
+        if (g_exeChunkLimit == kLimitStageCombat && !ExeLimitBitOn()) return "exe stage combat, bit 2 off";
+        return "this plugin ([Chunk] Limit)";
+    }
+    return ExeChunkLimitName();
+}
+
+// 0.6.28: writes [Chunk] Limit into the deciding imm8 (start, then the Q108 thread at most once a second); a byte that
+// is no longer what this plugin (or the exe) left stops it for the run, with one line
+void ChunkLimitApply(const char *why) {
+    if (!g_limitApplyOk || !g_limitImmAt) return;
+    const LONG want = g_chunkLimit;
+    const BYTE cur = RdByte(reinterpret_cast<const void *>(g_limitImmAt));
+    const BYTE expected = g_limitImmNow >= 0 ? static_cast<BYTE>(g_limitImmNow) : g_limitExeImm;
+    if (cur != expected) {
+        Log(0, "0.6.28 chunk limit: byte 0x%08lx is %u, not %u as left by %s - [Chunk] Limit not applied any more this "
+               "run (a TruLink write?)", g_limitImmAt, cur, expected, g_limitImmNow >= 0 ? "this plugin" : "the exe");
+        g_limitApplyOk = false;
+        return;
+    }
+    if (cur == want) {
+        g_limitImmNow = cur;
+        return;
+    }
+    const BYTE b = static_cast<BYTE>(want);
+    if (!WriteCode(g_limitImmAt, &b, 1)) {
+        g_limitApplyOk = false;
+        return;
+    }
+    g_limitImmNow = want;
+    const bool stage = g_limitImmAt == kCombatLimitImm;
+    Log(1, "0.6.28 chunk limit (%s): %u -> %ld at 0x%08lx (%s)%s%s", why, cur, want, g_limitImmAt,
+        stage ? "exe stage 38: the compare of mask bit 2" : "the compare tru+0x296fa8",
+        stage && !ExeLimitBitOn() ? " - bit 2 is OFF now: the stage's compare with 4 decides until it is on" : "",
+        want > 8 ? " - above the TU's 8 (own choice); the pool guard (0.6.28) keeps the 405 bodies" : "");
 }
 typedef DWORD(__cdecl *HitSelectFn)(BYTE **s, BYTE *msg, BYTE *d);
 typedef DWORD(__cdecl *HitRedirectFn)(BYTE *msg, BYTE *s);
@@ -6788,6 +6883,8 @@ __declspec(naked) void KbNegStub() {
     }
 }
 
+void SetupChunkLimit();              // 0.6.28 (CDL1), with the 0.6.9 chunk build log point below
+
 void SetupHit() {
     const Fact sel[] = {
         {kHitSelect, "8b4c2408 80796e00 56 8b742408 57 8b7c2414 7408 8d873c050000",
@@ -6839,25 +6936,14 @@ void SetupHit() {
             Log(0, "0.6.7 hit: only %d of 6 sites written - all back to the PC code", placed);
         }
     }
-    g_exeChunkLimit = ReadExeChunkLimit();   // 0.6.18 (STG1): before this plugin writes the byte
-    if (g_chunkLimit8 && g_exeChunkLimit == kLimitPc4 && HexAt(kChunkLimitSite, "833d70fcec0004 7c14 8b4710")) {
-        const BYTE eight = 8;
-        g_chunk8Placed = WriteCode(kChunkLimitImm, &eight, 1);
-    } else if (g_exeChunkLimit == kLimitUnknown) {
-        Log(0, "0.6.7 chunk: tru+0x296fa8 is not `cmp [0xecfc70], 4` nor a known exe stage - limit stays as the exe has it");
-    } else if (g_exeChunkLimit != kLimitPc4) {
-        Log(1, "0.6.18 chunk: limit in the exe - %s, now %d (bit %s); [Chunk] Limit8 %d steps back (the exe's mask is the "
-               "switch)", ExeChunkLimitName(), ChunkLimitNow(), ExeLimitBitOn() ? "on" : "off = PC compare with 4",
-            g_chunkLimit8);
-    }
+    SetupChunkLimit();                // 0.6.28 (CDL1): [Chunk] Limit + the body pool guard
     Log(1, "0.6.7: hit structures %s (selector calls tru+0x223429 / +0x23b157 / +0x24f338 -> companion hit records as the "
            "TU 0x82301dc0, [Hit] Translate %d), decision log %s (tru+0x23b183), knockback %s (tru+0x220940 / +0x220971 "
            "-> record +0x40 as the TU 0x822f77e4, [Hit] TranslateKnockback %d), [Hit] Log %d (max %d lines); chunkdoll "
-           "limit %s ([Chunk] Limit8 %d, start only). Not in 0.6.7: type-25 sideways knockback, brain+0x1254 |= 1 "
+           "limit %d by %s ([Chunk] Limit %ld). Not in 0.6.7: type-25 sideways knockback, brain+0x1254 |= 1 "
            "(0x822f788c), the instance for tru+0x24f230's callers tru+0x24f5ad / +0x25215d",
         g_hitSelPlaced ? "on" : "OFF", g_hitTranslate, g_hitDecPlaced ? "on" : "OFF", g_hitKbPlaced ? "on" : "OFF",
-        g_hitKnock, g_hitLog, g_hitMax,
-        g_chunk8Placed ? "8 (TU 0x82376700)" : g_exeChunkLimit == kLimitPc4 ? "4 (PC)" : ExeChunkLimitName(), g_chunkLimit8);
+        g_hitKnock, g_hitLog, g_hitMax, ChunkLimitNow(), ChunkLimitWho(), static_cast<LONG>(g_chunkLimit));
 }
 
 // ---------------------------------------------------------------- 0.6.8: K-1b impulse gate
@@ -7050,11 +7136,19 @@ DWORD PhysLock() {
     return phys ? Rd(phys + 0x20f8) : 0xffffffff;
 }
 
+// 0.6.28 (CDL1): bodies of the pool in use ([phys+0x20a8], AllocBody tru+0xe95f9 adds 1); -1 = no physics system
+LONG g_bodyCap = 405;              // the pool size, read from tru+0x96377 when the guard's checks hold
+LONG PhysBodiesUsed() {
+    const BYTE *phys = reinterpret_cast<const BYTE *>(Rd(reinterpret_cast<const void *>(kPhysPtr)));
+    return phys ? static_cast<LONG>(Rd(phys + 0x20a8)) : -1;
+}
+
 // ---- 1. chunkdoll build of the Death state
 DWORD __cdecl ChunkBuildLog(BYTE *inst, const BYTE *record) {
     P1dReadSwitches();
     const LONG before = static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount)));
     const DWORD lock = PhysLock();
+    const LONG bodiesBefore = PhysBodiesUsed();   // 0.6.28: the pieces' rigid bodies in the line
     const DWORD r = reinterpret_cast<ChunkBuildFn>(kChunkBuild)(inst);
     const LONG n = InterlockedIncrement(&g_chunkBuilds);
     if (K8DeathLine()) {
@@ -7062,15 +7156,14 @@ DWORD __cdecl ChunkBuildLog(BYTE *inst, const BYTE *record) {
         Describe(inst, who, sizeof(who));
         const BYTE *brain = P1dBrain(inst);
         const DWORD w44 = Rd(record + 0x44), w48 = Rd(record + 0x48);
-        // 0.6.25 (LOG1): who sets the limit; a build past the PC's 4 = the limit 8 acted (stage 38 Limit8 or 0.6.7)
-        const char *limitBy = g_chunk8Placed ? "this plugin 0.6.7" : ExeChunkLimitName();
+        // 0.6.25 (LOG1): who sets the limit; a build past the PC's 4 = a limit above 4 acted (stage 38 or [Chunk] Limit)
         const bool past4 = (r & 0xff) && before >= 4;
         Log(1, "0.6.9 chunk build: %s in the Death state (tru+0x26c9f9 -> tru+0x296f90, TU 0x8232ce28 -> 0x823766c0): record "
-               "+0x46 %lu, +0x48 %lu, +0x4c %.2f -> %s; chunkdoll count [0xecfc70] %ld -> %ld (limit %d by %s%s), physics "
-               "lock 0x%lx%s, LP %.1f (#%ld, [Death] Log %d)",
+               "+0x46 %lu, +0x48 %lu, +0x4c %.2f -> %s; chunkdoll count [0xecfc70] %ld -> %ld (limit %d by %s%s), bodies "
+               "used %ld -> %ld of %ld, physics lock 0x%lx%s, LP %.1f (#%ld, [Death] Log %d)",
             who, w44 >> 16, w48 & 0xff, RdFloat(record + 0x4c), (r & 0xff) ? "BUILT" : "not built (al 0)", before,
-            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), ChunkLimitNow(), limitBy,
-            past4 ? " - LIMIT 8 ACTED (the PC stops at 4)" : "", lock,
+            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), ChunkLimitNow(), ChunkLimitWho(),
+            past4 ? " - LIMIT ABOVE 4 ACTED (the PC stops at 4)" : "", bodiesBefore, PhysBodiesUsed(), g_bodyCap, lock,
             (lock != 0xffffffff && (lock & 1)) ? " (inside the physics step!)" : "",
             brain ? RdFloat(brain + 0x2c64) : 0.0f, n, g_deathLog);
     }
@@ -7086,6 +7179,124 @@ __declspec(naked) void ChunkBuildStub() {
         add esp, 8
         ret
     }
+}
+
+// ---------------------------------------------------------------- 0.6.28 (CDL1): body pool guard of the chunkdoll build
+// Own guard, not a TU translation (the TU has none, docs Befund-ChunkDoll-Absturz-0711 section 3): every piece of a
+// chunkdoll takes a rigid body of the game's single pool (405, tru+0x96373; up to 14 pieces per chunkdoll). AllocBody
+// tru+0xe9590 returns 0 when the free list is empty or the physics step holds the lock [phys+0x20f8] bit 0, and a piece
+// without a body is the fatal "ChunkDoll: failed to create geom" (tru+0x296cbc). A limit above 4 makes a full pool
+// likelier, so the build branch tru+0x296fc5 - reached only after the limit compare let the chunkdoll through, on our exe
+// and on every stage exe alike (the stage code jumps back to the kept `jl` at tru+0x296faf) - first asks the pool: fewer
+// than [Chunk] MinFreeBodies free, or the lock set -> the game's own "limit reached" path tru+0x296fb1 (no chunkdoll, the
+// corpse stays without pieces, as for the 5th thrall on the PC). The 8 bytes `push -1; push eax; call tru+0x1c1730`
+// become a jump + 3 nop; the stub runs the same three with the same return address tru+0x296fcd.
+const DWORD kChunkGuardSite = 0x00696fc5;
+DWORD g_chunkObjectEntry = 0x005c1730, g_chunkRefusePath = 0x00696fb1;
+DWORD g_chunkGuardAnswer = 1;      // game thread only
+volatile LONG g_guardBuilds = 0, g_guardRefused = 0, g_guardLowFree = 0x7fffffff;
+
+// game thread, from ChunkGuardStub: 1 = build (the game's way), 0 = the "limit reached" path
+DWORD __cdecl ChunkGuardAllows() {
+    const BYTE *phys = reinterpret_cast<const BYTE *>(Rd(reinterpret_cast<const void *>(kPhysPtr)));
+    if (!phys) return 1;
+    const LONG freeBodies = g_bodyCap - static_cast<LONG>(Rd(phys + 0x20a8));
+    const DWORD lock = Rd(phys + 0x20f8);
+    const LONG need = g_chunkMinFree;
+    if (!(lock & 1) && freeBodies >= need) {
+        InterlockedIncrement(&g_guardBuilds);
+        if (freeBodies < g_guardLowFree) InterlockedExchange(&g_guardLowFree, freeBodies);
+        return 1;
+    }
+    const LONG n = InterlockedIncrement(&g_guardRefused);
+    if (n <= 20 || n % 50 == 0)
+        Log(1, "0.6.28 chunk guard: chunkdoll REFUSED (#%ld) - %ld of %ld bodies free (need %ld, [Chunk] MinFreeBodies)%s, "
+               "chunkdolls %ld (limit %d) - the game's 'limit reached' path tru+0x296fb1, the corpse stays without pieces%s",
+            n, freeBodies, g_bodyCap, need, (lock & 1) ? ", physics step running (lock bit 0)" : "",
+            static_cast<LONG>(Rd(reinterpret_cast<const void *>(kChunkCount))), ChunkLimitNow(),
+            n == 20 ? " (further refusals: every 50th line)" : "");
+    return 0;
+}
+
+// jumped to from tru+0x296fc5 (after `jl` took the build branch): eax = chunkdoll object id, edi = instance
+__declspec(naked) void ChunkGuardStub() {
+    __asm {
+        pushad
+        pushfd
+        call ChunkGuardAllows
+        mov dword ptr [g_chunkGuardAnswer], eax
+        popfd
+        popad
+        cmp dword ptr [g_chunkGuardAnswer], 0
+        je guard_refuse
+        push -1
+        push eax
+        push 0x00696fcd
+        jmp dword ptr [g_chunkObjectEntry]
+    guard_refuse:
+        jmp dword ptr [g_chunkRefusePath]
+    }
+}
+
+void SetupChunkGuard() {
+    if (!g_chunkGuardOn) {
+        Log(1, "0.6.28 chunk guard: [Chunk] PoolGuard=0 - tru+0x296fc5 untouched, the pool is not asked");
+        return;
+    }
+    struct { DWORD at; const char *hex; const char *what; } const facts[] = {
+        {kChunkBuild, "51 57 8b7c240c 6880010000 57 e84fc7f1ff 83c408 85c0 7e18",
+         "chunkdoll create tru+0x296f90: eax = chunkdoll id from tru+0x1b36f0(inst, 0x180)"},
+        {0x00696faf, "7c14 8b4710 8b4860 51 e8e3e7faff 83c404 32c0 5f 59 c3",
+         "the kept `jl` tru+0x296faf and the 'limit reached' path tru+0x296fb1 (return 0)"},
+        {kChunkGuardSite, "6aff 50 e863a7f2ff 83c408 6683780e02 75e9",
+         "build branch tru+0x296fc5: entry tru+0x1c1730(id, -1), state 2"},
+        {0x004963ba, "a3f437a000", "physics system pointer [0xa037f4]"},
+        {0x00496373, "c744242895010000", "405 bodies (tru+0x96373)"},
+        {0x004e95b0, "f686f820000001 75f2", "AllocBody: lock +0x20f8 bit 0"},
+        {0x004e95f9, "8386a820000001", "AllocBody: used count +0x20a8"},
+        {0x00696cbc, "684ccf8500", "\"ChunkDoll: failed to create geom\" (tru+0x296cbc)"},
+    };
+    for (const auto &f : facts) {
+        if (HexAt(f.at, f.hex)) continue;
+        Log(0, "0.6.28 chunk guard: MISSING - %s at 0x%08lx does not match - no guard, the pool is not asked", f.what, f.at);
+        return;
+    }
+    g_bodyCap = static_cast<LONG>(Rd(reinterpret_cast<const void *>(0x00496377)));
+    BYTE j[8] = {0xe9, 0, 0, 0, 0, 0x90, 0x90, 0x90};
+    const DWORD rel = reinterpret_cast<DWORD>(&ChunkGuardStub) - (kChunkGuardSite + 5);
+    memcpy(j + 1, &rel, 4);
+    if (!WriteCode(kChunkGuardSite, j, sizeof(j))) {
+        Log(0, "0.6.28 chunk guard: jump at tru+0x296fc5 failed - no guard");
+        return;
+    }
+    g_chunkGuardPlaced = true;
+}
+
+void SetupChunkLimit() {
+    g_exeChunkLimit = ReadExeChunkLimit();   // 0.6.18 (STG1): before this plugin writes the byte
+    g_limitImmAt = ChunkLimitImmSite();
+    if (g_limitImmAt) {
+        g_limitExeImm = RdByte(reinterpret_cast<const void *>(g_limitImmAt));
+        g_limitApplyOk = true;
+        ChunkLimitApply("start");
+    }
+    SetupChunkGuard();
+    if (!g_limitImmAt)
+        Log(g_exeChunkLimit == kLimitUnknown ? 0 : 1, "0.6.28 chunk limit: tru+0x296fa8 %s - [Chunk] Limit %ld not "
+               "written, the exe's value wins: now %d", g_exeChunkLimit == kLimitUnknown
+                   ? "is neither `cmp [0xecfc70], n` nor a known exe stage"
+                   : g_exeChunkLimit == kLimitStageCombat ? "jumps into stage 38 code that is not the stage's byte for byte"
+                                                          : "leads into a stage without a proven compare (tu696f90)",
+            static_cast<LONG>(g_chunkLimit), ChunkLimitNow());
+    Log(1, "0.6.28 chunk limit %d by %s ([Chunk] Limit %ld, %s; %s); pool guard %s ([Chunk] PoolGuard %d, MinFreeBodies %ld "
+           "of %ld, read again at run time)", ChunkLimitNow(), ChunkLimitWho(), static_cast<LONG>(g_chunkLimit),
+        g_limitImmAt == kCombatLimitImm ? "written into exe stage 38's bit-2 compare 0x124320f"
+        : g_limitImmAt                  ? "written at tru+0x296fae"
+                                        : "not written",
+        g_exeChunkLimit == kLimitStageCombat ? (ExeLimitBitOn() ? "stage bit 2 on" : "stage bit 2 OFF = compare with 4")
+                                             : "no stage switch",
+        g_chunkGuardPlaced ? "placed at tru+0x296fc5 (own guard, the TU has none)" : "OFF", g_chunkGuardOn,
+        static_cast<LONG>(g_chunkMinFree), g_bodyCap);
 }
 
 // ---- 2. hit-list add of Lara's contact hit
@@ -8126,6 +8337,15 @@ void Q108ReadSwitches(bool report) {
     InterlockedExchange(&g_lockKeyRight, right);
     InterlockedExchange(&g_lockKeyLeft, left);
     InterlockedExchange(&g_chunkRemoveLast, chunk);
+    // 0.6.28 (CDL1): [Chunk] Limit (written by ChunkLimitApply in the Q108 thread) and MinFreeBodies (the pool guard)
+    const int limit8 = GetPrivateProfileIntA("Chunk", "Limit8", 1, ini) ? 1 : 0;   // 0.6.7 key, when Limit is missing
+    const LONG limit = ClampChunkLimit(static_cast<int>(GetPrivateProfileIntA("Chunk", "Limit", limit8 ? 8 : 4, ini)));
+    const LONG minFree = ClampChunkMinFree(static_cast<int>(GetPrivateProfileIntA("Chunk", "MinFreeBodies", 40, ini)));
+    if (report && (limit != g_chunkLimit || minFree != g_chunkMinFree))
+        Log(1, "0.6.28 switches (run time): [Chunk] Limit %ld -> %ld, MinFreeBodies %ld -> %ld",
+            static_cast<LONG>(g_chunkLimit), limit, static_cast<LONG>(g_chunkMinFree), minFree);
+    InterlockedExchange(&g_chunkLimit, limit);
+    InterlockedExchange(&g_chunkMinFree, minFree);
     L14ReadSwitches(report);   // 0.6.14: F6 fill / drain percent, strike without a full meter
     M15ReadSwitches(report);   // 0.6.15: mode without a target, strike without the button
 }
@@ -8261,6 +8481,7 @@ DWORD WINAPI Q108Thread(LPVOID) {
             lastIni = now;
             Q108ReadSwitches(true);
             Q108ChunkApply("run time");
+            ChunkLimitApply("run time");   // 0.6.28 (CDL1)
             M15Apply("run time");   // 0.6.15
         }
         M15Poll(now);               // 0.6.15: own reads, independent of [Adrenaline] Log
@@ -8439,7 +8660,11 @@ void ReadOptions(const char *dir) {
     g_splashMax = GetPrivateProfileIntA("Splash", "MaxLines", 2000, ini);
     g_hitMax = GetPrivateProfileIntA("Hit", "MaxLines", 3000, ini);                 // 0.6.7
     if (g_hitMax < 0) g_hitMax = 0;
-    g_chunkLimit8 = GetPrivateProfileIntA("Chunk", "Limit8", 1, ini) ? 1 : 0;       // 0.6.7 (start only)
+    // 0.6.28: [Chunk] Limit, else the 0.6.7 key Limit8 (1 -> 8, 0 -> 4); the shipped INI 0.6.28 has Limit only
+    const int limit8 = GetPrivateProfileIntA("Chunk", "Limit8", 1, ini) ? 1 : 0;
+    g_chunkLimit = ClampChunkLimit(static_cast<int>(GetPrivateProfileIntA("Chunk", "Limit", limit8 ? 8 : 4, ini)));
+    g_chunkMinFree = ClampChunkMinFree(static_cast<int>(GetPrivateProfileIntA("Chunk", "MinFreeBodies", 40, ini)));
+    g_chunkGuardOn = GetPrivateProfileIntA("Chunk", "PoolGuard", 1, ini) ? 1 : 0;   // 0.6.28 (start only)
     if (g_splashMax < 0) g_splashMax = 0;
     if (g_diagMax < 0) g_diagMax = 0;
     g_adrLog = GetPrivateProfileIntA("Adrenaline", "Log", 1, ini) ? 1 : 0;   // 0.6.13 (the run-time switches: Q108ReadSwitches)
@@ -8640,12 +8865,13 @@ void LogStageParts() {
     g_stage41Splash = s41;
     // 38 Limit8
     if (g_exeChunkLimit == kLimitStageCombat)
-        _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 38, bit 2, %s)", (cmb & 4) ? "on" : "off");
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 38, bit 2, %s)%s", (cmb & 4) ? "on" : "off",
+                    g_limitImmAt ? ", its compare value from [Chunk] Limit (0.6.28)" : "");
     else
-        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_chunk8Placed ? "this plugin (0.6.7 [Chunk] Limit8)"
-                                                       : g_exeChunkLimit == kLimitPc4 ? "PC (limit 4)" : ExeChunkLimitName());
+        _snprintf_s(who, sizeof(who), _TRUNCATE, "%s (limit %d)", ChunkLimitWho(), ChunkLimitNow());
     LogStagePartLine("38", "Limit8 (chunkdoll limit 4 -> 8, TU 0x82376700)", who,
-                     "'0.6.9 chunk build: ... (limit 8 by ...) - LIMIT 8 ACTED' when a 5th chunkdoll is built");
+                     "'0.6.9 chunk build: ... (limit n by ...) - LIMIT ABOVE 4 ACTED' when a 5th chunkdoll is built; "
+                     "'0.6.28 chunk guard: ... REFUSED' when the body pool is short");
     // 39 fin1008 (#64)
     if (g_stage64)
         _snprintf_s(who, sizeof(who), _TRUNCATE, "in the exe (stage 39 = upstream #64, fin bit 6, %s)", (fin & 0x40) ? "on" : "off");
