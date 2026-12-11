@@ -114,6 +114,10 @@
                both trees (per-cell stream lists {u16 StreamUnitID, u16 streamgroup index} of the unit scenes: exit 1
                when a pair is not {map(Xbox unit), Xbox index} or its index + 1 is not below the record count of the
                named unit's streamgroup table - the pillory reload hang, report <tree>\..\cellstream_check.json).
+               DFX1 (2026-12-11, workspace docs Befund-DFX1-1112.md): the upstream rules uidebugtext (#48), unit /
+               intro ids (B286 / B287) and jump flags (#68) run as the struct steps uidebug / unitintro / jumpflags of
+               dlc_fixes_build (after halfswap) and in the dlc_struct_fixes check gate; unit_intro_id_fix proof and
+               jump_flags_fix proof run with the other base proofs first (exit 1 on another count than pinned).
                -FixesOut DIR (relative to the repository) writes DIR\dlc1\mods and DIR\dlc2\mods instead of
                work\rebuild\asm_stage2b and dlc2_asm_stage2b (check runs that must not replace the usual outputs)
                Last (2026-12-08, PRP1): the g_pda port of step Gpda on the DLC 2 tree (gpda_port build + gate)
@@ -593,6 +597,10 @@ $steps = @{
         # 2026-11-14 (F1): the converter rule for the per-cell stream lists (every pair through the unit id map),
         # proven on the base unit pairs (exit 1 on a contradicting pair, an index out of range or another count)
         @('tools\cellstream_fix.py', 'proof'),
+        # 2026-12-11 (DFX1): base proofs of the upstream rules of the struct steps unitintro / jumpflags (pinned counts;
+        # the step uidebug uses the converter's own rule script_learn.uidebug_words)
+        @('tools\unit_intro_id_fix.py', 'proof'),
+        @('tools\jump_flags_fix.py', 'proof'),
         @('tools\dlc_fixes_build.py', 'work/rebuild/asm_stage2a/mods', $fix1),
         # uiinit on the DLC 1 tree in place (planned words only, every write re-read), then the text-anchor gate
         @('tools\ui_init_fix.py', 'apply', $fix1, '--report', ((Split-Path -Parent $fix1) + '/uiinit_apply.json')),

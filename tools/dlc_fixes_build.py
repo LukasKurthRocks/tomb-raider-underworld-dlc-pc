@@ -493,6 +493,12 @@ for _s in T2C_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 # uirecord; it rewrites only u16-pair forms of plausible f32 words, which no earlier step rules as u16 (gate: 0)
 T2F_STEPS = ('halfswap',)
 for _s in T2F_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
+# uidebug / unitintro / jumpflags (2026-12-11, DFX1, workspace docs Befund-DFX1-1112.md): upstream rules our chain
+# lacked (tools/uidebugtext_fix.py, unit_intro_id_fix.py, jump_flags_fix.py, taken over unchanged), after halfswap,
+# before uirecord; each writes only its own words (uidebugtext init leaves without uireauth's +0x10b8, UnderWaterRay
+# record +0 / intro +0x70, jump record +0x2c)
+DFX1_STEPS = ('uidebug', 'unitintro', 'jumpflags')
+for _s in DFX1_STEPS: globals()['fix_' + _s] = _struct_fix(_s)
 
 
 UIRECORD_SKIP = {'g_pda.drm'}      # merged g_pda of the DLC 2 tree: not installed (finding 40), left as built
@@ -565,6 +571,7 @@ FIXES = [('cine', fix_cine), ('float', fix_float), ('tag404', fix_tag404), ('clo
          (s, globals()['fix_' + s]) for s in T2A_STEPS] + [
          (s, globals()['fix_' + s]) for s in T2C_STEPS] + [
          (s, globals()['fix_' + s]) for s in T2F_STEPS] + [
+         (s, globals()['fix_' + s]) for s in DFX1_STEPS] + [
          ('uirecord', fix_uirecord), ('achievement', fix_achievement), ('scriptclash', fix_scriptclash)]
 
 

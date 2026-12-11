@@ -824,6 +824,32 @@ def verify_pair(old, new, pack, enemy=False, move=False):
     return 0
 
 
+# Upstream's library contract (DFX1 2026-12-11): tools/unit_intro_id_fix.py (taken over from upstream unchanged) asks
+# this module for the Xbox sources and the tree overlay; both functions are upstream's, word for word.
+def xbox_sources(rel, pack=None):
+    """[(Xbox Drm, pack)] of every DLC pack of convert_dlc.PACKS that holds the name (sub folder first, then the bare
+    name); pack = only that pack (e.g. pack11)"""
+    import convert_dlc as CD
+    from archive import Archive
+    from drm import cdrm_decode
+    from names import crc
+    out = []
+    for p in CD.PACKS:
+        label = p.split('/')[-1][:-4]
+        if pack and label != pack: continue
+        A = Archive(CD.R + p, 'be')
+        for n in (rel.replace('/', '\\'), os.path.basename(rel)):
+            r = [x for x in A.find(crc('xenon-w\\' + n)) if x['spec'] == 0xffffffff]
+            if r: out.append((DW.read(cdrm_decode(A.read(r[0]), 'be'), 'be'), label)); break
+    return out
+
+
+def tree_files(tree, names=None):
+    """{relative path: file} of every .drm below the trees joined with ',' (a later tree wins)"""
+    import dtp_audit as DA
+    return sorted(DA.overlay([os.path.abspath(t) for t in tree.split(',')], names).items())
+
+
 def opt(a, key):
     if key in a:
         k = a.index(key); v = a[k + 1]; del a[k:k + 2]; return v

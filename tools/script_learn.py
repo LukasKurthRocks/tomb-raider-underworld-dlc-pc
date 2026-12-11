@@ -153,6 +153,22 @@ def path_words(xd, W, e='be'):
 UIDEBUG_UT = 329           # Xbox userType Symbol of uidebugtext (native type script 8:91; PC 331)
 
 
+def uidebug_roots(xd, W, e='be'):
+    """[(entry offset, init root offset)] of every uidebugtext member / argument / local (20-byte entries, userType
+    at +4, init pointer at +16); the same roots uidebug_words walks. Upstream's name and contract (DFX1 2026-12-11):
+    tools/uidebugtext_fix.py (taken over from upstream unchanged) calls it."""
+    E = '>' if e == 'be' else '<'
+    out = []
+    for nm, t, n, sz in W.arrays:
+        if nm not in ('members', 'args', 'locals') or sz != 20: continue
+        for k in range(n):
+            a = t + 20 * k
+            if a + 20 > len(xd) or struct.unpack_from(E + 'H', xd, a + 4)[0] != UIDEBUG_UT: continue
+            ia = W.it.get(a + 16)
+            if ia is not None: out.append((a, ia))
+    return out
+
+
 def uidebug_words(xd, W, e='be'):
     """PF1 (2026-12-06): init leaves of uidebugtext members / args / locals -> class by their path in the init tree.
     The learned table has no informative words for this userType, so its labels fell back to the generic prefix

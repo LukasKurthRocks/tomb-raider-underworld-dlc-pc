@@ -2723,6 +2723,25 @@ basis for converting DLC 2 (*Lara's Shadow*) with the same pipeline.
      pipeline guard that checks the owner's bytes, not only the step's own proofs (n6b's verify / vcheck / native
      gates all passed: they prove the translation, not that it should have happened).
 
+53. **Upstream rules our chain lacked: struct steps `uidebug`, `unitintro`, `jumpflags` (DFX1, 2026-12-11, offline).**
+   The comparison of our installed tree with the B289 kit (workspace docs Befund-NAB1-1012.md / Befund-NAB2-1012.md)
+   named three upstream rules that run in upstream's chain but not in ours. They are taken over as they are:
+   * Tools, byte for byte from upstream: `tools/uidebugtext_fix.py` (#48, B289), `tools/unit_intro_id_fix.py` (B286 /
+     B287) with its reader module `tools/watervolume_ids.py`, `tools/jump_flags_fix.py` (#68, the PR tool). Library
+     glue on our side only: `script_learn.uidebug_roots` (the roots `uidebug_words` already walked) and
+     `thrall_extension_fix.xbox_sources` / `tree_files` (upstream's two functions).
+   * Pipeline: `dlc_fixes_build.py` runs them as struct steps after `halfswap` (`dlc_struct_fixes.py` DFX1_STEPS, also in
+     the default check gate); `Invoke-TruPipeline.ps1 -Step Fixes` runs `unit_intro_id_fix.py proof` and
+     `jump_flags_fix.py proof` with the other base proofs. `uidebug` writes only the words the tool plans as `fix`:
+     the 45 words +0x10b8 that our `uireauth` sets to the PC base word 0x100 stay (UNEXPECTED for the tool, by design),
+     as do g_pda's ported scripts (LAYOUT). `unitintro` refuses a unit with an UNEXPECTED / AMBIGUOUS word (logged NOT
+     PAIRED). The clone `dlc_doppel_costume_a` has no Xbox DRM and is not touched by `jumpflags` here; step
+     DoppelCostume builds it from `doppelganger_casual` after Fixes.
+   * On a copy of the installed tree (snapshot + PFX): check before = uidebug 5 words (g_pda), unitintro 11 words in 11
+     units, jumpflags 1 word (jump 115); the standalone tools give the same numbers (`uidebugtext_fix scan`: 145 of
+     NAB1's 148 words were already installed with PFX on 06.12.; `unit_intro_id_fix scan` 11, `fix` 11 files, re-scan
+     0). Base proof of `unit_intro_id_fix` not rerun here (it reads the PC base game; upstream's pinned counts).
+
 ## The "VM" in upstream (what it was, what we do instead)
 
 Upstream was developed on macOS (homebrew paths, `/path/to/` placeholders); the game ran in a **Windows 11 VM** with

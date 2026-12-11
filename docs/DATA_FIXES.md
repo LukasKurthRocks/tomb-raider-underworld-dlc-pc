@@ -101,6 +101,9 @@ only words whose PC bytes are another byte order of the wanted word unless noted
 | D.uireauth | UI init words of base-script copies | the PC base word | `uireauth`, `tools/ui_init_fix.py` | 2026-11-30 | 2026-11-30 | DLC 1 | offline |
 | D.gbsym | `generalbank.drm` ported TU scripts | Symbol halves naming another Symbol | `gbsym`, `tools/script_symbol_rules.py` | 2026-11-30 | 2026-11-30 | unknown | offline |
 | D.thrallmove | move records reached from the thrall extension | meleelink type table | `thrallmove`, `tools/thrall_extension_fix.py --move` | 2026-11-30 | 2026-11-30 | DLC 2 | offline |
+| D.uidebug | `uidebugtext` script member init words (upstream #48, B289) | PC layout of the Xbox word (the converter's own rule since PF1; repairs older trees; uireauth's +0x10b8 and g_pda LAYOUT scripts are never written) | `uidebug`, `tools/uidebugtext_fix.py` (upstream, unchanged) | 2026-12-06 | 2026-12-11 | DLCs (installed tree: g_pda 5 words; 145 in 24 DRMs installed with PFX 06.12.) | offline |
+| D.unitid | UnderWaterRay record +0 / intro record +0x70 of unit DRMs (upstream B286 / B287) | DLC intro id, intro +0x70 raw | `unitintro`, `tools/unit_intro_id_fix.py` (upstream, unchanged) | 2026-12-10 | 2026-12-11 | DLCs (11 words in 11 units) | offline |
+| D.jumpflags | DLC 2 player jump record +0x2c (upstream #68) | Xbox word as u32 | `jumpflags`, `tools/jump_flags_fix.py` (upstream PR tool, unchanged) | 2026-12-10 | 2026-12-11 | DLC 2 (jump 115) | offline |
 
 ## Open (found, no rule yet)
 

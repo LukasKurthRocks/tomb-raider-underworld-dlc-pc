@@ -196,6 +196,17 @@ layout proven on the base Xbox / PC pairs by its own tool and changes only the w
              (types 0 / 2 / 7 / 13) = u32 (base proof: 990 retail pairs, 115 980 such f32 u16-pair words tested, 0
              would change); the learned type-7 table's coarse keys; DLC 2 yeti thrall data DTP 24577 / 24890 17 words
              (60.0 read as 1.2e-41 etc.)
+  DFX1_STEPS (2026-12-11, workspace docs Befund-DFX1-1112.md; after T2F_STEPS, in the default check gate): rules of the
+  upstream chain our pipeline lacked (tools taken over from upstream unchanged; their library functions only):
+  uidebug    tools/uidebugtext_fix.py      init words of `uidebugtext` script members = the PC layout of the Xbox word
+             (script_learn.uidebug_words; the converter applies it since PF1, this step repairs older trees); only the
+             words the tool plans as `fix` are written, UNEXPECTED / LAYOUT words never (uireauth owns +0x10b8 = the PC
+             base word 0x100 in 45 copies; g_pda's ported scripts are LAYOUT)
+  unitintro  tools/unit_intro_id_fix.py    UnderWaterRay record +0 = the DLC intro id (not the u32-swapped word) and
+             intro record +0x70 raw (base proof `unit_intro_id_fix.py proof`, PC base; once per process, SystemExit when
+             it fails); a DRM with an UNEXPECTED / AMBIGUOUS word is left and logged NOT PAIRED
+  jumpflags  tools/jump_flags_fix.py       jump record flag word +0x2c of the DLC 2 player block = the Xbox word as u32
+             (base proof `jump_flags_fix.py proof`; issue #68; our tree: jump 115 of doppelganger_casual)
 Order in the pipeline (tools/dlc_fixes_build.py, after `statechart`): twins, childids, translist, actlist, condlist,
 eventlist, reclist, fadeslots, animfx, markup, objtex, objrec, objid, chunkrec, exttuning, thrallext, meleelink, genintro,
 costumedtp, dspkind, playerblock, waveid, objfield, fadecard, uberanim, fxrec, sgmesh, introtyped, leveltwin, basecopy,
@@ -318,6 +329,11 @@ ALL = ALL + T2C_STEPS
 # u16-pair form of the Xbox word
 T2F_STEPS = ('halfswap',)
 ALL = ALL + T2F_STEPS
+# 2026-12-11 (DFX1, workspace docs Befund-DFX1-1112.md): upstream rules taken over (uidebugtext #48, unit / intro ids
+# B286 / B287, jump flags #68), after halfswap; each writes only its own words (uidebugtext init leaves, UnderWaterRay
+# record +0 / intro +0x70, jump record +0x2c), which no earlier step rules
+DFX1_STEPS = ('uidebug', 'unitintro', 'jumpflags')
+ALL = ALL + DFX1_STEPS
 
 
 def quiet(fn, *a):
@@ -1232,6 +1248,56 @@ class Steps:
         return encode(new, cur), 'gbsym %s: %d words (%s); %s' % (rel, len({(p[1], p[2]) for p in plan}), self._wlist(
             'script %d +0x%x h%d Xbox %d %d -> %d' % p[1:] for p in plan), lines[-1])
 
+    # ---- 2026-12-11 (DFX1, workspace docs Befund-DFX1-1112.md): upstream rules taken over
+    def s_uidebug(self, rel, xf, XD, cur):
+        """uidebugtext init words (tools/uidebugtext_fix.py plan): the words planned `fix` (PC word = a converter fault
+        form of the Xbox word) are set to the PC layout; UNEXPECTED / LAYOUT are only logged, never written"""
+        import uidebugtext_fix as UD
+        PD = DW.read(cur, 'le')
+        info = UD.plan(XD, PD)
+        todo, stop = UD.todo_rows(info), UD.stop_rows(info)
+        tail = ''
+        if stop or info['layout']: tail = '; kept: %d UNEXPECTED (%s), %d layout' % (len(stop), ', '.join(
+            'script %d +0x%x' % (r[1], r[2]) for r in stop[:4]), len(info['layout']))
+        if not todo: return None, ('uidebug %s: 0 words%s' % (rel, tail)) if tail else None
+        secs = {}
+        for k, sid, o, xw, pw, want, _ in todo:
+            b = secs.setdefault(k, bytearray(PD.sections[k].data)); b[o:o + 4] = want
+        for k, b in secs.items(): PD.sections[k].data = bytes(b)
+        new = encode(PD, cur)
+        left = UD.todo_rows(UD.plan(XD, DW.read(new, 'le')))
+        return new, 'uidebug %s: %d words (%s)%s; re-plan %d' % (rel, len(todo), self._wlist(
+            'script %d +0x%x %s -> %s' % (r[1], r[2], r[4].hex(), r[5].hex()) for r in todo), tail, len(left))
+
+    def s_unitintro(self, rel, xf, XD, cur):
+        """UnderWaterRay ids / intro +0x70 of unit DRMs (tools/unit_intro_id_fix.py fix_drm, all rules); base proof once
+        per process (PC base pairs), SystemExit when it fails; a refused DRM is logged NOT PAIRED"""
+        import unit_intro_id_fix as UI
+        if not getattr(self, '_ui_proven', False):
+            if not UI.require_proof(UI.RULES): raise SystemExit('unitintro: base proof FAILED (unit_intro_id_fix.py proof)')
+            self._ui_proven = True
+        if not UI.is_unit(DW.read(cur, 'le')): return None, None
+        try:
+            new, changes, info = UI.fix_drm(UI.RULES, XD, cur)
+        except (ValueError, AssertionError) as e:
+            return None, 'unitintro %s: NOT PAIRED (%s) - nothing changed' % (rel, e)
+        if new is None: return None, None
+        return new, 'unitintro %s: %d words (%s)' % (rel, len(changes), self._wlist(
+            '%s DTP %d +0x%x %s -> %s' % (c[0], c[5], c[2], c[3].hex(), c[4].hex()) for c in changes))
+
+    def s_jumpflags(self, rel, xf, XD, cur):
+        """jump record flag word +0x2c of a DLC player block = the Xbox word as u32 (tools/jump_flags_fix.py plan_pair)"""
+        import jump_flags_fix as JF
+        PD = DW.read(cur, 'le')
+        if JF.jump_records(PD, 'le') is None: return None, None
+        plan = JF.plan_pair(XD, PD, collections.Counter())
+        if not plan: return None, None
+        for si, off, old, new_, jid in plan:
+            d = bytearray(PD.sections[si].data); d[off:off + 4] = new_; PD.sections[si].data = bytes(d)
+        new = encode(PD, cur)
+        return new, 'jumpflags %s: %d words (%s)' % (rel, len(plan), self._wlist(
+            'DTP %d jump %d +0x%x %s -> %s' % (PD.sections[si].id, jid, off, old.hex(), n.hex()) for si, off, old, n, jid in plan))
+
     def process(self, rel, path, steps, log, st):
         from convert_dlc import raw_dlc
         from drm import cdrm_decode
@@ -1323,6 +1389,7 @@ CHECK_STEPS = CHECK_STEPS + D7_STEPS   # thrallmove in the default gate since 20
 CHECK_STEPS = CHECK_STEPS + T2A_STEPS  # castmember in the default gate since 2026-12-01 (T2a)
 CHECK_STEPS = CHECK_STEPS + T2C_STEPS  # markuppoly in the default gate since 2026-12-01 (T2c)
 CHECK_STEPS = CHECK_STEPS + T2F_STEPS  # halfswap in the default gate since 2026-12-01 (T2f)
+CHECK_STEPS = CHECK_STEPS + DFX1_STEPS # uidebug / unitintro / jumpflags in the default gate since 2026-12-11 (DFX1)
 CHECK_ALLOWED = CHECK_STEPS   # Q32_STEPS in the default gate since 2026-11-11 (Q32 follow-up); pipeline_check_1111b
                               # was built before unitcurve: check it with --skip unitcurve (or rebuild it)
                               # navraw in the default gate since 2026-11-06 (step of dlc_fixes_build.STRUCT_STEPS); the
