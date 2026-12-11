@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.60 (build PERF2 2026-12-11, PadHook part timing: every tick, module gameTick "
+const char *const kVersion = "TruMenu 0.23.61 (build PERF3 2026-12-11, sound tick after a death: W7Readable kept one "
+    "readable memory range per thread, and VirtualQuery scans every page to the end of its run (measured 0.4 - 1.8 ms "
+    "per call in a 256 MB heap) - a voice walk whose object links change regions asked it for every link; now 8 ranges "
+    "per thread widened to their allocation ([Sound] ReadCache, live; 0 = the one range of 0.22.92); SnTick's parts as "
+    "pad parts (SnTick: W8Tick / W8PublishMute / W6CgTick / W6TrackTick / W6VoiceTick / SnBuild), sound counters in "
+    "the [Perf] line (pool walks, voices, list steps, group search, VirtualQuery calls and ms, new starts); before: "
+    "0.23.60 PERF2 2026-12-11, PadHook part timing: every tick, module gameTick "
     "and the queued items of PadHook have their own time while module Perf's meter is in use - 'pad parts' (top 5, ms per "
     "frame) in the [Perf] line and perf.snap, every part every 10th watched second, the overlay row names the top part; a "
     "vectored handler that only counts access violations (process and per part, last code / data address); before: "
@@ -1275,6 +1281,10 @@ const OptDef kOpts[] = {
                                   "time, moving to\nthe top on every new start; 0 = one line per start. Live"},
     {"Sound", "LogMaxDist", "0", "0.22.50 (snd.logdist): the box hides 3D sounds farther from Lara than n metres, 0 = every "
                                  "distance, 0 .. 500. Live"},
+    {"Sound", "ReadCache", "1", "0.23.61 (PERF3): the readability test before each link of a voice's object chain keeps 8\n"
+                                "readable memory ranges (widened to their allocation) instead of one - a walk that changed\n"
+                                "regions asked Windows for every link (up to 1.8 ms each in the game heap); 0 = the one\n"
+                                "range of 0.22.92 (test only). Live"},
     {"Sound", "ReverbFollowsMute", "1", "0.22.51 (snd.reverbmute, 'Hall folgt Stumm'): 1 = a voice FMOD has muted also "
                                         "sends nothing into the game's own reverb\n(two call redirects 0x591591 / 0x5841bf of "
                                         "the send level setMix; the game feeds every voice into it and\nFMOD's mute does "
@@ -2740,6 +2750,20 @@ void TmFaultCount(bool on) {
     }
 }
 bool TmFaultCounting() { return g_pfVeh != nullptr; }
+// ---- 0.23.61 (PERF3): the sound tick's counters (module Perf: "sound" after "pad parts" in the [Perf] line) ----
+// Live 2026-12-11 02:07 (workspace docs\Befund-PERF2-1112.md "Live-Test"): SnTick 0.75 ms per frame before player.die,
+// 108 - 125 ms after it. Totals since the start (game thread writes plain, TmSndPerfText takes per-second deltas on the
+// render thread); the parts of SnTick / W6Tick are PadHook marks ("SnTick: W6VoiceTick", ...).
+struct SnPerf {
+    volatile LONG ticks;                      // SnTick calls
+    volatile LONG walks, voices, steps, capWalks;   // W6VoiceTick pool walks, voices / list steps, walks ending at 1024
+    volatile LONG groupSteps, groupCmps;      // SnClassify: node steps up the tree, group nodes compared
+    volatile LONG vq, vqOld, rdHits;          // W7Readable: VirtualQuery calls, the 0.22.92 single range's queries, hits
+    volatile LONG histAdds, seenFull;         // W7HistAdd (a new start), voices past the 512 of the seen list
+    volatile LONG snBuilds;                   // SnBuild (snd.list / the monitor rows)
+    volatile LONG64 vqQpc, histQpc;           // QPC ticks inside VirtualQuery / W7HistAdd
+};
+SnPerf g_snPerf = {};
 // Inside PadHook every tick call is followed by its own mark: each name below stands for "the call, then the mark of
 // this site" (a macro is not expanded again inside its own replacement, so the inner name is the real function). The
 // lines of PadHook stay as they are (tools/trumenu_ini_check.py reads them); #undef right after PadHook, so the
@@ -20228,7 +20252,8 @@ int SnReadGroups() {
 }
 int SnGroupOfNode(DWORD node, int groups) {
     for (int i = 0; i < groups; ++i)
-        if (g_snNodes[i] == node) return i;
+        if (g_snNodes[i] == node) { g_snPerf.groupCmps += i + 1; return i; }
+    g_snPerf.groupCmps += groups;            // 0.23.61 (PERF3): group nodes compared
     return -1;
 }
 // a voice's group (first group node above its params), category (music / SFX / speech by the ancestors) and the FMOD
@@ -20240,6 +20265,7 @@ void SnClassify(DWORD params, const int cats[5], int groups, int *group, int *ca
     DWORD node = params ? params + 0x50 : 0;
     for (int depth = 0; node && depth < 24; ++depth) {
         DWORD c = 0, parent = 0;
+        ++g_snPerf.groupSteps;               // 0.23.61 (PERF3)
         if (!*cg && ReadDword(node + 0x1c, &c) && c) *cg = c;
         const int g = SnGroupOfNode(node, groups);
         if (g == 0 && *group < 0) *group = 0;   // the root group (master) only
@@ -20283,6 +20309,7 @@ void SnMusicNames(char *o, size_t n) {
 int SnBuild(int *audible) {
     int cats[5];
     *audible = 0;
+    ++g_snPerf.snBuilds;                     // 0.23.61 (PERF3)
     const bool catsOk = SnCats(cats);
     if (!catsOk)
         for (int i = 0; i < 5; ++i) cats[i] = 0;
@@ -20454,9 +20481,12 @@ void SnBurstLog(int all, int audible) {
         g_smOk ? "FMOD channel groups" : g_sndOk ? "SOUND_SetMusicVolume (fallback)" : "nothing (checks failed)");
 }
 // PadHook, every poll (also while the game clock stands still): one walk per [Sound] RefreshMs while the list is on
+// 0.23.61 (PERF3): its parts are PadHook marks "SnTick: <part>" (no-ops outside PadHook / while the meter is idle)
 void SnTick() {
+    ++g_snPerf.ticks;
     g_snGameThread = GetCurrentThreadId();   // snd.dump runs only here (never from the Present self-poll)
     W8Tick();                                // 0.22.50: the source hooks once, the box filters' INI once a second
+    PF_PART("SnTick: W8Tick");
     W6Tick();                                // 0.22.45 W6 sound switches + wave log (cheap while nothing is set)
     if (g_snOk && !g_snOn && W7SnapWanted()) { W7SnapTick(); return; }   // 0.22.47: the monitor rows without snd.list
     if (!g_snOk || !g_snOn) return;
@@ -20466,6 +20496,7 @@ void SnTick() {
     int audible = 0;
     const int all = SnBuild(&audible);
     if (InterlockedExchange(&g_snLogPending, 0)) SnBurstLog(all, audible);
+    PF_PART("SnTick: SnBuild");
 }
 
 // ---- overlay (render thread) ----
@@ -25427,25 +25458,114 @@ int W7Wave(DWORD sample) {
 // line at most once a minute while the count grows (W7UpSumLine from LowReadTick) and in dbg.lowreads. Nothing of the
 // exception handling is touched. Which link of the chain holds the non-pointer is not proven - the line names it.
 __declspec(thread) DWORD t_w7RdLo = 0, t_w7RdHi = 0, t_w7RdAt = 0;   // one readable region, kept 1 s per thread
+// ---- 0.23.61 (PERF3): the readable-range cache ----
+// VirtualQuery scans every page from the asked one to the end of its run (MSDN: it "scans subsequent pages until it
+// scans the entire range of pages or until it encounters a page with a nonmatching set of attributes"). Measured on the
+// build machine (work\perf3_1112\tmp_perf3_vqbench, x86, one committed and touched 256 MB region like the game heap of
+// module Mem): 1.8 ms per call at its start, 0.74 ms in its middle, 6 us 1 MB before its end; 1 - 4 us for free or
+// reserved memory. The single range above holds [page of lo, end of the run): a walk that changes regions on every link
+// (params in the game heap, [params +0x74] in another region) asks VirtualQuery for every link of every voice - bench:
+// 400 voices x 2 links in two regions = 315 ms per walk. Now up to 8 ranges per thread, each kept 1 s like before; a
+// run that does not start at its allocation base is asked once more there, and when that run ends on the same page the
+// whole allocation up to it is one run of equal pages = one range (bench: 3 queries for 5 such walks, 0.43 ms per
+// walk). A second query with the same run end widens the kept range downwards. [Sound] ReadCache 0 = the 0.22.92
+// single range again (live, the A/B of the PERF3 test list). Both count VirtualQuery calls and their time (g_snPerf);
+// the 8-range form also counts what the single range would have asked (vqOld, same rule, own state).
+const DWORD kW7Read = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
+                      PAGE_EXECUTE_WRITECOPY;
+struct W7RdRange { DWORD lo, hi, at; bool allocAsked; };
+const int kW7RdRanges = 8;
+__declspec(thread) W7RdRange t_w7Rd[kW7RdRanges] = {};
+__declspec(thread) int t_w7RdNext = 0;
+volatile LONG g_w7RdCache = 1;               // [Sound] ReadCache (live): 1 = 8 ranges (0.23.61), 0 = one range (0.22.92)
+// one VirtualQuery (counted, timed): false = no answer, not committed, not readable or a guard page; the run is
+// [page of at, end of the pages with the same attributes), alloc = its allocation base
+bool W7RdRun(DWORD at, DWORD *base, DWORD *end, DWORD *alloc) {
+    MEMORY_BASIC_INFORMATION mbi;
+    LARGE_INTEGER a, b;
+    QueryPerformanceCounter(&a);
+    const SIZE_T got = VirtualQuery(reinterpret_cast<LPCVOID>(static_cast<UINT_PTR>(at)), &mbi, sizeof(mbi));
+    QueryPerformanceCounter(&b);
+    ++g_snPerf.vq;
+    InterlockedExchangeAdd64(&g_snPerf.vqQpc, b.QuadPart - a.QuadPart);
+    if (!got || mbi.State != MEM_COMMIT || !(mbi.Protect & kW7Read) || (mbi.Protect & PAGE_GUARD)) return false;
+    *base = static_cast<DWORD>(reinterpret_cast<UINT_PTR>(mbi.BaseAddress));
+    *end = *base + static_cast<DWORD>(mbi.RegionSize);
+    *alloc = static_cast<DWORD>(reinterpret_cast<UINT_PTR>(mbi.AllocationBase));
+    return true;
+}
+// the 0.22.92 rule (ReadCache 0), unchanged apart from the counters
+bool W7ReadableOne(DWORD lo, DWORD hi, DWORD now) {
+    if (t_w7RdAt && now - t_w7RdAt < 1000 && lo >= t_w7RdLo && hi <= t_w7RdHi) { ++g_snPerf.rdHits; return true; }
+    ++g_snPerf.vqOld;
+    for (DWORD at = lo; at < hi;) {
+        DWORD base = 0, end = 0, alloc = 0;
+        if (!W7RdRun(at, &base, &end, &alloc) || end <= at) return false;
+        if (at == lo && hi <= end) { t_w7RdLo = base; t_w7RdHi = end; t_w7RdAt = now | 1; }
+        at = end;
+    }
+    return true;
+}
+// ReadCache 1: what the single range would have done for [lo, hi) (run end 0 = refused or two runs: asked, not kept)
+void W7RdOld(DWORD lo, DWORD hi, DWORD runEnd, DWORD now) {
+    if (t_w7RdAt && now - t_w7RdAt < 1000 && lo >= t_w7RdLo && hi <= t_w7RdHi) return;
+    ++g_snPerf.vqOld;
+    if (runEnd && hi <= runEnd) { t_w7RdLo = lo & ~0xfffu; t_w7RdHi = runEnd; t_w7RdAt = now | 1; }
+}
+// keep [base, end) just asked: widened to the allocation base when that is one run with it (asked once per range);
+// a fresh range with the same run end grows downwards, else a free / expired / the oldest slot takes it
+void W7RdKeep(DWORD base, DWORD end, DWORD alloc, DWORD now) {
+    W7RdRange *same = nullptr;
+    for (int i = 0; i < kW7RdRanges && !same; ++i)
+        if (t_w7Rd[i].at && now - t_w7Rd[i].at < 1000 && t_w7Rd[i].hi == end) same = &t_w7Rd[i];
+    bool asked = same && same->allocAsked;
+    if (!asked && alloc && alloc < base) {
+        DWORD b2 = 0, e2 = 0, a2 = 0;
+        if (W7RdRun(alloc, &b2, &e2, &a2) && e2 == end && b2 < base) base = b2;
+        asked = true;
+    }
+    if (same) {                              // [base, end) was asked now and covers the kept part: fresh again
+        if (base < same->lo) same->lo = base;
+        same->at = now | 1;
+        same->allocAsked = asked;
+        return;
+    }
+    int slot = -1;
+    for (int i = 0; i < kW7RdRanges && slot < 0; ++i)
+        if (!t_w7Rd[i].at || now - t_w7Rd[i].at >= 1000) slot = i;
+    if (slot < 0) {
+        slot = t_w7RdNext;
+        t_w7RdNext = (t_w7RdNext + 1) % kW7RdRanges;
+    }
+    t_w7Rd[slot] = {base, end, now | 1, asked};
+}
 bool W7Readable(DWORD lo, DWORD hi) {
     // 0.22.95 (F8b 2): a link of 0xffffff88 and above (e.g. a field holding -1) makes hi = p + 0x78 wrap below lo. The
     // loop below then did not run and the answer was "readable" - the read went on and the exception was caught, the
     // very case this test is for. A range that wraps is never readable (counted and logged by W7UpNote like any other).
     if (hi <= lo) return false;
     const DWORD now = GetTickCount();
-    if (t_w7RdAt && now - t_w7RdAt < 1000 && lo >= t_w7RdLo && hi <= t_w7RdHi) return true;
-    const DWORD kRead = PAGE_READONLY | PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE |
-                        PAGE_EXECUTE_WRITECOPY;
-    for (DWORD at = lo; at < hi;) {
-        MEMORY_BASIC_INFORMATION mbi;
-        if (!VirtualQuery(reinterpret_cast<LPCVOID>(static_cast<UINT_PTR>(at)), &mbi, sizeof(mbi))) return false;
-        if (mbi.State != MEM_COMMIT || !(mbi.Protect & kRead) || (mbi.Protect & PAGE_GUARD)) return false;
-        const DWORD base = static_cast<DWORD>(reinterpret_cast<UINT_PTR>(mbi.BaseAddress));
-        const DWORD end = base + static_cast<DWORD>(mbi.RegionSize);
-        if (end <= at) return false;
-        if (at == lo && hi <= end) { t_w7RdLo = base; t_w7RdHi = end; t_w7RdAt = now | 1; }
-        at = end;
+    if (!g_w7RdCache) return W7ReadableOne(lo, hi, now);
+    for (int i = 0; i < kW7RdRanges; ++i) {
+        const W7RdRange &r = t_w7Rd[i];
+        if (!r.at || now - r.at >= 1000 || lo < r.lo || hi > r.hi) continue;
+        ++g_snPerf.rdHits;
+        W7RdOld(lo, hi, r.hi, now);
+        return true;
     }
+    DWORD base = 0, end = 0, alloc = 0;
+    if (!W7RdRun(lo, &base, &end, &alloc) || end <= lo) { W7RdOld(lo, hi, 0, now); return false; }
+    if (hi > end) {                          // two runs (rare): every page asked, nothing kept - as 0.22.92
+        W7RdOld(lo, hi, 0, now);
+        for (DWORD at = end; at < hi;) {
+            DWORD b2 = 0, e2 = 0, a2 = 0;
+            if (!W7RdRun(at, &b2, &e2, &a2) || e2 <= at) return false;
+            at = e2;
+        }
+        return true;
+    }
+    W7RdOld(lo, hi, end, now);
+    W7RdKeep(base, end, alloc, now);
     return true;
 }
 volatile LONG g_w7UpBad = 0;                 // links refused since the start (every voice, every pass)
@@ -26483,7 +26603,14 @@ void W7HistVoice(const W6Voice &v) {
     for (int i = 0; i < g_w7SeenN && !old; ++i)
         old = g_w7Seen[i].voice == v.voice && g_w7Seen[i].sample == v.sample && g_w7Seen[i].channel == v.channel;
     if (g_w7SeenNextN < kW7SeenMax) g_w7SeenNext[g_w7SeenNextN++] = {v.voice, v.sample, v.channel};
-    if (!old && !g_w7Baseline) W7HistAdd(v);
+    else ++g_snPerf.seenFull;                // 0.23.61 (PERF3): such a voice counts as new again at the next walk
+    if (old || g_w7Baseline) return;
+    LARGE_INTEGER a, b;                      // 0.23.61 (PERF3): time of a history entry
+    QueryPerformanceCounter(&a);
+    W7HistAdd(v);
+    QueryPerformanceCounter(&b);
+    ++g_snPerf.histAdds;
+    InterlockedExchangeAdd64(&g_snPerf.histQpc, b.QuadPart - a.QuadPart);
 }
 void W7HistEnd(bool hist) {
     if (!hist) return;
@@ -26863,7 +26990,9 @@ void W6VoiceTick(bool watch) {
     int seenNew = 0;
     W7HistBegin(hist);
     if ((perVoice || watch || hist || g_w6ChanN) && ReadDword(kSnPool + 8, &node) && ReadDword(kSnPoolEnd, &end)) {
-        for (int steps = 0; node && node != end && steps < 1024; ++steps) {
+        ++g_snPerf.walks;                     // 0.23.61 (PERF3)
+        int steps = 0;
+        for (; node && node != end && steps < 1024; ++steps) {
             DWORD next = 0;
             W6Voice v = {};
             v.cat = v.sub = -1;
@@ -26872,6 +27001,7 @@ void W6VoiceTick(bool watch) {
             if (!v.voice || !ReadDword(v.voice + 4, &v.channel) || !ReadDword(v.voice + 0x10, &v.sample) ||
                 !ReadDword(v.voice + 0x1c, &v.params))
                 continue;
+            ++g_snPerf.voices;
             if (poolN < 1024) poolCh[poolN++] = v.channel;
             v.wave = W7Wave(v.sample);       // 0.22.47: sample = wave entry +4 (0x591348), mapped back to the id
             v.emitter = W7Emitter(v.params);   // 0.22.47: voice +0x1c is the node's own 0x90 object, +0x74 = its params
@@ -26932,6 +27062,8 @@ void W6VoiceTick(bool watch) {
                 g_w6Chan[r] = g_w6Chan[--g_w6ChanN];
             }
         }
+        g_snPerf.steps += steps;
+        if (steps >= 1024) ++g_snPerf.capWalks;   // the list did not reach its end within 1024 steps
     }
     if (catRule || g_w6SoloOn) W8ExtraMutes(poolCh, poolN, tgroups, catRule);   // 0.22.50: channels outside the pool
     for (int i = 0; i < g_w6ChanN;) {             // gone from the pool: unmute the handle (a stale one is refused)
@@ -26974,18 +27106,26 @@ bool W8MutedByTree(const W8MuteState &m, int cat, int sub, int wave, DWORD sid, 
     }
 }
 // PadHook (SnTick, game thread, every poll): cheap while no rule is set and the wave log is off
+// 0.23.61 (PERF3): each part a PadHook mark "SnTick: <part>"
 void W6Tick() {
     if (!g_w6Ok) return;
     W8PublishMute();                         // 0.22.53 W11
-    if (InterlockedExchange(&g_w6BackPending, 0)) W6TrackBack();            // a removed track / ambience rule
+    PF_PART("SnTick: W8PublishMute");
+    if (InterlockedExchange(&g_w6BackPending, 0)) {   // a removed track / ambience rule
+        W6TrackBack();
+        PF_PART("SnTick: W6TrackBack");
+    }
     const bool watch = g_w6WaveLog && g_w6WaveN > 0;
     if (!watch && !g_w6RuleN && !g_w6SoloOn && !g_w6ChanN && !g_w6CgN && !W7SonarMode() && !W7HistWanted()) return;
     const DWORD now = GetTickCount();
     if (now == g_w6LastTick) return;
     g_w6LastTick = now;
     W6CgTick();
+    PF_PART("SnTick: W6CgTick");
     W6TrackTick();
+    PF_PART("SnTick: W6TrackTick");
     W6VoiceTick(watch);
+    PF_PART("SnTick: W6VoiceTick");
 }
 // "<target>": w<id> / <id> wave, s<id> SoundPlex section of the emitter, e<hex> emitter, g<n> group, ambience,
 // or a srmusic track name (TruMenu.media.txt or a slot now)
@@ -27430,6 +27570,46 @@ void W7SnapTick() {                          // SnTick's refresh for the monitor
     g_snLastBuild = now;
     int audible = 0;
     SnBuild(&audible);
+    PF_PART("SnTick: W7SnapTick (SnBuild)"); // 0.23.61 (PERF3): a PadHook mark (SnTick's part)
+}
+// 0.23.61 (PERF3): the sound tick's counters since the last call (module Perf, render thread, once a second)
+void TmSndPerfText(char *o, size_t n) {
+    static SnPerf prev = {};
+    static LONG prevMap = 0, prevOwn = 0, prevBad = 0;
+    SnPerf now = {};
+    now.ticks = g_snPerf.ticks;
+    now.walks = g_snPerf.walks;
+    now.voices = g_snPerf.voices;
+    now.steps = g_snPerf.steps;
+    now.capWalks = g_snPerf.capWalks;
+    now.groupSteps = g_snPerf.groupSteps;
+    now.groupCmps = g_snPerf.groupCmps;
+    now.vq = g_snPerf.vq;
+    now.vqOld = g_snPerf.vqOld;
+    now.rdHits = g_snPerf.rdHits;
+    now.histAdds = g_snPerf.histAdds;
+    now.seenFull = g_snPerf.seenFull;
+    now.snBuilds = g_snPerf.snBuilds;
+    now.vqQpc = InterlockedCompareExchange64(&g_snPerf.vqQpc, 0, 0);
+    now.histQpc = InterlockedCompareExchange64(&g_snPerf.histQpc, 0, 0);
+    const LONG map = g_w7MapBuilds, own = g_w7OwnBuilds, bad = g_w7UpBad;
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    const double ms = 1000.0 / static_cast<double>(f.QuadPart);
+    const LONG walks = now.walks - prev.walks;
+    Out(o, n, "SnTick %ld, W6 walks %ld (voices %.1f per walk, list steps %ld, %ld at the 1024 cap), group search %ld steps "
+        "/ %ld compares, VirtualQuery %ld = %.2f ms (the single range of 0.22.92 would ask %ld), read-cache hits %ld, "
+        "refused links %ld, new starts %ld = %.2f ms (seen list full %ld), SnBuild %ld, wave map builds %ld, owner walks "
+        "%ld, ReadCache %ld", now.ticks - prev.ticks, walks,
+        walks > 0 ? static_cast<double>(now.voices - prev.voices) / walks : 0.0, now.steps - prev.steps,
+        now.capWalks - prev.capWalks, now.groupSteps - prev.groupSteps, now.groupCmps - prev.groupCmps, now.vq - prev.vq,
+        static_cast<double>(now.vqQpc - prev.vqQpc) * ms, now.vqOld - prev.vqOld, now.rdHits - prev.rdHits, bad - prevBad,
+        now.histAdds - prev.histAdds, static_cast<double>(now.histQpc - prev.histQpc) * ms, now.seenFull - prev.seenFull,
+        now.snBuilds - prev.snBuilds, map - prevMap, own - prevOwn, static_cast<LONG>(g_w7RdCache));
+    prev = now;
+    prevMap = map;
+    prevOwn = own;
+    prevBad = bad;
 }
 // Render (Present hook) while the game polls no pad (front end / loading - PadHook does not run): the sound list,
 // the monitor, the sound switches and the history from here - only on the thread PadHook ran on (or none yet), the
@@ -27926,6 +28106,7 @@ void W8ReadOptions(const char *ini) {
     InterlockedExchange(&g_w8Collapse, OptInt(ini, "Sound", "LogCollapse") != 0 ? 1 : 0);
     InterlockedExchange(&g_w8MaxDist, W8DistClamp(OptInt(ini, "Sound", "LogMaxDist")));
     InterlockedExchange(&g_w8FollowMute, OptInt(ini, "Sound", "LogFollowMute") != 0 ? 1 : 0);   // 0.22.53 W11
+    InterlockedExchange(&g_w7RdCache, OptInt(ini, "Sound", "ReadCache") != 0 ? 1 : 0);   // 0.23.61 (PERF3)
     char hide[512] = "";
     GetPrivateProfileStringA("Sound", "LogHideSubs", OptDefault("Sound", "LogHideSubs"), hide, sizeof(hide), ini);
     W8SubHideSet(hide);
@@ -27951,6 +28132,13 @@ void W8ReadSwitch() {
     const LONG fm = key("LogFollowMute") != 0 ? 1 : 0;   // 0.22.53 W11
     changed = changed || fm != g_w8FollowMute;
     InterlockedExchange(&g_w8FollowMute, fm);
+    const LONG rc = key("ReadCache") != 0 ? 1 : 0;   // 0.23.61 (PERF3): own line (not one of the box filters)
+    if (rc != g_w7RdCache) {
+        InterlockedExchange(&g_w7RdCache, rc);
+        Log(1, "0.23.61 snd: [Sound] ReadCache %ld - W7Readable %s (TruMenu.ini, live)", rc,
+            rc ? "keeps 8 readable ranges per thread, widened to the allocation base (PERF3)"
+               : "keeps one readable range per thread (0.22.92)");
+    }
     char hide[512] = "", hideNow[512] = "";
     GetPrivateProfileStringA("Sound", "LogHideSubs", OptDefault("Sound", "LogHideSubs"), hide, sizeof(hide), g_iniPath);
     changed = W8SubHideSet(hide) || changed;

@@ -27,6 +27,8 @@
 //   * 0.23.60 (PERF2) pad parts: the core's PadHook marks (TmPadParts) - ms per frame of every tick / module gameTick /
 //     the queued items, top 5 in the line, all over 0.05 ms every 10th watched second; access violations of the process
 //     and of each part from a vectored handler that only counts (TmFaultCount, on while the module runs).
+//   * 0.23.61 (PERF3) sound: the core's sound tick counters this second (TmSndPerfText) after the pad parts and in the
+//     all-parts line; SnTick's own parts are pad parts "SnTick: W6VoiceTick" etc.
 //   Not built (no proven source): particles / effects, sound voices (only while the sound list is on), other plugins'
 //   hook time, TruMenu's other hooks (Mem / Loading slots, 0x78bb0a ...).
 // Purge: the sweep INSTANCE_CleanUpInstanceList 0x5bcbb0 (called twice per game frame from the level update 0x5d4520 at
@@ -97,6 +99,7 @@ struct PfWin {
     char parts[400], topPart[48];
     double topMs;
     LONG faultsAll, faultsPad;
+    char snd[480];                            // 0.23.61 (PERF3): the sound tick's counters this second (TmSndPerfText)
 };
 SRWLOCK g_pfLock = SRWLOCK_INIT;
 PfWin g_pfLast = {};                          // guarded by g_pfLock (render thread writes, items read)
@@ -238,6 +241,7 @@ void PfPartsWindow(PfWin *w, const TmPerfCounters &c) {
     }
     memcpy(g_pfPartsPrev, g_pfPartsNow, sizeof(TmPadPart) * static_cast<size_t>(n));
     g_pfPartsPrevN = n;
+    TmSndPerfText(w->snd, sizeof(w->snd));   // 0.23.61 (PERF3): every second like the parts (one-second windows)
     qsort(g_pfPartsD, static_cast<size_t>(dn), sizeof(PfPartDelta), PfPartCmp);
     g_pfPartsDN = dn;
     w->parts[0] = 0;
@@ -267,7 +271,7 @@ void PfCodeText(DWORD code, char *o, size_t n) {
 }
 // every 10th watched second: every part over 0.05 ms per frame or with faults (this second)
 void PfPartsAllLine(const PfWin &w) {
-    char all[1800] = "";
+    char all[1300] = "";                     // 0.23.61 (PERF3): was 1800 - the sound counters follow (Log holds 2048)
     size_t used = 0;
     for (int i = 0; i < g_pfPartsDN && used + 160 < sizeof(all); ++i) {
         const PfPartDelta &d = g_pfPartsD[i];
@@ -282,8 +286,8 @@ void PfPartsAllLine(const PfWin &w) {
         used = strlen(all);
     }
     Log(1, "[Perf] pad parts (this second, ms per frame / marks%s): %s; access violations %ld in PadHook, %ld in the "
-        "process%s", TmFaultCounting() ? " / faults" : "", all[0] ? all : "none over 0.05 ms", w.faultsPad, w.faultsAll,
-        TmPadPartsFull() ? " (part table full: some sites not counted)" : "");
+        "process%s; sound (this second): %s", TmFaultCounting() ? " / faults" : "", all[0] ? all : "none over 0.05 ms",
+        w.faultsPad, w.faultsAll, TmPadPartsFull() ? " (part table full: some sites not counted)" : "", w.snd);
 }
 
 void PfText(const PfWin &w, char *o, size_t n) {
@@ -306,10 +310,10 @@ void PfText(const PfWin &w, char *o, size_t n) {
     if (TmFaultCounting()) Out(faults, sizeof(faults), "access violations %ld (%ld in PadHook)", w.faultsAll, w.faultsPad);
     else Out(faults, sizeof(faults), "access violations - (counting handler off)");
     Out(o, n, "%.1f fps (%ld frames in %.2f s, %ld game frames), frame %.1f ms (max %.1f): Present call %.2f, TruMenu "
-        "render %.2f + pad %.2f, rest %.1f%s; pad parts: %s; %s; %s; texture free %.0f MB; %s; %s; %s; %s; unit '%s'; %s; "
-        "%s", w.fps, w.frames, w.secs, w.gameFrames, w.frameMs, w.maxMs, w.presentMs, w.renderMs, w.padMs, w.restMs,
-        w.sameThread ? "" : " (pad and Present on two threads)", w.parts, faults, draws, w.texMb, live, phys, queue, heap,
-        w.unit, lara, w.cam);
+        "render %.2f + pad %.2f, rest %.1f%s; pad parts: %s; sound: %s; %s; %s; texture free %.0f MB; %s; %s; %s; %s; unit "
+        "'%s'; %s; %s", w.fps, w.frames, w.secs, w.gameFrames, w.frameMs, w.maxMs, w.presentMs, w.renderMs, w.padMs,
+        w.restMs, w.sameThread ? "" : " (pad and Present on two threads)", w.parts, w.snd, faults, draws, w.texMb, live,
+        phys, queue, heap, w.unit, lara, w.cam);
 }
 // render thread, once a second: the window, the fields while in use, the [Perf] line while watched
 void PfSecond(void *device, DWORD now) {
@@ -332,7 +336,7 @@ void PfSecond(void *device, DWORD now) {
     g_pfLast = w;
     ReleaseSRWLockExclusive(&g_pfLock);
     if (!PfWatching(now)) return;
-    char line[1600];
+    char line[2000];                         // 0.23.61 (PERF3): was 1600 - the sound counters joined the line
     PfText(w, line, sizeof(line));
     InterlockedIncrement(&g_pfLines);
     Log(1, "[Perf] %s", line);
@@ -644,6 +648,10 @@ void PfStart() {
         g_pfStreamWhy, g_pfPurgeWhy, g_memHeapBrief ? "from module Mem" : "left out (module Mem off)");
     Log(1, "0.23.60 module Perf: PadHook part timing while the meter is in use (\"pad parts\" in the [Perf] line); access "
         "violation counter %s (a vectored handler that only counts)", TmFaultCounting() ? "on" : "NOT placed");
+    char snd[480];                           // 0.23.61 (PERF3): the counters so far (the first window starts here)
+    TmSndPerfText(snd, sizeof(snd));
+    Log(1, "0.23.61 module Perf: SnTick's parts as pad parts, the sound counters after them (\"sound:\" in the [Perf] "
+        "line); so far: %s", snd);
 }
 void PfShutdown() {
     g_perfPresent = nullptr;

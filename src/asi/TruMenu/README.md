@@ -2974,6 +2974,53 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.61 - PERF3: the sound tick after a death - readable ranges, SnTick parts, sound counters (2026-12-11)
+
+Built on 0.23.60 into the workspace folder `local_results/perf3_1112/build` (not installed, not played). Origin: the
+PERF2 live test 2026-12-11 02:06 - 02:08 (workspace `docs\Befund-PERF2-1112.md` "Live-Test"): `pad parts` named
+**SnTick** - 0.75 ms per frame before `player.die`, 108 - 125 ms after the reload (6 - 7 fps), 0 access violations.
+
+* **Cause found in the code, its size measured, its trigger in the game not yet seen** (workspace
+  `docs\Befund-PERF3-1112.md`): W6VoiceTick runs at every poll whose GetTickCount differs from the last (about every
+  15.6 ms: 2 polls per frame at 8 fps) because `[Sound] History` is 1 by default (SonarMute 2 adds group 57 to
+  W6CgTick, which is cheap). For every voice it calls W7Emitter, which tests each link of the voice's object chain
+  (params, then `[params +0x74]`, up to 4) with W7Readable before reading it (0.22.92). W7Readable kept **one** readable
+  range per thread: `[page of the link, end of its run of equal pages)`, 1 s. VirtualQuery scans every page from the
+  asked one to the end of the run (MSDN), so one call costs about 7 us per MB to the end of the run: measured with
+  `work/perf3_1112/tmp_perf3_vqbench.cpp` (x86, one committed and touched 256 MB region like the game heap): 1.8 ms at
+  its start, 0.74 ms in its middle, 6 us 1 MB before its end, 1 - 4 us for free / reserved memory. A walk whose links
+  change regions (one link in the game heap, the next elsewhere) replaces the one range at every link and asks
+  VirtualQuery each time: bench 400 voices x 2 links in two regions = 4000 calls, **315 ms per walk**. 108 ms per frame
+  = 2 walks of ~54 ms = about 70 such queries per walk. Which voices change regions after the death is not proven - the
+  new counters show it (VirtualQuery calls and ms per second, and what the old range would have asked).
+* **Fix**: W7Readable keeps up to **8** ranges per thread (each 1 s as before). A run that does not start at its
+  allocation base is asked once more there; when that run ends on the same page, the whole allocation up to it is one
+  run of equal pages and becomes the range (asked at most once per kept range); a later query with the same run end
+  widens the range downwards. The answer per link is the same as before (committed, readable, no guard page; a range
+  spanning two runs is asked page run by page run and not kept). Bench: the same 5 walks 3 queries, 0.43 ms per walk;
+  descending addresses 2 queries instead of 399. `[Sound] ReadCache=1` (default, live through the INI re-read once a
+  second); `ReadCache=0` = the 0.22.92 single range (for the A/B of the test list). Log line on a change: `0.23.61 snd:
+  [Sound] ReadCache n - W7Readable ...`.
+* **SnTick's parts as pad parts** (only while module Perf's meter is in use): `SnTick: W8Tick`, `SnTick: W8PublishMute`,
+  `SnTick: W6TrackBack`, `SnTick: W6CgTick`, `SnTick: W6TrackTick`, `SnTick: W6VoiceTick`, `SnTick: W7SnapTick
+  (SnBuild)`, `SnTick: SnBuild`; the PadHook part `SnTick` keeps only the rest.
+* **Sound counters** in the `[Perf]` line after the pad parts (`sound: ...`, this second) and at the end of the
+  all-parts line: SnTick calls, W6 pool walks, voices per walk, list steps and walks at the 1024 cap, SnClassify group
+  search steps / compares, VirtualQuery calls and ms, what the 0.22.92 single range would have asked, read-cache hits,
+  refused links (`[SndUp]`), new starts (W7HistAdd) and their ms, voices past the 512 of the seen list, SnBuild calls,
+  wave map builds, owner walks, ReadCache. Start line `0.23.61 module Perf: SnTick's parts as pad parts, the sound
+  counters after them ...; so far: ...`.
+* New INI key `[Sound] ReadCache` (1). No new item, no game write, no new byte check.
+
+### TO TEST 0.23.61
+
+| # | Test (our exe, goo room, TruLink; workspace `docs\Testliste-PERF3-1112.md`) | expected |
+|---|---|---|
+| PERF3 T1 | start, ~15 s | log `0.23.61 module Perf: SnTick's parts as pad parts ...` |
+| PERF3 T2 | `cheat.flight 1`, teleport `12202 -83 -14448`, `menu perf.watch 20` | `pad parts` with `SnTick: W6VoiceTick` etc., `sound: ...` with VirtualQuery a few per second |
+| PERF3 T3 | `menu player.die`, after the reload the same teleport, `menu perf.watch 20` | fps as before the death (~30); `SnTick: W6VoiceTick` below 1 ms; `sound:` VirtualQuery a few per second while `the single range of 0.22.92 would ask` many (the trigger) |
+| PERF3 T4 | `[Sound] ReadCache=0` in TruMenu.ini (live), `menu perf.watch 10`, then back to 1 | with 0: the 0.23.60 slowdown again (SnTick: W6VoiceTick ~50 ms per walk, VirtualQuery ms high); with 1: gone - the A/B that proves the cause |
+
 ## 0.23.60 - PERF2: PadHook part timing, access violation counter (2026-12-11)
 
 Built on 0.23.59 into the workspace folder `local_results/perf2_1112/build` (not installed, not played). Origin: the

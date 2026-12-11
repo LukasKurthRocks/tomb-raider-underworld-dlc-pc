@@ -388,5 +388,9 @@ LONG TmPadPartsFull();                        // sites not counted because the t
 void TmFaultCount(bool on);                   // the counting vectored handler on / off (module Perf start / shutdown)
 bool TmFaultCounting();
 LONG TmFaultsAll();                           // access violations of the process while the handler is on
+// 0.23.61 (PERF3): the sound tick's counters since the previous call as one text (W6 pool walks, voices, list steps,
+// group search, VirtualQuery calls / ms and what the 0.22.92 single range would ask, read-cache hits, refused links,
+// new starts, SnBuild, wave map builds, owner walks, [Sound] ReadCache); render thread, once a second (module Perf)
+void TmSndPerfText(char *o, size_t n);
 
 }  // namespace trumenu

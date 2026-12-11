@@ -5434,6 +5434,7 @@ KOPTS_CHANGES = (
     ('0.23.54', ('Cine:UnlockSkip',), ()),   # (CSK3) module Pad SkipUnlock: locked cutscenes skippable after loading
     ('0.23.55', ('Restart:BackupSaves', 'Restart:WaitMs'), ()),   # (RS3) module Restart: restart.now
     ('0.23.59', ('Perf:Broadcast', 'Perf:Overlay', 'Perf:OverlayPosition', 'Perf:Draws'), ()),   # (PERF1) module Perf
+    ('0.23.61', ('Sound:ReadCache',), ()),   # (PERF3) W7Readable: 8 readable ranges (1) or the 0.22.92 one (0)
 )
 
 
@@ -9934,7 +9935,8 @@ def check_02292():
         walk.find('const DWORD e = W6Emitter(p);')
     if not 0 < test < first_read or walk.find('ReadDword(p + 0x74, &up)') < first_read:
         problems.append('TruMenu.cpp: W7Emitter must test the link (W7Readable) before W6Emitter(p) and the +0x74 read')
-    readable = fn_body(src, 'bool W7Readable(')
+    # 0.23.61 (PERF3): the test is split into W7Readable / W7ReadableOne (the single range) / W7RdRun (the query)
+    readable = fn_body(src, 'bool W7Readable(') + fn_body(src, 'bool W7ReadableOne(') + fn_body(src, 'bool W7RdRun(')
     for need in ('VirtualQuery(', 'mbi.State != MEM_COMMIT', '(mbi.Protect & PAGE_GUARD)', 'for (DWORD at = lo; at < hi;)'):
         if need not in readable:
             problems.append('TruMenu.cpp: W7Readable lacks %r' % need)
@@ -10285,7 +10287,8 @@ def check_02295():
     # 0.22.98 (GS6): later builds keep 0.22.95 as a part ("; 0.22.95 F8b ")
     if ('"TruMenu 0.22.95 (build F8b' not in ver and '; 0.22.95 F8b ' not in ver) or '; 0.22.94 LL1b: ' not in ver:
         problems.append('TruMenu.cpp: kVersion must hold the 0.22.95 F8b part and keep "; 0.22.94 LL1b: "')
-    readable = fn_body(src, 'bool W7Readable(')
+    # 0.23.61 (PERF3): W7Readable refuses first, then hands ReadCache 0 to W7ReadableOne (the single range + the loop)
+    readable = fn_body(src, 'bool W7Readable(') + fn_body(src, 'bool W7ReadableOne(')
     wrap, cache, loop = readable.find('if (hi <= lo) return false;'), readable.find('t_w7RdAt && now - t_w7RdAt'), \
         readable.find('for (DWORD at = lo; at < hi;)')
     if not 0 < wrap < cache < loop:
@@ -14666,6 +14669,77 @@ def check_perf2():
         % len(PERF2_TICKS)
 
 
+def check_perf3():
+    """0.23.61 (PERF3, workspace docs/Befund-PERF3-1112.md): the sound tick after a death.
+    1 kVersion starts with 0.23.61 PERF3 and keeps the 0.23.60 PERF2 part.
+    2 W7Readable: ReadCache 0 = W7ReadableOne (the 0.22.92 single range), else 8 thread ranges; every VirtualQuery of
+      the readability test goes through the counted W7RdRun; W7RdKeep asks the allocation base at most once per range;
+      [Sound] ReadCache is read at the start and live (W8ReadSwitch).
+    3 SnTick / W6Tick mark their parts (PF_PART "SnTick: ..."); W6VoiceTick counts walks / voices / steps / cap walks.
+    4 TmSndPerfText declared in TruMenu_Module.h, module Perf puts it after the pad parts and into the all-parts line.
+    5 README section 0.23.61 with TO TEST PERF3 T1 - T4."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.61 (build PERF3' not in ver and '0.23.61 PERF3 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.61 (build PERF3" or keep its part')
+    if '0.23.60 PERF2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.60 PERF2 part')
+    core = open(CPP, encoding='utf-8').read()
+    rd = fn_body(core, 'bool W7Readable(')
+    for need in ('if (!g_w7RdCache) return W7ReadableOne(lo, hi, now);', 'W7RdKeep(base, end, alloc, now);',
+                 'if (hi <= lo) return false;'):
+        if need not in rd: problems.append('TruMenu.cpp: W7Readable must hold %r (PERF3)' % need)
+    if 'VirtualQuery(' in rd or 'VirtualQuery(' in fn_body(core, 'bool W7ReadableOne('):
+        problems.append('TruMenu.cpp: the readability test asks VirtualQuery only through W7RdRun (counted, PERF3)')
+    one = fn_body(core, 'bool W7ReadableOne(')
+    if 'if (at == lo && hi <= end) { t_w7RdLo = base; t_w7RdHi = end; t_w7RdAt = now | 1; }' not in one:
+        problems.append('TruMenu.cpp: W7ReadableOne must keep the 0.22.92 single range (ReadCache 0)')
+    keep = fn_body(core, 'void W7RdKeep(')
+    if 'bool asked = same && same->allocAsked;' not in keep or 'if (!asked && alloc && alloc < base) {' not in keep:
+        problems.append('TruMenu.cpp: W7RdKeep must ask the allocation base at most once per kept range (PERF3)')
+    run = fn_body(core, 'bool W7RdRun(')
+    for need in ('++g_snPerf.vq;', 'InterlockedExchangeAdd64(&g_snPerf.vqQpc, b.QuadPart - a.QuadPart);',
+                 'mbi.State != MEM_COMMIT', '(mbi.Protect & PAGE_GUARD)'):
+        if need not in run: problems.append('TruMenu.cpp: W7RdRun must hold %r (PERF3)' % need)
+    if 'InterlockedExchange(&g_w7RdCache, OptInt(ini, "Sound", "ReadCache") != 0 ? 1 : 0);' not in \
+            fn_body(core, 'void W8ReadOptions('):
+        problems.append('TruMenu.cpp: W8ReadOptions must read [Sound] ReadCache (PERF3)')
+    if 'const LONG rc = key("ReadCache") != 0 ? 1 : 0;' not in fn_body(core, 'void W8ReadSwitch('):
+        problems.append('TruMenu.cpp: W8ReadSwitch must read [Sound] ReadCache live (PERF3)')
+    sn = fn_body(core, 'void SnTick(')
+    for need in ('PF_PART("SnTick: W8Tick");', 'PF_PART("SnTick: SnBuild");'):
+        if need not in sn: problems.append('TruMenu.cpp: SnTick must hold %r (PERF3)' % need)
+    if 'PF_PART("SnTick: W7SnapTick (SnBuild)");' not in fn_body(core, 'void W7SnapTick('):
+        problems.append('TruMenu.cpp: W7SnapTick must mark "SnTick: W7SnapTick (SnBuild)" after its SnBuild (PERF3)')
+    w6 = fn_body(core, 'void W6Tick(')
+    for part in ('W8PublishMute', 'W6TrackBack', 'W6CgTick', 'W6TrackTick', 'W6VoiceTick'):
+        if 'PF_PART("SnTick: %s");' % part not in w6: problems.append('TruMenu.cpp: W6Tick must mark %s (PERF3)' % part)
+    voice = fn_body(core, 'void W6VoiceTick(')
+    for need in ('++g_snPerf.walks;', '++g_snPerf.voices;', 'g_snPerf.steps += steps;',
+                 'if (steps >= 1024) ++g_snPerf.capWalks;'):
+        if need not in voice: problems.append('TruMenu.cpp: W6VoiceTick must hold %r (PERF3)' % need)
+    folder = os.path.dirname(CPP)
+    head = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    if 'void TmSndPerfText(char *o, size_t n);' not in head:
+        problems.append('TruMenu_Module.h: TmSndPerfText missing (PERF3)')
+    pf = open(os.path.join(folder, 'TruMenu_Perf.cpp'), encoding='utf-8').read()
+    for need in ('TmSndPerfText(w->snd, sizeof(w->snd));', 'pad parts: %s; sound: %s;', 'sound (this second): %s'):
+        if need not in pf: problems.append('TruMenu_Perf.cpp: %r missing (PERF3)' % need)
+    got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.61' for k in add}
+    if got != {'Sound:ReadCache'}:
+        problems.append('KOPTS_CHANGES: 0.23.61 must add Sound:ReadCache (has %s)' % sorted(got))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.61 - PERF3' not in readme or '\n### TO TEST 0.23.61' not in readme:
+        problems.append('README.md: section "## 0.23.61 - PERF3 ..." with "### TO TEST 0.23.61" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.61', '\n## ')
+        for k in range(1, 5):
+            if 'PERF3 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.61 must name PERF3 T%d' % k)
+    return problems, 'PERF3 (W7Readable: 8 ranges / ReadCache 0 = one range, counted VirtualQuery; SnTick parts; sound ' \
+                     'counters in the [Perf] line; README T1 - T4)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -16741,6 +16815,10 @@ def main(argv):
     for p in cproblemsperf2: print('QPERF2 %s' % p)
     if not cproblemsperf2: print('ok: 0.23.60 %s' % csummaryperf2)
     problems += cproblemsperf2
+    cproblemsperf3, csummaryperf3 = check_perf3()   # 0.23.61 (PERF3)
+    for p in cproblemsperf3: print('QPERF3 %s' % p)
+    if not cproblemsperf3: print('ok: 0.23.61 %s' % csummaryperf3)
+    problems += cproblemsperf3
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
