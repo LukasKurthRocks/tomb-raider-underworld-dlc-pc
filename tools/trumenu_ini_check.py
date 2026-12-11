@@ -1856,6 +1856,8 @@ SW_LIVE = {
     ('TruShadowCombat', 'Lock', 'RightKey'): 'void Q108ReadSwitches(',
     ('TruShadowCombat', 'Lock', 'LeftKey'): 'void Q108ReadSwitches(',
     ('TruShadowCombat', 'Chunk', 'RemoveLastPiece'): 'void Q108ReadSwitches(',
+    ('TruShadowCombat', 'Chunk', 'MinFreeBodies'): 'void Q108ReadSwitches(',     # 0.6.28 (CDL1, 2026-12-11)
+    ('TruShadowCombat', 'Chunk', 'Limit'): 'void Q108ReadSwitches(',             # 0.6.28 (CDL1)
     ('TruShadowCombat', 'Adrenaline', 'FillPercent'): 'void L14ReadSwitches(',   # 0.6.14 (group L, 2026-11-12)
     ('TruShadowCombat', 'Adrenaline', 'DrainPercent'): 'void L14ReadSwitches(',
     ('TruShadowCombat', 'Adrenaline', 'DrainModePercent'): 'void L14ReadSwitches(',

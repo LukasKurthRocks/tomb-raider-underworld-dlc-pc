@@ -132,7 +132,9 @@ TruShadowCombat | Damage | Log | bool | K14 Log | K14 log | restart | 1 | Schade
 TruShadowCombat | Damage | MaxLines | int:0..20000:500 | K14: max. Zeilen | K14: max lines | restart | 3000 | Obergrenze der Schadens-Zeilen // Cap of the damage lines
 TruShadowCombat | Chunk | Log | bool | Chunk Log | Chunk log | restart | 1 | Eine Stoß-Zeile alle 2 s je Gegner // Burst line every 2 s per enemy
 TruShadowCombat | Chunk | MaxLines | int:0..20000:500 | Chunk: max. Zeilen | Chunk: max lines | restart | 2000 | Obergrenze der Chunk-Zeilen // Cap of the chunk lines
-TruShadowCombat | Chunk | Limit8 | bool | Bis 8 Chunkdolls wie TU | Up to 8 chunkdolls as TU | restart | 1 | TU-Grenze 8 statt 4 (K-7) // TU limit 8 instead of 4 (K-7) | TruShadowCombat 0.6.7
+TruShadowCombat | Chunk | Limit | int:4..20:1 | Chunkdolls gleichzeitig (TU 8) | Chunkdolls at once (TU 8) | live | 8 | PC 4, TU 8, mehr = eigene Wahl; auch Exe-Stufe 38 // PC 4, TU 8, more = own choice; exe stage 38 too | TruShadowCombat 0.6.28
+TruShadowCombat | Chunk | PoolGuard | bool | Chunk: Körper-Wächter | Chunk: body pool guard | restart | 1 | Kein Chunkdoll bei vollem Körper-Vorrat (405) // No chunkdoll when the body pool (405) is full | TruShadowCombat 0.6.28
+TruShadowCombat | Chunk | MinFreeBodies | int:14..200:2 | Chunk: freie Körper nötig | Chunk: free bodies needed | live | 40 | Chunkdoll nur mit so vielen freien Körpern // Chunkdoll only with this many free bodies | TruShadowCombat 0.6.28
 TruShadowCombat | Hit | MaxLines | int:0..20000:500 | Treffer: max. Zeilen | Hits: max lines | restart | 3000 | Obergrenze der Treffer-Zeilen // Cap of the hit lines | TruShadowCombat 0.6.7
 TruShadowCombat | Splash | Log | bool | K9 Splash Log | K9 splash log | restart | 1 | Splash-Zeilen alle 2 s // Splash burst lines every 2 s
 TruShadowCombat | Splash | MaxLines | int:0..20000:500 | K9 Splash: max. Zeilen | K9 splash: max lines | restart | 2000 | Obergrenze der Splash-Zeilen // Cap of the splash lines
