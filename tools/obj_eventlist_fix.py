@@ -22,6 +22,8 @@ Modes (from the repository root):
         expected PC bytes from the Xbox list by the proven rules; differences; PC walk before / after; --out writes
   ../bin/pyt -t 1800 tools/obj_eventlist_fix.py scan XBOX_REF.drm PC_REF.drm PC_MODS_DIR [--pack P]
         every converted object of a tree with an Xbox original in work/generic/dlc_drms.pkl: counts only
+Kind-1 records of sub type 0x32 (ID_SUBS): payload word 1 is a u32 section id (tools/eventlist_idword_fix.py), checked
+and written as u32 = the Xbox id, never by the learned u16 key (DFX1 2026-12-11; before, a re-run wrote u16 halves).
 """
 import sys, os, struct, collections, pickle
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -216,6 +218,20 @@ def bad_sound(d, rel):
             and a + 12 not in ptrs], recs, end
 
 
+# kind-1 records whose Xbox payload u16 (rec + 8) is one of these sub types carry a 32-bit section id in payload word 1
+# (rec + 12): the PC reader takes it as one u32 (tools/eventlist_idword_fix.py: tru+0x147b40 case 0x32 -> tru+0x135eb0
+# -> section table by id). The base pairs hold no such record, so the learned key (kind 1, 2 words, word 3) says u16
+# and the fix mode wrote u16 halves over correct ids (DFX1 2026-12-11: 6 words in doppelganger_casual 20172 +0xc58 /
+# +0xc68 and the four DLC 2 thralls). Wanted PC word = the Xbox u32 in PC byte order (the id itself; upstream #35).
+ID_SUBS = {0x32}
+
+
+def id_words(xd, recs):
+    """record word offsets (rec + 12) of kind-1 records with an id sub type, from the Xbox list"""
+    return {a + 12 for a, h, sz in recs
+            if h & 3 == 1 and sz >= 16 and a + 16 <= len(xd) and struct.unpack_from('>H', xd, a + 8)[0] in ID_SUBS}
+
+
 def check_lists(T, XD, PD, verbose=True):
     """[(object id, pc list section, [(off, key, xbox, pc, want)], unknown)]"""
     res = []
@@ -228,9 +244,13 @@ def check_lists(T, XD, PD, verbose=True):
         wk = word_keys(xl.data, 'be', xr)
         if wk is None: print('  object %d: Xbox list does not walk' % ps.id); continue
         diffs = []; unk = collections.Counter()
+        idw = id_words(xl.data, wk[1])
         for o, kk in sorted(wk[0].items()):
             if kk == 'P': continue
             x4 = bytes(xl.data[o:o + 4]); p4 = bytes(pl.data[o:o + 4])
+            if o in idw:                                     # u32 section id (ID_SUBS), not the learned u16 key
+                if p4 != x4[::-1]: diffs.append((o, 'I', x4, p4, x4[::-1]))
+                continue
             c = rule(T, kk)
             if c is None:
                 if x4 != x4[::-1] or conv(x4, 'u16') != x4: unk[kk] += 1
@@ -258,7 +278,8 @@ def check(argv):
     for oid, xl, pl, wk, diffs, unk in res:
         print('object %d: list DTP %d, %d records (Xbox walk), %d words differ from the proven layout, unknown / ambiguous keys %s'
               % (oid, pl.id, len(wk[1]), len(diffs), dict(unk)))
-        byk = collections.Counter(('self id' if kk == 'S' else 'hdr' if kk == 'T' or kk[2] == 0 else 'w%d' % kk[2]) for o, kk, *_ in diffs)
+        byk = collections.Counter(('self id' if kk == 'S' else 'id u32' if kk == 'I' else 'hdr' if kk == 'T' or kk[2] == 0
+                                   else 'w%d' % kk[2]) for o, kk, *_ in diffs)
         print('  by word: %s' % dict(byk))
         seen = collections.Counter()
         for o, kk, x4, p4, want in diffs:
