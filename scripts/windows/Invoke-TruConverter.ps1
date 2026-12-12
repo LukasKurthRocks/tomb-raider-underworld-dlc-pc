@@ -1,33 +1,49 @@
 ﻿<#
 .SYNOPSIS
-    trudlcport converter for players, version 0.1: read-only pre-check of tools, game, DLC files and disk space.
+    trudlcport converter for players, version 0.2: pre-check of tools, game, DLC files and disk space; with -Apply
+    missing tools are installed after a question per tool.
 
 .DESCRIPTION
-    Working name, the converter frame is not final. Version 0.1 only checks and changes nothing: no install, no
-    download, nothing in the game folder. It writes only into the work folder: state.json and logs\<run>.log.
+    Working name, the converter frame is not final. Without -Apply nothing is changed (like 0.1): every check runs and
+    the plan says what -Apply would do. With -Apply every missing tool gets the question
+    "Install / Use a path / Skip / Stop". Nothing is ever written into the game folder (0.2 converts nothing).
 
     Steps (each with a progress bar and an info line):
-      1. Header: banner, version, log path.
-      2. Tools: Python (3.9 or newer) and the packages of requirements.txt (import check with a script file, nothing
-         installed), ffmpeg, Steamless (Steam only), RAD Video Tools (end credits). Search order: parameter path,
-         PATH, known folders (Program Files, the per-user local program folder, WinGet packages), own bin folder.
-         For every missing tool the source it would come from: winget id, then GitHub release, homepage last.
+      1. Header: banner, version, log path, mode.
+      2. Tools: Python (3.9 or newer) and the packages of requirements.txt (import check with a script file), ffmpeg,
+         Steamless (Steam only), RAD Video Tools (end credits). Search order: parameter path, PATH, known folders
+         (Program Files, the per-user local program folder, WinGet packages), own bin folder.
       3. Game: Steam (registry SteamPath, libraryfolders.vdf, appmanifest_8140.acf, installdir) and GOG (registry
-         GOG.com\Games, gameName "Tomb Raider: Underworld", values path / exe). The folder must be confirmed
-         (-GameDir skips that). tru.exe and its known backups are sorted by md5 (Steam original / Steamless
-         output / GOG / patched by a build of this port / unknown). ModLoader is checked in the game folder.
-      4. DLC files: pack10.000, pack11.000, credits_DLC1.wmv, credits_DLC2.wmv anywhere below -DlcDir, checked by
-         size and md5 (with progress and a read watchdog).
+         GOG.com\Games, gameName "Tomb Raider: Underworld"). The folder must be confirmed (-GameDir skips that).
+         tru.exe and its backups are sorted by md5 into four stages: original (Steam v1.1, Steamless output, GOG) /
+         converted by this converter (md5 the converter wrote, recorded in state.json, and an original backup) /
+         unknown exe with an original backup (warning) / no original (missing). ModLoader is checked in the game folder.
+      4. DLC files: pack10.000, pack11.000, credits_DLC1.wmv, credits_DLC2.wmv anywhere below -DlcDir, checked by size
+         and md5. A wrong file is "missing" and stops the run before any install: data would be missing otherwise.
       5. Space: free space on the drive of the work folder (and the game drive) against an estimate.
-      6. Summary: one row per item, ready / missing / warning; exit code 0 = ready, 1 = something is missing,
+      6. Install (with -Apply) or plan (without): per missing tool, in this order of ways: winget (user scope where
+         possible) -> GitHub release (asset digest, into the own bin folder of the work folder, no admin) -> homepage
+         last (by hand, with a clear hint). Python packages go into a venv in the work folder, never into a system
+         Python.
+      7. Summary: one row per item, ready / missing / warning; exit code 0 = ready, 1 = something is missing,
          2 = error.
 
-    SHA-256 rule (prepared for the install steps, applied to found tools in 0.1):
+    SHA-256 rule (never a hard stop):
       (a) a sum of this project for the tested version: a different file = warning "not the tested version",
           the run goes on;
-      (b) the source's sum for exactly this file (GitHub asset digest / sums file of the release): a different
-          file = warning, default answer No, the file is used only after an explicit yes. Never a hard stop.
+      (b) the source's sum for exactly this file (GitHub asset digest): a different file = warning, default answer
+          No, the file is used only after an explicit yes (-Yes does not count);
+      no source sum: warning, the file is used after a confirmation (unless it matches the tested sum of (a)).
       -VerifyFile / -VerifySha256 run case (b) on a file of your choice.
+
+    Resume: state.json in the work folder keeps every step (pending / running / done / failed / skipped, time,
+    result, data). A second run skips install steps that are done and still valid (tool still there, same version),
+    tries failed and interrupted (running) steps again and does not hash DLC files again whose path, size and time
+    are unchanged. -Fresh ignores state.json.
+
+    Watchdog: no step waits silently. winget, pip and downloads print their output or a sign of life; after
+    -WatchdogSeconds without output the run says where it waits; after -InstallTimeoutMinutes it stops waiting and
+    reports the process (never ended by the converter).
 
 .PARAMETER GameDir
     Game folder (with tru.exe). Skips the search and the confirmation.
@@ -36,7 +52,7 @@
 .PARAMETER DlcDir
     Folder with your Xbox 360 DLC files (searched with all subfolders). Asked for when missing (interactive only).
 .PARAMETER WorkDir
-    Work folder (state.json, logs). Default: the folder trudlcport-work next to this script.
+    Work folder (state.json, logs, bin, venv). Default: the folder trudlcport-work next to this script.
 .PARAMETER PythonPath
     python.exe to use (file or folder).
 .PARAMETER FfmpegPath
@@ -46,7 +62,7 @@
 .PARAMETER RadVideoPath
     radvideo64.exe to use (file or folder).
 .PARAMETER RequirementsPath
-    requirements.txt to check. Default: the repository root (two folders up), then next to this script.
+    requirements.txt to check and install. Default: the repository root (two folders up), then next to this script.
 .PARAMETER RequiredSpaceGB
     Override the space estimate for the work folder (GB).
 .PARAMETER VerifyFile
@@ -54,14 +70,26 @@
 .PARAMETER VerifySha256
     The source SHA-256 for -VerifyFile.
 .PARAMETER WatchdogSeconds
-    A file read or a tool call without progress for this long is reported and stopped waiting for (default 30).
+    Seconds without output / data before the run reports where it waits (default 30).
+.PARAMETER InstallTimeoutMinutes
+    Minutes after which a still running winget / pip / download is reported and no longer waited for (default 30).
+    The process is not ended.
+.PARAMETER Apply
+    Install missing tools after a question per tool. Without it nothing is changed.
+.PARAMETER Fresh
+    Ignore an existing state.json (start every step again).
 .PARAMETER Yes
-    Tests / non-interactive runs only: confirms the found game folder. Never accepts a source SHA-256 mismatch.
+    Tests / non-interactive runs only: confirms the found game folder, answers "Install" to every tool question and
+    confirms files without a source sum. Never accepts a source SHA-256 mismatch.
+.PARAMETER TestMock
+    Tests only: a JSON file that replaces winget, the GitHub API, downloads and answers (see the KON2 findings).
 .PARAMETER Trace
     PowerShell line trace (Set-PSDebug -Trace 1).
 
 .EXAMPLE
     .\Invoke-TruConverter.ps1 -DlcDir '..\xbox-content'
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -DlcDir '..\xbox-content' -Apply
 .EXAMPLE
     .\Invoke-TruConverter.ps1 -GameSource GOG -DlcDir '..\xbox-content' -WorkDir '..\trudlcport-work' -Yes -Verbose
 #>
@@ -80,41 +108,58 @@ param(
     [string]$VerifyFile,
     [string]$VerifySha256,
     [ValidateRange(5, 3600)][int]$WatchdogSeconds = 30,
+    [ValidateRange(1, 600)][int]$InstallTimeoutMinutes = 30,
+    [switch]$Apply,
+    [switch]$Fresh,
     [switch]$Yes,
+    [string]$TestMock,
     [switch]$Trace
 )
 
 $ErrorActionPreference = 'Stop'
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugPreference = 'Continue' }
 
-$ConverterVersion = '0.1'
+$ConverterVersion = '0.2'
 $ScriptDir = $PSScriptRoot
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 $LocalPrograms = [Environment]::GetFolderPath('LocalApplicationData')
+$UserAgent = 'trudlcport-converter/' + $ConverterVersion
 $Script:LogFile = $null
 $Script:State = $null
 $Script:StatePath = $null
+$Script:Previous = $null
+$Script:Mock = $null
+$Script:MockDir = ''
+$Script:MockFound = @{}
 $Script:Rows = New-Object System.Collections.Generic.List[object]
+$Script:Needs = New-Object System.Collections.Generic.List[object]
+$Script:Changes = New-Object System.Collections.Generic.List[string]
+$Script:PythonPick = $null
+$Script:PythonReports = New-Object System.Collections.Generic.List[object]
+$Script:Steamless = $null
+$Script:DlcMismatch = $false
+$Script:ExeNoOriginal = $false
+$Script:Stopped = $false
+$Script:RepairHint = ''
 $Script:Interactive = [Environment]::UserInteractive -and ![Console]::IsInputRedirected
-$StepNames = @('tools', 'game', 'dlc', 'space', 'summary')
+$StepNames = @('tools', 'game', 'dlc', 'space', 'install', 'summary')
+$InstallOrder = @('Python', 'Packages', 'Ffmpeg', 'Steamless', 'ModLoader', 'RadVideo')
 
 # ---- reference values ----------------------------------------------------------------------------------------------
-# tru.exe md5. Steam / Steamless / GOG: upstream docs/INSTALL.md table "What you need" and scripts/install_dlc.py
-# (STEAM_EXE_MD5, GOG_EXE_MD5); builds of this port: docs/EXE_PATCHES.md "Reference executables".
+# tru.exe md5, originals only (decision of the owner 2026-12-12: no table of patched / custom builds).
+# Steam v1.1 = scripts/install_dlc.py STEAM_EXE_MD5; Steamless output = docs/EXE_PATCHES.md "Steamless --realign
+# output" and docs/INSTALL.md; GOG = scripts/install_dlc.py GOG_EXE_MD5.
 $KnownExes = @{
     'b36da327a320eab8b5c8464b27685840' = @{ Kind = 'steam'; Text = 'Steam v1.1 original (SteamStub)' }
     '56d1ce2dffa62f16354063da2df44d5a' = @{ Kind = 'steamless'; Text = 'Steam v1.1, Steamless-unpacked' }
     '76b4da2fd9178299065bb83412f324ef' = @{ Kind = 'gog'; Text = 'GOG' }
-    'f47814ff116a4a33842bdb846bf97982' = @{ Kind = 'patched'; Text = 'patched by this port (scripts/build_exe.sh)' }
-    '5560abacbc6968cdc17871c3ec8ca21c' = @{ Kind = 'patched'; Text = 'patched by this port (B138)' }
-    '2b7ee74c37394be208195efd0952cd5f' = @{ Kind = 'patched'; Text = 'patched by this port (B270)' }
-    'eee91f786b7d198a51de2b2d7c7cddab' = @{ Kind = 'patched'; Text = 'patched by this port (B274 stage)' }
-    '6f795ed40271b3d91a45e654486b3de8' = @{ Kind = 'patched'; Text = 'patched by this port (fork build)' }
-    '2ce1444f1a2bded1b6a7ac5ced9b3e1e' = @{ Kind = 'patched'; Text = 'patched by this port (fork build on B138, first)' }
-    'a077a515b3d674faab281e8651a0d065' = @{ Kind = 'patched'; Text = 'patched by this port (fork build on B138)' }
 }
-# names under which install_dlc.py and the Windows scripts look for the original exe (scripts/install_dlc.py)
+# names under which install_dlc.py and the Windows scripts keep the original exe (scripts/install_dlc.py); install_dlc.py
+# also keeps tru.exe.before_trudlcport_<time> before it writes a patched exe
 $ExeFileNames = @('tru.exe', 'tru.exe.unpacked.exe', 'tru.exe.steam_original', 'tru.exe.steam_original.unpacked.exe', 'tru.exe.steamless_original')
+$ExeBackupPattern = 'tru.exe.before_trudlcport_*'
+# console colours of the four exe stages (owner 2026-12-12: dark green = original)
+$ExeStageColors = @{ original = 'DarkGreen'; converted = 'Green'; unknown = 'Yellow'; none = 'Red' }
 # binkw32.dll md5: the game's own RAD Bink (scripts/install_dlc.py RAD_BINK_MD5) and the ASI loader that comes with
 # ModLoader v1.2 (docs/INSTALL.md "a newer GOG build ships the Ultimate ASI Loader as binkw32.dll (5afebc08...)")
 $BinkOriginalMd5 = '2f912c88c18c4aa65b2153339482f320'
@@ -128,31 +173,44 @@ $DlcFiles = @(
     @{ Name = 'credits_DLC2.wmv'; What = 'DLC 2 end credits'; Size = 46498561; Md5 = '7842a2bcbd015f0f47265a337461628d' }
 )
 # SHA-256 of the tool files this project tested with (case a of the SHA-256 rule), measured 2026-12-12 on the copies
-# the project uses: ffmpeg = Get-Tools.ps1 ffmpeg 9.0.2 essentials (gyan.dev); ModLoader = release v1.2 (zip
-# SHA-256 a97c23fb... in Install-TruAll.ps1). Steamless and RAD Video Tools: no tested file sum yet.
+# the project uses: ffmpeg = Get-Tools.ps1 ffmpeg 9.0.2 essentials (gyan.dev); ModLoader = release v1.2.
 $TestedSums = @{
     'ffmpeg.exe'    = @{ Version = '9.0.2 essentials (gyan.dev)'; Sha256 = '3256173f3f8bffd7df12227c68adf68025edb1832273a9530688a7bb1ed8edec' }
     'ModLoader.asi' = @{ Version = 'ModLoader v1.2'; Sha256 = '5b7a6bb3ed2453eebd327dce1b728e324ff4786e15c5726c94a8a813421d2dd1' }
     'binkw32.dll'   = @{ Version = 'ModLoader v1.2 ASI loader proxy'; Sha256 = 'baba99929487b005bb9b168acfd852550055f22e5f1059c9032765209bb185e5' }
 }
-# where a missing tool would come from, in this order (winget ids measured with winget search on 2026-12-12)
-$ToolOrigins = @{
-    Python    = @{ Winget = 'Python.Python.3.13'; GitHub = ''; Homepage = 'https://www.python.org/downloads/windows/' }
-    Ffmpeg    = @{ Winget = 'Gyan.FFmpeg'; GitHub = 'https://github.com/GyanD/codexffmpeg/releases'; Homepage = 'https://www.gyan.dev/ffmpeg/builds/' }
-    Steamless = @{ Winget = 'atom0s.Steamless'; GitHub = 'https://github.com/atom0s/Steamless/releases'; Homepage = '' }
-    ModLoader = @{ Winget = ''; GitHub = 'https://github.com/TombRaiderModding/ModLoader/releases'; Homepage = '' }
-    RadVideo  = @{ Winget = ''; GitHub = ''; Homepage = 'https://www.radgametools.com/bnkdown.htm' }
+# SHA-256 of the release assets this project tested with (case a for downloads): ffmpeg zip = Get-Tools.ps1;
+# ModLoader.zip v1.2 and the Steamless v3.1.0.5 zip = Install-TruAll.ps1 (GitHub shows no digest for those two).
+$TestedAssetSums = @{
+    'ffmpeg-9.0.2-essentials_build.zip'  = '60f467265b1e312373dbcd92200c2618a74850f98d3d078e94296bb3fa2047ba'
+    'Steamless.v3.1.0.5.-.by.atom0s.zip' = 'e3e2d22e098ff3fb359b2876aa2bed9596f0501e6ff588cbffae90a76d2dc4f5'
+    'ModLoader.zip'                      = 'a97c23fb0d13ba7fcaea0c92ce9396e8d6579bce9d22f314b07dcfc55fce521b'
 }
-$TestedVersions = @{ Python = '3.13'; Ffmpeg = '9.0.2'; Steamless = '3.1.0.5'; ModLoader = 'v1.2'; RadVideo = '-' }
-$MinPythonVersion = [version]'3.9'
+# where a missing tool comes from, in this order (winget ids measured with winget search on 2026-12-12; GitHub
+# asset patterns checked against releases/latest on 2026-12-12: codexffmpeg 9.1, Steamless v3.1.0.5, ModLoader v1.2)
+$ToolOrigins = @{
+    Python    = @{ Item = 'Python'; Winget = 'Python.Python.3.13'; UserScope = $true; Repo = ''; Asset = ''; Homepage = 'https://www.python.org/downloads/windows/'; ExeNames = @('python.exe') }
+    Packages  = @{ Item = 'Python packages'; Winget = ''; UserScope = $false; Repo = ''; Asset = ''; Homepage = ''; ExeNames = @('python.exe') }
+    Ffmpeg    = @{ Item = 'ffmpeg'; Winget = 'Gyan.FFmpeg'; UserScope = $true; Repo = 'GyanD/codexffmpeg'; Asset = '^ffmpeg-[0-9][0-9.]*-essentials_build\.zip$'; Homepage = 'https://www.gyan.dev/ffmpeg/builds/'; ExeNames = @('ffmpeg.exe') }
+    Steamless = @{ Item = 'Steamless'; Winget = 'atom0s.Steamless'; UserScope = $true; Repo = 'atom0s/Steamless'; Asset = '^Steamless.*\.zip$'; Homepage = ''; ExeNames = @('Steamless.CLI.exe') }
+    ModLoader = @{ Item = 'ModLoader'; Winget = ''; UserScope = $false; Repo = 'TombRaiderModding/ModLoader'; Asset = '^ModLoader\.zip$'; Homepage = ''; ExeNames = @('ModLoader.asi') }
+    RadVideo  = @{ Item = 'RAD Video Tools (end credits)'; Winget = ''; UserScope = $false; Repo = ''; Asset = ''; Homepage = 'https://www.radgametools.com/bnkdown.htm'; ExeNames = @('radvideo64.exe') }
+}
+$TestedVersions = @{ Python = '3.13'; Packages = 'requirements.txt'; Ffmpeg = '9.0.2'; Steamless = '3.1.0.5'; ModLoader = 'v1.2'; RadVideo = '-' }
+# minimum versions: only where a source exists (Python 3.9: KON1 brief); the others are open (see the KON2 findings)
+$MinVersions = @{ Python = '3.9' }
+$MinPythonVersion = [version]$MinVersions.Python
+# winget exit codes (APPINSTALLER_CLI_ERROR_*): no installer for the scope, package already installed
+$WingetNoApplicableInstaller = -1978335216
+$WingetAlreadyInstalled = -1978335189
 
 # ---- log, state, rows ------------------------------------------------------------------------------------------------
 function Write-TruLog {
-    param([string]$Message, [ValidateSet('INFO', 'VERBOSE', 'DEBUG', 'WARN', 'ERROR')][string]$Level = 'INFO')
+    param([string]$Message, [ValidateSet('INFO', 'VERBOSE', 'DEBUG', 'WARN', 'ERROR')][string]$Level = 'INFO', [string]$Color)
     $Line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $Level, $Message
     if ($Script:LogFile) { Add-Content -LiteralPath $Script:LogFile -Value $Line -Encoding UTF8 }
     switch ($Level) {
-        'INFO' { Write-Host $Message }
+        'INFO' { if ($Color) { Write-Host $Message -ForegroundColor $Color } else { Write-Host $Message } }
         'VERBOSE' { Write-Verbose $Message }
         'DEBUG' { Write-Debug $Message }
         'WARN' { Write-Warning $Message }
@@ -172,31 +230,117 @@ function Write-TruBanner {
     foreach ($BannerLine in ($Banner -split "`r?`n")) { Write-TruLog $BannerLine }
 }
 
+function Get-TruModeText {
+    if ($Apply) { return 'install after a question per tool (-Apply)' }
+    return 'check only, changes nothing (-Apply installs)'
+}
+
 function Show-TruStep {
     param([int]$Number, [string]$Title)
     $Percent = [int](($Number - 1) * 100 / ($StepNames.Count + 1))
-    Write-Progress -Id 1 -Activity ('trudlcport converter {0} (pre-check)' -f $ConverterVersion) -Status $Title -PercentComplete $Percent
+    Write-Progress -Id 1 -Activity ('trudlcport converter {0}' -f $ConverterVersion) -Status $Title -PercentComplete $Percent
     Write-TruLog ''
     Write-TruLog ('[{0}/{1}] {2}' -f $Number, ($StepNames.Count + 1), $Title)
 }
 
+function Get-TruStateColor {
+    param([string]$State)
+    switch ($State) {
+        'ready' { return 'Green' }
+        'missing' { return 'Red' }
+        'warning' { return 'Yellow' }
+    }
+    return 'Gray'
+}
+
 function Add-TruRow {
-    param([string]$Item, [ValidateSet('ready', 'missing', 'warning', 'info')][string]$State, [string]$Detail)
-    $Script:Rows.Add([pscustomobject]@{ Item = $Item; State = $State; Detail = $Detail })
+    param([string]$Item, [ValidateSet('ready', 'missing', 'warning', 'info')][string]$State, [string]$Detail, [string]$Color)
+    if (!$Color) { $Color = Get-TruStateColor $State }
+    $Script:Rows.Add([pscustomobject]@{ Item = $Item; State = $State; Detail = $Detail; Color = $Color })
     $Level = if ($State -eq 'warning') { 'WARN' } else { 'INFO' }
-    Write-TruLog ('  {0,-8} {1}: {2}' -f $State, $Item, $Detail) -Level $Level
+    Write-TruLog ('  {0,-8} {1}: {2}' -f $State, $Item, $Detail) -Level $Level -Color $Color
+}
+
+function Update-TruRow {
+    # replaces the row of an item in place (after an install) and writes the new one
+    param([string]$Item, [string]$State, [string]$Detail, [string]$Color)
+    $Position = -1
+    for ($Index = $Script:Rows.Count - 1; $Index -ge 0; $Index--) {
+        if ($Script:Rows[$Index].Item -ne $Item) { continue }
+        $Script:Rows.RemoveAt($Index)
+        $Position = $Index
+    }
+    Add-TruRow -Item $Item -State $State -Detail $Detail -Color $Color
+    if ($Position -lt 0 -or $Position -ge $Script:Rows.Count - 1) { return }
+    $New = $Script:Rows[$Script:Rows.Count - 1]
+    $Script:Rows.RemoveAt($Script:Rows.Count - 1)
+    $Script:Rows.Insert($Position, $New)
+}
+
+function Add-TruNeed {
+    # a tool that -Apply would install (Key from $ToolOrigins, Item = its summary row)
+    param([string]$Key, [string]$Item)
+    foreach ($Need in $Script:Needs) { if ($Need.Key -eq $Key) { return } }
+    $Script:Needs.Add([pscustomobject]@{ Key = $Key; Item = $Item })
+}
+
+function Get-TruNeed {
+    param([string]$Key)
+    foreach ($Need in $Script:Needs) { if ($Need.Key -eq $Key) { return $Need } }
+    return $null
+}
+
+function Read-TruPreviousState {
+    if ($Fresh) {
+        Write-TruLog '-Fresh: state.json of an earlier run is ignored' -Level VERBOSE
+        return $null
+    }
+    if (!(Test-Path -LiteralPath $Script:StatePath -PathType Leaf)) { return $null }
+    try { $Previous = [IO.File]::ReadAllText($Script:StatePath) | ConvertFrom-Json }
+    catch {
+        Write-TruLog ('state.json not readable, starting fresh: {0}' -f $_.Exception.Message) -Level WARN
+        return $null
+    }
+    Write-TruLog ('state.json of an earlier run: version {0}, updated {1}' -f $Previous.version, $Previous.updated)
+    return $Previous
+}
+
+function Get-TruPrevStep {
+    param([string]$Name)
+    if (!$Script:Previous -or !$Script:Previous.PSObject.Properties['steps']) { return $null }
+    $Entry = $Script:Previous.steps.PSObject.Properties[$Name]
+    if (!$Entry) { return $null }
+    return $Entry.Value
+}
+
+function Get-TruPrevExe {
+    # the exe record (stage 2): md5 the converter wrote and the backup it used; empty in 0.2 unless a test sets it
+    $Empty = [ordered]@{ written_md5 = $null; backup_path = $null; written_at = $null; note = 'prepared in 0.2: the converter writes no exe yet' }
+    if (!$Script:Previous -or !$Script:Previous.PSObject.Properties['exe'] -or !$Script:Previous.exe) { return $Empty }
+    $Old = $Script:Previous.exe
+    foreach ($Name in @('written_md5', 'backup_path', 'written_at', 'note')) {
+        if ($Old.PSObject.Properties[$Name]) { $Empty[$Name] = $Old.$Name }
+    }
+    return $Empty
 }
 
 function New-TruState {
+    # check steps start as pending; install steps of an earlier run are kept (resume)
     $Steps = [ordered]@{}
     foreach ($StepName in $StepNames) { $Steps[$StepName] = [ordered]@{ status = 'pending'; time = $null; result = '' } }
+    foreach ($Key in $InstallOrder) {
+        $Name = 'install-' + $Key.ToLowerInvariant()
+        $Old = Get-TruPrevStep $Name
+        if ($Old) { $Steps[$Name] = $Old } else { $Steps[$Name] = [ordered]@{ status = 'pending'; time = $null; result = '' } }
+    }
     $Script:State = [ordered]@{
         converter = 'trudlcport'
         version   = $ConverterVersion
-        mode      = 'pre-check (read-only)'
+        mode      = Get-TruModeText
         started   = (Get-Date).ToString('s')
         updated   = (Get-Date).ToString('s')
         log       = $Script:LogFile
+        exe       = Get-TruPrevExe
         steps     = $Steps
     }
     Save-TruState
@@ -204,20 +348,63 @@ function New-TruState {
 
 function Save-TruState {
     $Script:State.updated = (Get-Date).ToString('s')
-    $Json = $Script:State | ConvertTo-Json -Depth 6
+    $Json = $Script:State | ConvertTo-Json -Depth 8
     [IO.File]::WriteAllText($Script:StatePath, $Json, (New-Object System.Text.UTF8Encoding($false)))
 }
 
 function Set-TruStepState {
-    param([string]$Step, [ValidateSet('pending', 'done', 'failed')][string]$Status, [string]$Result)
-    $Script:State.steps[$Step] = [ordered]@{ status = $Status; time = (Get-Date).ToString('s'); result = $Result }
+    param([string]$Step, [ValidateSet('pending', 'running', 'done', 'failed', 'skipped')][string]$Status, [string]$Result, [object]$Data)
+    $Entry = [ordered]@{ status = $Status; time = (Get-Date).ToString('s'); result = $Result }
+    if ($null -ne $Data) { $Entry['data'] = $Data }
+    $Script:State.steps[$Step] = $Entry
     Save-TruState
     Write-TruLog ('state {0} = {1}: {2}' -f $Step, $Status, $Result) -Level VERBOSE
 }
 
+# ---- test mock (tests only) -----------------------------------------------------------------------------------------
+function Read-TruMock {
+    if (!$TestMock) { return }
+    $MockFile = (Resolve-Path -LiteralPath $TestMock).Path
+    $Script:Mock = [IO.File]::ReadAllText($MockFile) | ConvertFrom-Json
+    $Script:MockDir = Split-Path -Parent $MockFile
+    Write-TruLog ('TEST MOCK active ({0}): winget, GitHub API, downloads and answers listed there are simulated' -f $MockFile) -Level WARN
+}
+
+function Get-TruMockValue {
+    param([string]$Section, [string]$Name)
+    if (!$Script:Mock) { return $null }
+    $Part = $Script:Mock.PSObject.Properties[$Section]
+    if (!$Part) { return $null }
+    if (!$Name) { return $Part.Value }
+    if ($null -eq $Part.Value) { return $null }
+    $Entry = $Part.Value.PSObject.Properties[$Name]
+    if (!$Entry) { return $null }
+    return $Entry.Value
+}
+
+function Resolve-TruMockPath {
+    param([string]$Path)
+    if ([IO.Path]::IsPathRooted($Path)) { return $Path }
+    return [IO.Path]::GetFullPath((Join-Path $Script:MockDir $Path))
+}
+
+function Test-TruMockAbort {
+    # simulates an interrupted run right after a step was set to running
+    param([string]$StepName)
+    if ((Get-TruMockValue 'abortAfterRunning') -ne $StepName) { return }
+    throw ('Simulated abort (test mock) after {0} was set to running' -f $StepName)
+}
+
+# ---- questions ------------------------------------------------------------------------------------------------------
 function Confirm-TruChoice {
-    # Yes / No question. Non-interactive: the default answer; -Yes answers yes only where AllowAutoYes is set.
-    param([string]$Question, [bool]$DefaultYes, [bool]$AllowAutoYes)
+    # Yes / No question. Non-interactive: the default answer; -Yes answers yes only where AllowAutoYes is set; a test
+    # mock answer under "confirm" -> MockKey stands for the person in front of the screen.
+    param([string]$Question, [bool]$DefaultYes, [bool]$AllowAutoYes, [string]$MockKey)
+    $MockAnswer = if ($MockKey) { Get-TruMockValue 'confirm' $MockKey } else { $null }
+    if ($MockAnswer) {
+        Write-TruLog ('{0} -> {1} (test mock)' -f $Question, $MockAnswer)
+        return ([string]$MockAnswer -match '^(y|yes)$')
+    }
     if ($AllowAutoYes -and $Yes) {
         Write-TruLog ('{0} -> yes (-Yes)' -f $Question)
         return $true
@@ -233,6 +420,46 @@ function Confirm-TruChoice {
     return ($Answer.Trim() -match '^(y|yes|j|ja)$')
 }
 
+function ConvertTo-TruChoice {
+    # "install", "skip", "stop" or "path:<path>" -> Action / Path
+    param([string]$Text)
+    if ($Text -match '^path:(.+)$') { return [pscustomobject]@{ Action = 'path'; Path = $Matches[1].Trim('"', ' ') } }
+    return [pscustomobject]@{ Action = $Text.ToLowerInvariant(); Path = '' }
+}
+
+function Read-TruInstallChoice {
+    # Install / Use a path / Skip / Stop for one missing tool
+    param([string]$Key, [string]$Item)
+    $MockAnswer = Get-TruMockValue 'answers' $Key
+    if ($MockAnswer) {
+        Write-TruLog ('{0}: Install / Use a path / Skip / Stop? -> {1} (test mock)' -f $Item, $MockAnswer)
+        return (ConvertTo-TruChoice $MockAnswer)
+    }
+    if ($Yes) {
+        Write-TruLog ('{0}: Install / Use a path / Skip / Stop? -> install (-Yes)' -f $Item)
+        return (ConvertTo-TruChoice 'install')
+    }
+    if (!$Script:Interactive) {
+        Write-TruLog ('{0}: non-interactive without -Yes -> skip (start the converter in a console to answer)' -f $Item)
+        return (ConvertTo-TruChoice 'skip')
+    }
+    return (Read-TruConsoleChoice -Item $Item)
+}
+
+function Read-TruConsoleChoice {
+    param([string]$Item)
+    while ($true) {
+        $Answer = (Read-Host ('{0}: [I]nstall / use a [P]ath / [S]kip / s[T]op' -f $Item)).Trim().ToLowerInvariant()
+        Write-TruLog ('{0}: answer "{1}"' -f $Item, $Answer) -Level VERBOSE
+        if ($Answer -match '^(i|install)$') { return (ConvertTo-TruChoice 'install') }
+        if ($Answer -match '^(s|skip)$') { return (ConvertTo-TruChoice 'skip') }
+        if ($Answer -match '^(t|stop)$') { return (ConvertTo-TruChoice 'stop') }
+        if ($Answer -notmatch '^(p|path)$') { continue }
+        $Path = Read-Host 'Path (file or folder)'
+        return (ConvertTo-TruChoice ('path:' + $Path))
+    }
+}
+
 # ---- files and processes --------------------------------------------------------------------------------------------
 function Read-TruChunk {
     # one read with the watchdog: no data within WatchdogSeconds = stop waiting and report where it hangs
@@ -244,10 +471,24 @@ function Read-TruChunk {
     return $ReadTask.Result
 }
 
+function Read-TruChunkPatient {
+    # a download read: every WatchdogSeconds without data a line that says where it waits; gives up after
+    # InstallTimeoutMinutes
+    param([System.IO.Stream]$Stream, [byte[]]$Buffer, [string]$What, [long]$Done)
+    $ReadTask = $Stream.ReadAsync($Buffer, 0, $Buffer.Length)
+    $Waited = 0
+    while (!$ReadTask.Wait($WatchdogSeconds * 1000)) {
+        $Waited += $WatchdogSeconds
+        Write-TruLog ('  ... {0}: no data for {1} s at byte {2:N0}, still waiting' -f $What, $Waited, $Done) -Level WARN
+        if ($Waited -ge $InstallTimeoutMinutes * 60) { throw ('Watchdog: no data from {0} for {1} s (at byte {2:N0}); stopped waiting.' -f $What, $Waited, $Done) }
+    }
+    return $ReadTask.Result
+}
+
 function Show-TruHashProgress {
     param([string]$Activity, [long]$Done, [long]$Total, [datetime]$Started)
     $Seconds = [Math]::Max(0.1, ((Get-Date) - $Started).TotalSeconds)
-    $Percent = if ($Total -gt 0) { [int]($Done * 100 / $Total) } else { 100 }
+    $Percent = if ($Total -gt 0) { [int][Math]::Min(100, $Done * 100 / $Total) } else { 0 }
     $Status = '{0:N0} of {1:N0} MB, {2:N0} MB/s' -f ($Done / 1MB), ($Total / 1MB), ($Done / 1MB / $Seconds)
     Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Status $Status -PercentComplete $Percent
 }
@@ -299,10 +540,8 @@ function Split-TruLines {
     return @(($Text -split "`r?`n") | Where-Object { $_ -ne '' })
 }
 
-function Invoke-TruProcess {
-    # runs a tool without a window, every output line to the log (DEBUG); a tool still running after the timeout is
-    # reported with its PID and NOT ended
-    param([string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds = $WatchdogSeconds)
+function New-TruStartInfo {
+    param([string]$FilePath, [string[]]$ArgumentList)
     $StartInfo = New-Object System.Diagnostics.ProcessStartInfo
     $StartInfo.FileName = $FilePath
     $StartInfo.Arguments = ConvertTo-TruArgumentLine $ArgumentList
@@ -312,6 +551,14 @@ function Invoke-TruProcess {
     $StartInfo.RedirectStandardError = $true
     $StartInfo.StandardOutputEncoding = [System.Text.Encoding]::UTF8
     $StartInfo.StandardErrorEncoding = [System.Text.Encoding]::UTF8
+    return $StartInfo
+}
+
+function Invoke-TruProcess {
+    # runs a short tool call without a window, every output line to the log (DEBUG); a tool still running after the
+    # timeout is reported with its PID and NOT ended
+    param([string]$FilePath, [string[]]$ArgumentList, [int]$TimeoutSeconds = $WatchdogSeconds)
+    $StartInfo = New-TruStartInfo -FilePath $FilePath -ArgumentList $ArgumentList
     Write-TruLog ('run "{0}" {1}' -f $FilePath, $StartInfo.Arguments) -Level DEBUG
     try { $Process = [System.Diagnostics.Process]::Start($StartInfo) }
     catch { return [pscustomobject]@{ ExitCode = $null; Output = @(); Why = $_.Exception.Message } }
@@ -331,15 +578,110 @@ function Invoke-TruProcess {
     return [pscustomobject]@{ ExitCode = $Process.ExitCode; Output = $Output; Why = $Why }
 }
 
+# ---- long tool calls with live output (winget, venv, pip) -----------------------------------------------------------
+function New-TruStreamReader {
+    param([System.IO.StreamReader]$Reader, [string]$Tag)
+    $Buffer = New-Object char[] 4096
+    return [pscustomobject]@{ Reader = $Reader; Buffer = $Buffer; Task = $Reader.ReadAsync($Buffer, 0, $Buffer.Length); Partial = ''; Done = $false; Tag = $Tag }
+}
+
+function Test-TruProgressLine {
+    # progress bars and spinners (winget redraws them with CR): shown as progress, logged at most every 10 s
+    param([string]$Line)
+    if ($Line -match '\d+(\.\d+)?\s*[KMG]i?B\s*/\s*\d') { return $true }
+    if ($Line -match '^\s*\d{1,3}\s*%\s*$') { return $true }
+    return (($Line -replace '[^A-Za-z]', '').Length -lt 3)
+}
+
+function Write-TruStreamLine {
+    param([pscustomobject]$Run, [string]$Line)
+    $Text = $Line.Trim()
+    if (!$Text) { return }
+    if (!(Test-TruProgressLine $Text)) {
+        $Run.Lines.Add($Text)
+        $Run.LastLine = $Text
+        Write-TruLog ('    | {0}' -f $Text)
+        return
+    }
+    $Run.LastProgress = $Text
+    if (((Get-Date) - $Run.LastProgressLog).TotalSeconds -lt 10) { return }
+    $Run.LastProgressLog = Get-Date
+    if (($Text -replace '[^A-Za-z0-9]', '').Length -lt 2) { return }
+    Write-TruLog ('    | {0}' -f $Text)
+}
+
+function Receive-TruStreamData {
+    # takes what one reader has delivered; returns $true when new data came
+    param([pscustomobject]$Stream, [pscustomobject]$Run)
+    if ($Stream.Done -or !$Stream.Task.IsCompleted) { return $false }
+    $Count = $Stream.Task.Result
+    if ($Count -le 0) {
+        $Stream.Done = $true
+        Write-TruStreamLine -Run $Run -Line $Stream.Partial
+        $Stream.Partial = ''
+        return $false
+    }
+    $Text = $Stream.Partial + [string]::new($Stream.Buffer, 0, $Count)
+    $Pieces = $Text -split "[`r`n]"
+    for ($Index = 0; $Index -lt $Pieces.Count - 1; $Index++) { Write-TruStreamLine -Run $Run -Line $Pieces[$Index] }
+    $Stream.Partial = $Pieces[-1]
+    $Stream.Task = $Stream.Reader.ReadAsync($Stream.Buffer, 0, $Stream.Buffer.Length)
+    return $true
+}
+
+function Write-TruSilenceNote {
+    param([pscustomobject]$Run, [string]$What, [int]$ProcessId)
+    $Now = Get-Date
+    if (($Now - $Run.LastData).TotalSeconds -lt $WatchdogSeconds -or ($Now - $Run.LastNote).TotalSeconds -lt $WatchdogSeconds) { return }
+    $Run.LastNote = $Now
+    $Last = if ($Run.LastProgress) { $Run.LastProgress } else { $Run.LastLine }
+    Write-TruLog ('  ... {0}: no output for {1:N0} s, still running (PID {2}, {3:N0} s so far); last line: {4}' -f $What, ($Now - $Run.LastData).TotalSeconds, $ProcessId, ($Now - $Run.Started).TotalSeconds, $Last)
+}
+
+function Invoke-TruStreamProcess {
+    # runs a long tool without a window; every output line goes to the screen and the log at once; silence longer
+    # than WatchdogSeconds is reported; after InstallTimeoutMinutes the converter stops waiting (process NOT ended)
+    param([string]$FilePath, [string[]]$ArgumentList, [string]$What)
+    $StartInfo = New-TruStartInfo -FilePath $FilePath -ArgumentList $ArgumentList
+    Write-TruLog ('run "{0}" {1}' -f $FilePath, $StartInfo.Arguments)
+    try { $Process = [System.Diagnostics.Process]::Start($StartInfo) }
+    catch { return [pscustomobject]@{ ExitCode = $null; Output = @(); Why = $_.Exception.Message; Hung = $false; Seconds = 0 } }
+    $Started = Get-Date
+    $Run = [pscustomobject]@{ Lines = (New-Object System.Collections.Generic.List[string]); LastLine = ''; LastProgress = ''; LastProgressLog = $Started; LastData = $Started; LastNote = $Started; Started = $Started }
+    $Out = New-TruStreamReader -Reader $Process.StandardOutput -Tag 'out'
+    $Err = New-TruStreamReader -Reader $Process.StandardError -Tag 'err'
+    while ($true) {
+        $GotOut = Receive-TruStreamData -Stream $Out -Run $Run
+        $GotErr = Receive-TruStreamData -Stream $Err -Run $Run
+        if ($GotOut -or $GotErr) { $Run.LastData = Get-Date }
+        if ($Out.Done -and $Err.Done -and $Process.HasExited) { break }
+        $Elapsed = ((Get-Date) - $Started).TotalSeconds
+        Write-Progress -Id 2 -ParentId 1 -Activity $What -Status ('{0:N0} s; {1}' -f $Elapsed, $(if ($Run.LastProgress) { $Run.LastProgress } else { $Run.LastLine }))
+        Write-TruSilenceNote -Run $Run -What $What -ProcessId $Process.Id
+        if ($Elapsed -ge $InstallTimeoutMinutes * 60) {
+            $Why = 'still running after {0} min (PID {1}); not ended by the converter - let it finish or end it yourself, then start again' -f $InstallTimeoutMinutes, $Process.Id
+            Write-TruLog ('Watchdog: {0} {1}' -f $What, $Why) -Level WARN
+            return [pscustomobject]@{ ExitCode = $null; Output = $Run.Lines.ToArray(); Why = $Why; Hung = $true; Seconds = $Elapsed }
+        }
+        Start-Sleep -Milliseconds 200
+    }
+    $Process.WaitForExit()
+    Write-Progress -Id 2 -ParentId 1 -Activity $What -Completed
+    $Seconds = ((Get-Date) - $Started).TotalSeconds
+    Write-TruLog ('  {0}: exit {1} after {2:N1} s' -f $What, $Process.ExitCode, $Seconds)
+    return [pscustomobject]@{ ExitCode = $Process.ExitCode; Output = $Run.Lines.ToArray(); Why = $Run.LastLine; Hung = $false; Seconds = $Seconds }
+}
+
 # ---- SHA-256 rule ---------------------------------------------------------------------------------------------------
 function Test-TruSha256 {
     <#
     Kind Tested: Expected is this project's sum of the tested version; a mismatch is a warning, Continue stays true.
     Kind Source: Expected is the source's sum for exactly this file; a mismatch is a warning with default answer No,
     Continue is true only after an explicit yes (-Yes does not count). Never throws for a mismatch.
+    Actual: the file's SHA-256 when already known (no second read).
     #>
-    param([string]$Path, [string]$Expected, [ValidateSet('Tested', 'Source')][string]$Kind, [string]$What)
-    $Actual = Get-TruFileHash -Path $Path -Algorithm SHA256
+    param([string]$Path, [string]$Expected, [ValidateSet('Tested', 'Source')][string]$Kind, [string]$What, [string]$Actual)
+    if (!$Actual) { $Actual = Get-TruFileHash -Path $Path -Algorithm SHA256 }
     $Result = [pscustomobject]@{ Verdict = 'match'; Actual = $Actual; Expected = $Expected.ToLowerInvariant(); Continue = $true; Message = '' }
     if ($Actual -eq $Result.Expected) {
         $Result.Message = 'SHA-256 {0} = {1}' -f (Format-TruShort $Actual), $(if ($Kind -eq 'Tested') { 'tested version' } else { 'source sum' })
@@ -350,8 +692,9 @@ function Test-TruSha256 {
         $Result.Message = 'not the tested version ({0}): SHA-256 {1}, tested {2}' -f $What, (Format-TruShort $Actual), (Format-TruShort $Result.Expected)
         return $Result
     }
+    $Name = Split-Path -Leaf $Path
     Write-TruLog ('{0}: SHA-256 {1} differs from the source sum {2}. The file may be damaged or replaced.' -f $Path, $Actual, $Result.Expected) -Level WARN
-    $Result.Continue = Confirm-TruChoice -Question ('Use {0} anyway?' -f (Split-Path -Leaf $Path)) -DefaultYes $false -AllowAutoYes $false
+    $Result.Continue = Confirm-TruChoice -Question ('Use {0} anyway?' -f $Name) -DefaultYes $false -AllowAutoYes $false -MockKey $Name
     $Result.Verdict = if ($Result.Continue) { 'source-mismatch-accepted' } else { 'source-mismatch-declined' }
     $Result.Message = 'SHA-256 {0} differs from the source sum {1}; {2}' -f (Format-TruShort $Actual), (Format-TruShort $Result.Expected), $(if ($Result.Continue) { 'used after an explicit yes' } else { 'not used (default No)' })
     return $Result
@@ -377,8 +720,8 @@ function Format-TruOrigin {
     param([hashtable]$Origin)
     $Parts = New-Object System.Collections.Generic.List[string]
     if ($Origin.Winget) { $Parts.Add('winget ' + $Origin.Winget) }
-    if ($Origin.GitHub) { $Parts.Add('GitHub ' + $Origin.GitHub) }
-    if ($Origin.Homepage) { $Parts.Add('homepage ' + $Origin.Homepage + ' (last way)') }
+    if ($Origin.Repo) { $Parts.Add('GitHub https://github.com/' + $Origin.Repo + '/releases') }
+    if ($Origin.Homepage) { $Parts.Add('homepage ' + $Origin.Homepage + ' (last way, by hand)') }
     return ('would come from: ' + ($Parts -join ' -> '))
 }
 
@@ -405,12 +748,19 @@ function Find-TruByPattern {
     return $Items[0].FullName
 }
 
+function Find-TruInFolder {
+    param([string]$Folder, [string]$ExeName)
+    if (!(Test-Path -LiteralPath $Folder -PathType Container)) { return $null }
+    $Hit = @(Get-ChildItem -LiteralPath $Folder -Recurse -Depth 4 -File -Filter $ExeName -ErrorAction SilentlyContinue | Where-Object { $_.FullName -notlike '*\_download\*' })
+    if ($Hit.Count) { return $Hit[0].FullName }
+    return $null
+}
+
 function Find-TruInOwnBin {
     param([string]$ExeName)
     foreach ($BinDir in (Get-TruOwnBinDirs)) {
-        if (!(Test-Path -LiteralPath $BinDir -PathType Container)) { continue }
-        $Hit = @(Get-ChildItem -LiteralPath $BinDir -Recurse -Depth 4 -File -Filter $ExeName -ErrorAction SilentlyContinue)
-        if ($Hit.Count) { return $Hit[0].FullName }
+        $Hit = Find-TruInFolder -Folder $BinDir -ExeName $ExeName
+        if ($Hit) { return $Hit }
     }
     return $null
 }
@@ -418,6 +768,7 @@ function Find-TruInOwnBin {
 function Resolve-TruParamTool {
     # a parameter path: the file itself or the exe inside the given folder
     param([string]$ParamPath, [string[]]$ExeNames)
+    if (!$ParamPath) { return $null }
     if (Test-Path -LiteralPath $ParamPath -PathType Leaf) { return (Resolve-Path -LiteralPath $ParamPath).Path }
     foreach ($ExeName in $ExeNames) {
         $Candidate = Join-Path $ParamPath $ExeName
@@ -467,10 +818,11 @@ function Get-TruFileVersion {
 }
 
 function Add-TruToolRow {
-    # one summary row for a found / missing tool, with the tested-sum check (case a)
+    # one summary row for a found / missing tool, with the tested-sum check (case a); a missing tool becomes a need
     param([string]$Item, [string]$Key, [pscustomobject]$Hit, [string]$Version)
     if (!$Hit.Path) {
         Add-TruRow $Item 'missing' ('{0}; {1}' -f $Hit.FoundBy, (Format-TruOrigin $ToolOrigins[$Key]))
+        Add-TruNeed -Key $Key -Item $Item
         return
     }
     $Check = Test-TruTestedSum -Path $Hit.Path
@@ -497,10 +849,11 @@ function Get-TruPythonRegistry {
 
 function Get-TruPythonCandidates {
     # parameter -> own venv in the work folder -> PATH -> registry -> known folders -> own bin
+    param([string]$ParamPath)
     $List = New-Object System.Collections.Generic.List[object]
-    if ($PythonPath) {
-        $Hit = Resolve-TruParamTool -ParamPath $PythonPath -ExeNames @('python.exe')
-        $List.Add([pscustomobject]@{ Path = $Hit; FoundBy = $(if ($Hit) { 'parameter' } else { 'parameter path not found: ' + $PythonPath }) })
+    if ($ParamPath) {
+        $Hit = Resolve-TruParamTool -ParamPath $ParamPath -ExeNames @('python.exe')
+        $List.Add([pscustomobject]@{ Path = $Hit; FoundBy = $(if ($Hit) { 'parameter' } else { 'parameter path not found: ' + $ParamPath }) })
         return $List
     }
     $Venv = Join-Path $WorkDir 'venv\Scripts\python.exe'
@@ -520,6 +873,7 @@ function Get-TruPythonCandidates {
 }
 
 function Resolve-TruRequirements {
+    if ($RequirementsPath -and (Test-Path -LiteralPath $RequirementsPath -PathType Leaf)) { return (Resolve-Path -LiteralPath $RequirementsPath).Path }
     if ($RequirementsPath) { return $RequirementsPath }
     foreach ($Candidate in @((Join-Path $RepoRoot 'requirements.txt'), (Join-Path $ScriptDir 'requirements.txt'))) {
         if (Test-Path -LiteralPath $Candidate -PathType Leaf) { return $Candidate }
@@ -554,7 +908,8 @@ function Get-TruPythonScore {
 }
 
 function Select-TruPython {
-    # every candidate is checked once; the best score wins, ties keep the search order
+    # every candidate is checked once; the best score wins, ties keep the search order; all reports are kept for the
+    # choice of the venv base
     param([object[]]$Candidates, [string]$Requirements)
     $Best = $null
     $Seen = @{}
@@ -563,12 +918,31 @@ function Select-TruPython {
         $Seen[$Candidate.Path.ToLowerInvariant()] = $true
         $Report = Invoke-TruPythonCheck -Python $Candidate.Path -Requirements $Requirements
         if (!$Report) { continue }
+        $Script:PythonReports.Add([pscustomobject]@{ Path = $Candidate.Path; FoundBy = $Candidate.FoundBy; Report = $Report })
         $Score = Get-TruPythonScore -Report $Report
         Write-TruLog ('Python {0} ({1}-bit) at {2}: score {3} of 7' -f $Report.python, $Report.bits, $Candidate.Path, $Score) -Level VERBOSE
         if ($Best -and $Best.Score -ge $Score) { continue }
         $Best = [pscustomobject]@{ Path = $Candidate.Path; FoundBy = $Candidate.FoundBy; Report = $Report; Score = $Score }
     }
     return $Best
+}
+
+function Select-TruVenvBase {
+    # base interpreter for the work-folder venv: 3.9+, 64-bit, not the venv itself; the tested minor version first,
+    # then the newest
+    $VenvRoot = (Join-Path $WorkDir 'venv').ToLowerInvariant()
+    $Usable = @($Script:PythonReports | Where-Object {
+            !$_.Path.ToLowerInvariant().StartsWith($VenvRoot) -and [version]$_.Report.python -ge $MinPythonVersion -and $_.Report.bits -eq 64
+        })
+    if (!$Usable.Count) { return $null }
+    $Tested = @($Usable | Where-Object { $_.Report.python -like ($TestedVersions.Python + '.*') })
+    if ($Tested.Count) { return $Tested[0] }
+    return @($Usable | Sort-Object { [version]$_.Report.python } -Descending)[0]
+}
+
+function Get-TruPackageText {
+    param([pscustomobject]$Report)
+    return (@($Report.packages | ForEach-Object { '{0} {1}' -f $_.name, $_.version }) -join ', ')
 }
 
 function Add-TruPackageRow {
@@ -583,32 +957,37 @@ function Add-TruPackageRow {
     }
     $Packages = @($Pick.Report.packages)
     $Missing = @($Packages | Where-Object { !$_.ok })
-    $Present = @($Packages | Where-Object { $_.ok } | ForEach-Object { '{0} {1}' -f $_.name, $_.version })
     foreach ($Package in $Missing) { Write-TruLog ('  {0} (import {1}): {2}' -f $Package.name, $Package.module, $Package.error) -Level VERBOSE }
     if (!$Missing.Count) {
-        Add-TruRow 'Python packages' 'ready' ('{0} of {0} import ({1}): {2}' -f $Packages.Count, $Requirements, ($Present -join ', '))
+        Add-TruRow 'Python packages' 'ready' ('{0} of {0} import ({1}): {2}' -f $Packages.Count, $Requirements, (Get-TruPackageText $Pick.Report))
         return
     }
     $MissingNames = @($Missing | ForEach-Object { $_.name }) -join ', '
     Add-TruRow 'Python packages' 'missing' ('{0} of {1} do not import: {2} ({3}); would be installed with pip into a venv in the work folder ({4})' -f $Missing.Count, $Packages.Count, $MissingNames, $Requirements, (Join-Path $WorkDir 'venv'))
+    Add-TruNeed -Key 'Packages' -Item 'Python packages'
 }
 
 function Test-TruPython {
     $Requirements = Resolve-TruRequirements
     Write-TruLog ('requirements file: {0}' -f $(if ($Requirements) { $Requirements } else { 'not found' })) -Level VERBOSE
-    $Candidates = @(Get-TruPythonCandidates)
+    $Candidates = @(Get-TruPythonCandidates -ParamPath $PythonPath)
     Write-TruLog ('Python candidates: {0}' -f $Candidates.Count) -Level VERBOSE
     $Pick = Select-TruPython -Candidates $Candidates -Requirements $Requirements
+    $Script:PythonPick = $Pick
     if (!$Pick) {
         $Why = if ($PythonPath) { 'not usable: ' + $PythonPath } else { 'no Python found' }
         Add-TruRow 'Python' 'missing' ('{0}; {1}' -f $Why, (Format-TruOrigin $ToolOrigins.Python))
         Add-TruRow 'Python packages' 'missing' 'not checked (no Python)'
+        Add-TruNeed -Key 'Python' -Item 'Python'
+        Add-TruNeed -Key 'Packages' -Item 'Python packages'
         return 'Python missing'
     }
     $Version = [version]$Pick.Report.python
     if ($Version -lt $MinPythonVersion) {
         Add-TruRow 'Python' 'missing' ('{0} is Python {1}, need {2} or newer; {3}' -f $Pick.Path, $Version, $MinPythonVersion, (Format-TruOrigin $ToolOrigins.Python))
         Add-TruRow 'Python packages' 'missing' 'not checked (Python too old)'
+        Add-TruNeed -Key 'Python' -Item 'Python'
+        Add-TruNeed -Key 'Packages' -Item 'Python packages'
         return ('Python {0} too old' -f $Version)
     }
     Add-TruRow 'Python' 'ready' ('{0} ({1}), Python {2} {3}-bit, need {4}+, tested {5}' -f $Pick.Path, $Pick.FoundBy, $Version, $Pick.Report.bits, $MinPythonVersion, $TestedVersions.Python)
@@ -618,13 +997,14 @@ function Test-TruPython {
 
 # ---- ffmpeg, Steamless, RAD Video Tools -----------------------------------------------------------------------------
 function Find-TruFfmpeg {
+    param([string]$ParamPath)
     $WingetPackages = Join-Path $LocalPrograms 'Microsoft\WinGet\Packages'
     $Patterns = @(
         (Join-Path $WingetPackages 'Gyan.FFmpeg*\ffmpeg-*\bin\ffmpeg.exe'),
         (Join-Path $LocalPrograms 'Microsoft\WinGet\Links\ffmpeg.exe')
     )
     foreach ($Root in (Get-TruProgramRoots)) { $Patterns += (Join-Path $Root 'ffmpeg*\bin\ffmpeg.exe') }
-    return (Find-TruTool -ParamPath $FfmpegPath -ExeNames @('ffmpeg.exe') -EnvName 'TRUDLC_FFMPEG' -KnownPatterns $Patterns)
+    return (Find-TruTool -ParamPath $ParamPath -ExeNames @('ffmpeg.exe') -EnvName 'TRUDLC_FFMPEG' -KnownPatterns $Patterns)
 }
 
 function Get-TruFfmpegVersion {
@@ -636,6 +1016,7 @@ function Get-TruFfmpegVersion {
 }
 
 function Find-TruSteamless {
+    param([string]$ParamPath)
     $WingetPackages = Join-Path $LocalPrograms 'Microsoft\WinGet\Packages'
     $Patterns = @(
         (Join-Path $WingetPackages 'atom0s.Steamless*\Steamless.CLI.exe'),
@@ -646,30 +1027,31 @@ function Find-TruSteamless {
         $Patterns += (Join-Path $Root 'Steamless*\Steamless.CLI.exe')
         $Patterns += (Join-Path $Root 'Steamless*\*\Steamless.CLI.exe')
     }
-    return (Find-TruTool -ParamPath $SteamlessPath -ExeNames @('Steamless.CLI.exe') -KnownPatterns $Patterns)
+    return (Find-TruTool -ParamPath $ParamPath -ExeNames @('Steamless.CLI.exe') -KnownPatterns $Patterns)
 }
 
 function Find-TruRadVideo {
     # the folders credits_convert.py and Install-TruAll.ps1 search
+    param([string]$ParamPath)
     $Patterns = New-Object System.Collections.Generic.List[string]
     foreach ($Root in (Get-TruProgramRoots)) {
         foreach ($Sub in 'RADVideo', 'RAD Video Tools', 'RAD Game Tools\RAD Video Tools', 'RAD Game Tools', 'Epic Games Tools\RAD Video Tools', 'Bink') {
             $Patterns.Add((Join-Path (Join-Path $Root $Sub) 'radvideo64.exe'))
         }
     }
-    return (Find-TruTool -ParamPath $RadVideoPath -ExeNames @('radvideo64.exe') -EnvName 'RAD_VIDEO_TOOLS' -KnownPatterns $Patterns)
+    return (Find-TruTool -ParamPath $ParamPath -ExeNames @('radvideo64.exe') -EnvName 'RAD_VIDEO_TOOLS' -KnownPatterns $Patterns)
 }
 
 function Test-TruTools {
     $PythonResult = Test-TruPython
-    $Ffmpeg = Find-TruFfmpeg
+    $Ffmpeg = Find-TruFfmpeg -ParamPath $FfmpegPath
     $FfmpegVersion = if ($Ffmpeg.Path) { Get-TruFfmpegVersion $Ffmpeg.Path } else { '' }
     Add-TruToolRow -Item 'ffmpeg' -Key 'Ffmpeg' -Hit $Ffmpeg -Version $FfmpegVersion
-    $Script:Steamless = Find-TruSteamless
+    $Script:Steamless = Find-TruSteamless -ParamPath $SteamlessPath
     Write-TruLog ('Steamless: {0} ({1}); needed or not is decided with the game exe' -f $Script:Steamless.Path, $Script:Steamless.FoundBy) -Level VERBOSE
-    $Rad = Find-TruRadVideo
+    $Rad = Find-TruRadVideo -ParamPath $RadVideoPath
     $RadVersion = if ($Rad.Path) { Get-TruFileVersion $Rad.Path } else { '' }
-    Add-TruToolRow -Item 'RAD Video Tools (end credits)' -Key 'RadVideo' -Hit $Rad -Version $RadVersion
+    Add-TruToolRow -Item $ToolOrigins.RadVideo.Item -Key 'RadVideo' -Hit $Rad -Version $RadVersion
     return ('{0}; ffmpeg {1}; Steamless {2}; RAD {3}' -f $PythonResult, $(if ($Ffmpeg.Path) { 'found' } else { 'missing' }), $(if ($Script:Steamless.Path) { 'found' } else { 'missing' }), $(if ($Rad.Path) { 'found' } else { 'missing' }))
 }
 
@@ -759,50 +1141,133 @@ function Read-TruGameChoice {
     return ($Number - 1)
 }
 
+function Get-TruExePaths {
+    # tru.exe, the known backup names, install_dlc.py backups and the backup recorded in state.json (stage 2)
+    param([string]$Folder)
+    $Paths = New-Object System.Collections.Generic.List[string]
+    foreach ($Name in $ExeFileNames) { $Paths.Add((Join-Path $Folder $Name)) }
+    foreach ($Backup in @(Get-ChildItem -LiteralPath $Folder -Filter $ExeBackupPattern -File -ErrorAction SilentlyContinue)) { $Paths.Add($Backup.FullName) }
+    $Recorded = $Script:State.exe.backup_path
+    if ($Recorded) { $Paths.Add([string]$Recorded) }
+    return @($Paths | Where-Object { Test-Path -LiteralPath $_ -PathType Leaf } | Select-Object -Unique)
+}
+
 function Get-TruExeInventory {
-    # md5 of tru.exe and the known backup names in the game folder (read only)
+    # md5 of every exe candidate in the game folder (read only)
     param([string]$Folder)
     $Inventory = New-Object System.Collections.Generic.List[object]
-    foreach ($Name in $ExeFileNames) {
-        $Path = Join-Path $Folder $Name
-        if (!(Test-Path -LiteralPath $Path -PathType Leaf)) { continue }
+    foreach ($Path in (Get-TruExePaths -Folder $Folder)) {
         $Md5 = Get-TruFileHash -Path $Path -Algorithm MD5
         $Known = $KnownExes[$Md5]
-        $Kind = if ($Known) { $Known.Kind } else { 'unknown' }
-        $Text = if ($Known) { $Known.Text } else { 'unknown exe' }
-        $Inventory.Add([pscustomobject]@{ Name = $Name; Md5 = $Md5; Kind = $Kind; Text = $Text })
+        $Kind = if ($Known) { $Known.Kind } else { 'other' }
+        $Text = if ($Known) { $Known.Text } else { 'not an original' }
+        $Name = Split-Path -Leaf $Path
+        $Inventory.Add([pscustomobject]@{ Name = $Name; Path = $Path; Md5 = $Md5; Kind = $Kind; Text = $Text; IsOriginal = [bool]$Known })
         Write-TruLog ('  {0}: md5 {1} = {2}' -f $Name, $Md5, $Text) -Level VERBOSE
     }
     return $Inventory
 }
 
-function Add-TruExeRows {
-    # game row (tru.exe class) and the row that says whether Steamless is needed
-    param([pscustomobject]$Game, [object[]]$Inventory)
+function Select-TruOriginalBackup {
+    # the backup to convert from: Steamless output or GOG first (no Steamless needed), else the Steam original; the
+    # backup recorded in state.json wins among equals
+    param([object[]]$Backups)
+    $Recorded = [string]$Script:State.exe.backup_path
+    foreach ($Kind in @('steamless', 'gog', 'steam')) {
+        $OfKind = @($Backups | Where-Object { $_.Kind -eq $Kind })
+        if (!$OfKind.Count) { continue }
+        $Mine = @($OfKind | Where-Object { $Recorded -and $_.Path -eq $Recorded })
+        if ($Mine.Count) { return $Mine[0] }
+        return $OfKind[0]
+    }
+    return $null
+}
+
+function Get-TruExeStage {
+    <#
+    Four stages (owner 2026-12-12):
+      original  - tru.exe is the Steam v1.1 original, the Steamless output or the GOG exe (dark green);
+      converted - tru.exe has the md5 this converter wrote (state.json exe.written_md5) and an original backup exists:
+                  the backup is the source for the new run (green);
+      unknown   - another tru.exe, but an original backup exists: go on with the backup, with a warning (yellow);
+      none      - neither tru.exe nor a backup is an original: missing, check or reinstall the game (red).
+    #>
+    param([object[]]$Inventory)
     $Main = @($Inventory | Where-Object { $_.Name -eq 'tru.exe' })[0]
+    $Backups = @($Inventory | Where-Object { $_.Name -ne 'tru.exe' -and $_.IsOriginal })
+    if ($Main.IsOriginal) { return [pscustomobject]@{ Stage = 'original'; Main = $Main; Source = $Main } }
+    $Backup = Select-TruOriginalBackup -Backups $Backups
+    $Written = [string]$Script:State.exe.written_md5
+    if ($Backup -and $Written -and $Main.Md5 -eq $Written) { return [pscustomobject]@{ Stage = 'converted'; Main = $Main; Source = $Backup } }
+    if ($Backup) { return [pscustomobject]@{ Stage = 'unknown'; Main = $Main; Source = $Backup } }
+    return [pscustomobject]@{ Stage = 'none'; Main = $Main; Source = $null }
+}
+
+function Resolve-TruGameKind {
+    # Steam / GOG for a folder; -GameDir is compared with the installs the registry knows, else ''
+    param([pscustomobject]$Game)
+    $MockKind = Get-TruMockValue 'gameKind'
+    if ($MockKind) { return [string]$MockKind }
+    if ($Game.Source -eq 'Steam' -or $Game.Source -eq 'GOG') { return $Game.Source }
+    $Wanted = $Game.Path.TrimEnd('\')
+    foreach ($Candidate in @(Get-TruGameCandidates)) {
+        if ($Candidate.Path.TrimEnd('\') -eq $Wanted) { return $Candidate.Source }
+    }
+    return ''
+}
+
+function Get-TruRepairHint {
+    # how to get the original tru.exe back (owner 2026-12-12); only for a recognised Steam / GOG install
+    param([string]$Kind)
+    switch ($Kind) {
+        'Steam' { return 'Steam restores the original tru.exe: Library -> right-click Tomb Raider: Underworld -> Properties -> Installed Files -> "Verify integrity of game files".' }
+        'GOG' { return 'GOG Galaxy restores the original tru.exe: Tomb Raider: Underworld -> Manage installation -> Verify / Repair; otherwise reinstall the game.' }
+    }
+    return ''
+}
+
+function Get-TruExeStageText {
+    param([pscustomobject]$Stage, [string]$RepairHint)
+    switch ($Stage.Stage) {
+        'original' { return ('original: tru.exe = {0}' -f $Stage.Main.Text) }
+        'converted' { return ('converted by this converter: tru.exe md5 = the one written last time (state.json); source for a new run = backup {0} ({1})' -f $Stage.Source.Name, $Stage.Source.Text) }
+        'unknown' { return ('unknown exe, original backup found: tru.exe is not an original; the converter goes on with the backup {0} ({1})' -f $Stage.Source.Name, $Stage.Source.Text) }
+    }
+    $Text = 'no original: neither tru.exe nor a backup is the Steam v1.1 original, the Steamless output or the GOG exe - the converter stops here'
+    if ($RepairHint) { return ($Text + '. ' + $RepairHint) }
+    return ($Text + '; check the game files or reinstall the game')
+}
+
+function Add-TruExeRows {
+    # game row (exe stage, coloured) and the row that says whether Steamless is needed
+    param([pscustomobject]$Game, [object[]]$Inventory)
+    $Stage = Get-TruExeStage -Inventory $Inventory
+    $Hint = if ($Stage.Stage -eq 'none') { Get-TruRepairHint (Resolve-TruGameKind $Game) } else { '' }
+    $Script:RepairHint = $Hint
+    $Script:ExeNoOriginal = $Stage.Stage -eq 'none'
     $Others = @($Inventory | Where-Object { $_.Name -ne 'tru.exe' } | ForEach-Object { '{0} = {1}' -f $_.Name, $_.Text })
-    $OtherText = if ($Others.Count) { '; also ' + ($Others -join ', ') } else { '' }
-    $State = if ($Main.Kind -eq 'unknown') { 'warning' } else { 'ready' }
-    Add-TruRow 'Game' $State ('{0}: {1} ({2}); tru.exe md5 {3} = {4}{5}' -f $Game.Source, $Game.Path, $Game.Detail, $Main.Md5, $Main.Text, $OtherText)
-    Add-TruSteamlessRow -Inventory $Inventory
+    $OtherText = if ($Others.Count) { '; files: ' + ($Others -join ', ') } else { '' }
+    $State = switch ($Stage.Stage) { 'unknown' { 'warning' } 'none' { 'missing' } default { 'ready' } }
+    Add-TruRow 'Game' $State ('{0}: {1} ({2}); tru.exe md5 {3}; {4}{5}' -f $Game.Source, $Game.Path, $Game.Detail, $Stage.Main.Md5, (Get-TruExeStageText -Stage $Stage -RepairHint $Hint), $OtherText) -Color $ExeStageColors[$Stage.Stage]
+    if ($Stage.Source) { Add-TruSteamlessRow -Source $Stage.Source -Inventory $Inventory }
+    return $Stage
 }
 
 function Add-TruSteamlessRow {
-    param([object[]]$Inventory)
-    $Base = @($Inventory | Where-Object { $_.Kind -eq 'steamless' -or $_.Kind -eq 'gog' })
-    if ($Base.Count) {
-        Add-TruRow 'Steamless' 'ready' ('not needed: {0} is already {1}' -f $Base[0].Name, $Base[0].Text)
+    param([pscustomobject]$Source, [object[]]$Inventory)
+    if ($Source.Kind -ne 'steam') {
+        Add-TruRow 'Steamless' 'ready' ('not needed: the source exe {0} is already {1}' -f $Source.Name, $Source.Text)
         return
     }
-    $Steam = @($Inventory | Where-Object { $_.Kind -eq 'steam' })
-    if (!$Steam.Count) {
-        Add-TruRow 'Game exe source' 'missing' 'no Steam original, Steamless output or GOG exe in the game folder (checked by md5); the exe patch needs one of them'
+    $Unpacked = @($Inventory | Where-Object { $_.Kind -eq 'steamless' })
+    if ($Unpacked.Count) {
+        Add-TruRow 'Steamless' 'ready' ('not needed: {0} is already the Steamless output' -f $Unpacked[0].Name)
         return
     }
     $Hit = $Script:Steamless
     $Version = if ($Hit.Path) { Get-TruFileVersion $Hit.Path } else { '' }
-    Write-TruLog ('Steamless needed: {0} is the Steam original' -f $Steam[0].Name) -Level VERBOSE
-    Add-TruToolRow -Item ('Steamless (for {0})' -f $Steam[0].Name) -Key 'Steamless' -Hit $Hit -Version $Version
+    Write-TruLog ('Steamless needed: {0} is the Steam original' -f $Source.Name) -Level VERBOSE
+    Add-TruToolRow -Item ('Steamless (for {0})' -f $Source.Name) -Key 'Steamless' -Hit $Hit -Version $Version
 }
 
 function Add-TruModLoaderRow {
@@ -811,6 +1276,7 @@ function Add-TruModLoaderRow {
     $Bink = Join-Path $Folder 'binkw32.dll'
     if (!(Test-Path -LiteralPath $Asi -PathType Leaf)) {
         Add-TruRow 'ModLoader' 'missing' ('no ModLoader.asi in the game folder; {0}' -f (Format-TruOrigin $ToolOrigins.ModLoader))
+        Add-TruNeed -Key 'ModLoader' -Item 'ModLoader'
         return
     }
     $AsiCheck = Test-TruTestedSum -Path $Asi
@@ -836,8 +1302,9 @@ function Test-TruGame {
     }
     Write-TruLog ('game folder: {0} ({1})' -f $Game.Path, $Game.Source) -Level VERBOSE
     $Inventory = @(Get-TruExeInventory -Folder $Game.Path)
-    Add-TruExeRows -Game $Game -Inventory $Inventory
+    $Stage = Add-TruExeRows -Game $Game -Inventory $Inventory
     Add-TruModLoaderRow -Folder $Game.Path
+    $Game | Add-Member -NotePropertyName ExeStage -NotePropertyValue $Stage.Stage
     return $Game
 }
 
@@ -866,9 +1333,28 @@ function Find-TruDlcCandidates {
     return $Wanted
 }
 
+function Get-TruFileStamp {
+    param([System.IO.FileInfo]$File)
+    return $File.LastWriteTimeUtc.ToString('o')
+}
+
+function Find-TruVerifiedEarlier {
+    # an md5 that an earlier run verified for this file, if path, size and time are unchanged (state.json dlc.data)
+    param([System.IO.FileInfo]$File, [hashtable]$Spec)
+    $Old = Get-TruPrevStep 'dlc'
+    if (!$Old -or !$Old.PSObject.Properties['data'] -or !$Old.data) { return $null }
+    foreach ($Entry in @($Old.data.files)) {
+        if ($Entry.path -ne $File.FullName -or [long]$Entry.size -ne $File.Length) { continue }
+        if ($Entry.stamp -ne (Get-TruFileStamp $File) -or $Entry.md5 -ne $Spec.Md5) { continue }
+        return $Entry
+    }
+    return $null
+}
+
 function Test-TruDlcFile {
-    # size first, then md5 of each same-size candidate; the first match wins
-    param([hashtable]$Spec, [object[]]$Candidates)
+    # size first, then md5 of each same-size candidate; the first match wins. A wrong file = missing (owner
+    # 2026-12-12: "with a wrong md5 we stop, data would be missing otherwise").
+    param([hashtable]$Spec, [object[]]$Candidates, [System.Collections.Generic.List[object]]$Verified)
     if (!$Candidates.Count) {
         Add-TruRow $Spec.Name 'missing' ('{0}: not found below the DLC folder' -f $Spec.What)
         return $false
@@ -879,27 +1365,38 @@ function Test-TruDlcFile {
             $Notes.Add(('{0}: size {1:N0}, expected {2:N0}' -f $File.FullName, $File.Length, $Spec.Size))
             continue
         }
-        Write-TruLog ('  md5 {0} ({1:N0} MB) ...' -f $File.FullName, ($File.Length / 1MB))
-        $Md5 = Get-TruFileHash -Path $File.FullName -Algorithm MD5
+        $Earlier = Find-TruVerifiedEarlier -File $File -Spec $Spec
+        $Md5 = if ($Earlier) { $Spec.Md5 } else { Get-TruDlcMd5 -File $File }
         if ($Md5 -eq $Spec.Md5) {
-            Add-TruRow $Spec.Name 'ready' ('{0}: {1}, md5 ok ({2})' -f $Spec.What, $File.FullName, (Format-TruShort $Md5))
+            $How = if ($Earlier) { 'md5 ok in an earlier run, file unchanged (path, size, time) - not hashed again' } else { 'md5 ok' }
+            Add-TruRow $Spec.Name 'ready' ('{0}: {1}, {2} ({3})' -f $Spec.What, $File.FullName, $How, (Format-TruShort $Md5))
+            $Verified.Add([ordered]@{ name = $Spec.Name; path = $File.FullName; size = $File.Length; stamp = (Get-TruFileStamp $File); md5 = $Md5 })
             return $true
         }
         $Notes.Add(('{0}: md5 {1}, expected {2}' -f $File.FullName, $Md5, $Spec.Md5))
     }
-    Add-TruRow $Spec.Name 'warning' ('{0}: found, but not the known file (other version or damaged): {1}' -f $Spec.What, ($Notes -join '; '))
+    $Script:DlcMismatch = $true
+    Add-TruRow $Spec.Name 'missing' ('{0}: found, but not the known file: {1}. The converter stops here: with another file, data would be missing. Use the original Xbox 360 file.' -f $Spec.What, ($Notes -join '; '))
     return $false
 }
 
+function Get-TruDlcMd5 {
+    param([System.IO.FileInfo]$File)
+    Write-TruLog ('  md5 {0} ({1:N0} MB) ...' -f $File.FullName, ($File.Length / 1MB))
+    return (Get-TruFileHash -Path $File.FullName -Algorithm MD5)
+}
+
 function Test-TruDlc {
+    # returns Text (result) and Files (verified files for state.json)
+    $Verified = New-Object System.Collections.Generic.List[object]
     $Root = Resolve-TruDlcDir
     if (!$Root) {
         Add-TruRow 'DLC files' 'missing' 'no DLC folder given: start again with -DlcDir <folder with pack10.000, pack11.000, credits_DLC1.wmv, credits_DLC2.wmv> (subfolders are searched)'
-        return 'no DLC folder'
+        return [pscustomobject]@{ Text = 'no DLC folder'; Ok = $false; Files = @() }
     }
     if (!(Test-Path -LiteralPath $Root -PathType Container)) {
         Add-TruRow 'DLC files' 'missing' ('DLC folder not found: {0}' -f $Root)
-        return 'DLC folder not found'
+        return [pscustomobject]@{ Text = 'DLC folder not found'; Ok = $false; Files = @() }
     }
     $Found = Find-TruDlcCandidates -Root $Root
     $Ready = 0
@@ -908,12 +1405,14 @@ function Test-TruDlc {
         # ToArray(): @() around a generic List throws "argument types do not match" in Windows PowerShell 5.1 here
         $Candidates = $Found[$Spec.Name.ToLowerInvariant()].ToArray()
         $Seen += $Candidates.Count
-        if (Test-TruDlcFile -Spec $Spec -Candidates $Candidates) { $Ready++ }
+        if (Test-TruDlcFile -Spec $Spec -Candidates $Candidates -Verified $Verified) { $Ready++ }
     }
     if (!$Seen) {
         Write-TruLog ('No DLC file below {0}. Point -DlcDir at the folder that holds pack10.000 / pack11.000.' -f $Root) -Level WARN
     }
-    return ('{0} of {1} DLC files ok' -f $Ready, $DlcFiles.Count)
+    $Text = '{0} of {1} DLC files ok' -f $Ready, $DlcFiles.Count
+    if ($Script:DlcMismatch) { $Text += '; a file does not match - stop' }
+    return [pscustomobject]@{ Text = $Text; Ok = ($Ready -eq $DlcFiles.Count); Files = $Verified.ToArray() }
 }
 
 # ---- space ----------------------------------------------------------------------------------------------------------
@@ -985,19 +1484,565 @@ function Test-TruVerifyRequest {
     Add-TruRow 'Source SHA-256 check' $State ('{0}: {1}' -f $VerifyFile, $Check.Message)
 }
 
+# ---- install: winget ------------------------------------------------------------------------------------------------
+function Find-TruWinget {
+    if ((Get-TruMockValue 'wingetAvailable') -eq $false) { return $null }
+    $Command = @(Get-Command 'winget.exe' -CommandType Application -ErrorAction SilentlyContinue)
+    if (!$Command.Count) { return $null }
+    return $Command[0].Source
+}
+
+function Get-TruWingetArguments {
+    param([string]$Id, [bool]$UserScope)
+    $List = @('install', '--id', $Id, '--exact', '--accept-package-agreements', '--accept-source-agreements', '--disable-interactivity')
+    if ($UserScope) { $List += @('--scope', 'user') }
+    return $List
+}
+
+function Invoke-TruWingetCall {
+    # the real winget, or the test mock: "winget" -> <id> -> exit / lines / command / foundPath
+    param([string]$Winget, [string]$Key, [string]$Id, [string[]]$ArgumentList)
+    $Mock = Get-TruMockValue 'winget' $Id
+    if (!$Mock) { return (Invoke-TruStreamProcess -FilePath $Winget -ArgumentList $ArgumentList -What ('winget install ' + $Id)) }
+    Write-TruLog ('MOCK winget {0}' -f (ConvertTo-TruArgumentLine $ArgumentList)) -Level WARN
+    if ($Mock.PSObject.Properties['foundPath'] -and $Mock.foundPath) { $Script:MockFound[$Key] = Resolve-TruMockPath $Mock.foundPath }
+    if ($Mock.PSObject.Properties['command'] -and $Mock.command) {
+        $Command = @($Mock.command)
+        $Rest = @($Command | Select-Object -Skip 1 | ForEach-Object { if ($_ -like '*.ps1') { Resolve-TruMockPath $_ } else { $_ } })
+        return (Invoke-TruStreamProcess -FilePath $Command[0] -ArgumentList $Rest -What ('winget install ' + $Id + ' (mock command)'))
+    }
+    foreach ($Line in @($Mock.lines)) { if ($Line) { Write-TruLog ('    | {0}' -f $Line) } }
+    $Lines = @($Mock.lines | Where-Object { $_ })
+    $Last = if ($Lines.Count) { $Lines[-1] } else { '' }
+    return [pscustomobject]@{ ExitCode = [int]$Mock.exit; Output = $Lines; Why = $Last; Hung = $false; Seconds = 0 }
+}
+
+function Install-TruByWinget {
+    param([string]$Key)
+    $Origin = $ToolOrigins[$Key]
+    if (!$Origin.Winget) { return $null }
+    $Winget = Find-TruWinget
+    if (!$Winget) {
+        Write-TruLog ('{0}: winget not found on this PC; next way' -f $Origin.Item)
+        return $null
+    }
+    $Run = Invoke-TruWingetCall -Winget $Winget -Key $Key -Id $Origin.Winget -ArgumentList (Get-TruWingetArguments -Id $Origin.Winget -UserScope $Origin.UserScope)
+    if ($Run.ExitCode -eq $WingetNoApplicableInstaller -and $Origin.UserScope) {
+        Write-TruLog ('{0}: winget has no user-scope installer; trying again without --scope (may ask for admin rights)' -f $Origin.Item)
+        $Run = Invoke-TruWingetCall -Winget $Winget -Key $Key -Id $Origin.Winget -ArgumentList (Get-TruWingetArguments -Id $Origin.Winget -UserScope $false)
+    }
+    if ($Run.Hung) { return [pscustomobject]@{ Path = $null; FoundBy = ''; Way = 'winget'; Why = $Run.Why; Hung = $true } }
+    if ($Run.ExitCode -ne 0 -and $Run.ExitCode -ne $WingetAlreadyInstalled) {
+        Write-TruLog ('{0}: winget failed (exit {1}): {2}; next way' -f $Origin.Item, $Run.ExitCode, $Run.Why) -Level WARN
+        return $null
+    }
+    $Hit = Find-TruAfterInstall -Key $Key
+    if (!$Hit) {
+        Write-TruLog ('{0}: winget reported exit {1}, but the tool is not found (a new console may be needed for PATH); next way' -f $Origin.Item, $Run.ExitCode) -Level WARN
+        return $null
+    }
+    $Script:Changes.Add(('winget install {0}' -f $Origin.Winget))
+    return [pscustomobject]@{ Path = $Hit; FoundBy = ('winget ' + $Origin.Winget); Way = 'winget'; Why = ''; Hung = $false }
+}
+
+function Find-TruAfterInstall {
+    # searches the tool again without the parameter path (a winget install lands in its own folders)
+    param([string]$Key)
+    if ($Script:MockFound.ContainsKey($Key)) { return $Script:MockFound[$Key] }
+    switch ($Key) {
+        'Python' {
+            $Pick = Select-TruPython -Candidates @(Get-TruPythonCandidates -ParamPath '') -Requirements (Resolve-TruRequirements)
+            if ($Pick -and [version]$Pick.Report.python -ge $MinPythonVersion) { return $Pick.Path }
+            return $null
+        }
+        'Ffmpeg' { return (Find-TruFfmpeg -ParamPath '').Path }
+        'Steamless' { return (Find-TruSteamless -ParamPath '').Path }
+        'RadVideo' { return (Find-TruRadVideo -ParamPath '').Path }
+        'ModLoader' { return (Find-TruInFolder -Folder (Join-Path $WorkDir 'bin') -ExeName 'ModLoader.asi') }
+    }
+    return $null
+}
+
+# ---- install: GitHub release ----------------------------------------------------------------------------------------
+function Get-TruGitHubRelease {
+    # releases/latest of a repository, or the test mock: "github" -> <repo> -> release JSON file
+    param([string]$Repo)
+    $MockFile = Get-TruMockValue 'github' $Repo
+    if ($MockFile) {
+        $Path = Resolve-TruMockPath $MockFile
+        Write-TruLog ('MOCK GitHub API {0}: {1}' -f $Repo, $Path) -Level WARN
+        return ([IO.File]::ReadAllText($Path) | ConvertFrom-Json)
+    }
+    $Uri = 'https://api.github.com/repos/{0}/releases/latest' -f $Repo
+    Write-TruLog ('GET {0}' -f $Uri)
+    $ProgressPreference = 'SilentlyContinue'
+    return (Invoke-RestMethod -Uri $Uri -Headers @{ 'User-Agent' = $UserAgent; 'Accept' = 'application/vnd.github+json' } -TimeoutSec $WatchdogSeconds)
+}
+
+function Get-TruAssetDigest {
+    param([object]$Asset)
+    if (!$Asset.PSObject.Properties['digest'] -or !$Asset.digest) { return '' }
+    if ([string]$Asset.digest -match '^sha256:([0-9a-fA-F]{64})$') { return $Matches[1].ToLowerInvariant() }
+    return ''
+}
+
+function Open-TruDownloadSource {
+    # the HTTP response stream, or for the test mock ("download" -> <asset name> -> local file) a file stream
+    param([string]$Url, [string]$Name)
+    $MockFile = Get-TruMockValue 'download' $Name
+    if ($MockFile) {
+        $Path = Resolve-TruMockPath $MockFile
+        Write-TruLog ('MOCK download {0}: copy of {1}' -f $Name, $Path) -Level WARN
+        $File = [IO.File]::OpenRead($Path)
+        return [pscustomobject]@{ Stream = $File; Length = $File.Length; Response = $null }
+    }
+    $Request = [Net.HttpWebRequest]::Create($Url)
+    $Request.UserAgent = $UserAgent
+    $Request.Timeout = $WatchdogSeconds * 1000
+    $Request.ReadWriteTimeout = $InstallTimeoutMinutes * 60000
+    $Response = $Request.GetResponse()
+    return [pscustomobject]@{ Stream = $Response.GetResponseStream(); Length = $Response.ContentLength; Response = $Response }
+}
+
+function Save-TruDownload {
+    # download to <target>.part with progress, a line every 15 s and the patient watchdog, then rename
+    param([string]$Url, [string]$Name, [string]$Target)
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Target) | Out-Null
+    $Part = $Target + '.part'
+    $Source = Open-TruDownloadSource -Url $Url -Name $Name
+    $Output = [IO.File]::Create($Part)
+    $Activity = 'download ' + $Name
+    try {
+        $Buffer = New-Object byte[] (1MB)
+        $Done = [long]0
+        $Started = Get-Date
+        $LastLine = $Started
+        Write-TruLog ('download {0} ({1:N1} MB) -> {2}' -f $Url, ($Source.Length / 1MB), $Part)
+        while ($true) {
+            $Count = Read-TruChunkPatient -Stream $Source.Stream -Buffer $Buffer -What $Activity -Done $Done
+            if ($Count -le 0) { break }
+            $Output.Write($Buffer, 0, $Count)
+            $Done += $Count
+            Show-TruHashProgress -Activity $Activity -Done $Done -Total $Source.Length -Started $Started
+            if (((Get-Date) - $LastLine).TotalSeconds -lt 15) { continue }
+            $LastLine = Get-Date
+            Write-TruLog ('  {0}: {1:N1} of {2:N1} MB' -f $Activity, ($Done / 1MB), ($Source.Length / 1MB))
+        }
+        Write-TruLog ('  {0}: {1:N1} MB in {2:N1} s' -f $Activity, ($Done / 1MB), ((Get-Date) - $Started).TotalSeconds)
+    }
+    finally {
+        $Output.Dispose()
+        $Source.Stream.Dispose()
+        if ($Source.Response) { $Source.Response.Dispose() }
+        Write-Progress -Id 2 -ParentId 1 -Activity $Activity -Completed
+    }
+    Move-Item -LiteralPath $Part -Destination $Target -Force
+}
+
+function Test-TruDownloadSums {
+    # the SHA-256 rule for a downloaded asset; returns $true when the file may be used
+    param([string]$Path, [string]$Name, [string]$Digest)
+    $Actual = Get-TruFileHash -Path $Path -Algorithm SHA256
+    $TestedOk = $false
+    if ($TestedAssetSums.ContainsKey($Name)) {
+        $Tested = Test-TruSha256 -Path $Path -Expected $TestedAssetSums[$Name] -Kind Tested -What ('tested ' + $Name) -Actual $Actual
+        $TestedOk = $Tested.Verdict -eq 'match'
+        Write-TruLog ('  {0}: {1}' -f $Name, $Tested.Message) -Level $(if ($TestedOk) { 'INFO' } else { 'WARN' })
+    }
+    else { Write-TruLog ('  {0}: SHA-256 {1}; no tested sum of this project for this file (not the tested version)' -f $Name, (Format-TruShort $Actual)) -Level WARN }
+    if ($Digest) {
+        $Source = Test-TruSha256 -Path $Path -Expected $Digest -Kind Source -What 'GitHub asset digest' -Actual $Actual
+        Write-TruLog ('  {0}: {1}' -f $Name, $Source.Message)
+        return $Source.Continue
+    }
+    if ($TestedOk) {
+        Write-TruLog ('  {0}: no source sum published (GitHub digest empty); the file matches this project''s tested sum' -f $Name)
+        return $true
+    }
+    Write-TruLog ('{0}: no source sum published (GitHub digest empty) and no matching tested sum. The file cannot be checked.' -f $Name) -Level WARN
+    return (Confirm-TruChoice -Question ('Use {0} without a source sum?' -f $Name) -DefaultYes $false -AllowAutoYes $true -MockKey $Name)
+}
+
+function Expand-TruZip {
+    # unzips with a line per 15 s; refuses entries that would land outside the target folder
+    param([string]$Zip, [string]$Destination)
+    Add-Type -AssemblyName System.IO.Compression.FileSystem
+    New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+    $Root = [IO.Path]::GetFullPath($Destination).TrimEnd('\') + '\'
+    $Archive = [IO.Compression.ZipFile]::OpenRead($Zip)
+    try {
+        $Entries = @($Archive.Entries)
+        $Started = Get-Date
+        $LastLine = $Started
+        for ($Index = 0; $Index -lt $Entries.Count; $Index++) {
+            Expand-TruZipEntry -Entry $Entries[$Index] -Root $Root
+            Write-Progress -Id 2 -ParentId 1 -Activity ('unzip ' + (Split-Path -Leaf $Zip)) -Status $Entries[$Index].FullName -PercentComplete ([int](($Index + 1) * 100 / $Entries.Count))
+            if (((Get-Date) - $LastLine).TotalSeconds -lt 15) { continue }
+            $LastLine = Get-Date
+            Write-TruLog ('  unzip: {0} of {1} entries' -f ($Index + 1), $Entries.Count)
+        }
+        Write-TruLog ('  unzip {0}: {1} entries -> {2}' -f (Split-Path -Leaf $Zip), $Entries.Count, $Destination)
+    }
+    finally {
+        $Archive.Dispose()
+        Write-Progress -Id 2 -ParentId 1 -Activity ('unzip ' + (Split-Path -Leaf $Zip)) -Completed
+    }
+}
+
+function Expand-TruZipEntry {
+    param([System.IO.Compression.ZipArchiveEntry]$Entry, [string]$Root)
+    $Target = [IO.Path]::GetFullPath((Join-Path $Root $Entry.FullName))
+    if (!$Target.StartsWith($Root, [StringComparison]::OrdinalIgnoreCase)) { throw ('Zip entry outside the target folder refused: {0}' -f $Entry.FullName) }
+    if ($Entry.FullName.EndsWith('/') -or !$Entry.Name) {
+        New-Item -ItemType Directory -Force -Path $Target | Out-Null
+        return
+    }
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Target) | Out-Null
+    [IO.Compression.ZipFileExtensions]::ExtractToFile($Entry, $Target, $true)
+}
+
+function Get-TruSafeName {
+    param([string]$Text)
+    return ($Text -replace '[^A-Za-z0-9._-]', '_')
+}
+
+function Install-TruByGitHub {
+    param([string]$Key)
+    $Origin = $ToolOrigins[$Key]
+    if (!$Origin.Repo) { return $null }
+    try { $Release = Get-TruGitHubRelease -Repo $Origin.Repo }
+    catch {
+        Write-TruLog ('{0}: GitHub release not readable: {1}; next way' -f $Origin.Item, $_.Exception.Message) -Level WARN
+        return $null
+    }
+    $Asset = @($Release.assets | Where-Object { $_.name -match $Origin.Asset })[0]
+    if (!$Asset) {
+        Write-TruLog ('{0}: release {1} of {2} has no asset matching {3}; next way' -f $Origin.Item, $Release.tag_name, $Origin.Repo, $Origin.Asset) -Level WARN
+        return $null
+    }
+    $Digest = Get-TruAssetDigest $Asset
+    Write-TruLog ('{0}: GitHub {1} release {2}, asset {3} ({4:N1} MB), source sum {5}' -f $Origin.Item, $Origin.Repo, $Release.tag_name, $Asset.name, ($Asset.size / 1MB), $(if ($Digest) { 'sha256 ' + (Format-TruShort $Digest) } else { 'none published' }))
+    $Target = Join-Path (Join-Path $WorkDir 'bin\_download') $Asset.name
+    try { Save-TruDownload -Url $Asset.browser_download_url -Name $Asset.name -Target $Target }
+    catch {
+        Write-TruLog ('{0}: download failed: {1}; next way' -f $Origin.Item, $_.Exception.Message) -Level WARN
+        return $null
+    }
+    if (!(Test-TruDownloadSums -Path $Target -Name $Asset.name -Digest $Digest)) {
+        $Rejected = $Target + '.rejected'
+        Move-Item -LiteralPath $Target -Destination $Rejected -Force
+        Write-TruLog ('{0}: not used; the download is kept as {1}; next way' -f $Origin.Item, $Rejected) -Level WARN
+        return $null
+    }
+    $Folder = Join-Path (Join-Path $WorkDir 'bin') ('{0}-{1}' -f $Key.ToLowerInvariant(), (Get-TruSafeName $Release.tag_name))
+    Expand-TruZip -Zip $Target -Destination $Folder
+    $Hit = Find-TruInFolder -Folder $Folder -ExeName $Origin.ExeNames[0]
+    if (!$Hit) {
+        Write-TruLog ('{0}: {1} not found in {2} after unzipping; next way' -f $Origin.Item, $Origin.ExeNames[0], $Folder) -Level WARN
+        return $null
+    }
+    $Script:Changes.Add(('GitHub {0} {1} -> {2}' -f $Origin.Repo, $Release.tag_name, $Folder))
+    return [pscustomobject]@{ Path = $Hit; FoundBy = ('GitHub {0} {1}' -f $Origin.Repo, $Release.tag_name); Way = 'github'; Why = ''; Hung = $false }
+}
+
+function Show-TruHomepageHint {
+    param([string]$Key)
+    $Origin = $ToolOrigins[$Key]
+    if (!$Origin.Homepage) { return }
+    Write-TruLog ('LAST WAY for {0}: the vendor homepage {1}. The converter does not download from homepages (they can be changed by others and publish no checked sum here). Download it there yourself, check that the address is the vendor''s own, install it, then start the converter again or answer "Use a path".' -f $Origin.Item, $Origin.Homepage) -Level WARN
+}
+
+# ---- install: Python packages (venv) --------------------------------------------------------------------------------
+function Get-TruFolderSize {
+    param([string]$Folder)
+    $Sum = (Get-ChildItem -LiteralPath $Folder -Recurse -File -Force -ErrorAction SilentlyContinue | Measure-Object -Property Length -Sum).Sum
+    if (!$Sum) { return [double]0 }
+    return [double]$Sum
+}
+
+function New-TruVenv {
+    # python -m venv <work folder>\venv with the chosen base interpreter; returns the venv python or $null
+    param([string]$VenvDir)
+    $VenvPython = Join-Path $VenvDir 'Scripts\python.exe'
+    if (Test-Path -LiteralPath $VenvPython -PathType Leaf) {
+        Write-TruLog ('venv exists: {0}' -f $VenvDir)
+        return $VenvPython
+    }
+    $Base = Select-TruVenvBase
+    if (!$Base) {
+        Write-TruLog ('no 64-bit Python {0}+ found as the base of the venv' -f $MinPythonVersion) -Level WARN
+        return $null
+    }
+    Write-TruLog ('venv base: Python {0} at {1} ({2}); tested {3}' -f $Base.Report.python, $Base.Path, $Base.FoundBy, $TestedVersions.Python)
+    $Run = Invoke-TruStreamProcess -FilePath $Base.Path -ArgumentList @('-E', '-m', 'venv', $VenvDir) -What 'python -m venv'
+    if ($Run.ExitCode -ne 0 -or !(Test-Path -LiteralPath $VenvPython -PathType Leaf)) {
+        Write-TruLog ('venv not created (exit {0}): {1}' -f $Run.ExitCode, $Run.Why) -Level WARN
+        return $null
+    }
+    $Script:Changes.Add(('venv {0} (Python {1})' -f $VenvDir, $Base.Report.python))
+    return $VenvPython
+}
+
+function Install-TruPackages {
+    # pip install -r requirements.txt into the venv of the work folder, never into a system Python
+    $Requirements = Resolve-TruRequirements
+    if (!$Requirements) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = 'requirements.txt not found'; Hung = $false } }
+    $VenvDir = Join-Path $WorkDir 'venv'
+    $Started = Get-Date
+    $VenvPython = New-TruVenv -VenvDir $VenvDir
+    if (!$VenvPython) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = 'venv not created'; Hung = $false } }
+    $Arguments = @('-E', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--progress-bar', 'off', '-r', $Requirements)
+    $Run = Invoke-TruStreamProcess -FilePath $VenvPython -ArgumentList $Arguments -What 'pip install -r requirements.txt'
+    $Seconds = ((Get-Date) - $Started).TotalSeconds
+    $SizeMB = (Get-TruFolderSize $VenvDir) / 1MB
+    Write-TruLog ('venv {0}: {1:N1} MB, venv + pip {2:N1} s' -f $VenvDir, $SizeMB, $Seconds)
+    if ($Run.Hung) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = $Run.Why; Hung = $true } }
+    if ($Run.ExitCode -ne 0) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = ('pip exit {0}: {1}' -f $Run.ExitCode, $Run.Why); Hung = $false } }
+    $Script:Changes.Add(('pip install -r {0} into {1} ({2:N1} MB, {3:N0} s)' -f $Requirements, $VenvDir, $SizeMB, $Seconds))
+    return [pscustomobject]@{ Path = $VenvPython; FoundBy = ('work folder venv, {0:N1} MB, {1:N0} s' -f $SizeMB, $Seconds); Way = 'pip'; Why = ''; Hung = $false }
+}
+
+# ---- install: one tool ----------------------------------------------------------------------------------------------
+function Get-TruToolVersion {
+    # the version that state.json keeps to see on a later run whether a done step still holds
+    param([string]$Key, [string]$Path)
+    switch ($Key) {
+        'Python' {
+            $Report = Invoke-TruPythonCheck -Python $Path -Requirements ''
+            if ($Report) { return [string]$Report.python }
+            return ''
+        }
+        'Packages' {
+            $Report = Invoke-TruPythonCheck -Python $Path -Requirements (Resolve-TruRequirements)
+            if (!$Report -or @($Report.packages | Where-Object { !$_.ok }).Count) { return '' }
+            return ('Python {0}: {1}' -f $Report.python, (Get-TruPackageText $Report))
+        }
+        'Ffmpeg' { return (Get-TruFfmpegVersion $Path) }
+        'ModLoader' { return ('SHA-256 ' + (Get-TruFileHash -Path $Path -Algorithm SHA256)) }
+    }
+    return (Get-TruFileVersion $Path)
+}
+
+function Test-TruMinVersion {
+    # $true when no minimum is set or the version is new enough
+    param([string]$Key, [string]$Version)
+    if ($Key -eq 'Packages') { return $true }
+    if (!$MinVersions.ContainsKey($Key)) {
+        Write-TruLog ('{0}: version {1}, tested with {2}; no minimum version set yet' -f $Key, $Version, $TestedVersions[$Key])
+        return $true
+    }
+    $Parsed = $null
+    $Plain = ($Version -replace '^[^0-9]*', '') -replace '[^0-9.].*$', ''
+    if (![version]::TryParse($Plain, [ref]$Parsed)) {
+        Write-TruLog ('{0}: version "{1}" not readable, minimum {2} not checked' -f $Key, $Version, $MinVersions[$Key]) -Level WARN
+        return $true
+    }
+    Write-TruLog ('{0}: version {1}, minimum {2}, tested with {3}' -f $Key, $Version, $MinVersions[$Key], $TestedVersions[$Key])
+    return ($Parsed -ge [version]$MinVersions[$Key])
+}
+
+function Get-TruNeedItem {
+    param([string]$Key)
+    $Need = Get-TruNeed $Key
+    if ($Need) { return $Need.Item }
+    return $ToolOrigins[$Key].Item
+}
+
+function Complete-TruInstall {
+    # after an install / a given path: version, minimum, tested sum, summary row, state.json
+    param([string]$Key, [string]$StepName, [pscustomobject]$Hit)
+    $Item = Get-TruNeedItem $Key
+    $Version = Get-TruToolVersion -Key $Key -Path $Hit.Path
+    if (!$Version) {
+        Update-TruRow $Item 'missing' ('{0} ({1}) does not work as {2} (no version / packages do not import)' -f $Hit.Path, $Hit.FoundBy, $Key)
+        Set-TruStepState -Step $StepName -Status 'failed' -Result ('not usable: ' + $Hit.Path)
+        return
+    }
+    if (!(Test-TruMinVersion -Key $Key -Version $Version)) {
+        Update-TruRow $Item 'missing' ('{0}: version {1} is older than the minimum {2}' -f $Hit.Path, $Version, $MinVersions[$Key])
+        Set-TruStepState -Step $StepName -Status 'failed' -Result ('too old: {0} {1}' -f $Hit.Path, $Version)
+        return
+    }
+    $Check = Test-TruTestedSum -Path $Hit.Path
+    $State = if ($Check.Verdict -eq 'not-tested') { 'warning' } else { 'ready' }
+    $Note = if ($Key -eq 'ModLoader') { '; staged in the work folder - the install step copies it into the game folder (not part of 0.2)' } else { '' }
+    Update-TruRow $Item $State ('{0} ({1}), version {2}, tested {3}; {4}{5}' -f $Hit.Path, $Hit.FoundBy, $Version, $TestedVersions[$Key], $Check.Message, $Note)
+    $Data = [ordered]@{ path = $Hit.Path; version = $Version; way = $Hit.Way; found_by = $Hit.FoundBy }
+    Set-TruStepState -Step $StepName -Status 'done' -Result ('{0}: {1}' -f $Hit.Way, $Hit.Path) -Data $Data
+    if ($Key -eq 'Python') { Update-TruPythonAfterInstall }
+}
+
+function Update-TruPythonAfterInstall {
+    # a new Python: check again so that the venv gets the new interpreter as its base
+    $Script:PythonPick = Select-TruPython -Candidates @(Get-TruPythonCandidates -ParamPath '') -Requirements (Resolve-TruRequirements)
+}
+
+function Install-TruByWays {
+    # winget first; GitHub only when winget did not deliver (a winget still running is not raced)
+    param([string]$Key)
+    $Hit = Install-TruByWinget -Key $Key
+    if ($Hit -and ($Hit.Path -or $Hit.Hung)) { return $Hit }
+    return (Install-TruByGitHub -Key $Key)
+}
+
+function Install-TruTool {
+    # one missing tool after "install": winget -> GitHub -> homepage hint
+    param([string]$Key, [string]$StepName)
+    Set-TruStepState -Step $StepName -Status 'running' -Result 'install started'
+    Test-TruMockAbort -StepName $StepName
+    $Hit = if ($Key -eq 'Packages') { Install-TruPackages } else { Install-TruByWays -Key $Key }
+    if ($Hit -and $Hit.Path) {
+        Complete-TruInstall -Key $Key -StepName $StepName -Hit $Hit
+        return
+    }
+    Show-TruHomepageHint -Key $Key
+    $Why = if ($Hit -and $Hit.Why) { $Hit.Why } else { 'no automatic way worked' }
+    if ($ToolOrigins[$Key].Homepage) { $Why += '; homepage by hand: ' + $ToolOrigins[$Key].Homepage }
+    Update-TruRow (Get-TruNeedItem $Key) 'missing' ('not installed: {0}' -f $Why)
+    Set-TruStepState -Step $StepName -Status 'failed' -Result $Why
+}
+
+function Use-TruGivenPath {
+    param([string]$Key, [string]$StepName, [string]$Path)
+    $Hit = Resolve-TruParamTool -ParamPath $Path -ExeNames $ToolOrigins[$Key].ExeNames
+    if (!$Hit) {
+        Update-TruRow (Get-TruNeedItem $Key) 'missing' ('given path not found: {0}' -f $Path)
+        Set-TruStepState -Step $StepName -Status 'failed' -Result ('given path not found: ' + $Path)
+        return
+    }
+    Complete-TruInstall -Key $Key -StepName $StepName -Hit ([pscustomobject]@{ Path = $Hit; FoundBy = 'path given'; Way = 'path' })
+}
+
+function Test-TruStepStillValid {
+    # a done install step of an earlier run holds when its tool is still there with the same version
+    param([string]$Key, [object]$Old)
+    if (!$Old -or $Old.status -ne 'done' -or !$Old.PSObject.Properties['data'] -or !$Old.data) { return $false }
+    $Path = [string]$Old.data.path
+    if (!$Path -or !(Test-Path -LiteralPath $Path -PathType Leaf)) {
+        Write-TruLog ('{0}: done in an earlier run, but {1} is gone - doing it again' -f $Key, $Path)
+        return $false
+    }
+    $Now = Get-TruToolVersion -Key $Key -Path $Path
+    if ($Now -ne [string]$Old.data.version) {
+        Write-TruLog ('{0}: done in an earlier run, but the version changed ({1} -> {2}) - doing it again' -f $Key, $Old.data.version, $Now)
+        return $false
+    }
+    return $true
+}
+
+function Get-TruPlanText {
+    param([string]$Key)
+    $Origin = $ToolOrigins[$Key]
+    if ($Key -eq 'Packages') {
+        $Base = Select-TruVenvBase
+        $BaseText = if ($Base) { 'Python {0} at {1}' -f $Base.Report.python, $Base.Path } else { 'a Python 3.9+ (none found yet)' }
+        return ('python -m venv {0} (base {1}), then pip install -r {2} into it' -f (Join-Path $WorkDir 'venv'), $BaseText, (Resolve-TruRequirements))
+    }
+    $Ways = New-Object System.Collections.Generic.List[string]
+    if ($Origin.Winget) { $Ways.Add(('winget {0}' -f (ConvertTo-TruArgumentLine (Get-TruWingetArguments -Id $Origin.Winget -UserScope $Origin.UserScope)))) }
+    if ($Origin.Repo) { $Ways.Add(('GitHub {0} releases/latest, asset {1}, into {2}' -f $Origin.Repo, $Origin.Asset, (Join-Path $WorkDir 'bin'))) }
+    if ($Origin.Homepage) { $Ways.Add(('homepage {0} (last way, by hand)' -f $Origin.Homepage)) }
+    return ($Ways -join ' -> ')
+}
+
+function Invoke-TruInstallOne {
+    # plan or install for one needed tool; returns $false after "stop"
+    param([string]$Key)
+    $Item = Get-TruNeedItem $Key
+    $StepName = 'install-' + $Key.ToLowerInvariant()
+    $Old = Get-TruPrevStep $StepName
+    if (Test-TruStepStillValid -Key $Key -Old $Old) {
+        Update-TruRow $Item 'ready' ('done in an earlier run ({0}, state.json): {1}, version {2} - skipped' -f $Old.time, $Old.data.path, $Old.data.version)
+        return $true
+    }
+    if ($Old -and ($Old.status -eq 'failed' -or $Old.status -eq 'running')) {
+        Write-TruLog ('{0}: earlier run left this step {1} ({2}: {3}) - {4}' -f $Item, $Old.status, $Old.time, $Old.result, $(if ($Apply) { 'trying again' } else { 'would try again' }))
+    }
+    if (!$Apply) {
+        Write-TruLog ('  plan {0}: ask Install / Use a path / Skip / Stop; Install = {1}' -f $Item, (Get-TruPlanText $Key))
+        return $true
+    }
+    $Choice = Read-TruInstallChoice -Key $Key -Item $Item
+    switch ($Choice.Action) {
+        'install' { Install-TruTool -Key $Key -StepName $StepName }
+        'path' { Use-TruGivenPath -Key $Key -StepName $StepName -Path $Choice.Path }
+        'skip' { Set-TruStepState -Step $StepName -Status 'skipped' -Result 'skipped by the user' }
+        default {
+            Set-TruStepState -Step $StepName -Status 'skipped' -Result 'stopped by the user'
+            return $false
+        }
+    }
+    return $true
+}
+
+function Write-TruEarlierDone {
+    # install steps done in an earlier run whose tool the checks find again: nothing to do
+    foreach ($Key in $InstallOrder) {
+        if (Get-TruNeed $Key) { continue }
+        $Old = Get-TruPrevStep ('install-' + $Key.ToLowerInvariant())
+        if (!$Old -or $Old.status -ne 'done') { continue }
+        Write-TruLog ('  {0}: done in an earlier run ({1}), found again by the check - nothing to do' -f (Get-TruNeedItem $Key), $Old.time)
+    }
+}
+
+function Invoke-TruInstall {
+    Write-TruEarlierDone
+    if (!$Script:Needs.Count) {
+        Write-TruLog '  nothing to install'
+        return 'nothing to install'
+    }
+    if ($Script:DlcMismatch) {
+        Write-TruLog ('  A DLC file does not match (see above): the converter stops here, nothing is {0}. Fix the DLC folder first.' -f $(if ($Apply) { 'installed' } else { 'planned' })) -Level WARN
+        return 'stopped: DLC file does not match'
+    }
+    if ($Script:ExeNoOriginal) {
+        Write-TruLog ('  No original tru.exe (see above): the converter stops here, nothing is {0}. Restore the original exe first.' -f $(if ($Apply) { 'installed' } else { 'planned' })) -Level WARN
+        return 'stopped: no original tru.exe'
+    }
+    $Count = 0
+    foreach ($Key in $InstallOrder) {
+        if (!(Get-TruNeed $Key)) { continue }
+        $Count++
+        if (Invoke-TruInstallOne -Key $Key) { continue }
+        $Script:Stopped = $true
+        Write-TruLog '  stopped by the user: no further tool is installed' -Level WARN
+        break
+    }
+    $Mode = if ($Apply) { 'handled' } else { 'planned' }
+    return ('{0} of {1} tools {2}{3}' -f $Count, $Script:Needs.Count, $Mode, $(if ($Script:Stopped) { ', stopped by the user' } else { '' }))
+}
+
 # ---- summary --------------------------------------------------------------------------------------------------------
 function Write-TruSummary {
-    $Table = ($Script:Rows | Format-Table -AutoSize -Wrap -Property Item, State, Detail | Out-String -Width 220) -split "`r?`n"
-    foreach ($TableLine in $Table) {
-        if (!$TableLine.Trim()) { continue }
-        Write-TruLog $TableLine
+    $ItemWidth = [Math]::Max(4, (@($Script:Rows | ForEach-Object { $_.Item.Length }) | Measure-Object -Maximum).Maximum)
+    Write-TruLog ('{0} {1} {2}' -f 'Item'.PadRight($ItemWidth), 'State'.PadRight(8), 'Detail')
+    Write-TruLog ('{0} {1} {2}' -f ('-' * $ItemWidth), ('-' * 8), ('-' * 6))
+    foreach ($Row in $Script:Rows) {
+        Write-TruLog ('{0} {1} {2}' -f $Row.Item.PadRight($ItemWidth), $Row.State.PadRight(8), $Row.Detail) -Color $Row.Color
     }
     $Missing = @($Script:Rows | Where-Object { $_.State -eq 'missing' }).Count
     $Warnings = @($Script:Rows | Where-Object { $_.State -eq 'warning' }).Count
     $ReadyCount = @($Script:Rows | Where-Object { $_.State -eq 'ready' }).Count
     $Verdict = if ($Missing) { 'NOT READY: something is missing' } else { 'READY' }
-    Write-TruLog ('{0} - ready {1}, missing {2}, warning {3}. Nothing was changed (version {4} only checks).' -f $Verdict, $ReadyCount, $Missing, $Warnings, $ConverterVersion)
+    if ($Script:Stopped) { $Verdict += ' (stopped by the user)' }
+    $Color = if ($Missing) { 'Red' } else { 'Green' }
+    Write-TruLog ('{0} - ready {1}, missing {2}, warning {3}.' -f $Verdict, $ReadyCount, $Missing, $Warnings) -Color $Color
+    if ($Script:RepairHint) { Write-TruLog ('No original tru.exe: ' + $Script:RepairHint) -Color Red }
+    Write-TruChanges
     return [pscustomobject]@{ Missing = $Missing; Warnings = $Warnings; Ready = $ReadyCount }
+}
+
+function Write-TruChanges {
+    if (!$Apply) {
+        Write-TruLog 'Nothing was changed (check only; -Apply installs after a question per tool). Only state.json and the log were written.'
+        return
+    }
+    if (!$Script:Changes.Count) {
+        Write-TruLog 'Nothing was installed in this run.'
+        return
+    }
+    Write-TruLog 'Changed in this run:'
+    foreach ($Change in $Script:Changes) { Write-TruLog ('  - {0}' -f $Change) }
 }
 
 function Resolve-TruWorkDir {
@@ -1006,10 +2051,30 @@ function Resolve-TruWorkDir {
     New-Item -ItemType Directory -Force -Path (Join-Path $Script:WorkDir 'logs') | Out-Null
 }
 
+function Invoke-TruChecks {
+    Show-TruStep -Number 2 -Title 'Tools'
+    Set-TruStepState -Step 'tools' -Status 'done' -Result (Test-TruTools)
+
+    Show-TruStep -Number 3 -Title 'Game'
+    $Game = Test-TruGame
+    $GameResult = if ($Game) { '{0} {1}, exe stage {2}' -f $Game.Source, $Game.Path, $Game.ExeStage } else { 'not found / not confirmed' }
+    $GameOk = $Game -and $Game.ExeStage -ne 'none'
+    Set-TruStepState -Step 'game' -Status $(if ($GameOk) { 'done' } else { 'failed' }) -Result $GameResult
+
+    Show-TruStep -Number 4 -Title 'DLC files'
+    $Dlc = Test-TruDlc
+    Set-TruStepState -Step 'dlc' -Status $(if ($Dlc.Ok) { 'done' } else { 'failed' }) -Result $Dlc.Text -Data ([ordered]@{ files = $Dlc.Files })
+
+    Show-TruStep -Number 5 -Title 'Space'
+    Set-TruStepState -Step 'space' -Status 'done' -Result (Test-TruSpace -Game $Game)
+    Test-TruVerifyRequest
+}
+
 # ---- main -----------------------------------------------------------------------------------------------------------
 $ExitCode = 2
 # English number format in the output and the log, whatever the system language
 [System.Threading.Thread]::CurrentThread.CurrentCulture = [System.Globalization.CultureInfo]::InvariantCulture
+[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 try {
     Resolve-TruWorkDir
     $WorkDir = $Script:WorkDir
@@ -1018,29 +2083,20 @@ try {
     if ($Trace) { Set-PSDebug -Trace 1 }
     Show-TruStep -Number 1 -Title 'Header'
     Write-TruBanner
-    Write-TruLog ('trudlcport converter {0} - pre-check only, changes nothing' -f $ConverterVersion)
+    Write-TruLog ('trudlcport converter {0} - {1}' -f $ConverterVersion, (Get-TruModeText))
     Write-TruLog ('Log:         {0}' -f $Script:LogFile)
     Write-TruLog ('Work folder: {0} (state.json)' -f $WorkDir)
-    Write-TruLog ('PowerShell {0}, interactive {1}, -Yes {2}' -f $PSVersionTable.PSVersion, $Script:Interactive, [bool]$Yes) -Level VERBOSE
+    Write-TruLog ('PowerShell {0}, interactive {1}, -Yes {2}, watchdog {3} s, install timeout {4} min' -f $PSVersionTable.PSVersion, $Script:Interactive, [bool]$Yes, $WatchdogSeconds, $InstallTimeoutMinutes) -Level VERBOSE
+    Read-TruMock
+    $Script:Previous = Read-TruPreviousState
     New-TruState
 
-    Show-TruStep -Number 2 -Title 'Tools'
-    Set-TruStepState -Step 'tools' -Status 'done' -Result (Test-TruTools)
+    Invoke-TruChecks
 
-    Show-TruStep -Number 3 -Title 'Game'
-    $Game = Test-TruGame
-    $GameResult = if ($Game) { '{0} {1}' -f $Game.Source, $Game.Path } else { 'not found / not confirmed' }
-    Set-TruStepState -Step 'game' -Status $(if ($Game) { 'done' } else { 'failed' }) -Result $GameResult
+    Show-TruStep -Number 6 -Title $(if ($Apply) { 'Install' } else { 'Install plan (nothing is changed)' })
+    Set-TruStepState -Step 'install' -Status 'done' -Result (Invoke-TruInstall)
 
-    Show-TruStep -Number 4 -Title 'DLC files'
-    $DlcResult = Test-TruDlc
-    Set-TruStepState -Step 'dlc' -Status $(if ($DlcResult -like ('{0} of {0} *' -f $DlcFiles.Count)) { 'done' } else { 'failed' }) -Result $DlcResult
-
-    Show-TruStep -Number 5 -Title 'Space'
-    Set-TruStepState -Step 'space' -Status 'done' -Result (Test-TruSpace -Game $Game)
-    Test-TruVerifyRequest
-
-    Show-TruStep -Number 6 -Title 'Summary'
+    Show-TruStep -Number 7 -Title 'Summary'
     $Summary = Write-TruSummary
     $ExitCode = if ($Summary.Missing) { 1 } else { 0 }
     Set-TruStepState -Step 'summary' -Status 'done' -Result ('exit {0}: ready {1}, missing {2}, warning {3}' -f $ExitCode, $Summary.Ready, $Summary.Missing, $Summary.Warnings)
