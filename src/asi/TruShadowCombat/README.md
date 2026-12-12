@@ -1,4 +1,15 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.29)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.30)
+
+0.6.30 (2026-12-12, TDP1, offline build `local_results\tdp1_1212\build_tsc` in the workspace, not installed, not
+played). **Names only**: the stage poll's mask line names bits 19 / 20 of the proposed exe stage 48 `mission` (dialog
+accept case 8, recognised by TruDlc2Player 0.12) - `mission case-8 rule + UILoadLevel (stage 48, TruDlc2Player)` and
+`mission render hold (stage 48, TruDlc2Player)` instead of `free`. Nothing else changes (REG1 part table on ours / 47 /
+48 unchanged).
+
+| # | TO TEST TDP1 (0.6.30), M = stage 48 `7f088e9d` | expected log line |
+|---|---|---|
+| 1 | start A / H / M | as 0.6.29 (TO TEST TSC1 1 / 2; on M the same lines as on H) |
+| 2 | M: TruLink `write 0x01243002 07 force`, then `write 0x01243002 1f force` | `0.6.25 stage mask .tucmb 0x1243000 0x1ffffc -> 0x7fffc (changed at run time, e.g. TruLink write): bit 19 mission case-8 rule + UILoadLevel (stage 48, TruDlc2Player) off, bit 20 mission render hold (stage 48, TruDlc2Player) off`; back `... 0x7fffc -> 0x1ffffc ...: bit 19 ... ON, bit 20 ... ON` |
 
 0.6.29 (2026-12-12, TSC1, offline build `local_results\tsc1_1212\build` in the workspace, not installed, not played).
 The hit structures (K-1) and the knockback force became the proposed exe stage 47 `hit` (branch `lukas/stage-hit-47`,

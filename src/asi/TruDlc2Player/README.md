@@ -5,6 +5,43 @@ DLC 2 *Lara's Shadow*: the doppelganger as the player object, as the Xbox title 
 addresses; the findings are in docs/WINDOWS_REBUILD.md (finding 43) and the workspace notes (Befund-Felsrinne,
 Befund-TU-Funktionen L4, Befund-Kostuem-Reset-DLC1).
 
+## 0.12: exe stage 48 `mission` recognised per part, steps back only with proof (TDP1, 2026-12-12)
+
+Built 2026-12-12 into the workspace folder `local_results\tdp1_1212\build_dlc2p`, not installed, not played. The rest of
+the TU's case 8 became the proposed exe stage 48 `mission` (stage 48 branch `stage-mission-48`, on stage 47; mask
+0x1243000 0x7fffc -> 0x1ffffc, bits 19 / 20 tested in the third byte 0x1243002). Up to 0.11 both case-8 patches failed
+their byte checks on that exe and logged `dialog start: ... does not match - not patched (DLC 2 from the game keeps the
+outfit selection)` and `dialog difficulty: ... DialogStart detour is not in place ... - not patched` (log 0, misleading:
+the exe does it), and the stage 42 line was missing. **Recognition and log only**:
+
+- Bit 19 (case-8 rule + f27 UILoadLevel(name, sel, 0, 1)) when the jump at 0x77e8c7 leads to an entry `test byte ptr
+  [0x1243002], 8` (`f6 05 02 30 24 01 08`, marker `CMB1` at 0x1243004); bit 20 (render hold `[0xdb94de] = 0` after the
+  tail) when the call at 0x77e8f9 leads to `..., 0x10`. Lines `dialog start: ...: in the exe (stage 48, bit 19, on /
+  off) - jump 0x0077e8c7 -> 0x01243bb8 goes into .tucmb, this plugin steps back ...` and `dialog difficulty: render hold
+  ...: in the exe (stage 48, bit 20, on / off) ...`, then `dialog difficulty: player tailoring reset to Medium ...: in the
+  exe (stage 42, bit 7, on / off)`.
+- As TruShadowCombat 0.6.29 (decision A): with the stage code there the plugin never writes into it, also not with a bit
+  clear (bit clear = the exe runs the PC path, as stage 47). `[Mission] DialogStart` / `DialogDifficulty` have no
+  effect there; the exe's mask bits are the switch. Only one of the two parts: one `dialog start: MISSING - ...` line,
+  nothing placed at case 8 (no built exe has that).
+- Stage 42 is now recognised with stage 48's jump as the rest of its site (`... bit 7 on) - its cave returns into stage
+  48 at 0x0077e8c7 (see the stage 48 lines)`).
+- Start line `0.12 stage part 48/bit19 case-8 rule + UILoadLevel: in the exe, on; 48/bit20 render hold: in the exe, on;
+  counters 0x0124308c.. 0 / 0 / 0 ...`; at a level load after a change of the stage's counters `level load n: exe stage 48
+  mission counters - case-8 starts through the TU rule n (+1), of them without the outfit selection n (+1), render-hold
+  clears n (+1) (...; bit 19 on, bit 20 on)` (needs the costume detour, `Costume=1`, on by default).
+- Cases 4 / 6 (`DialogHoldClear`) unchanged. On exes without stage 48 everything is as 0.11 (offline twin
+  `local_results\tdp1_1212\tmp_tdp1_s48probe.py` in the workspace: no stage 48 part on `ba0568fb` / `6b81833c`, both on
+  `7f088e9d`; there 0.11's DialogStart site row and DialogDifficulty's row 0x77e8f9 fail, as the log showed).
+
+| # | TO TEST TDP1 (TruDlc2Player 0.12), A = our exe `ba0568fb`, H = stage 47 `6b81833c`, M = stage 48 `7f088e9d` | expected log line |
+|---|---|---|
+| M1 | start M, `TruDlc2Player.log` | `TruDlc2Player 0.12 loaded (...)`; `dialog difficulty: case-8 tailoring reset in the exe (stage 42 difmedium: ... mask 0x01243000 = 0xfc, bit 7 on) - its cave returns into stage 48 ...`; `dialog start: ...: in the exe (stage 48, bit 19, on) - jump 0x0077e8c7 -> 0x01243bb8 ...`; `dialog difficulty: render hold [0x00db94de] = 0 ...: in the exe (stage 48, bit 20, on) - call 0x0077e8f9 -> 0x01243c3f ...`; `... player tailoring reset to Medium ...: in the exe (stage 42, bit 7, on)`; `0.12 stage part 48/bit19 ...: in the exe, on; 48/bit20 ...: in the exe, on; counters ... 0 / 0 / 0`. Not: `does not match - not patched`, `MISSING` |
+| M2 | M: in DLC 1 pause -> DLC -> DLC 2 -> Yes | no outfit screen; `level load n: costume "lara_doppelganger" ...`, `level load n: exe stage 48 mission counters - case-8 starts through the TU rule 1 (+1), of them without the outfit selection 1 (+1), render-hold clears 1 (+1) ...`; no `dialog start n:` / `dialog difficulty n:` line (those are the plugin's own detours, not placed) |
+| M3 | M: in DLC 2 pause -> DLC -> DLC 1 -> Yes | outfit screen appears; counters line `... 2 (+1), ... 1 (+0), ... 2 (+1)` (🔶 the hold count may show one level load later) |
+| M4 | M: TruLink `write 0x01243002 07 force`, M2 again, then `write 0x01243002 1f force` | outfit screen appears (stage 47 behaviour), no counters line; nothing new from this plugin |
+| A1 / H1 | start A / H | as 0.11: `dialog start: ... (detour at 0x0077e8c0, 35 bytes)` (A) / `(detour at 0x0077e8c7, 28 bytes, behind the jump of exe stage 42 at 0x0077e8c0)` (H), `dialog difficulty: case 8 also resets ...`; no `stage 48` / `0.12 stage part` line |
+
 ## 0.11: tailoring reset to Medium by default, exe stage 42 recognised (DIF2, 2026-12-10)
 
 Built 2026-12-10 into the workspace folder `local_results\dif2_1012\build`, not installed, not played. Why: the thralls
@@ -241,8 +278,8 @@ DLC 2 (TruMenu `costume.choose doppelganger_casual`) is reset as well; `CostumeR
 | `CostumeResetIntoDlc2` | 1 | 0.9: chosen-costume reset in a DLC 2 unit when the previous level load was not in DLC 2 (the DLC 1 outfit left in the session; needs `Costume=1`, same detour; 0 = as 0.8.1) |
 | `TrackerFlag` | 1 | 0.4: DoppelgangerInit also stores game tracker +0x1244 = 1 (TU 0x82412c84) |
 | `[Costume] TuMapping` | 0 | 0.5: the TU's 857 <-> 11 mapping in state save / load / both spawns (needs `TypeRecord=1`, `Costume=1`; 0 = nothing patched, as 0.4) |
-| `[Mission] DialogStart` | 1 | 0.6: a level started from the game (pause menu -> DLC, dialog accept case 8) as the TU: `dlc_level2..6_start` without the outfit selection, every level with the new-game reset (independent of the other keys; 0 = nothing patched, as 0.5) |
-| `[Mission] DialogDifficulty` | 1 | 0.7: that start also sets the player tailoring to Medium (1) through the game's five setters and clears the render hold `[0xdb94de]` after the case, as the TU (needs `DialogStart=1`; 0 = nothing patched, as 0.6; default 1 since 0.11; on an exe with stage 42 the reset is the exe's while its mask bit 7 is set) |
+| `[Mission] DialogStart` | 1 | 0.6: a level started from the game (pause menu -> DLC, dialog accept case 8) as the TU: `dlc_level2..6_start` without the outfit selection, every level with the new-game reset (independent of the other keys; 0 = nothing patched, as 0.5; 0.12: no effect on an exe with stage 48, whose mask bit 19 is the switch) |
+| `[Mission] DialogDifficulty` | 1 | 0.7: that start also sets the player tailoring to Medium (1) through the game's five setters and clears the render hold `[0xdb94de]` after the case, as the TU (needs `DialogStart=1`; 0 = nothing patched, as 0.6; default 1 since 0.11; on an exe with stage 42 the reset is the exe's while its mask bit 7 is set; 0.12: no effect on an exe with stage 48 - hold = bit 20, reset = stage 42 bit 7) |
 | `[Mission] DialogHoldClear` | 0 | 0.8: the dialog's cases 4 and 6 clear the render hold `[0xdb94de]` right after their call, as the TU (0x8247f1dc / 0x8247f2b4; independent of the keys above; 0 = nothing patched, as 0.7) |
 
 ## Log lines (`TruDlc2Player.log` next to `tru.exe`)

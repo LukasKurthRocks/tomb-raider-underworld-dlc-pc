@@ -176,6 +176,9 @@
 //    byte check; its structure field reads the stage's counters .tucmb+0x80 / +0x84 / +0x88. The knockback flag (bit
 //    18, jump tru+0x220983) is logged only (never a part of this plugin). Start lines "0.6.29 stage part 47/bit16..18";
 //    the stage poll names bits 16..18 and logs the counters. Without the stage every part is placed as in 0.6.28.
+// 36. 0.6.30 (TDP1, names only): the stage poll's mask line names bits 19 / 20 of the proposed exe stage 48 `mission`
+//    (dialog accept case 8: rule + UILoadLevel, render hold; recognised by TruDlc2Player 0.12) instead of "free".
+//    Nothing else changes.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -193,7 +196,8 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.29 (TSC1: exe stage 47 hit recognised - selector / knockback force step "
+const char kVersion[] = "TruShadowCombat 0.6.30 (TDP1: mask bits 19 / 20 named - exe stage 48 mission, TruDlc2Player; "
+                        "0.6.29 TSC1: exe stage 47 hit recognised - selector / knockback force step "
                         "back with proof, decision log stays, stage counters in the log; 0.6.28 CDL1: [Chunk] Limit as a number - TU 8 by default, settable e.g. 12, "
                         "live, also in exe stage 38's bit-2 compare after a byte-for-byte proof; body pool guard in front "
                         "of every chunkdoll build ([Chunk] PoolGuard / MinFreeBodies, own guard, not TU); 0.6.27 CMB3: "
@@ -8499,7 +8503,9 @@ const char *const kCmbBitName[24] = {"reserved", "reserved", "Limit8 (stage 38)"
                                      "regeneration list (stage 43)", "Land (stage 43)", "T5 (stage 43)",
                                      "MeleeAttack T-M1 + T-M2 (stage 44)", "MeleeAttack T-M3 (stage 44)",
                                      "hit selector companion records (stage 47)", "knockback force (stage 47)",
-                                     "knockback flag (stage 47)", "free", "free", "free", "free", "free"};
+                                     "knockback flag (stage 47)",
+                                     "mission case-8 rule + UILoadLevel (stage 48, TruDlc2Player)",
+                                     "mission render hold (stage 48, TruDlc2Player)", "free", "free", "free"};
 const char *const kFinBitName[8] = {"fin F1 (up.fin)", "fin F2 (up.fin)", "fin F3 (up.fin)", "fin F4 (up.fin)",
                                     "fin F5 (up.fin)", "chunk guard (up.chunk)", "fin1008 + 1015 exit (#64, stage 39)", "free"};
 
