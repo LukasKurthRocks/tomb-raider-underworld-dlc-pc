@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.67 (build BCS1 2026-12-11, broadcast and log noise: log.broadcast 1|0 ([Log] "
+const char *const kVersion = "TruMenu 0.23.68 (build CAM5 2026-12-12, own camera paths: module Camera sub-module Path - "
+    "campath.key / list / del / clear / save / load / play / stop / orbit, keys = position + look (free, Lara, an intro) + "
+    "FOV + seconds, played on the photo mode's FreeCamera from the clock (centripetal Catmull-Rom, soft start / stop "
+    "[CamPath] EaseMs), one [CamPath] line per start / end and per second ([CamPath] Log); before: "
+    "0.23.67 BCS1 2026-12-11, broadcast and log noise: log.broadcast 1|0 ([Log] "
     "Broadcast, default 1, live) gates the lines to TruLink, the row tells whether TruLink listens; [PanelAnim] loop "
     "timelines without a line per round; [Story] line when Lara enters a story trigger (id, story point, role, gate; "
     "story.enterlog); [Puzzle] state lines only for puzzle objects ([Puzzle] StateLog, puzzle.statelog); [CamScene] Log and "
@@ -65151,6 +65155,49 @@ bool TmCamAxes(float *fwd, float *right) {
 // 0.23.47 (CAM2b): the camera line of 0.22.83 (FcCameraText: position, facing, pitch = asin of the forward's z) for module
 // Camera's [CamScene] lines - the same pitch the position overlay shows
 void TmCamText(char *o, size_t n) { FcCameraText(o, n); }
+// 0.23.68 (CAM5): module Camera sub-module Path (own camera paths on the photo mode's FreeCamera) - the core parts it
+// uses: photo.on's runner (game thread), the photo mode state with its last line, the camera as FcCamera reads it
+// (facing / pitch in the overlay's degrees), the 23 photo-mode and 3 cam.set byte checks, a loaded unit's shift (pos.save's
+// frame), a file next to tru.exe, the first instance of an intro id and a pending level change
+bool TmPhotoOn(char *o, size_t n) { return RunPhotoOn("", o, n); }
+bool TmPhotoActive(char *last, size_t n) {
+    if (last && n) Out(last, n, "%s", g_pmLast);
+    return g_pmActive != 0;
+}
+bool TmCamRead(float *pos, float *facing, float *pitch) {
+    const FcCam c = FcCamera();
+    if (!c.posOk || !c.dirOk) return false;
+    memcpy(pos, c.p, sizeof(c.p));
+    *facing = FcBearing(c.f[0], c.f[1]);
+    *pitch = asinf(c.f[2]) * kFcRad;
+    return true;
+}
+bool TmFreeCamOk(char *why, size_t n) {
+    DWORD at = 0;
+    if (!PmCheck()) { Out(why, n, "photo mode: %s", g_pmWhy); return false; }
+    if (!DvChecks(kCamSetChecks, sizeof(kCamSetChecks) / sizeof(kCamSetChecks[0]), &at)) {
+        Out(why, n, "FreeCamera code differs at 0x%08lx (cam.set checks)", at);
+        return false;
+    }
+    Out(why, n, "photo mode and cam.set checks ok");
+    return true;
+}
+bool TmUnitShift(const char *unit, float *shift) {
+    float origin[3];
+    return unit && unit[0] && PosUnitFrame(unit, shift, origin);
+}
+void TmGameFile(const char *file, char *o, size_t n) { Out(o, n, "%s%s", g_exeDir, file); }
+DWORD TmIntroInst(LONG intro) {
+    DWORD found = 0;
+    if (intro <= 0) return 0;
+    ForInstances([&](const InstInfo &x) {
+        if (x.intro != intro) return true;
+        found = x.addr;
+        return false;
+    });
+    return found;
+}
+bool TmLevelChange(char *why, size_t n) { return LevelChangePending(why, n); }
 // game thread (queued): pos.portal <unit>
 bool RunPosPortal(const char *arg, char *o, size_t n) {
     if (!g_posOk || !g_dvPortalOk) {

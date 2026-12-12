@@ -5444,6 +5444,7 @@ KOPTS_CHANGES = (
     ('0.23.65', ('Graphics:Folder', 'Graphics:Bloom', 'Graphics:Doppel', 'Graphics:Thralls'), ()),   # (GFX2) module Graphics
     ('0.23.67', ('Log:Broadcast', 'Story:EnterLog', 'Puzzle:StateLog', 'Perf:Warn', 'Perf:WarnFrameMs', 'Perf:WarnPadMs',
                  'Perf:WarnVqMs', 'Perf:WarnSeconds'), ()),   # (BCS1) broadcast switch, story entry, puzzle log, PerfWarn
+    ('0.23.68', ('CamPath:Log', 'CamPath:EaseMs'), ()),   # (CAM5) module Camera sub-module Path (own camera paths)
 )
 
 
@@ -15267,6 +15268,114 @@ def check_bcs1():
                      'README T1 - T8)'
 
 
+CAM5_ITEMS = ('campath.key', 'campath.list', 'campath.del', 'campath.clear', 'campath.save', 'campath.load',
+              'campath.play', 'campath.stop', 'campath.orbit', 'campath.log', 'campath.ease', 'campath.state')
+
+
+def check_cam5():
+    """0.23.68 (CAM5, workspace docs/Befund-CAM5-1212.md): module Camera sub-module Path - own camera paths.
+    1 kVersion starts with 0.23.68 CAM5 and keeps the 0.23.67 BCS1 part.
+    2 TruMenu_Module.h declares the 8 core parts (TmPhotoOn, TmPhotoActive, TmCamRead, TmFreeCamOk, TmUnitShift,
+      TmGameFile, TmIntroInst, TmLevelChange); the core defines them (photo.on's runner, the cam.set checks).
+    3 TruMenu_Camera.cpp: the 4 byte check rows of the FreeCamera update (vtable, look-at branch, build from +0x90 / +0xe0,
+      FOV rewrite at the end), checked in CpStart; the SceneEnd parts untouched (CeTick / CeReadOptions / CeItemWhy kept,
+      the module calls them through CamTick / CamReadOptions / CamItemWhy); still only 2 WriteBytes (the f54 hook).
+    4 the run: CpTick from CamTick; time from QueryPerformanceCounter (no frame counter); CpStopWhy covers photo mode,
+      cutscene, level change, level, player instance, FreeCamera current; writes only through CpWrite (+0x90 / +0xe0,
+      +0xb0 only when a key has a FOV), checked FreeCamera before every write; one [CamPath] line per start / end and the
+      per-second line under g_cpLog; campath.play turns photo mode on through TmPhotoOn.
+    5 [CamPath] Log 1 / EaseMs 1000 read in CpReadOptions, written by their items through IniKeepInt (TmIniWrite); the
+      12 items queued (game thread) except campath.state; group cam_path with its rows; help rows; sub-module Path.
+    6 KOPTS_CHANGES 0.23.68; README section with TO TEST CAM5 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.68 (build CAM5' not in ver and '0.23.68 CAM5 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.68 (build CAM5" or keep its part')
+    if '0.23.67 BCS1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.67 BCS1 part')
+    folder = os.path.dirname(CPP)
+    header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    raw = open(CPP, encoding='utf-8').read()
+    decls = ('bool TmPhotoOn(char *o, size_t n);', 'bool TmPhotoActive(char *last, size_t n);',
+             'bool TmCamRead(float *pos, float *facing, float *pitch);', 'bool TmFreeCamOk(char *why, size_t n);',
+             'bool TmUnitShift(const char *unit, float *shift);', 'void TmGameFile(const char *file, char *o, size_t n);',
+             'DWORD TmIntroInst(LONG intro);', 'bool TmLevelChange(char *why, size_t n);')
+    for d in decls:
+        if d not in header: problems.append('TruMenu_Module.h: %s missing' % d)
+        if d[:-1] + ' {' not in raw: problems.append('TruMenu.cpp: definition of %s missing' % d[:-1])
+    if 'return RunPhotoOn("", o, n);' not in fn_body(raw, 'bool TmPhotoOn('):
+        problems.append('TruMenu.cpp: TmPhotoOn must be photo.on\'s runner')
+    if 'DvChecks(kCamSetChecks' not in fn_body(raw, 'bool TmFreeCamOk(') or 'PmCheck()' not in fn_body(raw, 'bool TmFreeCamOk('):
+        problems.append('TruMenu.cpp: TmFreeCamOk must run the photo-mode and cam.set checks')
+    cam = open(os.path.join(folder, 'TruMenu_Camera.cpp'), encoding='utf-8').read()
+    # 3 byte checks, SceneEnd untouched
+    for need in ('{0x00855e54, "c0365e00 70975f00"}', '{0x005f97a5, "83bed400000000 8bce 750c"}',
+                 '{0x005f97c6, "8d8ee0000000 51 8d9690000000 52 8bce e89571feff"}',
+                 '{0x005f9847, "d9406c 5f dc0d70308400 d99eb0000000"}'):
+        if need not in cam: problems.append('TruMenu_Camera.cpp: kCpChecks row %s missing' % need[:24])
+    if 'HexBytesAt(c.at, c.hex)' not in fn_body(cam, 'void CpStart(') or 'g_cpOk = true;' not in fn_body(cam, 'void CpStart('):
+        problems.append('TruMenu_Camera.cpp: CpStart must run the kCpChecks before Path is on')
+    for fn, calls in (('void CamTick(', ('CeTick();', 'CpTick();')),
+                      ('void CamReadOptions(', ('CeReadOptions(ini);', 'CpReadOptions(ini);')),
+                      ('void CamStart(', ('CeStart();', 'CpStart();'))):
+        body = fn_body(cam, fn)
+        for c in calls:
+            if c not in body: problems.append('TruMenu_Camera.cpp: %s must call %s' % (fn, c))
+    if 'return CeItemWhy(id, why, n);' not in fn_body(cam, 'bool CamItemWhy('):
+        problems.append('TruMenu_Camera.cpp: CamItemWhy must leave the other items to CeItemWhy')
+    if 'CamReadOptions, CamStart, CamTick, CeShutdown, nullptr, CamItemWhy, CamModuleState,' not in cam:
+        problems.append('TruMenu_Camera.cpp: kCameraModule must use the Cam* callbacks')
+    if cam.count('WriteBytes(') != 2:
+        problems.append('TruMenu_Camera.cpp: WriteBytes only for the f54 hook (2), Path writes game data through CpWrite')
+    # 4 the run
+    tick = fn_body(cam, 'void CpTick(')
+    for need in ('QueryPerformanceCounter(', 'CpStopWhy(r, why, sizeof(why))', 'CpWrite(q.p, dir,', 'if (g_cpLog && tick - r.lastLog >= 1000)'):
+        if need not in tick: problems.append('TruMenu_Camera.cpp: CpTick must hold %r' % need)
+    if 'g_dpFrame' in tick: problems.append('TruMenu_Camera.cpp: CpTick must not count frames (PERF3: time based)')
+    stop = fn_body(cam, 'bool CpStopWhy(')
+    for need in ('TmPhotoActive(', 'CinematicNow()', 'TmLevelChange(', 'InLevel()', 'kPlayerPtr', 'CpFreeCamCurrent('):
+        if need not in stop: problems.append('TruMenu_Camera.cpp: CpStopWhy must test %s' % need)
+    wr = fn_body(cam, 'bool CpWrite(')
+    for need in ('kCpFreeCam + 0x90', 'kCpFreeCam + 0xe0', 'if (fov > 0.0f) memcpy(reinterpret_cast<void *>(kCpFreeCam + 0xb0)',
+                 '__except (EXCEPTION_EXECUTE_HANDLER)'):
+        if need not in wr: problems.append('TruMenu_Camera.cpp: CpWrite must hold %r' % need)
+    if cam.count('CpWrite(') != 2:
+        problems.append('TruMenu_Camera.cpp: CpWrite is the one write (definition + CpTick)')
+    if 'TmPhotoOn(res, sizeof(res))' not in fn_body(cam, 'bool RunCpPlay('):
+        problems.append('TruMenu_Camera.cpp: campath.play must turn photo mode on through TmPhotoOn')
+    if '"[CamPath] play %s:' not in cam or '"[CamPath] end (%s) after' not in cam:
+        problems.append('TruMenu_Camera.cpp: the [CamPath] start / end lines are missing')
+    # 5 keys, items, rows, help, sub-module
+    for need in ('{"CamPath", "Log", "1", ', '{"CamPath", "EaseMs", "1000", ', '"cam_path", kQbGroup',
+                 '{"Path", "Eigene Kamerafahrten', 'IniKeepInt("CamPath", "Log", on ? 1 : 0);',
+                 'IniKeepInt("CamPath", "EaseMs", g_cpEaseMs);', 'OptInt(ini, "CamPath", "Log")',
+                 'OptInt(ini, "CamPath", "EaseMs")'):
+        if need not in cam: problems.append('TruMenu_Camera.cpp: %r missing' % need)
+    for item in CAM5_ITEMS:
+        queued = item != 'campath.state'
+        m = re.search(r'\{"%s", "(\w+)", "(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*,\s*(true|false)' % re.escape(item), cam)
+        if not m: problems.append('TruMenu_Camera.cpp: item %s missing' % item); continue
+        if (m.group(2) == 'true') != queued:
+            problems.append('TruMenu_Camera.cpp: item %s must be %s' % (item, 'queued (game thread)' if queued else 'not queued'))
+        if item != 'campath.ease' and '{"%s", "' % item not in cam[cam.find('kCameraHelp[]'):]:
+            problems.append('TruMenu_Camera.cpp: help row %s missing' % item)   # campath.ease: no bar row (int item)
+    if 'WritePrivateProfileString' in cam: problems.append('TruMenu_Camera.cpp: INI writes only through IniKeepInt')
+    # 6 KOPTS_CHANGES, README
+    rows = [r for v, r, _ in KOPTS_CHANGES if v == '0.23.68']
+    if len(rows) != 1 or set(rows[0]) != {'CamPath:Log', 'CamPath:EaseMs'}:
+        problems.append('KOPTS_CHANGES: row 0.23.68 must add CamPath:Log, CamPath:EaseMs')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.68 - CAM5' not in readme or '\n### TO TEST 0.23.68' not in readme:
+        problems.append('README.md: section "## 0.23.68 - CAM5 ..." with "### TO TEST 0.23.68" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.68', '\n## ')
+        for k in range(1, 9):
+            if 'CAM5 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.68 must name CAM5 T%d' % k)
+    return problems, 'CAM5 (module Camera sub-module Path: campath.* keys / save / load / play / orbit on the FreeCamera, ' \
+                     'time based, [CamPath] Log / EaseMs; README T1 - T8)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -17370,6 +17479,10 @@ def main(argv):
     for p in cproblemsbcs1: print('QBCS1 %s' % p)
     if not cproblemsbcs1: print('ok: 0.23.67 %s' % csummarybcs1)
     problems += cproblemsbcs1
+    cproblemscam5, csummarycam5 = check_cam5()   # 0.23.68 (CAM5)
+    for p in cproblemscam5: print('QCAM5 %s' % p)
+    if not cproblemscam5: print('ok: 0.23.68 %s' % csummarycam5)
+    problems += cproblemscam5
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

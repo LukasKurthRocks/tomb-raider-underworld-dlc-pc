@@ -405,5 +405,14 @@ void TmSndPerfText(char *o, size_t n);
 // refused links, voices per W6 walk) - module Perf's [PerfWarn]; render thread, after TmSndPerfText
 struct TmSndPerf { LONG ticks, vq, refused; double vqMs, voicesPerWalk; };
 void TmSndPerfLast(TmSndPerf *out);
+// 0.23.68 (CAM5): module Camera sub-module Path - own camera paths on the photo mode's FreeCamera
+bool TmPhotoOn(char *o, size_t n);            // photo.on's runner (game thread); false + o = refused
+bool TmPhotoActive(char *last, size_t n);     // photo mode on; last = its last on / off line (may be nullptr)
+bool TmCamRead(float *pos, float *facing, float *pitch);   // the current camera as FcCamera (overlay degrees)
+bool TmFreeCamOk(char *why, size_t n);        // the 23 photo-mode byte checks and the 3 cam.set checks
+bool TmUnitShift(const char *unit, float *shift);   // a loaded unit's current shift P (pos.save's frame)
+void TmGameFile(const char *file, char *o, size_t n);   // a file next to tru.exe
+DWORD TmIntroInst(LONG intro);                // the first instance with that intro id (0 = none); walks the list
+bool TmLevelChange(char *why, size_t n);      // a level change is pending (LevelChangePending)
 
 }  // namespace trumenu

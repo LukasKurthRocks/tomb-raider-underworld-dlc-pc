@@ -24,9 +24,15 @@
 // the data (variant A, pipeline step); with fixed data the record is already in Xbox order and the copy is not made.
 // Writes: the first 5 bytes of 0x7980a0 (jmp to the hook, the original 5 bytes in a trampoline), placed on the game
 // thread at the first game frame after the byte checks, put back at the unload when they are still ours.
+// Second sub-module (CAM5, TruMenu 0.23.68):
+//   Path - own camera paths on the photo mode's FreeCamera: campath.key / list / del / clear / save / load / play / stop /
+//          orbit, [CamPath] Log / EaseMs (section "sub-module Path" below).
 #include "TruMenu_Module.h"
 #include <string.h>
 #include <stdio.h>
+#include <stdlib.h>
+#include <ctype.h>
+#include <float.h>
 #include <math.h>
 
 namespace trumenu {
@@ -331,6 +337,785 @@ bool RunCeRepair(const char *a, char *o, size_t n) {
 }
 void ValCeState(char *o, size_t n) { CeModuleState(o, n); }
 
+// ---- sub-module Path (CAM5, TruMenu 0.23.68; workspace docs\Befund-CAM4-1212.md 2.2 / 5 / 5b, Befund-CAM5-1212.md) ----
+// Own camera paths on the game's FreeCamera (photo mode, mode 5, 0xe8e9a0). Live 2026-12-12 (CAM4 T1d): photo.on makes
+// it current, cam.set's write of +0x90 (position) / +0xe0 (forward row) places it with the right direction sign, the
+// right stick does not pan it. Read in tru.exe: the update 0x5f9770 (vtable 0x855e54 +4) adds the stick / mouse step,
+// builds the camera from +0x90 / +0xe0 (0x5f97c6 -> 0x5e0970; with +0xd4 set the look-at 0x5f9570 rewrites +0xe0) and at
+// its end rewrites the FOV +0xb0 from data (0x5f9847: [eax+0x6c] * [0x843070] -> 0x5f9851) - a FOV written here lasts
+// only when PadHook runs between that update and the draw (live CAM4 P5: camera.fov 0.6 read back 0.8727 two seconds
+// later); the per-second line shows wanted / read.
+// A path = up to 64 keys (position, look: free yaw / pitch, on Lara or on an intro's instance with a height, optional FOV,
+// seconds from the key before), with Lara's unit and its shift as pos.save keeps them (a saved path fits after a reload).
+// campath.play: photo mode on when it is off (the answer says so), then per module tick (PadHook, game thread; PERF3: it
+// can run twice per frame at low fps - everything comes from the clock, QueryPerformanceCounter): path time = wall time
+// * speed with a soft start / stop ([CamPath] EaseMs), the segment, centripetal Catmull-Rom over the positions, uniform
+// Catmull-Rom over yaw (unwrapped) and pitch (clamped +-85 deg), a target look (Lara / an intro) from the current
+// position when both keys of the segment share the target; FOV linear only when a key has one. Before every write: the
+// FreeCamera is current and has its vtable. Ends with a reason: campath.stop, photo mode left (photo.off or the game's
+// own leave), a cutscene, a level change, another player instance, the FreeCamera not current, the end of a path that
+// does not loop. view.clean and time.pause stay as the owner set them. One [CamPath] line per start / end, at most one
+// per second while it plays ([CamPath] Log). Writes: FreeCamera +0x90, +0xe0 and (FOV keys only) +0xb0 - game data,
+// no code.
+const DWORD kCpFreeCam = 0x00e8e9a0, kCpFreeCamVt = 0x00855e54;
+const CeCheck kCpChecks[] = {                // read on tools/pe_dis.py data/pc/tru.exe 0x5f9770 (CAM5)
+    {0x00855e54, "c0365e00 70975f00"},                                       // FreeCamera vtable: +4 update 0x5f9770
+    {0x005f97a5, "83bed400000000 8bce 750c"},                                 // free rotation unless +0xd4 (look-at) is set
+    {0x005f97c6, "8d8ee0000000 51 8d9690000000 52 8bce e89571feff"},         // camera built from +0x90 / +0xe0
+    {0x005f9847, "d9406c 5f dc0d70308400 d99eb0000000"},                     // ... then FOV +0xb0 from data, every update
+};
+const float kCpDeg = 57.29578f, kCpKeySec = 3.0f, kCpLookZ = 100.0f;
+enum CpLook { kCpFree = 0, kCpLara, kCpIntro };
+const char *const kCpLookName[] = {"free", "lara", "intro"};
+struct CpKey {
+    float p[3], facing, pitch, lookZ, fov, sec, shift[3];   // fov in radians (0 = none); sec = seconds from the key before
+    int look;
+    LONG intro;
+    bool shiftOk;
+    char label[24], unit[48];
+};
+const int kCpMax = 64;
+CpKey g_cpKeys[kCpMax];                       // game thread (every campath item is queued)
+int g_cpN = 0;
+char g_cpName[40] = "";                       // the path's name (campath.save / .load / .orbit), "" = unsaved
+bool g_cpOk = false, g_cpFailed = false, g_cpCoreDone = false, g_cpCoreOk = false;
+char g_cpWhy[96] = "not started", g_cpCoreWhy[96] = "not checked yet";
+volatile LONG g_cpLog = 1, g_cpEaseMs = 1000;
+char g_cpLast[240] = "never played";
+
+struct CpRun {
+    bool on, loop;
+    int n, segs, lastKey, startKeys;
+    CpKey k[kCpMax];                          // the run's keys, positions with the unit shift of now
+    float t[kCpMax + 1], total, ease, speed, fovBase, maxGapMs;
+    bool fovDriven;
+    LONG64 freq, start, prev;
+    LONG ticks;
+    DWORD player, lastLog, instAt, inst[kCpMax];
+    char name[40];
+};
+CpRun g_cpRun = {};
+
+bool CpFinite(const float *v, int n) {
+    for (int i = 0; i < n; ++i)
+        if (!_finite(v[i])) return false;
+    return true;
+}
+bool CpRead3(DWORD at, float *v) {
+    DWORD w[3] = {};
+    for (int i = 0; i < 3; ++i)
+        if (!ReadDword(at + 4 * i, &w[i])) return false;
+    memcpy(v, w, sizeof(w));
+    return CpFinite(v, 3);
+}
+float CpWrap180(float d) {
+    d = fmodf(d + 180.0f, 360.0f);
+    if (d < 0.0f) d += 360.0f;
+    return d - 180.0f;
+}
+float CpBearing(float x, float y) {          // the overlay's facing: 0 = +y (N), 90 = +x (E)
+    const float b = atan2f(x, y) * kCpDeg;
+    return b < 0.0f ? b + 360.0f : b;
+}
+void CpDir(float facing, float pitch, float *d) {   // cam.set's forward row
+    const float b = facing / kCpDeg, p = pitch / kCpDeg;
+    d[0] = sinf(b) * cosf(p);
+    d[1] = cosf(b) * cosf(p);
+    d[2] = sinf(p);
+}
+bool CpAnglesTo(const float *from, const float *to, float *facing, float *pitch) {
+    const float dx = to[0] - from[0], dy = to[1] - from[1], dz = to[2] - from[2];
+    const float h = sqrtf(dx * dx + dy * dy);
+    if (h < 1.0f && fabsf(dz) < 1.0f) return false;
+    *facing = CpBearing(dx, dy);
+    *pitch = atan2f(dz, h) * kCpDeg;
+    return true;
+}
+float CpDist(const float *a, const float *b) {
+    const float dx = a[0] - b[0], dy = a[1] - b[1], dz = a[2] - b[2];
+    return sqrtf(dx * dx + dy * dy + dz * dz);
+}
+bool CpFreeCamCurrent(DWORD *cur) {
+    DWORD vt = 0;
+    *cur = 0;
+    return ReadDword(kCeCurCam, cur) && *cur == kCpFreeCam && ReadDword(kCpFreeCam, &vt) && vt == kCpFreeCamVt;
+}
+// the camera for a key: the FreeCamera's own +0x90 / +0xe0 while it is current, else the overlay's camera (FcCamera)
+bool CpReadCam(float *p, float *facing, float *pitch, const char **src) {
+    DWORD cur = 0;
+    float d[3];
+    if (CpFreeCamCurrent(&cur) && CpRead3(kCpFreeCam + 0x90, p) && CpRead3(kCpFreeCam + 0xe0, d)) {
+        const float len = sqrtf(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+        if (len > 1.0e-4f) {
+            *facing = CpBearing(d[0], d[1]);
+            *pitch = asinf(fmaxf(-1.0f, fminf(1.0f, d[2] / len))) * kCpDeg;
+            *src = "FreeCamera +0x90 / +0xe0";
+            return true;
+        }
+    }
+    *src = "camera matrix (FcCamera)";
+    return TmCamRead(p, facing, pitch);
+}
+// the look target of a key now (Lara + z, an intro's instance + z); inst = the instance the run found (CpRefreshTargets,
+// once a second); lookup = walk the instance list when inst is 0 (campath.key only, never per frame)
+bool CpTarget(const CpKey &k, DWORD inst, float *t, bool lookup = false) {
+    if (k.look == kCpLara) {
+        if (!TmLaraPos(t)) return false;
+    } else if (k.look == kCpIntro) {
+        DWORD intro = 0;
+        if (!inst && lookup) inst = TmIntroInst(k.intro);
+        if (!inst || !ReadDword(inst + 0x58, &intro) || static_cast<LONG>(intro) != k.intro || !CpRead3(inst + 0x20, t))
+            return false;
+    } else {
+        return false;
+    }
+    t[2] += k.lookZ;
+    return true;
+}
+bool CpSameTarget(const CpKey &a, const CpKey &b) {
+    return a.look != kCpFree && a.look == b.look && (a.look == kCpLara || a.intro == b.intro);
+}
+void CpLookText(const CpKey &k, char *o, size_t n) {
+    if (k.look == kCpLara) Out(o, n, "lara %+.0f", k.lookZ);
+    else if (k.look == kCpIntro) Out(o, n, "intro %ld %+.0f", k.intro, k.lookZ);
+    else Out(o, n, "free");
+}
+bool CpNumber(const char *s, float *v) {
+    char *end = nullptr;
+    const double d = strtod(s, &end);
+    if (end == s || *end || !_finite(d)) return false;
+    *v = static_cast<float>(d);
+    return true;
+}
+int CpSplit(const char *arg, char *buf, size_t bn, char **tok, int max) {
+    strncpy_s(buf, bn, arg ? arg : "", _TRUNCATE);
+    int k = 0;
+    char *context = nullptr;
+    for (char *t = strtok_s(buf, " \t", &context); t && k < max; t = strtok_s(nullptr, " \t", &context)) tok[k++] = t;
+    return k;
+}
+void CpCleanName(const char *in, char *o, size_t n) {
+    strncpy_s(o, n, in ? in : "", _TRUNCATE);
+    for (char *c = o; *c; ++c)
+        if (!(isalnum(static_cast<unsigned char>(*c)) || *c == '_' || *c == '-')) *c = '_';
+}
+float CpPathSeconds() {
+    float s = 0.0f;
+    for (int i = 1; i < g_cpN; ++i) s += g_cpKeys[i].sec;
+    return s;
+}
+// the byte checks of the module start and, once at the first use, the core's photo-mode / cam.set checks
+bool CpNeedOk(char *o, size_t n) {
+    if (!g_cpOk) { Out(o, n, "disabled: Path %s", g_cpWhy); return false; }
+    if (!g_cpCoreDone) {
+        g_cpCoreDone = true;
+        g_cpCoreOk = TmFreeCamOk(g_cpCoreWhy, sizeof(g_cpCoreWhy));
+        Log(g_cpCoreOk ? 1 : 0, "[CamPath] core checks: %s", g_cpCoreWhy);
+    }
+    if (!g_cpCoreOk) { Out(o, n, "disabled: %s", g_cpCoreWhy); return false; }
+    return true;
+}
+
+// ---- the run: clock, segment, curve, look, write (game thread) ----
+float CpKnot(const float *a, const float *b) { return fmaxf(sqrtf(CpDist(a, b)), 1.0e-2f); }   // centripetal: |d| ^ 0.5
+void CpCatmull(const float *p0, const float *p1, const float *p2, const float *p3, float s, float *out) {
+    const float t0 = 0.0f, t1 = t0 + CpKnot(p0, p1), t2 = t1 + CpKnot(p1, p2), t3 = t2 + CpKnot(p2, p3);
+    const float t = t1 + (t2 - t1) * s;
+    for (int c = 0; c < 3; ++c) {
+        const float a1 = ((t1 - t) * p0[c] + (t - t0) * p1[c]) / (t1 - t0);
+        const float a2 = ((t2 - t) * p1[c] + (t - t1) * p2[c]) / (t2 - t1);
+        const float a3 = ((t3 - t) * p2[c] + (t - t2) * p3[c]) / (t3 - t2);
+        const float b1 = ((t2 - t) * a1 + (t - t0) * a2) / (t2 - t0);
+        const float b2 = ((t3 - t) * a2 + (t - t1) * a3) / (t3 - t1);
+        out[c] = ((t2 - t) * b1 + (t - t1) * b2) / (t2 - t1);
+    }
+}
+float CpCr1(float a0, float a1, float a2, float a3, float s) {   // uniform Catmull-Rom of one value
+    const float s2 = s * s, s3 = s2 * s;
+    return 0.5f * (2.0f * a1 + (a2 - a0) * s + (2.0f * a0 - 5.0f * a1 + 4.0f * a2 - a3) * s2 +
+                   (3.0f * a1 - a0 - 3.0f * a2 + a3) * s3);
+}
+int CpIdx(const CpRun &r, int i) { return r.loop ? ((i % r.n) + r.n) % r.n : i; }
+// a key's position; outside an open path the mirrored neighbour (no overshoot at the ends)
+void CpPoint(const CpRun &r, int i, float *p) {
+    if (r.loop || (i >= 0 && i < r.n)) {
+        memcpy(p, r.k[CpIdx(r, i)].p, 12);
+        return;
+    }
+    const int a = i < 0 ? 0 : r.n - 1, b = i < 0 ? 1 : r.n - 2;
+    for (int c = 0; c < 3; ++c) p[c] = 2.0f * r.k[a].p[c] - r.k[b].p[c];
+}
+// a key's yaw / pitch now: a target key looks from its own position at the target
+void CpKeyAngles(const CpRun &r, int i, float *facing, float *pitch) {
+    if (!r.loop) i = i < 0 ? 0 : (i >= r.n ? r.n - 1 : i);
+    const int j = CpIdx(r, i);
+    const CpKey &k = r.k[j];
+    float t[3];
+    *facing = k.facing;
+    *pitch = k.pitch;
+    if (CpTarget(k, r.inst[j], t)) CpAnglesTo(k.p, t, facing, pitch);
+}
+// path time from the run's time: soft start / stop over r.ease path seconds (a loop eases in only); done = past the end
+float CpWarp(const CpRun &r, float tau, bool *done) {
+    const float e = r.ease, T = r.total;
+    *done = false;
+    if (r.loop) {
+        const float u = e > 0.0f && tau < e ? tau * tau / (2.0f * e) : tau - 0.5f * e;
+        return fmodf(fmaxf(u, 0.0f), T);
+    }
+    const float d = T + e;
+    if (tau >= d) { *done = true; return T; }
+    if (e <= 0.0f) return fminf(tau, T);
+    if (tau < e) return tau * tau / (2.0f * e);
+    if (tau <= d - e) return tau - 0.5f * e;
+    return T - (d - tau) * (d - tau) / (2.0f * e);
+}
+struct CpPose { float p[3], facing, pitch, fov; int from, to; float s; };
+CpPose CpPoseAt(const CpRun &r, float u) {
+    CpPose q = {};
+    int i = 0;
+    while (i < r.segs - 1 && u >= r.t[i + 1]) ++i;
+    const float span = r.t[i + 1] - r.t[i];
+    q.s = span > 0.0f ? fmaxf(0.0f, fminf(1.0f, (u - r.t[i]) / span)) : 1.0f;
+    q.from = CpIdx(r, i);
+    q.to = CpIdx(r, i + 1);
+    float p0[3], p1[3], p2[3], p3[3];
+    CpPoint(r, i - 1, p0);
+    CpPoint(r, i, p1);
+    CpPoint(r, i + 1, p2);
+    CpPoint(r, i + 2, p3);
+    CpCatmull(p0, p1, p2, p3, q.s, q.p);
+    float y[4], pt[4];
+    for (int k = 0; k < 4; ++k) CpKeyAngles(r, i - 1 + k, &y[k], &pt[k]);
+    y[0] = y[1] + CpWrap180(y[0] - y[1]);    // unwrapped: the short way round
+    y[2] = y[1] + CpWrap180(y[2] - y[1]);
+    y[3] = y[2] + CpWrap180(y[3] - y[2]);
+    q.facing = CpCr1(y[0], y[1], y[2], y[3], q.s);
+    q.pitch = CpCr1(pt[0], pt[1], pt[2], pt[3], q.s);
+    const CpKey &a = r.k[q.from], &b = r.k[q.to];
+    if (CpSameTarget(a, b)) {                // one target for the segment: look at it from where the camera is now
+        CpKey live = a;
+        live.lookZ = a.lookZ + (b.lookZ - a.lookZ) * q.s;
+        float t[3];
+        if (CpTarget(live, r.inst[q.from], t)) CpAnglesTo(q.p, t, &q.facing, &q.pitch);
+    }
+    q.facing = fmodf(q.facing, 360.0f);
+    if (q.facing < 0.0f) q.facing += 360.0f;
+    q.pitch = fmaxf(-85.0f, fminf(85.0f, q.pitch));
+    if (r.fovDriven) {
+        const float fa = a.fov > 0.0f ? a.fov : r.fovBase, fb = b.fov > 0.0f ? b.fov : r.fovBase;
+        q.fov = fa + (fb - fa) * q.s;
+    }
+    return q;
+}
+bool CpWrite(const float *pos, const float *dir, float fov) {   // the cam.set write path (+ FOV when driven)
+    bool ok = true;
+    __try {
+        memcpy(reinterpret_cast<void *>(kCpFreeCam + 0x90), pos, 12);
+        memcpy(reinterpret_cast<void *>(kCpFreeCam + 0xe0), dir, 12);
+        if (fov > 0.0f) memcpy(reinterpret_cast<void *>(kCpFreeCam + 0xb0), &fov, 4);
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        ok = false;
+    }
+    return ok;
+}
+float CpFovNow() {
+    DWORD w = 0;
+    float f = 0.0f;
+    if (ReadDword(kCpFreeCam + 0xb0, &w)) memcpy(&f, &w, 4);
+    return _finite(f) ? f : 0.0f;
+}
+void CpEnd(const char *reason) {
+    CpRun &r = g_cpRun;
+    if (!r.on) return;
+    LONG64 now = 0;
+    QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER *>(&now));
+    const double ms = r.freq ? 1000.0 * static_cast<double>(now - r.start) / static_cast<double>(r.freq) : 0.0;
+    r.on = false;
+    Out(g_cpLast, sizeof(g_cpLast), "%s: end (%s) after %.0f ms, %ld ticks, max tick gap %.0f ms, last key %d of %d",
+        r.name, reason, ms, r.ticks, r.maxGapMs, r.lastKey + 1, r.startKeys);
+    Log(1, "[CamPath] end (%s) after %.0f ms: %ld ticks, max tick gap %.0f ms, last key %d of %d, path %s", reason, ms,
+        r.ticks, r.maxGapMs, r.lastKey + 1, r.startKeys, r.name);
+}
+// why the run must end now ("" = it goes on)
+bool CpStopWhy(const CpRun &r, char *why, size_t n) {
+    char last[200] = "";
+    DWORD player = 0, cur = 0;
+    why[0] = 0;
+    if (!TmPhotoActive(last, sizeof(last))) Out(why, n, "photo mode left: %s", last);
+    else if (CinematicNow()) Out(why, n, "a cutscene started");
+    else if (TmLevelChange(last, sizeof(last))) Out(why, n, "level change: %s", last);
+    else if (!InLevel()) Out(why, n, "not in a level");
+    else if (!ReadDword(kPlayerPtr, &player) || player != r.player) Out(why, n, "player instance 0x%08lx -> 0x%08lx",
+                                                                        r.player, player);
+    else if (!CpFreeCamCurrent(&cur)) Out(why, n, "the FreeCamera is not current (0x%08lx)", cur);
+    return why[0] != 0;
+}
+void CpRefreshTargets(CpRun &r) {             // the intro instances once a second (the list walk is not per frame)
+    const DWORD now = GetTickCount();
+    if (r.instAt && now - r.instAt < 1000) return;
+    r.instAt = now;
+    for (int i = 0; i < r.n; ++i) r.inst[i] = r.k[i].look == kCpIntro ? TmIntroInst(r.k[i].intro) : 0;
+}
+void CpSecondLine(const CpRun &r, double el, float u, const CpPose &q) {
+    float cam[3] = {}, f = 0.0f, p = 0.0f;
+    char camText[120] = "camera not read", fov[64] = "";
+    if (TmCamRead(cam, &f, &p))
+        Out(camText, sizeof(camText), "camera read %.0f %.0f %.0f facing %.0f pitch %+.0f (%.0f away)", cam[0], cam[1],
+            cam[2], f, p, CpDist(cam, q.p));
+    if (r.fovDriven) Out(fov, sizeof(fov), ", fov wanted %.3f read %.3f", q.fov, CpFovNow());
+    Log(1, "[CamPath] %.1f s (path %.2f of %.2f s): key %d -> %d (%.2f), wanted %.0f %.0f %.0f facing %.0f pitch %+.0f%s; %s",
+        el, u, r.total, q.from + 1, q.to + 1, q.s, q.p[0], q.p[1], q.p[2], q.facing, q.pitch, fov, camText);
+}
+void CpTick() {                              // game thread, every module tick (PadHook)
+    CpRun &r = g_cpRun;
+    if (!r.on) return;
+    char why[240];
+    if (CpStopWhy(r, why, sizeof(why))) { CpEnd(why); return; }
+    LONG64 now = 0;
+    QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER *>(&now));
+    const float gap = static_cast<float>(1000.0 * static_cast<double>(now - r.prev) / static_cast<double>(r.freq));
+    if (r.ticks && gap > r.maxGapMs) r.maxGapMs = gap;
+    r.prev = now;
+    ++r.ticks;
+    CpRefreshTargets(r);
+    const double el = static_cast<double>(now - r.start) / static_cast<double>(r.freq);
+    bool done = false;
+    const float u = CpWarp(r, static_cast<float>(el) * r.speed, &done);
+    const CpPose q = CpPoseAt(r, u);
+    float dir[3];
+    CpDir(q.facing, q.pitch, dir);
+    if (!CpFinite(q.p, 3) || !CpFinite(dir, 3)) { CpEnd("the curve gave no finite position"); return; }
+    if (!CpWrite(q.p, dir, r.fovDriven ? q.fov : 0.0f)) { CpEnd("write faulted"); return; }
+    r.lastKey = q.from;
+    const DWORD tick = GetTickCount();
+    if (g_cpLog && tick - r.lastLog >= 1000) {
+        r.lastLog = tick;
+        CpSecondLine(r, el, u, q);
+    }
+    if (done) {
+        r.lastKey = r.n - 1;
+        CpEnd("end of the path - the camera stays at the last key (photo.off = back)");
+    }
+}
+
+// ---- the items (all queued: game thread) ----
+bool RunCpKey(const char *arg, char *o, size_t n) {
+    if (!CpNeedOk(o, n)) return false;
+    if (g_cpN >= kCpMax) { Out(o, n, "refused: %d keys already (campath.del / campath.clear)", kCpMax); return false; }
+    char buf[200], *tok[16];
+    const int t = CpSplit(arg, buf, sizeof(buf), tok, 16);
+    CpKey k = {};
+    k.sec = kCpKeySec;
+    k.lookZ = kCpLookZ;
+    bool secSet = false;
+    float v = 0.0f;
+    for (int i = 0; i < t; ++i) {
+        if (!_stricmp(tok[i], "free")) {
+            k.look = kCpFree;
+        } else if (!_stricmp(tok[i], "lara")) {
+            k.look = kCpLara;
+            if (i + 1 < t && CpNumber(tok[i + 1], &v)) { k.lookZ = v; ++i; }
+        } else if (!_stricmp(tok[i], "intro") && i + 1 < t && CpNumber(tok[i + 1], &v) && v > 0.0f) {
+            k.look = kCpIntro;
+            k.intro = static_cast<LONG>(v);
+            ++i;
+            if (i + 1 < t && CpNumber(tok[i + 1], &v)) { k.lookZ = v; ++i; }
+        } else if (!_stricmp(tok[i], "fov") && i + 1 < t && CpNumber(tok[i + 1], &v) && v >= 5.0f && v <= 150.0f) {
+            k.fov = v / kCpDeg;
+            ++i;
+        } else if (!secSet && CpNumber(tok[i], &v) && v >= 0.05f && v <= 600.0f) {
+            k.sec = v;
+            secSet = true;
+        } else if (!k.label[0] && !CpNumber(tok[i], &v)) {
+            CpCleanName(tok[i], k.label, sizeof(k.label));
+        } else {
+            Out(o, n, "usage: campath.key [seconds 0.05 .. 600] [name] [free | lara [z] | intro <id> [z]] [fov <deg 5 .. 150>] "
+                "(at '%s')", tok[i]);
+            return false;
+        }
+    }
+    const char *src = "";
+    if (!CpReadCam(k.p, &k.facing, &k.pitch, &src)) { Out(o, n, "refused: the camera is not readable"); return false; }
+    if (k.look != kCpFree) {
+        float target[3];
+        if (!CpTarget(k, 0, target, true)) {
+            Out(o, n, "refused: %s not found now", k.look == kCpLara ? "Lara" : "the intro's instance");
+            return false;
+        }
+        CpAnglesTo(k.p, target, &k.facing, &k.pitch);
+    }
+    TmLaraUnit(k.unit, sizeof(k.unit));
+    k.shiftOk = TmUnitShift(k.unit, k.shift);
+    if (g_cpRun.on) CpEnd("keys changed (campath.key)");
+    g_cpKeys[g_cpN++] = k;
+    char look[48];
+    CpLookText(k, look, sizeof(look));
+    char fov[24] = "-";
+    if (k.fov > 0.0f) Out(fov, sizeof(fov), "%.0f deg", k.fov * kCpDeg);
+    Log(1, "[CamPath] key %d%s%s: %.1f %.1f %.1f facing %.1f pitch %.1f (%s), look %s, %.2f s after the key before, fov %s, "
+        "unit %s%s", g_cpN, k.label[0] ? " " : "", k.label, k.p[0], k.p[1], k.p[2], k.facing, k.pitch, src, look, k.sec, fov,
+        k.unit[0] ? k.unit : "-", k.shiftOk ? "" : " (shift not read)");
+    char when[32] = "first key";
+    if (g_cpN > 1) Out(when, sizeof(when), "%.2f s after key %d", k.sec, g_cpN - 1);
+    Out(o, n, "campath.key %d%s%s: %.0f %.0f %.0f facing %.0f pitch %+.0f (%s), look %s, %s, fov %s; path %d keys, %.1f s "
+        "(campath.play)", g_cpN, k.label[0] ? " " : "", k.label, k.p[0], k.p[1], k.p[2], k.facing, k.pitch, src, look,
+        when, fov, g_cpN, CpPathSeconds());
+    return true;
+}
+void CpListText(char *o, size_t n) {
+    Out(o, n, "%d key(s), %.1f s%s%s%s", g_cpN, CpPathSeconds(), g_cpName[0] ? ", path " : "", g_cpName,
+        g_cpN ? ":" : " (campath.key)");
+    for (int i = 0; i < g_cpN; ++i) {
+        const CpKey &k = g_cpKeys[i];
+        char look[48], fov[24] = "", part[200];
+        CpLookText(k, look, sizeof(look));
+        if (k.fov > 0.0f) Out(fov, sizeof(fov), " fov %.0f", k.fov * kCpDeg);
+        Out(part, sizeof(part), " %d%s%s %.0f %.0f %.0f f%.0f p%+.0f %s%s +%.1fs;", i + 1, k.label[0] ? " " : "", k.label,
+            k.p[0], k.p[1], k.p[2], k.facing, k.pitch, look, fov, i ? k.sec : 0.0f);
+        strncat_s(o, n, part, _TRUNCATE);
+    }
+}
+void ValCpList(char *o, size_t n) { CpListText(o, n); }
+bool RunCpList(const char *, char *o, size_t n) {
+    CpListText(o, n);
+    return true;
+}
+bool RunCpClear(const char *, char *o, size_t n) {
+    if (g_cpRun.on) CpEnd("keys changed (campath.clear)");
+    const int had = g_cpN;
+    g_cpN = 0;
+    g_cpName[0] = 0;
+    Log(1, "[CamPath] clear: %d key(s) dropped", had);
+    Out(o, n, "campath.clear: %d key(s) dropped", had);
+    return true;
+}
+bool RunCpDel(const char *arg, char *o, size_t n) {
+    char a[16] = "";
+    strncpy_s(a, sizeof(a), arg ? arg : "", _TRUNCATE);
+    float v = 0.0f;
+    int k = 0;
+    if (!_stricmp(a, "last")) k = g_cpN;
+    else if (CpNumber(a, &v)) k = static_cast<int>(v);
+    if (k < 1 || k > g_cpN) { Out(o, n, "usage: campath.del <1 .. %d | last>", g_cpN); return false; }
+    if (g_cpRun.on) CpEnd("keys changed (campath.del)");
+    for (int i = k; i < g_cpN; ++i) g_cpKeys[i - 1] = g_cpKeys[i];
+    --g_cpN;
+    Out(o, n, "campath.del %d: %d key(s) left, %.1f s", k, g_cpN, CpPathSeconds());
+    return true;
+}
+void CpFile(char *o, size_t n) { TmGameFile("TruMenu.campaths.txt", o, n); }
+// name|key|unit|x y z|facing pitch|look|intro|lookz|fov|sec|shift x y z|label (one line per key)
+const char kCpHeader[] = "# TruMenu camera paths (0.23.68 campath.save): name|key|unit|x y z|facing pitch|look free/lara/intro|"
+                         "intro|look z|fov rad (0 = none)|seconds from the key before|unit shift P|label\n";
+bool CpLineName(const char *line, const char *name) {
+    const char *bar = strchr(line, '|');
+    const size_t len = strlen(name);
+    return bar && static_cast<size_t>(bar - line) == len && !_strnicmp(line, name, len);
+}
+bool RunCpSave(const char *arg, char *o, size_t n) {
+    char name[40];
+    CpCleanName(arg, name, sizeof(name));
+    if (!name[0]) { Out(o, n, "usage: campath.save <name> (file TruMenu.campaths.txt next to tru.exe)"); return false; }
+    if (!g_cpN) { Out(o, n, "refused: no keys (campath.key)"); return false; }
+    char path[MAX_PATH], tmp[MAX_PATH + 8];
+    CpFile(path, sizeof(path));
+    Out(tmp, sizeof(tmp), "%s.tmp", path);
+    FILE *out = nullptr, *in = nullptr;
+    if (fopen_s(&out, tmp, "w") || !out) { Out(o, n, "cannot write %s", tmp); return false; }
+    fputs(kCpHeader, out);
+    int kept = 0, replaced = 0;
+    if (!fopen_s(&in, path, "r") && in) {     // the other paths stay, an older path of this name goes
+        char line[600];
+        while (fgets(line, sizeof(line), in)) {
+            if (line[0] == '#' || line[0] == '\n' || line[0] == '\r') continue;
+            if (CpLineName(line, name)) { ++replaced; continue; }
+            fputs(line, out);
+            ++kept;
+        }
+        fclose(in);
+    }
+    for (int i = 0; i < g_cpN; ++i) {
+        const CpKey &k = g_cpKeys[i];
+        fprintf(out, "%s|%d|%s|%.2f %.2f %.2f|%.3f %.3f|%s|%ld|%.1f|%.4f|%.3f|%.3f %.3f %.3f|%s\n", name, i + 1,
+                k.unit[0] ? k.unit : "-", k.p[0], k.p[1], k.p[2], k.facing, k.pitch, kCpLookName[k.look], k.intro, k.lookZ,
+                k.fov, k.sec, k.shiftOk ? k.shift[0] : 0.0f, k.shiftOk ? k.shift[1] : 0.0f, k.shiftOk ? k.shift[2] : 0.0f,
+                k.label[0] ? k.label : "-");
+    }
+    const bool ok = fclose(out) == 0 && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
+    if (!ok) { Out(o, n, "cannot replace %s (error %lu)", path, GetLastError()); return false; }
+    strncpy_s(g_cpName, sizeof(g_cpName), name, _TRUNCATE);
+    Log(1, "[CamPath] save %s: %d keys, %.1f s -> %s (%d other lines kept, %d old lines of this name replaced)", name, g_cpN,
+        CpPathSeconds(), path, kept, replaced);
+    Out(o, n, "campath.save %s: %d keys, %.1f s (TruMenu.campaths.txt%s)", name, g_cpN, CpPathSeconds(),
+        replaced ? ", the older path of this name replaced" : "");
+    return true;
+}
+bool CpParseLine(char *line, CpKey *k) {
+    char *context = nullptr, *f[13] = {};
+    int c = 0;
+    for (char *t = strtok_s(line, "|\r\n", &context); t && c < 13; t = strtok_s(nullptr, "|\r\n", &context)) f[c++] = t;
+    if (c < 12) return false;
+    memset(k, 0, sizeof(*k));
+    float fp[2] = {};
+    if (sscanf_s(f[3], "%f %f %f", &k->p[0], &k->p[1], &k->p[2]) != 3 || sscanf_s(f[4], "%f %f", &fp[0], &fp[1]) != 2)
+        return false;
+    k->facing = fp[0];
+    k->pitch = fp[1];
+    strncpy_s(k->unit, sizeof(k->unit), strcmp(f[2], "-") ? f[2] : "", _TRUNCATE);
+    k->look = !_stricmp(f[5], "lara") ? kCpLara : !_stricmp(f[5], "intro") ? kCpIntro : kCpFree;
+    k->intro = atol(f[6]);
+    k->lookZ = static_cast<float>(atof(f[7]));
+    k->fov = static_cast<float>(atof(f[8]));
+    k->sec = fmaxf(0.05f, static_cast<float>(atof(f[9])));
+    k->shiftOk = sscanf_s(f[10], "%f %f %f", &k->shift[0], &k->shift[1], &k->shift[2]) == 3 && k->unit[0];
+    if (c >= 12 && strcmp(f[11], "-")) strncpy_s(k->label, sizeof(k->label), f[11], _TRUNCATE);
+    return CpFinite(k->p, 3);
+}
+bool RunCpLoad(const char *arg, char *o, size_t n) {
+    char name[40], path[MAX_PATH];
+    CpCleanName(arg, name, sizeof(name));
+    if (!name[0]) { Out(o, n, "usage: campath.load <name> (TruMenu.campaths.txt)"); return false; }
+    CpFile(path, sizeof(path));
+    FILE *in = nullptr;
+    if (fopen_s(&in, path, "r") || !in) { Out(o, n, "no file %s (campath.save first)", path); return false; }
+    static CpKey loaded[kCpMax];
+    int k = 0, bad = 0;
+    char line[600];
+    while (fgets(line, sizeof(line), in)) {
+        if (line[0] == '#' || !CpLineName(line, name)) continue;
+        if (k >= kCpMax) break;
+        if (CpParseLine(line, &loaded[k])) ++k;
+        else ++bad;
+    }
+    fclose(in);
+    if (!k) { Out(o, n, "no path '%s' in TruMenu.campaths.txt%s", name, bad ? " (only unreadable lines)" : ""); return false; }
+    if (g_cpRun.on) CpEnd("keys changed (campath.load)");
+    memcpy(g_cpKeys, loaded, sizeof(CpKey) * static_cast<size_t>(k));
+    g_cpN = k;
+    strncpy_s(g_cpName, sizeof(g_cpName), name, _TRUNCATE);
+    Log(1, "[CamPath] load %s: %d keys, %.1f s from %s%s", name, k, CpPathSeconds(), path, bad ? " (unreadable lines left out)"
+        : "");
+    Out(o, n, "campath.load %s: %d keys, %.1f s%s (campath.play)", name, k, CpPathSeconds(),
+        bad ? ", unreadable lines left out" : "");
+    return true;
+}
+bool RunCpOrbit(const char *arg, char *o, size_t n) {
+    if (!CpNeedOk(o, n)) return false;
+    char buf[160], *tok[8];
+    const int t = CpSplit(arg, buf, sizeof(buf), tok, 8);
+    float v[6] = {0.0f, 0.0f, 0.0f, 0.0f, 360.0f, kCpLookZ};
+    bool ok = t >= 4 && t <= 6;
+    for (int i = 0; ok && i < t; ++i) ok = CpNumber(tok[i], &v[i]);
+    const LONG intro = static_cast<LONG>(v[0]);
+    if (!ok || intro <= 0 || v[1] < 10.0f || v[1] > 100000.0f || v[3] < 1.0f || v[3] > 600.0f || fabsf(v[4]) < 10.0f ||
+        fabsf(v[4]) > 720.0f) {
+        Out(o, n, "usage: campath.orbit <intro> <radius 10 ..> <height> <seconds 1 .. 600> [degrees 360, - = the other way] "
+            "[look z %.0f] (replaces the keys)", kCpLookZ);
+        return false;
+    }
+    float c[3];
+    char unit[48];
+    if (!TmIntroPos(intro, c, unit, sizeof(unit))) { Out(o, n, "refused: no instance with intro %ld", intro); return false; }
+    if (!unit[0]) TmLaraUnit(unit, sizeof(unit));
+    float cam[3], f = 0.0f, p = 0.0f, a0 = 0.0f;
+    if (TmCamRead(cam, &f, &p) && (fabsf(cam[0] - c[0]) > 1.0f || fabsf(cam[1] - c[1]) > 1.0f))
+        a0 = CpBearing(cam[0] - c[0], cam[1] - c[1]);   // start where the camera is now, seen from the object
+    const int steps = static_cast<int>(fmaxf(4.0f, ceilf(fabsf(v[4]) / 45.0f)));
+    if (g_cpRun.on) CpEnd("keys changed (campath.orbit)");
+    g_cpN = 0;
+    for (int i = 0; i <= steps && g_cpN < kCpMax; ++i) {
+        CpKey k = {};
+        const float a = (a0 + v[4] * static_cast<float>(i) / static_cast<float>(steps)) / kCpDeg;
+        k.p[0] = c[0] + v[1] * sinf(a);
+        k.p[1] = c[1] + v[1] * cosf(a);
+        k.p[2] = c[2] + v[2];
+        k.look = kCpIntro;
+        k.intro = intro;
+        k.lookZ = v[5];
+        k.sec = v[3] / static_cast<float>(steps);
+        const float target[3] = {c[0], c[1], c[2] + v[5]};
+        CpAnglesTo(k.p, target, &k.facing, &k.pitch);
+        strncpy_s(k.unit, sizeof(k.unit), unit, _TRUNCATE);
+        k.shiftOk = TmUnitShift(k.unit, k.shift);
+        Out(k.label, sizeof(k.label), "orbit%d", i + 1);
+        g_cpKeys[g_cpN++] = k;
+    }
+    Out(g_cpName, sizeof(g_cpName), "orbit%ld", intro);
+    Log(1, "[CamPath] orbit %ld: centre %.0f %.0f %.0f (unit %s), radius %.0f, height %+.0f, %.0f deg from %.0f in %.1f s, look "
+        "z %+.0f: %d keys", intro, c[0], c[1], c[2], unit[0] ? unit : "-", v[1], v[2], v[4], a0, v[3], v[5], g_cpN);
+    Out(o, n, "campath.orbit %ld: %d keys around %.0f %.0f %.0f (radius %.0f, height %+.0f, %.0f deg from %.0f deg, %.1f s, "
+        "look z %+.0f) - campath.play [speed] [loop]", intro, g_cpN, c[0], c[1], c[2], v[1], v[2], v[4], a0, v[3], v[5]);
+    return true;
+}
+// the run's keys: positions with the unit shift of now (pos.go's frame); false + o = a unit is not loaded
+bool CpRunKeys(CpRun &r, char *o, size_t n) {
+    char lara[48];
+    TmLaraUnit(lara, sizeof(lara));
+    for (int i = 0; i < g_cpN; ++i) {
+        CpKey k = g_cpKeys[i];
+        float now[3];
+        if (k.shiftOk) {
+            if (!TmUnitShift(k.unit, now)) {
+                Out(o, n, "refused: key %d's unit %s is not loaded (Lara is in %s)", i + 1, k.unit, lara[0] ? lara : "-");
+                return false;
+            }
+            for (int c = 0; c < 3; ++c) k.p[c] = k.p[c] - k.shift[c] + now[c];
+        }
+        r.k[i] = k;
+    }
+    return true;
+}
+void CpRunTimes(CpRun &r) {
+    int nk = g_cpN;
+    float closing = r.k[0].sec;
+    if (r.loop && nk >= 3 && CpDist(r.k[0].p, r.k[nk - 1].p) < 1.0f) {   // the end is the start: one key less
+        closing = r.k[nk - 1].sec;
+        --nk;
+    }
+    r.n = nk;
+    r.t[0] = 0.0f;
+    for (int i = 1; i < nk; ++i) r.t[i] = r.t[i - 1] + fmaxf(r.k[i].sec, 0.05f);
+    r.segs = r.loop ? nk : nk - 1;
+    if (r.loop) r.t[nk] = r.t[nk - 1] + fmaxf(closing, 0.05f);
+    r.total = r.t[r.segs];
+}
+bool RunCpPlay(const char *arg, char *o, size_t n) {
+    if (!CpNeedOk(o, n)) return false;
+    if (g_cpN < 2) { Out(o, n, "refused: %d key(s) - a path needs 2 (campath.key, campath.load, campath.orbit)", g_cpN); return false; }
+    char buf[64], *tok[4];
+    const int t = CpSplit(arg, buf, sizeof(buf), tok, 4);
+    float speed = 1.0f, loop = 0.0f;
+    if ((t >= 1 && (!CpNumber(tok[0], &speed) || speed < 0.05f || speed > 10.0f)) ||
+        (t >= 2 && (!CpNumber(tok[1], &loop) || (loop != 0.0f && loop != 1.0f))) || t > 2) {
+        Out(o, n, "usage: campath.play [speed 0.05 .. 10, 1 = as keyed] [loop 0|1]");
+        return false;
+    }
+    if (g_cpRun.on) CpEnd("campath.play again");
+    static CpRun r;
+    memset(&r, 0, sizeof(r));
+    r.loop = loop != 0.0f;
+    r.speed = speed;
+    if (!CpRunKeys(r, o, n)) return false;
+    CpRunTimes(r);
+    char pm[300] = "on already";
+    if (!TmPhotoActive(nullptr, 0)) {
+        char res[300];
+        if (!TmPhotoOn(res, sizeof(res))) { Out(o, n, "refused: photo.on: %s", res); return false; }
+        Out(pm, sizeof(pm), "switched on for the path (photo.off = back)");
+    }
+    DWORD cur = 0, flags = 0, lookAt = 0;
+    if (!CpFreeCamCurrent(&cur)) { Out(o, n, "refused: the FreeCamera is not current (0x%08lx)", cur); return false; }
+    ReadDword(kCpFreeCam + 0xd4, &lookAt);
+    const bool paused = ReadDword(kStreamFlags, &flags) && (flags & 0x1000);
+    r.ease = fminf(static_cast<float>(g_cpEaseMs) / 1000.0f, 0.25f * r.total);
+    for (int i = 0; i < r.n; ++i) r.fovDriven = r.fovDriven || r.k[i].fov > 0.0f;
+    r.fovBase = CpFovNow();
+    if (!(r.fovBase > 0.05f && r.fovBase < 3.1f)) r.fovBase = 0.8727f;   // DTP 16: 50 deg (CAM4 P5)
+    QueryPerformanceFrequency(reinterpret_cast<LARGE_INTEGER *>(&r.freq));
+    QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER *>(&r.start));
+    r.prev = r.start;
+    ReadDword(kPlayerPtr, &r.player);
+    r.startKeys = g_cpN;
+    Out(r.name, sizeof(r.name), "%s", g_cpName[0] ? g_cpName : "unsaved");
+    CpRefreshTargets(r);
+    r.on = r.freq > 0;
+    if (!r.on) { Out(o, n, "refused: no performance counter"); return false; }
+    g_cpRun = r;
+    const float real = (r.total + (r.loop ? 0.5f * r.ease : r.ease)) / r.speed;
+    Log(1, "[CamPath] play %s: %d keys (%d in the run%s), path %.2f s at speed %.2f = %.2f s%s, ease %.2f s; photo mode %s; "
+        "world %s; FOV %s (now %.3f); FreeCamera +0xd4 look-at 0x%08lx; key 1 at %.0f %.0f %.0f facing %.0f pitch %+.0f",
+        r.name, g_cpN, r.n, r.loop ? ", loop" : "", r.total, r.speed, real, r.loop ? " per round" : "", r.ease, pm,
+        paused ? "paused (time.pause 0 lets it run)" : "runs", r.fovDriven ? "driven by the keys" : "the game's", r.fovBase,
+        lookAt, r.k[0].p[0], r.k[0].p[1], r.k[0].p[2], r.k[0].facing, r.k[0].pitch);
+    Out(o, n, "campath.play %s: %d keys, %.1f s%s at speed %.2f; photo mode %s; world %s; campath.stop ends", r.name, g_cpN,
+        real, r.loop ? " per round, loop" : "", r.speed, pm, paused ? "paused (time.pause 0 lets it run)" : "runs");
+    return true;
+}
+bool RunCpStop(const char *, char *o, size_t n) {
+    if (!g_cpRun.on) { Out(o, n, "no path plays (last: %s)", g_cpLast); return true; }
+    CpEnd("campath.stop");
+    Out(o, n, "campath.stop: %s - the camera stays where it is (photo.off = back)", g_cpLast);
+    return true;
+}
+void ValCpLog(char *o, size_t n) { Out(o, n, "%ld", g_cpLog); }
+bool RunCpLog(const char *a, char *o, size_t n) {
+    const bool on = BoolArg(a, g_cpLog != 0);
+    InterlockedExchange(&g_cpLog, on ? 1 : 0);
+    IniKeepInt("CamPath", "Log", on ? 1 : 0);
+    Out(o, n, "campath.log %d: %s", on ? 1 : 0, on ? "one [CamPath] line per second while a path plays" :
+        "only the start / end lines");
+    return true;
+}
+void ValCpEase(char *o, size_t n) { Out(o, n, "%ld", g_cpEaseMs); }
+bool RunCpEase(const char *a, char *o, size_t n) {
+    float v = 0.0f;
+    if (!a || !CpNumber(a, &v) || v < 0.0f || v > 5000.0f) { Out(o, n, "usage: campath.ease <ms 0 .. 5000> (now %ld)", g_cpEaseMs); return false; }
+    InterlockedExchange(&g_cpEaseMs, static_cast<LONG>(v));
+    IniKeepInt("CamPath", "EaseMs", g_cpEaseMs);
+    Out(o, n, "campath.ease %ld ms: soft start / stop of campath.play (at most a quarter of the path)", g_cpEaseMs);
+    return true;
+}
+void CpStateText(char *o, size_t n) {
+    char run[200] = "not playing";
+    const CpRun &r = g_cpRun;
+    if (r.on) {
+        LONG64 now = 0;
+        QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER *>(&now));
+        Out(run, sizeof(run), "plays %s %.1f s (key %d of %d, speed %.2f, loop %d, %ld ticks)", r.name,
+            static_cast<double>(now - r.start) / static_cast<double>(r.freq), r.lastKey + 1, r.n, r.speed, r.loop ? 1 : 0,
+            r.ticks);
+    }
+    Out(o, n, "Path %s, core %s; %d key(s), %.1f s%s%s; %s; last: %s; Log %ld, EaseMs %ld", g_cpWhy, g_cpCoreWhy, g_cpN,
+        CpPathSeconds(), g_cpName[0] ? ", path " : "", g_cpName, run, g_cpLast, g_cpLog, g_cpEaseMs);
+}
+void ValCpState(char *o, size_t n) { CpStateText(o, n); }
+
+void CpReadOptions(const char *ini) {
+    InterlockedExchange(&g_cpLog, OptInt(ini, "CamPath", "Log") ? 1 : 0);
+    const int ease = OptInt(ini, "CamPath", "EaseMs");
+    InterlockedExchange(&g_cpEaseMs, ease < 0 ? 0 : (ease > 5000 ? 5000 : ease));
+}
+void CpStart() {
+    for (const CeCheck &c : kCpChecks) {
+        if (HexBytesAt(c.at, c.hex)) continue;
+        Out(g_cpWhy, sizeof(g_cpWhy), "byte check 0x%08lx failed", c.at);
+        g_cpFailed = true;
+        Log(0, "0.23.68 module Camera: [CamPath] %s - sub-module Path off, campath.* refuse", g_cpWhy);
+        return;
+    }
+    g_cpOk = true;
+    Out(g_cpWhy, sizeof(g_cpWhy), "%d byte checks ok", static_cast<int>(_countof(kCpChecks)));
+    Log(1, "0.23.68 module Camera: Path %s; [CamPath] Log %ld, EaseMs %ld", g_cpWhy, g_cpLog, g_cpEaseMs);
+}
+
+// ---- the module's callbacks: SceneEnd + Path ----
+void CamReadOptions(const char *ini) {
+    CeReadOptions(ini);
+    CpReadOptions(ini);
+}
+void CamStart() {
+    CeStart();
+    CpStart();
+}
+void CamTick() {
+    CeTick();
+    CpTick();
+}
+bool CamItemWhy(const char *id, char *why, size_t n) {
+    if (_strnicmp(id, "campath.", 8)) return CeItemWhy(id, why, n);
+    if (!g_cpFailed) return false;
+    Out(why, n, "Path: %s", g_cpWhy);
+    return true;
+}
+void CamModuleState(char *o, size_t n) {
+    char scene[400], path[400];
+    CeModuleState(scene, sizeof(scene));
+    CpStateText(path, sizeof(path));
+    Out(o, n, "%s; %s", scene, path);
+}
+
 }  // namespace
 
 // ---- the tables (spliced into the core's tables at the marker rows; tools/trumenu_sources.py) ----
@@ -343,6 +1128,10 @@ const OptDef kCameraOpts[] = {   TRUMENU_MODULE_TABLE(Camera, OPTS)
                                 "order (flag word +0x18 swapped as an s32,\nthree yaw words through the symbol map) in Xbox "
                                 "order - the camera turns behind Lara after a scene as on the Xbox;\n0 = the record as "
                                 "converted (nothing applied). The data fix makes it unnecessary"},
+    {"CamPath", "Log", "1", "0.23.68 (CAM5, campath.log): 1 = while a camera path plays, one [CamPath] line per second (path "
+                            "time, key, wanted and read camera,\nFOV wanted / read); 0 = only the start / end lines"},
+    {"CamPath", "EaseMs", "1000", "0.23.68 (CAM5, campath.ease): soft start / stop of campath.play in ms (0 .. 5000, at most "
+                                  "a quarter of the path; 0 = full speed\nfrom the first frame); a loop eases in only"},
 };
 const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
     {"cam.scene.log", "bool", "0.23.47: a [CamScene] line per gamebase f54 call (camera after a scene; [CamScene] Log)", false,
@@ -351,6 +1140,30 @@ const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
      false, ValCeRepair, RunCeRepair},
     {"cam.scene.state", "info", "0.23.47: byte checks, hook, f54 calls / converter order / repaired / not current, last "
                                 "record", false, ValCeState, nullptr, kTmReading},
+    // 0.23.68 (CAM5): sub-module Path - every item queued (game thread: the keys, the run and photo.on share it)
+    {"campath.key", "action", "0.23.68 [s] [name] [free|lara [z]|intro <id> [z]] [fov <deg>]: the current camera (photo mode: "
+                              "the FreeCamera) as the next key, s = seconds from the key before (3)", true, ValCpList,
+     RunCpKey, kTmSession},
+    {"campath.list", "action", "0.23.68: the keys (position, facing, pitch, look, fov, seconds)", true, ValCpList, RunCpList,
+     kTmSession},
+    {"campath.del", "action", "0.23.68 <n>|last: drop one key", true, ValCpList, RunCpDel, kTmSession},
+    {"campath.clear", "action", "0.23.68: drop every key (a playing path ends)", true, ValCpList, RunCpClear, kTmSession},
+    {"campath.save", "action", "0.23.68 <name>: the keys into TruMenu.campaths.txt next to tru.exe (unit + shift as pos.save; "
+                               "an older path of the name is replaced)", true, ValCpList, RunCpSave, kTmSession},
+    {"campath.load", "action", "0.23.68 <name>: the keys of a saved path (positions follow the unit's shift at play)", true,
+     ValCpList, RunCpLoad, kTmSession},
+    {"campath.play", "action", "0.23.68 [speed] [loop 0|1]: play the keys on the FreeCamera (photo.on when off; Catmull-Rom, "
+                               "from the clock, [CamPath] EaseMs)", true, ValCpState, RunCpPlay, kTmSession},
+    {"campath.stop", "action", "0.23.68: end the path; the camera stays where it is (photo.off = back)", true, ValCpState,
+     RunCpStop, kTmSession},
+    {"campath.orbit", "action", "0.23.68 <intro> <radius> <height> <s> [deg] [look z]: keys around an object, looking at it "
+                                "(replaces the keys)", true, ValCpList, RunCpOrbit, kTmSession},
+    {"campath.log", "bool", "0.23.68: one [CamPath] line per second while a path plays ([CamPath] Log)", true, ValCpLog,
+     RunCpLog},
+    {"campath.ease", "int", "0.23.68 <ms 0 .. 5000>: soft start / stop of campath.play ([CamPath] EaseMs)", true, ValCpEase,
+     RunCpEase},
+    {"campath.state", "info", "0.23.68: byte checks, keys, the running path, the last end with its reason", false, ValCpState,
+     nullptr, kTmReading},
 };
 const QbRow kCameraRows[] = {   TRUMENU_MODULE_TABLE(Camera, ROWS)
     {"Kamera nach Szene", "Camera after a scene", "-", "cam_scene", kQbGroup, -1, kQcNone, 0, 0, 0},
@@ -359,15 +1172,45 @@ const QbRow kCameraRows[] = {   TRUMENU_MODULE_TABLE(Camera, ROWS)
     {"Ausrichtung reparieren (wie Xbox)", "Repair orientation (as Xbox)", "cam.scene.repair", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
     {"Stand", "State", "cam.scene.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.68 (CAM5): sub-module Path - own camera paths (photo mode's FreeCamera)
+    {"Kamerafahrt (eigene)", "Camera path (own)", "-", "cam_path", kQbGroup, -1, kQcNone, 0, 0, 0},
+    {"Punkt setzen (aktuelle Kamera)", "Add key (current camera)", "campath.key", "", kQbAction, -1, kQcNone, 0, kQbWhite,
+     kQfLine},
+    {"Punkte auflisten", "List keys", "campath.list", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Abspielen", "Play", "campath.play", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Abspielen in Schleife", "Play looped", "campath.play", "1 1", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Anhalten", "Stop", "campath.stop", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Kreisfahrt um Objekt (Intro Radius H\303\266he s)", "Orbit an object (intro radius height s)", "campath.orbit", "",
+     kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Fahrt speichern (Name)", "Save path (name)", "campath.save", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Fahrt laden (Name)", "Load path (name)", "campath.load", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Letzten Punkt l\303\266schen", "Delete last key", "campath.del", "last", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Alle Punkte l\303\266schen", "Clear all keys", "campath.clear", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfConfirm},
+    {"Protokoll je Sekunde ([CamPath])", "Log every second ([CamPath])", "campath.log", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Stand", "State", "campath.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
 };
 const QbHelp kCameraHelp[] = {   TRUMENU_MODULE_TABLE(Camera, HELP)
     // (help rows hold at most 60 characters per language)
     {"cam.scene.log", "", "Logzeile je Kamera-Ausrichtung nach Szene|Log line per camera orientation after a scene"},
     {"cam.scene.repair", "", "Kamera nach Szene hinter Lara wie Xbox|Camera behind Lara after a scene as on Xbox"},
     {"cam.scene.state", "", "Pr\303\274fungen, Haken, Z\303\244hler, letzter Datensatz|Checks, hook, counters, last record"},
+    {"campath.key", "", "Aktuelle Kamera als n\303\244chster Punkt (s, lara, intro)|Current camera as the next key (s, lara, "
+                        "intro)"},
+    {"campath.list", "", "Punkte: Ort, Blick, Ziel, Sekunden|Keys: place, look, target, seconds"},
+    {"campath.play", "", "Fahrt abspielen (Foto-Modus, Tempo, Schleife)|Play the path (photo mode, speed, loop)"},
+    {"campath.stop", "", "Fahrt beenden, Kamera bleibt stehen|End the path, the camera stays"},
+    {"campath.orbit", "", "Punkte im Kreis um ein Objekt (Intro-Id)|Keys in a circle around an object (intro id)"},
+    {"campath.save", "", "Punkte speichern (TruMenu.campaths.txt)|Save the keys (TruMenu.campaths.txt)"},
+    {"campath.load", "", "Gespeicherte Fahrt laden|Load a saved path"},
+    {"campath.del", "*", "Einen Punkt l\303\266schen (n oder last)|Delete one key (n or last)"},
+    {"campath.clear", "", "Alle Punkte l\303\266schen|Delete every key"},
+    {"campath.log", "", "Eine [CamPath]-Zeile je Sekunde|One [CamPath] line per second"},
+    {"campath.state", "", "Pr\303\274fungen, Punkte, laufende Fahrt, letztes Ende|Checks, keys, running path, last end"},
 };
 const TmSub kCameraSubs[] = {
     {"SceneEnd", "Kamera nach Zwischensequenz / Intro (gamebase f54)", "Camera after a cutscene / intro (gamebase f54)"},
+    {"Path", "Eigene Kamerafahrten (Freikamera des Foto-Modus)", "Own camera paths (the photo mode's FreeCamera)"},
 };
 const TmModule kCameraModule = {
     "Camera", "Kamera", "Camera",
@@ -376,7 +1219,7 @@ const TmModule kCameraModule = {
     kCameraItems, static_cast<int>(_countof(kCameraItems)),
     kCameraRows, static_cast<int>(_countof(kCameraRows)),
     kCameraHelp, static_cast<int>(_countof(kCameraHelp)),
-    CeReadOptions, CeStart, CeTick, CeShutdown, nullptr, CeItemWhy, CeModuleState,
+    CamReadOptions, CamStart, CamTick, CeShutdown, nullptr, CamItemWhy, CamModuleState,
 };
 TmRegistrar g_cameraRegistrar(kCameraModule);
 

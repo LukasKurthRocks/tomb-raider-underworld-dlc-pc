@@ -2974,6 +2974,66 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.68 - CAM5: own camera paths - module Camera sub-module Path (2026-12-12)
+
+Built on 0.23.67 into the workspace folder `local_results/cam5_1212/build` (not installed, not played). Workspace
+`docs\Befund-CAM5-1212.md` (plan: `docs\Befund-CAM4-1212.md` 2.2 / 5, live basis 5b), test list
+`docs\Testliste-CAM5-1212.md`.
+
+* **Carrier** = the game's FreeCamera of the photo mode (mode 5, 0xe8e9a0). Live 2026-12-12 (CAM4 T1d): `photo.on`
+  makes it current, `cam.set`'s write of +0x90 (position) / +0xe0 (forward row) places it with the right direction
+  sign, the right stick does not pan it. Read in tru.exe: its update 0x5f9770 builds the camera from +0x90 / +0xe0
+  (0x5f97c6) and at its end rewrites the FOV +0xb0 from data (0x5f9847 - 0x5f9851), so a FOV written by TruMenu lasts
+  only when PadHook runs between that update and the draw (not known; the per-second line shows wanted / read).
+* **Keys** (up to 64): `campath.key [s] [name] [free | lara [z] | intro <id> [z]] [fov <deg>]` takes the current camera
+  (photo mode: the FreeCamera's own +0x90 / +0xe0; else the overlay's camera) - s = seconds from the key before
+  (default 3), look `free` = the yaw / pitch as taken, `lara` / `intro <id>` = at Lara / an intro's instance + z
+  (default 100). Each key keeps Lara's unit and its shift (pos.save's frame): a path fits after a reload. `campath.list`,
+  `campath.del <n>|last`, `campath.clear`; `campath.save <name>` / `campath.load <name>` = `TruMenu.campaths.txt` next to
+  tru.exe (one line per key, an older path of the same name is replaced, other paths stay).
+* **`campath.orbit <intro> <radius> <height> <s> [deg 360] [look z 100]`** replaces the keys with a circle around the
+  instance (one key per 45 deg, at least 4 steps), starting where the camera is now seen from the object, every key
+  looking at the object - shots without flying.
+* **`campath.play [speed] [loop 0|1]`**: photo mode on when it is off (the answer says so; `time.pause` and `view.clean`
+  stay as set - the answer says whether the world runs), then per module tick (PadHook, game thread): path time from
+  QueryPerformanceCounter * speed (PERF3: PadHook may run twice per frame - nothing counts frames), soft start / stop
+  over `[CamPath] EaseMs` (1000; at most a quarter of the path; a loop eases in only), centripetal Catmull-Rom over the
+  positions (mirrored end points, no overshoot), uniform Catmull-Rom over yaw (the short way round) and pitch (+-85 deg),
+  a target look from the current position when both keys of a segment share the target; FOV linear only when a key has
+  one. A loop whose last key sits on the first closes there. Writes FreeCamera +0x90 / +0xe0 (+0xb0 with FOV keys) after
+  checking that the FreeCamera is current with its vtable.
+* **Ends** with a reason: `campath.stop`, photo mode left (`photo.off` or its own leave), a cutscene, a level change, not
+  in a level, another player instance, the FreeCamera not current, a write fault, the end of a path that does not loop
+  (the camera stays at the last key; `photo.off` = back).
+* **Log**: `[CamPath] play <name>: n keys ..., photo mode ..., world ..., FOV ..., FreeCamera +0xd4 look-at ...` and
+  `[CamPath] end (<reason>) after <ms>: <ticks>, max tick gap ...` once per run; `[CamPath] <s> s (path ... of ...):
+  key a -> b, wanted x y z facing pitch[, fov wanted / read]; camera read ... (n away)` once a second while
+  `[CamPath] Log` = 1 (`campath.log`). `campath.ease <ms>` writes `[CamPath] EaseMs`; both through `IniKeepInt`
+  (TmIniWrite).
+* **Byte checks**: 4 rows of the FreeCamera update (`kCpChecks`, module start; failed = `campath.*` grey with the reason,
+  one log line) plus, at the first use, the core's 23 photo-mode and 3 `cam.set` checks (`TmFreeCamOk`). No code is
+  patched. Core: 8 declarations in TruMenu_Module.h (`TmPhotoOn`, `TmPhotoActive`, `TmCamRead`, `TmFreeCamOk`,
+  `TmUnitShift`, `TmGameFile`, `TmIntroInst`, `TmLevelChange`).
+* **Bar**: page Time / flow -> group "Camera path (own)": Add key (current camera), List keys, Play, Play looped, Stop,
+  Orbit an object (intro radius height s), Save path (name), Load path (name), Delete last key, Clear all keys, Log every
+  second ([CamPath]), State. Rows with arguments put `<id> ` into the command line (right / X).
+* `[Modules] Camera=0`: no tick, `campath.*` answer "module Camera off"; Camera not built in: `campath.*` are unknown
+  items (the module's `kTmKnown` prefix is `cam.scene.`).
+* Checker `check_cam5`.
+
+### TO TEST 0.23.68
+
+| # | Test (our exe; workspace `docs\Testliste-CAM5-1212.md`) | expected |
+|---|---|---|
+| CAM5 T1 | start in a level | `0.23.68 module Camera: Path 4 byte checks ok`; `menu get campath.state` = `Path 4 byte checks ok, core not checked yet; 0 key(s) ...` |
+| CAM5 T2 | machine room, `photo.on`, `cam.set` / `pad.stick L`, three times `menu campath.key 3` | three `[CamPath] key n` lines with FreeCamera +0x90 / +0xe0, `campath.list` 3 keys, 6.0 s |
+| CAM5 T3 | `menu campath.play` | `[CamPath] play unsaved: 3 keys ...`, per-second lines with `wanted` close to `camera read` (under 50 units after the first second), `[CamPath] end (end of the path ...)` after about 7 s |
+| CAM5 T4 | `menu campath.orbit 11676 600 250 12`, `menu campath.play 1 1`, 20 s, `menu campath.stop` | 9 keys, a closed loop of 8; shots at 0 / 3 / 6 / 9 s show the cobra from four sides; `end (campath.stop)` |
+| CAM5 T5 | during a play `menu photo.off` | `[CamPath] end (photo mode left: off (photo.off) ...)`, no write after it |
+| CAM5 T6 | `menu campath.save cam5_t6`, `campath.clear`, `campath.load cam5_t6`, play again | the same keys back (TruMenu.campaths.txt has the lines), the same path |
+| CAM5 T7 | a key with `fov 30` in the middle | per-second lines `fov wanted 0.524 read ...`: read = wanted (TruMenu's write lasts) or 0.873 (the update rewrites it before the draw) - decides whether FOV keys work |
+| CAM5 T8 | `[Modules] Camera=0` (restart) | no `[CamPath]` line, `menu campath.play` answers "module Camera off", the rows are grey |
+
 ## 0.23.67 - BCS1: broadcast switch, story trigger entry, puzzle state lines, log noise off, [PerfWarn] (2026-12-11)
 
 Built on 0.23.66 into the workspace folder `local_results/bcs1_1112/build` (not installed, not played), together with
