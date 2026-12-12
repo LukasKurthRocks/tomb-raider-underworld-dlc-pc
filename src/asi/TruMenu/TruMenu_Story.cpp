@@ -928,6 +928,11 @@ void StStickyAll(LONG *v, bool *have) {
 }
 int StGateScene(const LONG *v, const bool *have, char *why, size_t wn) {
     if (!have[kSgScene] || !v[kSgScene]) return kGateRun;
+    if (v[kSgScene] == 2) {                   // 0.23.69 (TMB2, BCS1b): class 3523 f0 sets 2 at the start, f10 Cine_End 1
+        Out(why, wn, "scene 9611 is starting / playing now (sticky int 9611:5968 = 2: its PlayCinematic sets 2 when it starts "
+            "the scene, its Cine_End event sets 1); a further PlayCinematic call refuses");
+        return kGateDone;
+    }
     Out(why, wn, "scene 9611 already played in this save (sticky int 9611:5968 = %ld) - its PlayCinematic refuses ('Cine "
         "already played'); the next point loads the ceremony room", v[kSgScene]);
     return kGateDone;
@@ -1058,9 +1063,15 @@ void StGateTrigNote(long id, char *note, size_t nn) {
 // trigger list is read once a second (TmTriggers = the debug view's reader); the inside test runs every 100 ms on the
 // copied geometry, no game read per test. A trigger that appears while Lara is already inside gives no line (no edge
 // seen); a pass through a volume between two tests (< 100 ms) is not seen. [Story] EnterLog 0 = off.
+// 0.23.69 (TMB2, BCS1b; LBC1 T5 2026-12-12 01:17:24.849): the line came 44 ms after StartCinematic and read 9611:5968 =
+// 2 - the scene's PlayCinematic had already run in that frame (the engine tests the same point), so "already played"
+// was wrong. Now the gate is read on every 100 ms test while Lara is outside (cached per watched trigger, cheap: only
+// the gated story points read stickies) and the line reports that value from before the entry, plus the value now
+// when it differs. Sticky 9611:5968 = 2 means "PlayCinematic started the scene" (class 3523 f0 sets 2, f10 Cine_End
+// sets 1; workspace local_results\trv1e_1012\dis\dlc_yggdrasil_end_9611.txt 0x0294 / 0x0928).
 const int kStWatchMax = 32, kStEnterMax = 200;
 const DWORD kStWatchListMs = 1000, kStWatchTestMs = 100;
-struct StWatch { TmTrig t; bool in; };
+struct StWatch { TmTrig t; bool in, gateHave; DWORD gateAt; char gate[400]; };
 StWatch g_stWatch[kStWatchMax];              // game thread only
 int g_stWatchN = 0;
 DWORD g_stWatchListAt = 0, g_stWatchTestAt = 0;
@@ -1080,36 +1091,63 @@ void StWatchList(const float *tp) {
     for (int i = 0; i < k && nn < kStWatchMax; ++i) {
         const TmTrig &t = g_stTrig[i];
         if (!t.known || !StWatched(t.intro)) continue;
-        bool in = StInside(t, tp) != 0;      // new in the list with Lara inside: no edge seen, no line
+        StWatch &w = next[nn++];
+        w.in = StInside(t, tp) != 0;          // new in the list with Lara inside: no edge seen, no line
+        w.gateHave = false;
         for (int j = 0; j < g_stWatchN; ++j)
-            if (g_stWatch[j].t.inst == t.inst && g_stWatch[j].t.intro == t.intro) in = g_stWatch[j].in;
-        next[nn].t = t;
-        next[nn].in = in;
-        ++nn;
+            if (g_stWatch[j].t.inst == t.inst && g_stWatch[j].t.intro == t.intro) w = g_stWatch[j];   // in + the gate cache
+        w.t = t;
     }
     memcpy(g_stWatch, next, sizeof(StWatch) * static_cast<size_t>(nn));
     g_stWatchN = nn;
 }
+// the gate of a story point as text ("" = the point has no gate): "gate open (...)", "gate closed: <why>", "gate: <why>"
 void StEnterGate(const StPoint *p, char *o, size_t n) {
     o[0] = 0;
     if (!p) return;
     char why[400];
     const int gate = StGateCheck(*p, why, sizeof(why));
-    if (gate == kGateDone) Out(o, n, " - gate: already done in this save: %.300s", why);
-    else if (gate == kGateNoVisit) Out(o, n, " - gate: %.300s", why);
+    if (gate == kGateDone) Out(o, n, "gate closed: %.300s", why);
+    else if (gate == kGateNoVisit) Out(o, n, "gate: %.300s", why);
     else if (p->dlc == 2 && (p->id == 10026 || p->id == 10516))
-        Out(o, n, " - gate open (the sticky values allow its script)");
+        Out(o, n, "gate open (the sticky values allow its script)");
 }
-void StEnterLine(const TmTrig &t) {
+// 0.23.69 (TMB2, BCS1b): every test while Lara is outside - the gate as it is before an entry
+void StGateKeep(StWatch &w, DWORD now) {
+    const StPoint *p = StTrigPoint(w.t.intro);
+    if (!p) return;
+    StEnterGate(p, w.gate, sizeof(w.gate));
+    w.gateHave = true;
+    w.gateAt = now;
+}
+// " - <gate before the entry> (n ms before); now: <gate now>" ("" = no gate)
+void StEnterGateText(const StWatch &w, const StPoint *p, DWORD now, char *o, size_t n) {
+    o[0] = 0;
+    char live[400];
+    StEnterGate(p, live, sizeof(live));
+    if (!w.gateHave) {
+        if (live[0]) Out(o, n, " - %s (read after the entry: no reading from before)", live);
+        return;
+    }
+    if (!w.gate[0] && !live[0]) return;
+    if (!strcmp(w.gate, live)) {
+        Out(o, n, " - %s (before the entry, %lu ms earlier; the same now)", w.gate, now - w.gateAt);
+        return;
+    }
+    Out(o, n, " - before the entry (%lu ms earlier): %.300s; now: %.300s", now - w.gateAt, w.gate[0] ? w.gate : "no gate",
+        live[0] ? live : "no gate");
+}
+void StEnterLine(const StWatch &w, DWORD now) {
     if (++g_stEnterLines > kStEnterMax) {
         if (g_stEnterLines == kStEnterMax + 1) Log(1, "[Story] more trigger entries not logged (%d)", kStEnterMax);
         return;
     }
+    const TmTrig &t = w.t;
     const StPoint *p = StTrigPoint(t.intro);
-    char point[24] = "", unit[48] = "", gate[400];
+    char point[24] = "", unit[48] = "", gate[900];
     if (p) Out(point, sizeof(point), "D%d %d, ", p->dlc, p->nr);
     TmInstUnit(t.inst, unit, sizeof(unit));
-    StEnterGate(p, gate, sizeof(gate));
+    StEnterGateText(w, p, now, gate, sizeof(gate));
     const char *role = StRoleOf(t.intro);
     Log(1, "[Story] Lara %s trigger %ld (%s%s) in %s%s%s%s", t.plane ? "reached the plane of" : "entered", t.intro, point,
         role ? role : p ? p->note : "story trigger", unit[0] ? unit : "?",
@@ -1130,7 +1168,8 @@ void StWatchTick(const DWORD now) {
     for (int i = 0; i < g_stWatchN; ++i) {
         StWatch &w = g_stWatch[i];
         const bool in = StInside(w.t, tp) != 0;
-        if (in && !w.in) StEnterLine(w.t);
+        if (in && !w.in) StEnterLine(w, now);   // the gate cached by the test before (Lara still outside)
+        if (!in) StGateKeep(w, now);         // 0.23.69 (TMB2, BCS1b)
         w.in = in;
     }
 }

@@ -137,6 +137,10 @@ struct TmModule {
     bool (*liveRepair)(const char *what, DWORD oldPlayer, DWORD oldSo, DWORD newPlayer, DWORD newSo, char *note,
                        size_t nn);            // core B5AfterSwitch, before the reload is armed (game thread); true = the
                                               // module repaired the switch, no reload
+    // 0.23.69 (TMB2): optional, at the end (left out = nullptr)
+    void (*pollTick)();                       // game thread, every PadHook poll whose game clock did not move - the world
+                                              // is paused (pause menu, photo mode, time.pause: gameTick does not run) or a
+                                              // further pad poll of the same frame; keep it to one flag while idle
 };
 bool ModuleRegister(const TmModule *module);   // TruMenu.cpp; false = registry full (logged at the start)
 struct TmRegistrar {

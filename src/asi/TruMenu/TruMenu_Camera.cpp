@@ -356,7 +356,8 @@ void ValCeState(char *o, size_t n) { CeModuleState(o, n); }
 // own leave), a cutscene, a level change, another player instance, the FreeCamera not current, the end of a path that
 // does not loop. view.clean and time.pause stay as the owner set them. One [CamPath] line per start / end, at most one
 // per second while it plays ([CamPath] Log). Writes: FreeCamera +0x90, +0xe0 and (FOV keys only) +0xb0 - game data,
-// no code.
+// no code. 0.23.69 (TMB2): also per pollTick while the world is paused (CamPollTick), and FOV keys write the camera data
+// record the update reads its FOV from (kCpFovChecks, put back at the end).
 const DWORD kCpFreeCam = 0x00e8e9a0, kCpFreeCamVt = 0x00855e54;
 const CeCheck kCpChecks[] = {                // read on tools/pe_dis.py data/pc/tru.exe 0x5f9770 (CAM5)
     {0x00855e54, "c0365e00 70975f00"},                                       // FreeCamera vtable: +4 update 0x5f9770
@@ -364,6 +365,31 @@ const CeCheck kCpChecks[] = {                // read on tools/pe_dis.py data/pc/
     {0x005f97c6, "8d8ee0000000 51 8d9690000000 52 8bce e89571feff"},         // camera built from +0x90 / +0xe0
     {0x005f9847, "d9406c 5f dc0d70308400 d99eb0000000"},                     // ... then FOV +0xb0 from data, every update
 };
+// 0.23.69 (TMB2): FOV keys where they last. The update's FOV source (tools/pe_dis.py 0x5f981b, 0x54df80, 0x5d4080):
+// record = [0xc36f28 + id * 4] + 0x10 when that entry is set and its byte +4 is 0 (0x54df80), id = FreeCamera +0xd0, for
+// -1 / no record [[0xe7ee50] + 0x134]; FOV = [record + 0x6c] in degrees * pi / 180 (the double at 0x843070). While FOV
+// keys drive a path TruMenu writes the wanted degrees into [record + 0x6c] (and +0xb0 as before) and puts the old value
+// back when the path ends - after "end of the path" when photo mode is left, so the last key's FOV stays for the shot.
+// The record may be camera data the game cameras share (the level's default): never left changed. Checks failed = FOV
+// keys write +0xb0 only (0.23.68 behaviour). The getter's head is the game's `mov eax, [id*4 + 0xc36f28]` or, on the
+// upstream exe chain, the id guard `dtpg` (jmp 0x1242c00: id >= 0x8000 -> 0, else the same read; kIgChecks in the core):
+// CpFovGetterForm accepts exactly these two, the read here stops at 0x8000 as the guard does.
+const CeCheck kCpFovChecks[] = {
+    {0x005f981b, "8b86d0000000 83f8ff 740d 50 e85447f5ff 83c404 85c0 7514 e848a8fdff 8b8034010000 50 e83c47f5ff 83c404"},
+    {0x0054df8b, "85c0 740a 80780400 7504 83c010 c3"},                            // the record of an id: +4 = 0, +0x10
+    {0x005d4080, "a150eee700 c3"},                                                // [0xe7ee50]
+    {0x00843070, "000000a046df913f"},                                             // double pi / 180
+};
+const char *CpFovGetterForm() {              // nullptr = neither form
+    if (HexBytesAt(0x0054df80, "8b442404 8b0485286fc300")) return "the game's getter";
+    if (HexBytesAt(0x0054df80, "e97b4ccf00") && HexBytesAt(0x01242c00, "8b442404 3d00800000 730c 8b0485286fc300 e974b330ff"))
+        return "the upstream id guard dtpg";
+    return nullptr;
+}
+const DWORD kCpTuneTable = 0x00c36f28, kCpGlobal = 0x00e7ee50;
+bool g_cpFovOk = false;
+struct CpFov { bool on, held; DWORD id, entry, rec; float orig, last; };
+CpFov g_cpFov = {};                           // game thread
 const float kCpDeg = 57.29578f, kCpKeySec = 3.0f, kCpLookZ = 100.0f;
 enum CpLook { kCpFree = 0, kCpLara, kCpIntro };
 const char *const kCpLookName[] = {"free", "lara", "intro"};
@@ -390,11 +416,13 @@ struct CpRun {
     float t[kCpMax + 1], total, ease, speed, fovBase, maxGapMs;
     bool fovDriven;
     LONG64 freq, start, prev;
-    LONG ticks;
+    LONG ticks, pollTicks;                    // pollTicks (0.23.69): the ticks from pollTick (world paused)
     DWORD player, lastLog, instAt, inst[kCpMax];
     char name[40];
 };
 CpRun g_cpRun = {};
+LONG g_cpFrame = -1;                          // 0.23.69 (TMB2): Present number of the last tick (gameTick or pollTick)
+DWORD g_cpFrameAt = 0;                        // its GetTickCount
 
 bool CpFinite(const float *v, int n) {
     for (int i = 0; i < n; ++i)
@@ -626,6 +654,78 @@ float CpFovNow() {
     if (ReadDword(kCpFreeCam + 0xb0, &w)) memcpy(&f, &w, 4);
     return _finite(f) ? f : 0.0f;
 }
+// ---- 0.23.69 (TMB2): FOV keys through the camera data record (kCpFovChecks) ----
+DWORD CpTuneRec(DWORD id, DWORD *entry) {    // 0x54df80, read only; 0 = no record
+    BYTE busy = 1;
+    *entry = 0;
+    if (id >= 0x8000 || !ReadDword(kCpTuneTable + id * 4, entry) || !*entry || !ReadByte(*entry + 4, &busy) || busy) return 0;
+    return *entry + 0x10;
+}
+bool CpFovRecord(DWORD *id, DWORD *entry, DWORD *rec) {   // the update's choice (0x5f981b .. 0x5f9844)
+    DWORD gi = 0;
+    *rec = 0;
+    if (ReadDword(kCpFreeCam + 0xd0, id) && *id != 0xffffffffUL) *rec = CpTuneRec(*id, entry);
+    if (!*rec && ReadDword(kCpGlobal, &gi) && gi && ReadDword(gi + 0x134, id)) *rec = CpTuneRec(*id, entry);
+    return *rec != 0;
+}
+bool CpFloatAt(DWORD at, float *v) {
+    DWORD w = 0;
+    if (!ReadDword(at, &w)) return false;
+    memcpy(v, &w, 4);
+    return _finite(*v) != 0;
+}
+bool CpFloatWrite(DWORD at, float v) {
+    __try {
+        *reinterpret_cast<volatile float *>(at) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+}
+// the old degrees back - only when the table entry still points at the same record and it holds TruMenu's last value
+void CpFovRestore(const char *why, bool log = true) {
+    CpFov &f = g_cpFov;
+    if (!f.on) return;
+    f.on = f.held = false;
+    DWORD entry = 0;
+    float v = 0.0f;
+    const bool same = ReadDword(kCpTuneTable + f.id * 4, &entry) && entry == f.entry && CpFloatAt(f.rec + 0x6c, &v) &&
+                      v == f.last;
+    const bool put = same && CpFloatWrite(f.rec + 0x6c, f.orig);
+    if (!log) return;
+    Log(put ? 1 : 0, "[CamPath] FOV: camera data %lu (record 0x%08lx +0x6c) %s %.1f deg (%s)", f.id, f.rec,
+        put ? "put back to" : "NOT put back (the record moved or holds another value) - it wanted", f.orig, why);
+}
+// game thread, every tick of a run with FOV keys: the wanted FOV (radians) into the record in degrees
+bool CpFovWrite(float rad) {
+    CpFov &f = g_cpFov;
+    DWORD id = 0, entry = 0, rec = 0;
+    if (!g_cpFovOk || !CpFovRecord(&id, &entry, &rec)) return false;
+    if (f.on && rec != f.rec) CpFovRestore("the FreeCamera's camera data changed");
+    if (!f.on) {
+        float v = 0.0f;
+        if (!CpFloatAt(rec + 0x6c, &v) || !(v > 1.0f && v < 179.0f)) return false;   // no FOV in degrees there
+        f.on = true;
+        f.held = false;
+        f.id = id;
+        f.entry = entry;
+        f.rec = rec;
+        f.orig = f.last = v;
+        Log(1, "[CamPath] FOV keys: camera data %lu (record 0x%08lx +0x6c) %.1f deg - written while the path plays, put "
+            "back at its end", id, rec, v);
+    }
+    const float deg = rad * kCpDeg;
+    if (!CpFloatWrite(rec + 0x6c, deg)) return false;
+    f.last = deg;
+    return true;
+}
+void CpFovHoldTick() {                       // after "end of the path": the last FOV stays until photo mode is left
+    if (!g_cpFov.held) return;
+    char last[200] = "";
+    if (TmPhotoActive(last, sizeof(last))) return;
+    CpFovRestore("photo mode left after the end of the path");
+}
 void CpEnd(const char *reason) {
     CpRun &r = g_cpRun;
     if (!r.on) return;
@@ -633,10 +733,11 @@ void CpEnd(const char *reason) {
     QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER *>(&now));
     const double ms = r.freq ? 1000.0 * static_cast<double>(now - r.start) / static_cast<double>(r.freq) : 0.0;
     r.on = false;
-    Out(g_cpLast, sizeof(g_cpLast), "%s: end (%s) after %.0f ms, %ld ticks, max tick gap %.0f ms, last key %d of %d",
-        r.name, reason, ms, r.ticks, r.maxGapMs, r.lastKey + 1, r.startKeys);
-    Log(1, "[CamPath] end (%s) after %.0f ms: %ld ticks, max tick gap %.0f ms, last key %d of %d, path %s", reason, ms,
-        r.ticks, r.maxGapMs, r.lastKey + 1, r.startKeys, r.name);
+    Out(g_cpLast, sizeof(g_cpLast), "%s: end (%s) after %.0f ms, %ld ticks (%ld while the world stood), max tick gap %.0f "
+        "ms, last key %d of %d", r.name, reason, ms, r.ticks, r.pollTicks, r.maxGapMs, r.lastKey + 1, r.startKeys);
+    Log(1, "[CamPath] end (%s) after %.0f ms: %ld ticks (%ld while the world stood), max tick gap %.0f ms, last key %d of "
+        "%d, path %s", reason, ms, r.ticks, r.pollTicks, r.maxGapMs, r.lastKey + 1, r.startKeys, r.name);
+    if (g_cpFov.on && !g_cpFov.held) CpFovRestore(reason);
 }
 // why the run must end now ("" = it goes on)
 bool CpStopWhy(const CpRun &r, char *why, size_t n) {
@@ -664,13 +765,19 @@ void CpSecondLine(const CpRun &r, double el, float u, const CpPose &q) {
     if (TmCamRead(cam, &f, &p))
         Out(camText, sizeof(camText), "camera read %.0f %.0f %.0f facing %.0f pitch %+.0f (%.0f away)", cam[0], cam[1],
             cam[2], f, p, CpDist(cam, q.p));
-    if (r.fovDriven) Out(fov, sizeof(fov), ", fov wanted %.3f read %.3f", q.fov, CpFovNow());
+    float recDeg = 0.0f;                     // 0.23.69: the camera data record's degrees while FOV keys write it
+    if (r.fovDriven) Out(fov, sizeof(fov), ", fov wanted %.3f read %.3f%s", q.fov, CpFovNow(), g_cpFov.on &&
+                         CpFloatAt(g_cpFov.rec + 0x6c, &recDeg) ? (recDeg == g_cpFov.last ? " (record held)" :
+                         " (record changed by the game)") : " (record not written)");
     Log(1, "[CamPath] %.1f s (path %.2f of %.2f s): key %d -> %d (%.2f), wanted %.0f %.0f %.0f facing %.0f pitch %+.0f%s; %s",
         el, u, r.total, q.from + 1, q.to + 1, q.s, q.p[0], q.p[1], q.p[2], q.facing, q.pitch, fov, camText);
 }
-void CpTick() {                              // game thread, every module tick (PadHook)
+void CpTick() {                              // game thread: gameTick (PadHook, game frame) or pollTick (world paused)
     CpRun &r = g_cpRun;
-    if (!r.on) return;
+    if (!r.on) {
+        CpFovHoldTick();                     // 0.23.69: one flag while no FOV is held
+        return;
+    }
     char why[240];
     if (CpStopWhy(r, why, sizeof(why))) { CpEnd(why); return; }
     LONG64 now = 0;
@@ -688,6 +795,7 @@ void CpTick() {                              // game thread, every module tick (
     CpDir(q.facing, q.pitch, dir);
     if (!CpFinite(q.p, 3) || !CpFinite(dir, 3)) { CpEnd("the curve gave no finite position"); return; }
     if (!CpWrite(q.p, dir, r.fovDriven ? q.fov : 0.0f)) { CpEnd("write faulted"); return; }
+    if (r.fovDriven) CpFovWrite(q.fov);      // 0.23.69 (TMB2): the record the update reads its FOV from
     r.lastKey = q.from;
     const DWORD tick = GetTickCount();
     if (g_cpLog && tick - r.lastLog >= 1000) {
@@ -696,8 +804,24 @@ void CpTick() {                              // game thread, every module tick (
     }
     if (done) {
         r.lastKey = r.n - 1;
+        g_cpFov.held = g_cpFov.on;           // 0.23.69: the last key's FOV stays until photo mode is left
         CpEnd("end of the path - the camera stays at the last key (photo.off = back)");
     }
+}
+// 0.23.69 (TMB2, CAM5b): live 2026-12-12 02:54 campath.play in photo mode with the world paused gave 0 ticks in 13.7 s -
+// gameTick runs only when the game clock moves. pollTick runs on every PadHook poll without a clock step, on the game
+// thread like gameTick and the FreeCamera update 0x5f9770 (which still runs in the pause: pad.stick moved the camera
+// there), so the write needs no lock and the world stays paused (not time.pause 0). One tick per presented frame
+// (g_dpFrame; without Present at most every 100 ms) - the game polls several pads per frame (PERF3: no double work).
+void CamPollTick() {
+    if (!g_cpRun.on && !g_cpFov.held) return;
+    const LONG frame = g_dpFrame;
+    const DWORD now = GetTickCount();
+    if (frame == g_cpFrame && now - g_cpFrameAt < 100) return;
+    g_cpFrame = frame;
+    g_cpFrameAt = now;
+    if (g_cpRun.on) ++g_cpRun.pollTicks;
+    CpTick();
 }
 
 // ---- the items (all queued: game thread) ----
@@ -993,6 +1117,7 @@ bool RunCpPlay(const char *arg, char *o, size_t n) {
         return false;
     }
     if (g_cpRun.on) CpEnd("campath.play again");
+    if (g_cpFov.held) CpFovRestore("campath.play again");   // 0.23.69: a held FOV of the path before
     static CpRun r;
     memset(&r, 0, sizeof(r));
     r.loop = loop != 0.0f;
@@ -1027,10 +1152,13 @@ bool RunCpPlay(const char *arg, char *o, size_t n) {
     Log(1, "[CamPath] play %s: %d keys (%d in the run%s), path %.2f s at speed %.2f = %.2f s%s, ease %.2f s; photo mode %s; "
         "world %s; FOV %s (now %.3f); FreeCamera +0xd4 look-at 0x%08lx; key 1 at %.0f %.0f %.0f facing %.0f pitch %+.0f",
         r.name, g_cpN, r.n, r.loop ? ", loop" : "", r.total, r.speed, real, r.loop ? " per round" : "", r.ease, pm,
-        paused ? "paused (time.pause 0 lets it run)" : "runs", r.fovDriven ? "driven by the keys" : "the game's", r.fovBase,
+        paused ? "paused (the path ticks on the pad polls; time.pause 0 lets the world run)" : "runs",
+        !r.fovDriven ? "the game's" : g_cpFovOk ? "driven by the keys (camera data record + FreeCamera +0xb0)" :
+        "driven by the keys (FreeCamera +0xb0 only: FOV byte checks failed)", r.fovBase,
         lookAt, r.k[0].p[0], r.k[0].p[1], r.k[0].p[2], r.k[0].facing, r.k[0].pitch);
     Out(o, n, "campath.play %s: %d keys, %.1f s%s at speed %.2f; photo mode %s; world %s; campath.stop ends", r.name, g_cpN,
-        real, r.loop ? " per round, loop" : "", r.speed, pm, paused ? "paused (time.pause 0 lets it run)" : "runs");
+        real, r.loop ? " per round, loop" : "", r.speed, pm, paused ? "paused (the path runs anyway; time.pause 0 lets the "
+        "world run)" : "runs");
     return true;
 }
 bool RunCpStop(const char *, char *o, size_t n) {
@@ -1063,9 +1191,9 @@ void CpStateText(char *o, size_t n) {
     if (r.on) {
         LONG64 now = 0;
         QueryPerformanceCounter(reinterpret_cast<LARGE_INTEGER *>(&now));
-        Out(run, sizeof(run), "plays %s %.1f s (key %d of %d, speed %.2f, loop %d, %ld ticks)", r.name,
-            static_cast<double>(now - r.start) / static_cast<double>(r.freq), r.lastKey + 1, r.n, r.speed, r.loop ? 1 : 0,
-            r.ticks);
+        Out(run, sizeof(run), "plays %s %.1f s (key %d of %d, speed %.2f, loop %d, %ld ticks, %ld while the world stood)",
+            r.name, static_cast<double>(now - r.start) / static_cast<double>(r.freq), r.lastKey + 1, r.n, r.speed,
+            r.loop ? 1 : 0, r.ticks, r.pollTicks);
     }
     Out(o, n, "Path %s, core %s; %d key(s), %.1f s%s%s; %s; last: %s; Log %ld, EaseMs %ld", g_cpWhy, g_cpCoreWhy, g_cpN,
         CpPathSeconds(), g_cpName[0] ? ", path " : "", g_cpName, run, g_cpLast, g_cpLog, g_cpEaseMs);
@@ -1088,6 +1216,15 @@ void CpStart() {
     g_cpOk = true;
     Out(g_cpWhy, sizeof(g_cpWhy), "%d byte checks ok", static_cast<int>(_countof(kCpChecks)));
     Log(1, "0.23.68 module Camera: Path %s; [CamPath] Log %ld, EaseMs %ld", g_cpWhy, g_cpLog, g_cpEaseMs);
+    const CeCheck *bad = nullptr;            // 0.23.69 (TMB2): the FOV source of the update
+    for (const CeCheck &c : kCpFovChecks)
+        if (!bad && !HexBytesAt(c.at, c.hex)) bad = &c;
+    const char *getter = CpFovGetterForm();
+    g_cpFovOk = !bad && getter;
+    if (!g_cpFovOk) Log(0, "0.23.69 module Camera: [CamPath] FOV byte check 0x%08lx failed - FOV keys write FreeCamera +0xb0 "
+                           "only", bad ? bad->at : 0x0054df80UL);
+    else Log(1, "0.23.69 module Camera: Path FOV %d byte checks ok (camera data record +0x6c, %s); paths tick while the "
+                "world is paused (pollTick)", static_cast<int>(_countof(kCpFovChecks)) + 1, getter);
 }
 
 // ---- the module's callbacks: SceneEnd + Path ----
@@ -1102,6 +1239,12 @@ void CamStart() {
 void CamTick() {
     CeTick();
     CpTick();
+    g_cpFrame = g_dpFrame;                   // 0.23.69: CamPollTick skips the further polls of this frame
+    g_cpFrameAt = GetTickCount();
+}
+void CamShutdown() {                         // 0.23.69: DLL unload - a FOV record back (no log line), then SceneEnd's hook
+    CpFovRestore("unload", false);
+    CeShutdown();
 }
 bool CamItemWhy(const char *id, char *why, size_t n) {
     if (_strnicmp(id, "campath.", 8)) return CeItemWhy(id, why, n);
@@ -1219,7 +1362,8 @@ const TmModule kCameraModule = {
     kCameraItems, static_cast<int>(_countof(kCameraItems)),
     kCameraRows, static_cast<int>(_countof(kCameraRows)),
     kCameraHelp, static_cast<int>(_countof(kCameraHelp)),
-    CamReadOptions, CamStart, CamTick, CeShutdown, nullptr, CamItemWhy, CamModuleState,
+    CamReadOptions, CamStart, CamTick, CamShutdown, nullptr, CamItemWhy, CamModuleState,
+    nullptr, nullptr, CamPollTick,           // 0.23.69 (TMB2): pollTick - camera paths while the world is paused
 };
 TmRegistrar g_cameraRegistrar(kCameraModule);
 

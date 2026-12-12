@@ -2974,6 +2974,68 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.69 - TMB2: chapter.cp self-lock, scene-object checkpoints, camera paths while paused, story entry gate (2026-12-12)
+
+Built on 0.23.68 into the workspace folder `local_results/tmb2_1212/build` (not installed, not played). Workspace
+`docs\Befund-TMB2-1212.md` (sources: `docs\Befund-CHC1-1212.md`, `docs\Befund-CAM5-1212.md` + its live part,
+`docs\Befund-LBC1-1212.md` 2 T5), test list `docs\Testliste-TMB2-1212.md`.
+
+* **chapter.cp self-lock (CHC1)**: since 0.22.79 the end scene gate K holds the call at 0x6a1e12 in every session
+  (`B7SaveHook` -> `B7SaveGate`), and `chapter.cp` checked its 20 rows only at the first call, so the row 0x6a1e10 never
+  matched and the command refused in every session since 2026-12-03. `CcSaveSiteOk` accepts exactly two forms: the game's
+  `6a00 e8d952ebff` + `8b74243c 83c420` (0x6a1e17), or - only while `g_b7SaveOn` - `6a00 e8 <rel32>` with rel32 =
+  `&B7SaveGate - 0x6a1e17` computed at run time (the ASI's load address) and the same bytes at 0x6a1e17. Anything else
+  stays a refusal; the OK line names the form. The kCcChecks row is unchanged. New refusals: while the guard blocks
+  checkpoint saves (`g_b7SaveOn && g_b7NoSave && g_b7Guard`: B7SaveGate would skip chapter.cp's own save too, before the
+  backup), and for a target whose loaded instance is a `cinematic_object` (object word 0xc like a checkpoint).
+* **Scene-object checkpoints (CHC1 3.4 a)**: `cp.reload` (the item and its bar rows "Reload last checkpoint") reads the
+  save snapshot's record; when it is a scene object - the loaded instance is a `cinematic_object`, or (not loaded) the
+  id has the scene's played sticky `0:<id> key 5968` - **in another unit than Lara's** (the harmful case: 9611 after the
+  change to the ceremony room) it refuses; a scene object of Lara's own unit (11868: Lara stands at it) reloads with the
+  same text as a NOTE. The text names the scene (known DLC scenes and the two base-game
+  level changers by name), its played value **live** (sticky now; the reload puts back the snapshot's own value, not
+  readable here; 0 not played / 2 PlayCinematic started it / 1 Cine_End ran) and a `chapter.cp <Lara's unit> <id>`
+  target from the run-time checkpoint table. `cp.reload force` reloads anyway (log line). TruMenu's own callers
+  (chapter.cp, reward.reset, the costume reload) are unchanged. `chapter.cp` logs when it replaces a scene-object
+  record.
+* **Camera paths while the world is paused (CAM5b)**: live 2026-12-12 `campath.play` in photo mode with the world paused
+  gave 0 ticks - the module tick runs only when the game clock moves. New optional module callback `pollTick` (last field
+  of `TmModule`): PadHook calls it on every poll without a clock step (the `else` of its clock test). Module Camera's
+  `CamPollTick` runs `CpTick` once per presented frame (`g_dpFrame`; without Present at most every 100 ms; `CamTick`
+  marks its frame so a running world gets no second tick). Chosen over a Present tick because PadHook is the game
+  thread, the same one that runs the FreeCamera update 0x5f9770 (which still runs in the pause: `pad.stick` moved the
+  camera there) and the campath items - no lock, no torn vector; and over `time.pause 0` because a photo pause should
+  stay a pause. The end line counts the ticks "while the world stood".
+* **FOV keys where they last**: the FreeCamera update rewrites +0xb0 at its end from data (0x5f9847): record =
+  `[0xc36f28 + id*4] + 0x10` (0x54df80: entry set, byte +4 = 0), id = FreeCamera +0xd0 or, for -1 / no record,
+  `[[0xe7ee50] + 0x134]`; FOV = `[record + 0x6c]` degrees * pi / 180 (double at 0x843070). FOV-driven paths now write the
+  wanted degrees there too (and +0xb0 as before) and put the old value back at the end - after "end of the path" when
+  photo mode is left, so the last key's FOV stays for the shot; only when the table entry is unchanged and the record
+  still holds TruMenu's value. 4 new byte rows `kCpFovChecks` (0x5f981b .. 0x5f9844, 0x54df8b, 0x5d4080, 0x843070) plus the
+  getter head in one of two forms (`CpFovGetterForm`: the game's or the upstream id guard `dtpg` of the exe chain; the
+  read stops at id 0x8000 like that guard). Checks failed = FOV keys write +0xb0 only. The per-second line says
+  `(record held)`.
+* **[Story] entry line (BCS1b)**: LBC1 T5 read `9611:5968 = 2` 44 ms after StartCinematic and wrote "already played".
+  The gate is now read on every 100 ms test while Lara is outside (cached per watched trigger; only gated points read
+  stickies) and the line reports that value "before the entry (n ms earlier)", plus the value now when it differs. Value 2
+  = "the scene is starting / playing now": class 3523 f0 PlayCinematic sets 2, f10 sets 1 after "Cine_End event
+  starting" (script data, workspace `local_results\trv1e_1012\dis\dlc_yggdrasil_end_9611.txt` 0x0294 / 0x0928).
+* Module / plugin missing: `[Modules] Camera=0` = no pollTick either; `[Modules] Story=0` = no entry line; the
+  chapter.cp / cp.reload parts are core. Checker `check_tmb2` (and `check_cam5` accepts `CamShutdown`).
+
+### TO TEST 0.23.69
+
+| # | Test (our exe; workspace `docs\Testliste-TMB2-1212.md`) | expected |
+|---|---|---|
+| TMB2 T1 | start in a level | `0.23.69 module Camera: Path FOV 5 byte checks ok (camera data record +0x6c, the game's getter)`; `[Guard] checkpoint save gate on at 0x6a1e12 ... written` |
+| TMB2 T2 | ceremony room (test save), `menu chapter.cp dlc2_ceremony_room 11845` | `chapter.cp: 20 byte checks ok (... 0x6a1e10 (TruMenu's save gate B7SaveGate ...))`, `INSTANCE_Post(..., 0x196, 1) - records tracker / live / snapshot dlc2_ceremony_room 11845`, a save line with checkpoint 11845, no `autosave skipped ... at=checkpoint`, landing |
+| TMB2 T3 | `menu chapter.cp dlc2_ceremony_room 11868` | refused: `target 11868 is a scene object (cinematic_object, dlc2_ceremony_room 030_pod)` |
+| TMB2 T4 | after scene 11868 set its checkpoint: `menu cp.reload`; record 9611 with Lara in the ceremony room (test marks of 11.12.): `menu cp.reload`, then `menu cp.reload force` | 11868: reload with `NOTE: the last checkpoint (save snapshot) is the scene object 11868 in dlc2_ceremony_room (... loaded instance is a cinematic_object), played value 1 = played ... Lara's own unit ...`; 9611: refused `... scene object 9611 in dlc_yggdrasil_end (dlc_yggdrasil_end 020_ghoul (Natla) ...; not loaded, it has the scene's played value), played value 1 ... a reload brings Lara back ...; Lara is in another unit: chapter.cp dlc2_ceremony_room <id> ...`; force reloads (log `cp.reload force`) |
+| TMB2 T5 | machine room, `photo.on` (world paused), 3 keys, `menu campath.play` | per-second `[CamPath]` lines, shots at 0 / 2 / 4 s differ, `end (end of the path ...) ... ticks (n while the world stood)` with n > 100 |
+| TMB2 T6 | a key with `fov 30`, play paused | `[CamPath] FOV keys: camera data <id> (record ... +0x6c) 50.0 deg ...`; per-second `fov wanted 0.524 read 0.524 (record held)`; shot narrower; after `photo.off` `[CamPath] FOV: camera data <id> ... put back to 50.0 deg (photo mode left after the end of the path)` |
+| TMB2 T7 | fresh `level.start dlc_yggdrasil_end 0 nointro`, walk into trigger 10026 | `[Story] Lara entered trigger 10026 (D2 19, ...) in dlc_yggdrasil_end - before the entry (n ms earlier): gate open (...); now: gate closed: scene 9611 is starting / playing now (sticky int 9611:5968 = 2 ...)` |
+| TMB2 T8 | `[Modules] Camera=0` (restart), `menu campath.play` | `err module Camera off`, no `[CamPath]` line; chapter.cp / cp.reload unchanged |
+
 ## 0.23.68 - CAM5: own camera paths - module Camera sub-module Path (2026-12-12)
 
 Built on 0.23.67 into the workspace folder `local_results/cam5_1212/build` (not installed, not played). Workspace

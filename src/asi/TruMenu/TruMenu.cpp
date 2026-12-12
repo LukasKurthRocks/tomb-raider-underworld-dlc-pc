@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.68 (build CAM5 2026-12-12, own camera paths: module Camera sub-module Path - "
+const char *const kVersion = "TruMenu 0.23.69 (build TMB2 2026-12-12, chapter.cp self-lock fixed (the byte check of "
+    "0x6a1e10 accepts TruMenu's own B7SaveGate call; refused while the guard blocks checkpoint saves and for scene-object "
+    "targets); cp.reload and its bar rows refuse a scene-object checkpoint (cinematic_object: scene, live played value, a "
+    "chapter.cp target; cp.reload force); camera paths tick while the world is paused (module pollTick from PadHook, game "
+    "thread) and FOV keys write the camera data record the FreeCamera update reads (put back at the end); [Story] entry "
+    "line reports the gate from before the entry (sticky 2 = the scene starts now); before: "
+    "0.23.68 CAM5 2026-12-12, own camera paths: module Camera sub-module Path - "
     "campath.key / list / del / clear / save / load / play / stop / orbit, keys = position + look (free, Lara, an intro) + "
     "FOV + seconds, played on the photo mode's FreeCamera from the clock (centripetal Catmull-Rom, soft start / stop "
     "[CamPath] EaseMs), one [CamPath] line per start / end and per second ([CamPath] Log); before: "
@@ -2300,6 +2306,7 @@ void MdScriptLine(const char *line);
 extern volatile LONG g_mdArcs, g_mdArcN, g_mdTrailN;
 void InvincibleTick(); // 0.3 player.invincible: health = MaxHealth once per game frame
 void GsFrameTick();    // 0.23.1 (MOD1): [DLC2] DPad, [Hints], give lists, then the modules (Golden) - was GoldenTick
+void ModulesPollTick();   // 0.23.69 (TMB2): the modules' pollTick, PadHook polls without a game frame (section "0.23.1")
 void CheatsTick();     // 0.8 Cheats page: [Cheats] Persist restore, infinite ammo re-apply (game thread)
 void TmCheatsTick();   // 0.23.12 (TMS1): [CheatsKept] restore with KeepCheatsOnClose=1 (after SetLastAction's section)
 void TmLinksTick();    // 0.23.13 (ST2): the Item::atStart keys in the first level (after TmCheatsTick)
@@ -2919,6 +2926,7 @@ SnPerf g_snPerf = {};
 #define SafeGroundTick(...) PF_WRAP(SafeGroundTick, __VA_ARGS__)
 #define FallWatchTick(...) PF_WRAP(FallWatchTick, __VA_ARGS__)
 #define SvTick(...) PF_WRAP(SvTick, __VA_ARGS__)
+#define ModulesPollTick(...) PF_WRAP(ModulesPollTick, __VA_ARGS__)
 
 DWORD WINAPI PadHook(DWORD index, PadState *state) {
     if (t_padDepth > 0) {                     // re-entered through another plugin's wrapper: no second pass
@@ -3049,6 +3057,8 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         SafeGroundTick();                     // 0.8.1: player.unstuck ring
         FallWatchTick();                      // 0.22.24: fall watch lines / fall net (after the ring sample)
         SvTick();                             // 0.22.27: [Log] Save (cheap while off: one flag, the switch once a second)
+    } else {
+        ModulesPollTick();                    // 0.23.69 (TMB2): the clock stands (pause, photo mode) or a further poll
     }
     PF_PART("PadHook (rest)");
     t_pfMark = 0;
@@ -3129,6 +3139,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
 #undef SafeGroundTick
 #undef FallWatchTick
 #undef SvTick
+#undef ModulesPollTick
 
 FARPROC WINAPI GetProcHook(HMODULE module, LPCSTR name) {
     GetProcAddressFn original = g_getProcOriginal;
@@ -40078,17 +40089,36 @@ const ChCheck kCcChecks[] = {
     {0x005bf770, "8b0dd094db00 56 33f6 3931 57"},                                 // object list lookup
 };
 int g_ccChecked = 0;                         // 0 = not yet, 1 = ok, -1 = failed
+int __cdecl B7SaveGate(int arg);              // section "0.22.72 B7"
+extern volatile LONG g_b7NoSave, g_b7Guard;   // section "0.22.72 B7" (g_b7SaveOn: extern in section "0.22.79 M44e 1")
+// 0.23.69 (TMB2, workspace docs\Befund-CHC1-1212.md 2): 0x6a1e10 holds the game's SAVE_SaveGame(0) or, while B7SaveHook
+// holds it (end scene gate K, on by default since 0.22.79, or the guard), exactly TruMenu's call to B7SaveGate - the same
+// save through AsCheckpointSave (g_asOwnPost lets chapter.cp's own save through). Any other bytes stay a refusal.
+bool CcSaveSiteOk(const char **form) {
+    *form = "the game's call";
+    if (HexBytesAt(0x006a1e10, "6a00 e8d952ebff 8b74243c 83c420")) return true;
+    *form = "foreign bytes";
+    if (!g_b7SaveOn || !HexBytesAt(0x006a1e10, "6a00 e8") || !HexBytesAt(0x006a1e17, "8b74243c 83c420")) return false;
+    DWORD rel = 0;
+    if (!ReadDword(0x006a1e13, &rel) || rel != reinterpret_cast<DWORD>(&B7SaveGate) - 0x006a1e17) return false;
+    *form = "TruMenu's save gate B7SaveGate (end scene gate K / guard)";
+    return true;
+}
 bool CcOk() {
     if (!g_ccChecked) {
         int bad = 0;
-        for (const ChCheck &k : kCcChecks)
-            if (!HexBytesAt(k.at, k.hex)) {
-                ++bad;
-                Log(0, "0.22.69 chapter.cp: 0x%08lx does not match - Chapter from checkpoint stays off", k.at);
-            }
+        const char *form = "-";
+        for (const ChCheck &k : kCcChecks) {
+            const bool ok = k.at == 0x006a1e10 ? CcSaveSiteOk(&form) : HexBytesAt(k.at, k.hex);
+            if (ok) continue;
+            ++bad;
+            Log(0, "0.22.69 chapter.cp: 0x%08lx does not match%s%s - Chapter from checkpoint stays off", k.at,
+                k.at == 0x006a1e10 ? " (neither the game's call nor TruMenu's B7SaveGate call: " : "",
+                k.at == 0x006a1e10 ? (g_b7SaveOn ? "save gate on)" : "save gate off)") : "");
+        }
         g_ccChecked = bad ? -1 : 1;
         if (!bad) Log(1, "0.22.69 chapter.cp: 20 byte checks ok (records 0x555c08 / 0x70a593 / 0x556f32, placement 0x5d41df, "
-                         "handler 0x6a1c74 / 0x6a1e10, restart 0x5dad55 / 0x5de537, INSTANCE_Find 0x5b3950)");
+                         "handler 0x6a1c74 / 0x6a1e10 (%s), restart 0x5dad55 / 0x5de537, INSTANCE_Find 0x5b3950)", form);
     }
     return g_ccChecked > 0;
 }
@@ -40266,7 +40296,123 @@ void ValChapCp(char *o, size_t n) {
         g_cc.armed ? (de ? ", l\303\244uft" : ", running") : "", static_cast<int>(g_ccRuns), static_cast<int>(g_ccRefusals),
         g_ccLast[0] ? "; last: " : "", g_ccLast);
 }
+// ---- 0.23.69 (TMB2, workspace docs\Befund-CHC1-1212.md 3): checkpoints on scene objects ----
+// A cinematic_object (class 3523, a checkpointbase, object word 0xc like a checkpoint) posts 0x196(1) to itself at the end
+// of its scene when byte +153 = 1 - 45 of 62 scene objects do. After a level change (DLC 2 9611 -> dlc2_ceremony_room)
+// the record keeps naming the old unit: a death or cp.reload lands in front of the played scene (live 2026-12-11
+// 22:33:34). The played value is sticky int 0:<id> key 5968 (class 3523 m+64): 0 = not played, 2 = PlayCinematic (f0)
+// started the scene, 1 = its Cine_End event (f10) ran - script data of dlc_yggdrasil_end 9611, workspace
+// local_results\trv1e_1012\dis\dlc_yggdrasil_end_9611.txt at 0x0294 (set 2) / 0x0928 (set 1).
+struct CcScene { bool scene, loaded, haveV; LONG v; const char *how; };
+struct CcSceneKnown { DWORD id; const char *unit, *name; };
+const CcSceneKnown kCcSceneKnown[] = {       // Befund-CHC1 3.2: the DLC scene objects with +153 = 1 and the level changers
+    {10656, "dlc_level1_start", "010_intro"},
+    {9459, "dlc_treasureroom", "030_finale, end scene"},
+    {11291, "dlc_level2_start", "000_fight"},
+    {9611, "dlc_yggdrasil_end", "020_ghoul (Natla), then the level change to dlc2_ceremony_room"},
+    {11868, "dlc2_ceremony_room", "030_pod"},
+    {11869, "dlc2_ceremony_room", "040_podon"},
+    {12163, "dlc2_treasure_room_cine", "045_finale, end chain"},
+    {12164, "dlc2_treasure_room_cine", "050_crush, end scene"},
+    {2565, "l2_cliffclimb", "scene 110, then the level change to l3_caverns_start"},
+    {1387, "l6_ship_natla_room", "scene 270, then the level change to L7_thin_ice"},
+};
+void CcSceneName(DWORD id, char *o, size_t n) {
+    for (const CcSceneKnown &k : kCcSceneKnown)
+        if (k.id == id) { Out(o, n, "%s %s", k.unit, k.name); return; }
+    Out(o, n, "scene object %lu", id);
+}
+const char *CcPlayedWord(LONG v) {
+    if (v == 0) return "not played";
+    if (v == 2) return "playing: PlayCinematic set 2, its Cine_End has not run";
+    if (v == 1) return "played: its Cine_End ran";
+    return "unknown value";
+}
+// game thread: is the record id a scene object? A loaded instance named cinematic_object, or (not loaded) the id has the
+// scene's played sticky 0:<id> key 5968 - the live value (the save snapshot's own copy is not readable here)
+void CcSceneOf(DWORD id, CcScene *s) {
+    memset(s, 0, sizeof(*s));
+    s->how = "";
+    if (!id) return;
+    char obj[64], why[96], val[32];
+    AsRecordObject(id, obj, sizeof(obj));
+    s->loaded = obj[0] != 0;
+    StHit hits[3];
+    const int k = g_stOk ? StFind(0, id, 5968, hits, why, sizeof(why)) : -1;
+    if (k > 0 && hits[0].type == 0 && StValue(hits[0], val, sizeof(val))) {
+        s->haveV = true;
+        s->v = atol(val);
+    }
+    if (!_stricmp(obj, "cinematic_object")) {
+        s->scene = true;
+        s->how = "the loaded instance is a cinematic_object";
+        return;
+    }
+    if (s->loaded || !s->haveV) return;
+    s->scene = true;
+    s->how = "not loaded, it has the scene's played value";
+}
+// "chapter.cp <Lara's unit> <id>" with up to 3 checkpoints of Lara's unit from the run-time table, when it differs
+void CcSceneSuggest(const char *recUnit, char *o, size_t n) {
+    char lara[64] = "";
+    PosLaraUnit(lara, sizeof(lara));
+    const int u = UnitIndexOf(lara);
+    int idx[3];
+    const int k = u >= 0 ? CcRowsOf(u, idx, 3) : 0;
+    if (!lara[0] || !k) { Out(o, n, "chapter.cp <unit> <checkpoint> sets a real checkpoint"); return; }
+    char ids[48] = "";
+    size_t used = 0;
+    for (int i = 0; i < k; ++i)
+        LabelAdd(ids, sizeof(ids), &used, "%s%lu", i ? ", " : "", static_cast<DWORD>(g_ccRows[idx[i]].intro));
+    Out(o, n, "%s: chapter.cp %s %lu sets a real checkpoint (checkpoints of %s: %s)", _stricmp(lara, recUnit) ?
+        "Lara is in another unit" : "same unit", lara, static_cast<DWORD>(g_ccRows[idx[0]].intro), lara, ids);
+}
+// game thread: true + text when the save snapshot's record (what a death / cp.reload restores) is a scene object;
+// otherUnit = the record names another unit than Lara's (the harmful case: 9611 after the change to the ceremony room)
+bool CcSceneRecordNote(char *o, size_t n, bool *otherUnit) {
+    o[0] = 0;
+    *otherUnit = false;
+    CcRecord t, l, s;
+    CcReadAll(&t, &l, &s);
+    if (!s.ok) return false;
+    CcScene sc;
+    CcSceneOf(s.id, &sc);
+    if (!sc.scene) return false;
+    char lara[64] = "";
+    PosLaraUnit(lara, sizeof(lara));
+    *otherUnit = !lara[0] || _stricmp(lara, s.unit) != 0;
+    char scene[96], played[160], next[200];
+    CcSceneName(s.id, scene, sizeof(scene));
+    if (sc.haveV) Out(played, sizeof(played), "played value %ld = %s (live sticky 0:%lu key 5968 now; the reload puts back "
+                      "the save snapshot's value, TruMenu cannot read that one)", sc.v, CcPlayedWord(sc.v), s.id);
+    else Out(played, sizeof(played), "played value not readable (no sticky 0:%lu key 5968)", s.id);
+    CcSceneSuggest(s.unit, next, sizeof(next));
+    Out(o, n, "the last checkpoint (save snapshot) is the scene object %lu in %s (%s; %s), %s - %s; %s", s.id, s.unit, scene,
+        sc.how, played, *otherUnit ? "a reload brings Lara back to that unit, in front of that scene" :
+        "Lara's own unit: a reload lands at the scene object", next);
+    return true;
+}
 bool RunCpReload(const char *, char *o, size_t n);
+// 0.23.69 (TMB2): the item cp.reload and its bar rows ("Reload last checkpoint") - refused while the snapshot record is a
+// scene object in another unit than Lara's (the reload would bring her back in front of that scene; "cp.reload force"
+// reloads anyway); a scene object of Lara's own unit (e.g. 11868, Lara stands at it, +140 = 1) reloads with a note.
+// TruMenu's own callers (chapter.cp, reward.reset, the costume reload) call RunCpReload directly
+bool RunCpReloadItem(const char *arg, char *o, size_t n) {   // game thread
+    const bool force = arg && strstr(arg, "force") != nullptr;
+    char note[700];
+    bool other = false;
+    if (!InLevel() || !CcSceneRecordNote(note, sizeof(note), &other)) return RunCpReload(nullptr, o, n);
+    if (other && !force) {
+        Log(1, "0.23.69 cp.reload refused: %s - cp.reload force reloads anyway", note);
+        Out(o, n, "refused: %.560s - cp.reload force reloads anyway", note);
+        return false;
+    }
+    Log(1, "0.23.69 cp.reload %s: %s - reloading", force ? "force" : "note (scene object of Lara's unit)", note);
+    char ro[300];
+    const bool ok = RunCpReload(nullptr, ro, sizeof(ro));
+    Out(o, n, "%s - NOTE: %.400s", ro, note);
+    return ok;
+}
 bool RunSaveBackup(const char *arg, char *o, size_t n);
 bool RunChapCp(const char *arg, char *o, size_t n) {   // game thread
     char unit[64] = "", ids[16] = "";
@@ -40327,15 +40473,35 @@ bool RunChapCp(const char *arg, char *o, size_t n) {   // game thread
     const DWORD word = CcObjectWord(inst);
     const bool live = inst && (word == 0xb || word == 0xc) && instUnit == entryUnit;
     const truintro::CpScanRow *row = CcRow(unit, id);
+    char obj[64] = "";
+    if (inst) AsRecordObject(id, obj, sizeof(obj));
+    if (!_stricmp(obj, "cinematic_object")) {   // 0.23.69 (TMB2, CHC1 3.4 a): word 0xc like a checkpoint, but a scene
+        char de[260], en[260], scene[80];
+        CcSceneName(id, scene, sizeof(scene));
+        Out(de, sizeof(de), "abgelehnt: Ziel %lu ist ein Szenen-Objekt (cinematic_object, %s) - nimm einen Checkpoint der Unit", id, scene);
+        Out(en, sizeof(en), "target %lu is a scene object (cinematic_object, %s), not a checkpoint - take a checkpoint of the unit",
+            id, scene);
+        return CcRefuse(o, n, de, en);
+    }
     if (!live && !row)
         return CcRefuse(o, n, CcReady() ? "abgelehnt: kein Checkpoint dieser Unit (Spieldaten)" : "abgelehnt: Checkpoint-Liste noch nicht gelesen",
                         CcReady() ? "no checkpoint of this unit (game data)" : "the checkpoint list is not read yet and the "
                                     "checkpoint is not loaded");
+    // 0.23.69 (TMB2, CHC1 2.2): B7SaveGate skips SAVE_SaveGame for every post while a guard intervention blocks saving -
+    // also for ours; the "live" path would then leave tracker / live on the target and the snapshot not
+    if (g_b7SaveOn && g_b7NoSave && g_b7Guard)
+        return CcRefuse(o, n, "abgelehnt: Guard sperrt Checkpoint-Speichern (erst guard.save 1)",
+                        "the guard blocks checkpoint saves this session (guard.save 1 first)");
     char bo[300];
     if (!RunSaveBackup("kapitel", bo, sizeof(bo)))
         return CcRefuse(o, n, "abgelehnt: Sicherung fehlgeschlagen", "save.backup kapitel failed");
     CcRecord t0, l0, s0;
     CcReadAll(&t0, &l0, &s0);
+    char was[200] = "";                      // 0.23.69 (TMB2): the record it replaces, when that is a scene object
+    CcScene sc0;
+    CcSceneOf(s0.ok ? s0.id : 0, &sc0);
+    if (sc0.scene) Out(was, sizeof(was), "; replaces the scene-object record %s %lu (played value now %ld)", s0.unit, s0.id,
+                       sc0.haveV ? sc0.v : -1L);
     int mode = 0;
     if (live) {
         bool fault = false;
@@ -40399,9 +40565,9 @@ bool RunChapCp(const char *arg, char *o, size_t n) {   // game thread
     Out(g_ccLast, sizeof(g_ccLast), "%s %lu: %s, %s", unit, id, mode == 1 ? "0x196" : "record written",
         entry ? "in place" : "full reload");
     Log(1, "0.22.69 chapter.cp (src=%s) %s %lu: backup '%s'; %s; restart requested (%s); intro marks of the %s group kept at 1 "
-        "on the loading screen (%d table intros, %s)", ShotSource("chapter.cp"), unit, id, bo, mode == 1 ?
+        "on the loading screen (%d table intros, %s)%s", ShotSource("chapter.cp"), unit, id, bo, mode == 1 ?
         "the game's own set 0x196(1) + snapshot" : "record (unit, id) in the snapshot / live block / tracker", ro,
-        CcDlcName(dt), g_uiN, g_stOk ? "sticky store ok" : "sticky checks FAILED - no mark kept");
+        CcDlcName(dt), g_uiN, g_stOk ? "sticky store ok" : "sticky checks FAILED - no mark kept", was);
     Out(o, n, g_qbLang == 0 ? "Kapitel ab Checkpoint %s %lu: Sicherung, %s, Neustart" : "Chapter from checkpoint %s %lu: backup, %s, "
         "restart", unit, id, mode == 1 ? "0x196" : (g_qbLang == 0 ? "Datensatz" : "record"));
     return true;
@@ -51941,8 +52107,10 @@ const Item kItems[] = {
                              "without the fade within 10 s is reported", true, ValUnit, RunLevelKeep},
     {"cp.reload", "action", "0.22.58: reload the last checkpoint - the game's restart after a death without the death "
                             "([0xe7f0b8] |= 0x80000; main state 1, a player, no cutscene, no level change pending): in place "
-                            "when the checkpoint's unit is loaded, else a full reload; the log names which", true, ValCpReload,
-     RunCpReload},
+                            "when the checkpoint's unit is loaded, else a full reload; the log names which; 0.23.69 (TMB2): "
+                            "refused while the save snapshot's record is a scene object (cinematic_object: the reload lands "
+                            "in front of a played scene; the answer names the scene, its live played value and a chapter.cp "
+                            "target) - 'cp.reload force' reloads anyway", true, ValCpReload, RunCpReloadItem},
     {"chapter.unit", "action", "0.22.58 <unit>: a mid-chapter unit row of page Kapitel - backup, then level.keep <unit> (state "
                                "kept, default) or with [Chapter] UnitFresh=1 level.start <unit> 0 mark (new game data, the "
                                "loaded intro units' played marks kept at 1); main menu = the mission start", false, ValChapUnit,
@@ -51957,7 +52125,9 @@ const Item kItems[] = {
                              "restart onto that checkpoint (loaded: 0x196(1) to it; else the record (unit, id) into the "
                              "snapshot / live block / tracker), the restart bit as cp.reload, the level-start intro marks of "
                              "the group kept at 1 on the loading screen; refused across base game / DLC 1 / DLC 2, during "
-                             "the K1 guard, with the alternative record; experimental", true, ValChapCp, RunChapCp},
+                             "the K1 guard, with the alternative record; experimental; 0.23.69 (TMB2): the byte check of "
+                             "0x6a1e10 accepts TruMenu's own save gate call (B7SaveGate), refused while the guard blocks "
+                             "checkpoint saves and for a scene-object target (cinematic_object)", true, ValChapCp, RunChapCp},
     {"chapter.cplist", "info", "0.22.69: the checkpoint table read from the game data at run time (count per unit)", false,
      ValChapCpList, nullptr},
     {"costume.doppellive", "bool", "0.22.58: [Costume] DoppelLive - 0 (default) = outside DLC 2 the live switch to "
@@ -60071,7 +60241,8 @@ const QbHelp kQbHelp[] = {
     {"player.mark", "", "Merkt Laras Stelle f\303\274r 'Zum Punkt'|Remembers Lara's spot for 'Back to mark'"},
     {"player.recall", "", "Lara zur\303\274ck zur gemerkten Stelle|Lara back to the marked spot"},
     {"level.reload", "", "Unit-Anfang, Stand bleibt - rechts / X zweimal|Unit start, state kept - right / X twice"},
-    {"cp.reload", "", "Wie nach dem Tod: Checkpoint an Ort oder neu laden|As after a death: checkpoint in place or reload"},
+    {"cp.reload", "", "Wie nach dem Tod; Szenen-Checkpoint anderer Unit: force|As after a death; scene checkpoint elsewhere: "
+                      "force"},
     {"save.backup", "rettung", "Kopiert alle Spielst\303\244nde nach TruMenu.saves|Copies every save into TruMenu.saves"},
     {"save.backups", "", "Sicherungsordner, neueste zuerst|Backup folders, newest first"},
     {"save.restore", "", "Befehlszeile: Ordnername aus der Liste, A zweimal|Command line: folder name from the list, A "
@@ -60696,6 +60867,12 @@ void ModulesGameTick() {
         g_tm[k].def->gameTick();
         PfPartMark(&g_tmPfSlot[k], g_tm[k].def->name, "module ");
     }
+}
+// 0.23.69 (TMB2): TmModule::pollTick - every PadHook poll whose game clock did not move (the world is paused: pause menu,
+// photo mode, time.pause; or a further pad poll of the same frame); game thread, the module decides whether it acts
+void ModulesPollTick() {
+    for (int k = 0; k < g_tmN; ++k)
+        if (g_tm[k].on && g_tm[k].def->pollTick) g_tm[k].def->pollTick();
 }
 // 0.23.53 (CS2): TmModule::beforeRestart / liveRepair (module Costume) - RunCpReload / B5AfterSwitch
 void ModulesBeforeRestart(const char *what) {

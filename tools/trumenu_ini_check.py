@@ -14621,7 +14621,7 @@ PERF2_TICKS = ('ChTick', 'SnTick', 'SoundFreezeTick', 'ShaderClockTick', 'NaTick
                'TmLinksTick', 'SetStartCheckTick', 'DsStartTick', 'SaveLoadTick', 'AiTick', 'SndMuteTick', 'SgTick',
                'TrbGameTick', 'ArTick', 'CsTick', 'CnTick', 'SrTick', 'GsTick', 'AwTick', 'CtTick', 'FtTick', 'AmTick',
                'LxTick', 'LsTick', 'LcTick', 'LdTick', 'AkTick', 'PhTick', 'AdmTick', 'NavTick', 'SafeGroundTick',
-               'FallWatchTick', 'SvTick')
+               'FallWatchTick', 'SvTick', 'ModulesPollTick')   # 0.23.69 (TMB2): ModulesPollTick
 
 
 def check_perf2():
@@ -15324,7 +15324,8 @@ def check_cam5():
             if c not in body: problems.append('TruMenu_Camera.cpp: %s must call %s' % (fn, c))
     if 'return CeItemWhy(id, why, n);' not in fn_body(cam, 'bool CamItemWhy('):
         problems.append('TruMenu_Camera.cpp: CamItemWhy must leave the other items to CeItemWhy')
-    if 'CamReadOptions, CamStart, CamTick, CeShutdown, nullptr, CamItemWhy, CamModuleState,' not in cam:
+    if 'CamReadOptions, CamStart, CamTick, CeShutdown, nullptr, CamItemWhy, CamModuleState,' not in cam and \
+            'CamReadOptions, CamStart, CamTick, CamShutdown, nullptr, CamItemWhy, CamModuleState,' not in cam:   # 0.23.69
         problems.append('TruMenu_Camera.cpp: kCameraModule must use the Cam* callbacks')
     if cam.count('WriteBytes(') != 2:
         problems.append('TruMenu_Camera.cpp: WriteBytes only for the f54 hook (2), Path writes game data through CpWrite')
@@ -15374,6 +15375,105 @@ def check_cam5():
             if 'CAM5 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.68 must name CAM5 T%d' % k)
     return problems, 'CAM5 (module Camera sub-module Path: campath.* keys / save / load / play / orbit on the FreeCamera, ' \
                      'time based, [CamPath] Log / EaseMs; README T1 - T8)'
+
+
+def check_tmb2():
+    """0.23.69 (TMB2, workspace docs/Befund-TMB2-1212.md; CHC1 / CAM5b / BCS1b).
+    1 kVersion starts with 0.23.69 TMB2 and keeps the 0.23.68 CAM5 part.
+    2 CHC1: CcSaveSiteOk accepts the game's bytes (with 0x6a1e17) or, only while g_b7SaveOn, push 0 + call with rel32 =
+      &B7SaveGate - 0x6a1e17; CcOk checks 0x6a1e10 through it; kCcChecks row 0x6a1e10 unchanged; RunChapCp refuses
+      while the guard blocks saves (before the backup) and for a cinematic_object target; item cp.reload runs
+      RunCpReloadItem (scene-object refusal, "force"), the internal callers keep RunCpReload.
+    3 CAM5b: TmModule::pollTick (last field), ModulesPollTick in PadHook's else branch of the game clock test; module
+      Camera sets CamPollTick (one tick per Present, CpTick), CamTick marks the frame; FOV: 4 kCpFovChecks rows, CpFovWrite
+      in CpTick for FOV-driven runs, CpFovRestore in CpEnd / CamShutdown / campath.play.
+    4 BCS1b: StWatch keeps a gate cache (StGateKeep on every test while Lara is outside), StEnterLine reports it;
+      StGateScene names the value 2 (PlayCinematic started the scene).
+    5 README section 0.23.69 with TO TEST TMB2 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.69 (build TMB2' not in ver and '0.23.69 TMB2 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.69 (build TMB2" or keep its part')
+    if '0.23.68 CAM5 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.68 CAM5 part')
+    folder = os.path.dirname(CPP)
+    raw = open(CPP, encoding='utf-8').read()
+    # 2 CHC1
+    site = fn_body(raw, 'bool CcSaveSiteOk(')
+    for need in ('HexBytesAt(0x006a1e10, "6a00 e8d952ebff 8b74243c 83c420")', 'if (!g_b7SaveOn ||',
+                 'HexBytesAt(0x006a1e17, "8b74243c 83c420")', 'reinterpret_cast<DWORD>(&B7SaveGate) - 0x006a1e17'):
+        if need not in site: problems.append('TruMenu.cpp: CcSaveSiteOk must hold %r' % need)
+    if 'k.at == 0x006a1e10 ? CcSaveSiteOk(&form) : HexBytesAt(k.at, k.hex)' not in fn_body(raw, 'bool CcOk('):
+        problems.append('TruMenu.cpp: CcOk must check 0x6a1e10 through CcSaveSiteOk')
+    if '{0x006a1e10, "6a00 e8d952ebff"},' not in raw:
+        problems.append('TruMenu.cpp: kCcChecks row 0x6a1e10 must stay as it was')
+    chap = fn_body(raw, 'bool RunChapCp(')
+    a, b = chap.find('if (g_b7SaveOn && g_b7NoSave && g_b7Guard)'), chap.find('RunSaveBackup("kapitel"')
+    if a < 0 or b < a: problems.append('TruMenu.cpp: RunChapCp must refuse while the guard blocks saves, before the backup')
+    if 'if (!_stricmp(obj, "cinematic_object"))' not in chap:
+        problems.append('TruMenu.cpp: RunChapCp must refuse a cinematic_object target')
+    if 'ValCpReload, RunCpReloadItem},' not in raw:
+        problems.append('TruMenu.cpp: item cp.reload must run RunCpReloadItem')
+    item = fn_body(raw, 'bool RunCpReloadItem(')
+    for need in ('CcSceneRecordNote(note, sizeof(note), &other)', '"force"', 'if (other && !force)',
+                 'return RunCpReload(nullptr, o, n);'):
+        if need not in item: problems.append('TruMenu.cpp: RunCpReloadItem must hold %r' % need)
+    scene = fn_body(raw, 'void CcSceneOf(')
+    for need in ('"cinematic_object"', 'StFind(0, id, 5968, hits, why, sizeof(why))'):
+        if need not in scene: problems.append('TruMenu.cpp: CcSceneOf must hold %r' % need)
+    # 3 CAM5b + FOV
+    header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    tm = header[header.find('struct TmModule {'):]
+    tm = tm[:tm.find('};')]
+    if 'void (*pollTick)();' not in tm or tm.find('void (*pollTick)();') < tm.find('bool (*liveRepair)('):
+        problems.append('TruMenu_Module.h: TmModule must end with void (*pollTick)(); after liveRepair')
+    pad = fn_body(raw, 'DWORD WINAPI PadHook(')
+    if '} else {\n        ModulesPollTick();' not in pad:
+        problems.append('TruMenu.cpp: PadHook must call ModulesPollTick when the game clock did not move')
+    if 'g_tm[k].def->pollTick()' not in fn_body(raw, 'void ModulesPollTick('):
+        problems.append('TruMenu.cpp: ModulesPollTick must call every module\'s pollTick')
+    cam = open(os.path.join(folder, 'TruMenu_Camera.cpp'), encoding='utf-8').read()
+    if 'nullptr, nullptr, CamPollTick,' not in cam:
+        problems.append('TruMenu_Camera.cpp: kCameraModule must set pollTick = CamPollTick')
+    poll = fn_body(cam, 'void CamPollTick(')
+    for need in ('g_dpFrame', 'CpTick();', '++g_cpRun.pollTicks'):
+        if need not in poll: problems.append('TruMenu_Camera.cpp: CamPollTick must hold %r' % need)
+    if 'g_cpFrame = g_dpFrame;' not in fn_body(cam, 'void CamTick('):
+        problems.append('TruMenu_Camera.cpp: CamTick must mark the frame for CamPollTick')
+    for need in ('{0x005f981b, "8b86d0000000 83f8ff 740d 50 e85447f5ff 83c404 85c0 7514 e848a8fdff 8b8034010000 50 '
+                 'e83c47f5ff 83c404"}', '{0x0054df8b, "85c0 740a 80780400 7504 83c010 c3"}',
+                 '{0x005d4080, "a150eee700 c3"}', '{0x00843070, "000000a046df913f"}'):
+        if need not in cam: problems.append('TruMenu_Camera.cpp: kCpFovChecks row %s missing' % need[:14])
+    getter = fn_body(cam, 'const char *CpFovGetterForm(')
+    for need in ('HexBytesAt(0x0054df80, "8b442404 8b0485286fc300")', 'HexBytesAt(0x0054df80, "e97b4ccf00")'):
+        if need not in getter: problems.append('TruMenu_Camera.cpp: CpFovGetterForm must hold %r' % need)
+    if 'id >= 0x8000 ||' not in fn_body(cam, 'DWORD CpTuneRec('):
+        problems.append('TruMenu_Camera.cpp: CpTuneRec must stop at id 0x8000 like the upstream guard')
+    if 'if (r.fovDriven) CpFovWrite(q.fov);' not in fn_body(cam, 'void CpTick('):
+        problems.append('TruMenu_Camera.cpp: CpTick must write the FOV record for FOV-driven runs')
+    for fn in ('void CpEnd(', 'void CamShutdown(', 'bool RunCpPlay('):
+        if 'CpFovRestore(' not in fn_body(cam, fn): problems.append('TruMenu_Camera.cpp: %s must put the FOV record back' % fn)
+    # 4 BCS1b
+    story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
+    if 'struct StWatch { TmTrig t; bool in, gateHave; DWORD gateAt; char gate[400]; };' not in story:
+        problems.append('TruMenu_Story.cpp: StWatch must keep the gate cache')
+    tick = fn_body(story, 'void StWatchTick(')
+    a, b = tick.find('if (in && !w.in) StEnterLine(w, now);'), tick.find('if (!in) StGateKeep(w, now);')
+    if a < 0 or b < a: problems.append('TruMenu_Story.cpp: StWatchTick must report first, then cache while outside')
+    if 'v[kSgScene] == 2' not in fn_body(story, 'int StGateScene('):
+        problems.append('TruMenu_Story.cpp: StGateScene must name the value 2 (scene starting)')
+    # 5 README
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.69 - TMB2' not in readme or '\n### TO TEST 0.23.69' not in readme:
+        problems.append('README.md: section "## 0.23.69 - TMB2 ..." with "### TO TEST 0.23.69" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.69', '\n## ')
+        for k in range(1, 9):
+            if 'TMB2 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.69 must name TMB2 T%d' % k)
+    return problems, 'TMB2 (chapter.cp: 0x6a1e10 game call or our B7SaveGate call, guard / scene-object refusals; ' \
+                     'cp.reload scene-object refusal + force; campath pollTick while paused, FOV record; [Story] gate ' \
+                     'from before the entry; README T1 - T8)'
 
 
 def section(src, start, end):
@@ -17483,6 +17583,10 @@ def main(argv):
     for p in cproblemscam5: print('QCAM5 %s' % p)
     if not cproblemscam5: print('ok: 0.23.68 %s' % csummarycam5)
     problems += cproblemscam5
+    cproblemstmb2, csummarytmb2 = check_tmb2()   # 0.23.69 (TMB2)
+    for p in cproblemstmb2: print('QTMB2 %s' % p)
+    if not cproblemstmb2: print('ok: 0.23.69 %s' % csummarytmb2)
+    problems += cproblemstmb2
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
