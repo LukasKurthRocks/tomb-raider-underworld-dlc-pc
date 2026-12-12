@@ -2327,6 +2327,204 @@ def qf_problems(fixes, items, rows):
     return out
 
 
+# ---- 0.23.77 (CAM6) module Camera: sub-module Rides (skip the game's camera rides) and Path's spiral / shake ----
+# Models of RdTick (TruMenu_Camera.cpp), CpSpiralHead / RunCpSpiral's keys and CpShake, each tied to the source by the
+# lines it re-implements; plus the format checks (pdaformat strict on TruMenu_Camera.cpp, the campath.save fprintf).
+class RdModel:
+    """RdTick: cam = (vtable, state, sent, self) of the current camera; reveal = (running, own vt 61) or None"""
+    SPLINE = 0x008556b4
+
+    def __init__(self):
+        self.phase, self.decided, self.seen, self.skip_at, self.lines, self.writes = 0, False, 0, 0, [], 0
+        self.cam = None
+
+    def tick(self, now, cam, reveal, want=True, end_vt=60):
+        if self.phase == 2:
+            running = reveal[0] if reveal else 0
+            back = cam[0] != self.SPLINE
+            if running == 0 and back:
+                self.lines.append(('skipped', now - self.skip_at))
+                self.phase = 0
+            elif now - self.skip_at >= 5000:
+                self.lines.append(('not confirmed', now - self.skip_at))
+                self.phase = 0
+            return
+        vt, state, sent, self_end = cam
+        ride = vt == self.SPLINE and not sent and state in (1, 2)
+        if not ride:
+            self.phase = 0
+            if vt != self.SPLINE: self.decided = False
+            return
+        if not want:
+            self.phase = 0
+            return
+        if self.phase == 1:
+            if now - self.seen >= 150:
+                if reveal and reveal[0] == 1:
+                    self.writes += 1
+                    self.phase, self.skip_at = 2, now
+                    self.lines.append(('skipping', now - self.seen))
+                else:
+                    self.phase = 0
+            return
+        if self.decided: return
+        self.decided = True
+        if self_end: why = 'ends itself'
+        elif end_vt != 60: why = 'end vt'
+        elif not reveal or reveal[0] != 1: why = 'no reveal'
+        elif reveal[1]: why = 'own vt 61'
+        else: why = ''
+        if why:
+            self.lines.append(('left alone', why))
+            return
+        self.phase, self.seen = 1, now
+
+
+def cam6_spiral_keys(r0, r1, h0, h1, turns, seconds, a0=0.0, kmax=64):
+    """RunCpSpiral's offsets: [(x, y, z, sec)] around the centre"""
+    import math
+    sweep = turns * 360.0
+    step = max(30.0, abs(sweep) / (kmax - 1))
+    steps = int(min(kmax - 1, max(4.0, math.ceil(abs(sweep) / step))))
+    out = []
+    for i in range(steps + 1):
+        fr = i / steps
+        ang = math.radians(a0 + sweep * fr)
+        r = r0 + (r1 - r0) * fr
+        out.append((r * math.sin(ang), r * math.cos(ang), h0 + (h1 - h0) * fr, seconds / steps))
+    return out
+
+
+def cam6_head(num, lara, intro_exists):
+    """CpSpiralHead: leading numbers naming the target (0 lara, 1 intro, 3 x y z, -1 no valid shape)"""
+    nn = len(num)
+    if lara: return 0 if nn in (6, 8) else -1
+    if nn == 7: return 1
+    if nn == 11: return 3
+    if nn != 9: return -1
+    return 1 if num[0] > 0 and num[0] == int(num[0]) and intro_exists(int(num[0])) else 3
+
+
+CAM6_SHAKE = ((0.6, 1.0, 0.0, 0.4, 2.31, 1.3), (0.6, 1.17, 2.1, 0.4, 2.73, 0.4), (0.6, 1.41, 4.2, 0.4, 3.07, 2.9),
+              (0.7, 0.93, 0.7, 0.3, 2.11, 3.3), (0.7, 1.29, 5.1, 0.3, 2.57, 1.9))
+
+
+def cam6_shake(u, amp, hz):
+    import math
+    w = 2 * math.pi * hz * u
+    v = [a * math.sin(f1 * w + p1) + b * math.sin(f2 * w + p2) for a, f1, p1, b, f2, p2 in CAM6_SHAKE]
+    return (amp * v[0], amp * v[1], amp * 0.6 * v[2], amp * 0.05 * v[3], amp * 0.05 * v[4])
+
+
+def check_cam6():
+    import math, os, re
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'asi', 'TruMenu')
+    src = open(os.path.join(folder, 'TruMenu_Camera.cpp'), encoding='utf-8').read()
+    cases = []
+    # 1 the source lines the models stand for
+    need = ('return !sent && (*state == 1 || *state == 2);', 'kRdDelayMs = 150, kRdConfirmMs = 5000;',
+            'if (!RdStateWrite(cur + kRdState, 3)) {', 'else if (RdVtCount(r.so, 61) > 1)',
+            'g_rd.hook = RdVtCount(r.so, 64) > 1;', 'if (!cur || !ReadDword(cur, &vt) || vt != kRdSplineVt) g_rdDecided = false;',
+            'const bool back = ReadDword(kCeCurCam, &cur) && cur && ReadDword(cur, &vt) && vt != kRdSplineVt;',
+            'stepDeg = fmaxf(30.0f, fabsf(sweep) / static_cast<float>(kCpMax - 1));', 'OptInt(ini, "CamRides", "SkipRides")')
+    miss = [n for n in need if n not in src]
+    cases.append(('TruMenu_Camera.cpp holds the %d modelled lines%s' % (len(need), '' if not miss else ' - missing: ' +
+                  ' | '.join(miss)), not miss))
+    body = src[src.index('void CpShake('):]
+    body = body[:body.index('\n}\n')]
+    coef = [float(x) for x in re.findall(r'(\d+\.\d+)f', body)]
+    x, y, z, yaw, pitch = CAM6_SHAKE                 # x is written sinf(w) (factor 1, phase 0), z carries amp * 0.6
+    model = [x[0], x[3], x[4], x[5]] + list(y) + [0.6] + list(z) + list(yaw) + list(pitch)
+    cases.append(('CpShake: the %d constants of the source = the model (2 pi, sin terms per axis / angle)' % len(coef),
+                  coef == [6.2831853] + model))
+    # 2 ride skip: the normal case, the left-alone cases, a new activation of the same camera, the timeout
+    S = RdModel.SPLINE
+    m = RdModel()
+    m.tick(0, (S, 1, 0, 0), (1, False))
+    m.tick(100, (S, 1, 0, 0), (1, False))
+    m.tick(160, (S, 1, 0, 0), (1, False))
+    m.tick(200, (S, 3, 0, 0), (1, False))            # the write took: player state 3, f5 not yet run
+    m.tick(260, (0x855e00, 0, 0, 0), (0, False))     # f8: +41 0, the gameplay camera back
+    cases.append(('ride: written 160 ms after the camera came (once), confirmed 100 ms later: %s, %d write' %
+                  (m.lines, m.writes), m.writes == 1 and m.lines == [('skipping', 160), ('skipped', 100)]))
+    for name, cam, rev, vtend, why in (('ends itself (+0x1a1)', (S, 1, 0, 1), (1, False), 60, 'ends itself'),
+                                       ('no reveal with +41 = 1', (S, 1, 0, 0), None, 60, 'no reveal'),
+                                       ('own vt 61 (key events)', (S, 1, 0, 0), (1, True), 60, 'own vt 61'),
+                                       ('[0x105b814] not 60', (S, 1, 0, 0), (1, False), 59, 'end vt')):
+        m = RdModel()
+        for t in (0, 200, 400, 2000):
+            m.tick(t, cam, rev, end_vt=vtend)
+        cases.append(('ride left alone - %s: one line, no write' % name,
+                      m.writes == 0 and m.lines == [('left alone', why)]))
+    m = RdModel()
+    for t, cam in ((0, (S, 1, 0, 0)), (200, (S, 1, 0, 0)), (300, (S, 3, 1, 0)), (400, (0x855e00, 0, 0, 0)),
+                   (1000, (S, 1, 0, 0)), (1200, (S, 1, 0, 0))):
+        m.tick(t, cam, (1, False), want=(t >= 1000))
+    cases.append(('switch on later, the same camera object for the next ride: decided again, written: %s' % m.lines,
+                  m.writes == 1 and m.lines == [('skipping', 200)]))
+    m = RdModel()
+    for t in (0, 200, 1000, 5199, 5200):
+        m.tick(t, (S, 3, 1, 0), (1, False)) if t > 200 else m.tick(t, (S, 1, 0, 0), (1, False))
+    cases.append(('end path not seen within 5 s: one "NOT confirmed" line at %s ms' % [l[1] for l in m.lines[1:]],
+                  m.lines[1:] == [('not confirmed', 5000)]))
+    m = RdModel()
+    for t in (0, 200, 400):
+        m.tick(t, (S, 1, 0, 0), (1, False), want=False)
+    cases.append(('switch off: nothing written, no line', m.writes == 0 and not m.lines))
+    # 3 spiral keys
+    k = cam6_spiral_keys(2500, 1800, -2500, 600, 1.5, 20)
+    first, last = k[0], k[-1]
+    cases.append(('spiral 1.5 turns: %d keys (one per 30 deg), r 2500 -> %.0f, h %+.0f -> %+.0f, %.1f s' %
+                  (len(k), math.hypot(last[0], last[1]), first[2], last[2], sum(x[3] for x in k[1:])),
+                  len(k) == 19 and abs(math.hypot(last[0], last[1]) - 1800) < 0.01 and first[2] == -2500 and
+                  abs(last[2] - 600) < 0.01 and abs(sum(x[3] for x in k[1:]) - 20) < 1e-6 and
+                  abs(math.atan2(last[0], last[1]) - math.atan2(first[0], first[1]) - math.pi) < 1e-6))
+    k = cam6_spiral_keys(1000, 1000, 0, 0, 10, 60)
+    cases.append(('spiral 10 turns: %d keys (64 at most), step %.1f deg' % (len(k), 3600.0 / (len(k) - 1)),
+                  len(k) == 64 and abs(3600.0 / 63 - 3600.0 / (len(k) - 1)) < 1e-6))
+    k = cam6_spiral_keys(800, 800, 0, 0, -0.1, 5)
+    cases.append(('spiral 0.1 turn the other way: %d keys (4 steps at least), last angle %.1f deg' %
+                  (len(k), math.degrees(math.atan2(k[-1][0], k[-1][1]))),
+                  len(k) == 5 and abs(math.degrees(math.atan2(k[-1][0], k[-1][1])) + 36.0) < 1e-6))
+    ex = lambda i: i == 11688
+    shapes = ((([11688, 2500, 1800, -2500, 600, 1.5, 20], False), 1), (([1, 2, 3, 2500, 1800, 0, 1, 1, 20], False), 3),
+              (([11688, 2500, 1800, 0, 1, 1, 20, 50, 30], False), 1), (([5, 2500, 1800, 0, 1, 1, 20, 50, 30], False), 3),
+              (([-2363.5, 1052, -22119, 2500, 1800, 0, 1, 1, 20, 50, 30], False), 3),
+              (([2500, 1800, -2500, 600, 1.5, 20], True), 0), (([2500, 1800, -2500, 600, 1.5, 20, 50, 35], True), 0),
+              (([2500, 1800, -2500, 600, 1.5], True), -1), (([1, 2, 3, 4, 5, 6, 7, 8], False), -1))
+    bad = [(a, want, cam6_head(a[0], a[1], ex)) for a, want in shapes if cam6_head(a[0], a[1], ex) != want]
+    cases.append(('spiral target by the numbers: 7 intro, 11 x y z, 9 = intro + fov when the instance exists, else x y z, '
+                  'lara 6 / 8 (%d shapes, %d wrong)' % (len(shapes), len(bad)), not bad))
+    # 4 shake: the same wobble for the same path time, bounded, nothing at amp 0
+    a, b = cam6_shake(3.25, 20, 6), cam6_shake(3.25, 20, 6)
+    peak = max(max(abs(x) for x in cam6_shake(t / 200.0, 20, 6)[:3]) for t in range(4000))
+    ang = max(max(abs(x) for x in cam6_shake(t / 200.0, 20, 6)[3:]) for t in range(4000))
+    cases.append(('shake 20 at 6 Hz: same path time = same offsets, position <= 20 (%.2f), angles <= 1 deg (%.3f), amp 0 '
+                  '= none' % (peak, ang), a == b and peak <= 20.0001 and ang <= 1.0001 and peak > 15 and
+                  cam6_shake(1.0, 0, 6) == (0.0, 0.0, 0.0, 0.0, 0.0)))
+    # 5 formats: every Out / Log of TruMenu_Camera.cpp exact (pdaformat), the campath.save line, the load's sscanf_s
+    calls = pf_calls(src)
+    off = [c for c in calls if c[2] != c[3]]
+    cases.append(('pdaformat TruMenu_Camera.cpp: every Out / Log with a literal format has as many arguments as '
+                  'placeholders (%d calls, %d differ%s)' % (len(calls), len(off), ''.join('; line %d %s %d / %d' % c[:4]
+                                                                                       for c in off[:4])),
+                  len(calls) >= 140 and not off))
+    fp = []
+    for mm in re.finditer(r'fprintf\(', src):
+        args = c_call_args(src, mm.end() - 1)
+        fmt = c_literal(args[1]) if args and len(args) > 1 else None
+        if fmt is not None: fp.append((pf_needed(fmt), len(args) - 2))
+    cases.append(('campath.save: fprintf placeholders = arguments %s' % fp, fp and all(x == y for x, y in fp)))
+    sc = re.search(r'sscanf_s\(f\[12\], "([^"]*)", ([^;]*)\) == 6', src)
+    sc_ok = bool(sc) and pf_needed(sc.group(1)) == 6 and sc.group(2).count(',') + 1 == 7   # %11s takes buffer + size
+    cases.append(('campath.load: the anchor field sscanf_s reads 6 values into 7 arguments (%s with its size)', sc_ok))
+    good = True
+    for name, ok in cases:
+        print('cam6: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 def check_quickfix():
     import json, os, re
     here = os.path.dirname(os.path.abspath(__file__))
@@ -5361,6 +5559,7 @@ def main():
                check_pdaunify(),                                                      # 0.23.74 (PD5)
                check_pdaformat(),                                                     # 0.23.75 (PD5b)
                check_quickfix(),                                                      # 0.23.76 (BCS2a)
+               check_cam6(),                                                          # 0.23.77 (CAM6)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

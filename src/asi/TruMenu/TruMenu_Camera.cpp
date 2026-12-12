@@ -26,7 +26,13 @@
 // thread at the first game frame after the byte checks, put back at the unload when they are still ours.
 // Second sub-module (CAM5, TruMenu 0.23.68):
 //   Path - own camera paths on the photo mode's FreeCamera: campath.key / list / del / clear / save / load / play / stop /
-//          orbit, [CamPath] Log / EaseMs (section "sub-module Path" below).
+//          orbit, [CamPath] Log / EaseMs (section "sub-module Path" below). 0.23.77 (CAM6): campath.spiral (a helix
+//          around Lara / an intro / a point, keys relative to a moving target), shake per key (campath.key ... shake,
+//          campath.shake), campath.play ... world (the world runs).
+// Third sub-module (CAM6, TruMenu 0.23.77):
+//   Rides - the game's own camera rides (reveal_object 3586 with an autosplinecamera): [CamRides] SkipRides /
+//           cam.skiprides ends a ride at once through the game's own end path, cam.rides lists the loaded rides
+//           (section "sub-module Rides" below).
 #include "TruMenu_Module.h"
 #include <string.h>
 #include <stdio.h>
@@ -419,14 +425,24 @@ bool g_cpFovOk = false;
 struct CpFov { bool on, held; DWORD id, entry, rec; float orig, last; };
 CpFov g_cpFov = {};                           // game thread
 const float kCpDeg = 57.29578f, kCpKeySec = 3.0f, kCpLookZ = 100.0f;
-enum CpLook { kCpFree = 0, kCpLara, kCpIntro };
-const char *const kCpLookName[] = {"free", "lara", "intro"};
+// 0.23.77 (CAM6): kCpPoint = a fixed point (CpKey::at, campath.spiral x y z)
+enum CpLook { kCpFree = 0, kCpLara, kCpIntro, kCpPoint };
+const char *const kCpLookName[] = {"free", "lara", "intro", "point"};
+// 0.23.77 (CAM6): the shake of a key (campath.key ... shake <amp> [hz], campath.shake): deterministic wobble from the path
+// time on top of the curve - position amp units, yaw / pitch amp * kCpShakeDeg degrees (amp 20 = 1 deg)
+const float kCpShakeHz = 6.0f, kCpShakeDeg = 0.05f, kCpShakeMax = 500.0f;
 struct CpKey {
     float p[3], facing, pitch, lookZ, fov, sec, shift[3];   // fov in radians (0 = none); sec = seconds from the key before
     int look;
     LONG intro;
     bool shiftOk;
     char label[24], unit[48];
+    // 0.23.77 (CAM6): anchor = kCpLara / kCpIntro: p is an offset from the anchor read every tick (x / y from the
+    // instance of intro "around" when set, z from the anchor) - a path that follows a moving target (campath.spiral);
+    // at = the point of a kCpPoint look; shake / shakeHz = the key's wobble (0 = none)
+    int anchor;
+    LONG anchorIntro, around;
+    float at[3], shake, shakeHz;
 };
 const int kCpMax = 64;
 CpKey g_cpKeys[kCpMax];                       // game thread (every campath item is queued)
@@ -447,6 +463,10 @@ struct CpRun {
     LONG ticks, pollTicks;                    // pollTicks (0.23.69): the ticks from pollTick (world paused)
     DWORD player, lastLog, instAt, inst[kCpMax];
     char name[40];
+    // 0.23.77 (CAM6): a path relative to a moving target (key 1's anchor): read every tick, instances once a second
+    bool anchored, anchorSeen;
+    float anchorNow[3];
+    DWORD anchorInst, aroundInst;
 };
 CpRun g_cpRun = {};
 LONG g_cpFrame = -1;                          // 0.23.69 (TMB2): Present number of the last tick (gameTick or pollTick)
@@ -522,6 +542,8 @@ bool CpTarget(const CpKey &k, DWORD inst, float *t, bool lookup = false) {
         if (!inst && lookup) inst = TmIntroInst(k.intro);
         if (!inst || !ReadDword(inst + 0x58, &intro) || static_cast<LONG>(intro) != k.intro || !CpRead3(inst + 0x20, t))
             return false;
+    } else if (k.look == kCpPoint) {
+        memcpy(t, k.at, 12);
     } else {
         return false;
     }
@@ -529,12 +551,45 @@ bool CpTarget(const CpKey &k, DWORD inst, float *t, bool lookup = false) {
     return true;
 }
 bool CpSameTarget(const CpKey &a, const CpKey &b) {
-    return a.look != kCpFree && a.look == b.look && (a.look == kCpLara || a.intro == b.intro);
+    if (a.look == kCpFree || a.look != b.look) return false;
+    if (a.look == kCpPoint) return !memcmp(a.at, b.at, 12);
+    return a.look == kCpLara || a.intro == b.intro;
 }
 void CpLookText(const CpKey &k, char *o, size_t n) {
     if (k.look == kCpLara) Out(o, n, "lara %+.0f", k.lookZ);
     else if (k.look == kCpIntro) Out(o, n, "intro %ld %+.0f", k.intro, k.lookZ);
+    else if (k.look == kCpPoint) Out(o, n, "point %.0f %.0f %.0f %+.0f", k.at[0], k.at[1], k.at[2], k.lookZ);
     else Out(o, n, "free");
+}
+// 0.23.77 (CAM6): an instance position by intro (inst = the run's cached instance; lookup = walk the list when it is 0)
+bool CpIntroPos(LONG intro, DWORD *inst, float *p, bool lookup) {
+    DWORD id = 0;
+    if (!*inst && lookup) *inst = TmIntroInst(intro);
+    return *inst && ReadDword(*inst + 0x58, &id) && static_cast<LONG>(id) == intro && CpRead3(*inst + 0x20, p);
+}
+// the anchor point now: x / y from the "around" instance when set, else from the anchor; z from the anchor (Lara or an
+// intro's instance); false = not readable (the caller keeps its last value)
+bool CpAnchorRead(const CpKey &k, DWORD *instA, DWORD *instB, float *a, bool lookup) {
+    if (k.anchor == kCpLara) {
+        if (!TmLaraPos(a)) return false;
+    } else if (k.anchor == kCpIntro) {
+        if (!CpIntroPos(k.anchorIntro, instA, a, lookup)) return false;
+    } else {
+        return false;
+    }
+    if (!k.around) return true;
+    float c[3];
+    if (!CpIntroPos(k.around, instB, c, lookup)) return false;
+    a[0] = c[0];
+    a[1] = c[1];
+    return true;
+}
+void CpAnchorText(const CpKey &k, char *o, size_t n) {
+    if (!k.anchor) { Out(o, n, "-"); return; }
+    char around[32] = "";
+    if (k.around) Out(around, sizeof(around), " around %ld", k.around);
+    if (k.anchor == kCpLara) Out(o, n, "lara%s", around);
+    else Out(o, n, "intro %ld%s", k.anchorIntro, around);
 }
 bool CpNumber(const char *s, float *v) {
     char *end = nullptr;
@@ -592,24 +647,42 @@ float CpCr1(float a0, float a1, float a2, float a3, float s) {   // uniform Catm
                    (3.0f * a1 - a0 - 3.0f * a2 + a3) * s3);
 }
 int CpIdx(const CpRun &r, int i) { return r.loop ? ((i % r.n) + r.n) % r.n : i; }
+// a key's world position now (0.23.77: an anchored path adds the anchor of this tick)
+void CpKeyPos(const CpRun &r, int j, float *p) {
+    for (int c = 0; c < 3; ++c) p[c] = r.k[j].p[c] + (r.anchored ? r.anchorNow[c] : 0.0f);
+}
 // a key's position; outside an open path the mirrored neighbour (no overshoot at the ends)
 void CpPoint(const CpRun &r, int i, float *p) {
     if (r.loop || (i >= 0 && i < r.n)) {
-        memcpy(p, r.k[CpIdx(r, i)].p, 12);
+        CpKeyPos(r, CpIdx(r, i), p);
         return;
     }
     const int a = i < 0 ? 0 : r.n - 1, b = i < 0 ? 1 : r.n - 2;
-    for (int c = 0; c < 3; ++c) p[c] = 2.0f * r.k[a].p[c] - r.k[b].p[c];
+    float pa[3], pb[3];
+    CpKeyPos(r, a, pa);
+    CpKeyPos(r, b, pb);
+    for (int c = 0; c < 3; ++c) p[c] = 2.0f * pa[c] - pb[c];
 }
 // a key's yaw / pitch now: a target key looks from its own position at the target
 void CpKeyAngles(const CpRun &r, int i, float *facing, float *pitch) {
     if (!r.loop) i = i < 0 ? 0 : (i >= r.n ? r.n - 1 : i);
     const int j = CpIdx(r, i);
     const CpKey &k = r.k[j];
-    float t[3];
+    float t[3], p[3];
     *facing = k.facing;
     *pitch = k.pitch;
-    if (CpTarget(k, r.inst[j], t)) CpAnglesTo(k.p, t, facing, pitch);
+    CpKeyPos(r, j, p);
+    if (CpTarget(k, r.inst[j], t)) CpAnglesTo(p, t, facing, pitch);
+}
+// 0.23.77 (CAM6): the shake at path time u - a sum of sines per axis with fixed, unrelated frequency ratios and phases
+// (the same wobble at every play of the path, no random numbers); position amp units, yaw / pitch amp * kCpShakeDeg
+void CpShake(float u, float amp, float hz, float *p, float *facing, float *pitch) {
+    const float w = 6.2831853f * hz * u;
+    p[0] += amp * (0.6f * sinf(w) + 0.4f * sinf(2.31f * w + 1.3f));
+    p[1] += amp * (0.6f * sinf(1.17f * w + 2.1f) + 0.4f * sinf(2.73f * w + 0.4f));
+    p[2] += amp * 0.6f * (0.6f * sinf(1.41f * w + 4.2f) + 0.4f * sinf(3.07f * w + 2.9f));
+    *facing += amp * kCpShakeDeg * (0.7f * sinf(0.93f * w + 0.7f) + 0.3f * sinf(2.11f * w + 3.3f));
+    *pitch += amp * kCpShakeDeg * (0.7f * sinf(1.29f * w + 5.1f) + 0.3f * sinf(2.57f * w + 1.9f));
 }
 // path time from the run's time: soft start / stop over r.ease path seconds (a loop eases in only); done = past the end
 float CpWarp(const CpRun &r, float tau, bool *done) {
@@ -654,6 +727,11 @@ CpPose CpPoseAt(const CpRun &r, float u) {
         live.lookZ = a.lookZ + (b.lookZ - a.lookZ) * q.s;
         float t[3];
         if (CpTarget(live, r.inst[q.from], t)) CpAnglesTo(q.p, t, &q.facing, &q.pitch);
+    }
+    const float amp = a.shake + (b.shake - a.shake) * q.s;   // 0.23.77 (CAM6): shake on top, ramped between the keys
+    if (amp > 0.0f) {
+        const float ha = a.shakeHz > 0.0f ? a.shakeHz : kCpShakeHz, hb = b.shakeHz > 0.0f ? b.shakeHz : kCpShakeHz;
+        CpShake(u, amp, ha + (hb - ha) * q.s, q.p, &q.facing, &q.pitch);
     }
     q.facing = fmodf(q.facing, 360.0f);
     if (q.facing < 0.0f) q.facing += 360.0f;
@@ -798,6 +876,19 @@ void CpRefreshTargets(CpRun &r) {             // the intro instances once a seco
     if (r.instAt && now - r.instAt < 1000) return;
     r.instAt = now;
     for (int i = 0; i < r.n; ++i) r.inst[i] = r.k[i].look == kCpIntro ? TmIntroInst(r.k[i].intro) : 0;
+    if (!r.anchored) return;                  // 0.23.77 (CAM6): the anchor / "around" instances
+    r.anchorInst = r.k[0].anchor == kCpIntro ? TmIntroInst(r.k[0].anchorIntro) : 0;
+    r.aroundInst = r.k[0].around ? TmIntroInst(r.k[0].around) : 0;
+}
+// 0.23.77 (CAM6): the anchor of this tick; false = never read yet (the run ends), a later miss keeps the last value
+bool CpAnchorTick(CpRun &r) {
+    if (!r.anchored) return true;
+    float a[3];
+    if (CpAnchorRead(r.k[0], &r.anchorInst, &r.aroundInst, a, false) && CpFinite(a, 3)) {
+        memcpy(r.anchorNow, a, 12);
+        r.anchorSeen = true;
+    }
+    return r.anchorSeen;
 }
 void CpSecondLine(const CpRun &r, double el, float u, const CpPose &q) {
     float cam[3] = {}, f = 0.0f, p = 0.0f;
@@ -809,8 +900,10 @@ void CpSecondLine(const CpRun &r, double el, float u, const CpPose &q) {
     if (r.fovDriven) Out(fov, sizeof(fov), ", fov wanted %.3f read %.3f%s", q.fov, CpFovNow(), g_cpFov.on &&
                          CpFloatAt(g_cpFov.rec + 0x6c, &recDeg) ? (recDeg == g_cpFov.last ? " (record held)" :
                          " (record changed by the game)") : " (record not written)");
-    Log(1, "[CamPath] %.1f s (path %.2f of %.2f s): key %d -> %d (%.2f), wanted %.0f %.0f %.0f facing %.0f pitch %+.0f%s; %s",
-        el, u, r.total, q.from + 1, q.to + 1, q.s, q.p[0], q.p[1], q.p[2], q.facing, q.pitch, fov, camText);
+    char anchor[64] = "";                    // 0.23.77 (CAM6): the moving target (e.g. Lara on the rising column)
+    if (r.anchored) Out(anchor, sizeof(anchor), "; anchor %.0f %.0f %.0f", r.anchorNow[0], r.anchorNow[1], r.anchorNow[2]);
+    Log(1, "[CamPath] %.1f s (path %.2f of %.2f s): key %d -> %d (%.2f), wanted %.0f %.0f %.0f facing %.0f pitch %+.0f%s; %s%s",
+        el, u, r.total, q.from + 1, q.to + 1, q.s, q.p[0], q.p[1], q.p[2], q.facing, q.pitch, fov, camText, anchor);
 }
 void CpTick() {                              // game thread: gameTick (PadHook, game frame) or pollTick (world paused)
     CpRun &r = g_cpRun;
@@ -827,6 +920,7 @@ void CpTick() {                              // game thread: gameTick (PadHook, 
     r.prev = now;
     ++r.ticks;
     CpRefreshTargets(r);
+    if (!CpAnchorTick(r)) { CpEnd("the path's anchor (Lara / the intro's instance) is not readable"); return; }
     const double el = static_cast<double>(now - r.start) / static_cast<double>(r.freq);
     bool done = false;
     const float u = CpWarp(r, static_cast<float>(el) * r.speed, &done);
@@ -865,6 +959,35 @@ void CamPollTick() {
 }
 
 // ---- the items (all queued: game thread) ----
+// 0.23.77 (CAM6): "shake <amp> [hz]" at tok[*i] (the word "shake"); *i ends on the last word used; false = no amplitude
+bool CpShakeArgs(char **tok, int t, int *i, float *amp, float *hz) {
+    float v = 0.0f;
+    if (*i + 1 >= t || !CpNumber(tok[*i + 1], &v) || v < 0.0f || v > kCpShakeMax) return false;
+    *amp = v;
+    *hz = 0.0f;
+    ++*i;
+    if (*i + 1 < t && CpNumber(tok[*i + 1], &v) && v >= 0.1f && v <= 30.0f) {
+        *hz = v;
+        ++*i;
+    }
+    return true;
+}
+// 0.23.77 (CAM6): a key added to an anchored path (campath.spiral) becomes an offset from the anchor now
+bool CpKeyToAnchor(CpKey *k, char *o, size_t n) {
+    const CpKey &first = g_cpKeys[0];
+    DWORD ia = 0, ib = 0;
+    float a[3];
+    if (!CpAnchorRead(first, &ia, &ib, a, true)) {
+        Out(o, n, "refused: the path follows a target that is not readable now (campath.clear starts a free path)");
+        return false;
+    }
+    for (int c = 0; c < 3; ++c) k->p[c] -= a[c];
+    k->anchor = first.anchor;
+    k->anchorIntro = first.anchorIntro;
+    k->around = first.around;
+    k->shiftOk = false;                      // an offset needs no unit shift
+    return true;
+}
 bool RunCpKey(const char *arg, char *o, size_t n) {
     if (!CpNeedOk(o, n)) return false;
     if (g_cpN >= kCpMax) { Out(o, n, "refused: %d keys already (campath.del / campath.clear)", kCpMax); return false; }
@@ -889,6 +1012,8 @@ bool RunCpKey(const char *arg, char *o, size_t n) {
         } else if (!_stricmp(tok[i], "fov") && i + 1 < t && CpNumber(tok[i + 1], &v) && v >= 5.0f && v <= 150.0f) {
             k.fov = v / kCpDeg;
             ++i;
+        } else if (!_stricmp(tok[i], "shake") && i + 1 < t && CpShakeArgs(tok, t, &i, &k.shake, &k.shakeHz)) {
+            // 0.23.77 (CAM6): shake <amp> [hz] (the hz right after the amp)
         } else if (!secSet && CpNumber(tok[i], &v) && v >= 0.05f && v <= 600.0f) {
             k.sec = v;
             secSet = true;
@@ -896,7 +1021,7 @@ bool RunCpKey(const char *arg, char *o, size_t n) {
             CpCleanName(tok[i], k.label, sizeof(k.label));
         } else {
             Out(o, n, "usage: campath.key [seconds 0.05 .. 600] [name] [free | lara [z] | intro <id> [z]] [fov <deg 5 .. 150>] "
-                "(at '%s')", tok[i]);
+                "[shake <amp 0 .. %.0f> [hz]] (at '%s')", kCpShakeMax, tok[i]);
             return false;
         }
     }
@@ -912,15 +1037,19 @@ bool RunCpKey(const char *arg, char *o, size_t n) {
     }
     TmLaraUnit(k.unit, sizeof(k.unit));
     k.shiftOk = TmUnitShift(k.unit, k.shift);
+    if (g_cpN && g_cpKeys[0].anchor && !CpKeyToAnchor(&k, o, n)) return false;   // 0.23.77: an anchored path stays one
     if (g_cpRun.on) CpEnd("keys changed (campath.key)");
     g_cpKeys[g_cpN++] = k;
     char look[48];
     CpLookText(k, look, sizeof(look));
     char fov[24] = "-";
     if (k.fov > 0.0f) Out(fov, sizeof(fov), "%.0f deg", k.fov * kCpDeg);
-    Log(1, "[CamPath] key %d%s%s: %.1f %.1f %.1f facing %.1f pitch %.1f (%s), look %s, %.2f s after the key before, fov %s, "
-        "unit %s%s", g_cpN, k.label[0] ? " " : "", k.label, k.p[0], k.p[1], k.p[2], k.facing, k.pitch, src, look, k.sec, fov,
-        k.unit[0] ? k.unit : "-", k.shiftOk ? "" : " (shift not read)");
+    char anchor[48];
+    CpAnchorText(k, anchor, sizeof(anchor));
+    Log(1, "[CamPath] key %d%s%s: %.1f %.1f %.1f%s facing %.1f pitch %.1f (%s), look %s, %.2f s after the key before, fov %s, "
+        "shake %.0f (%.1f Hz), anchor %s, unit %s%s", g_cpN, k.label[0] ? " " : "", k.label, k.p[0], k.p[1], k.p[2],
+        k.anchor ? " (offset)" : "", k.facing, k.pitch, src, look, k.sec, fov, k.shake, k.shakeHz > 0.0f ? k.shakeHz :
+        kCpShakeHz, anchor, k.unit[0] ? k.unit : "-", k.shiftOk || k.anchor ? "" : " (shift not read)");
     char when[32] = "first key";
     if (g_cpN > 1) Out(when, sizeof(when), "%.2f s after key %d", k.sec, g_cpN - 1);
     Out(o, n, "campath.key %d%s%s: %.0f %.0f %.0f facing %.0f pitch %+.0f (%s), look %s, %s, fov %s; path %d keys, %.1f s "
@@ -933,11 +1062,12 @@ void CpListText(char *o, size_t n) {
         g_cpN ? ":" : " (campath.key)");
     for (int i = 0; i < g_cpN; ++i) {
         const CpKey &k = g_cpKeys[i];
-        char look[48], fov[24] = "", part[200];
+        char look[48], fov[24] = "", shake[24] = "", part[220];
         CpLookText(k, look, sizeof(look));
         if (k.fov > 0.0f) Out(fov, sizeof(fov), " fov %.0f", k.fov * kCpDeg);
-        Out(part, sizeof(part), " %d%s%s %.0f %.0f %.0f f%.0f p%+.0f %s%s +%.1fs;", i + 1, k.label[0] ? " " : "", k.label,
-            k.p[0], k.p[1], k.p[2], k.facing, k.pitch, look, fov, i ? k.sec : 0.0f);
+        if (k.shake > 0.0f) Out(shake, sizeof(shake), " shake %.0f", k.shake);   // 0.23.77 (CAM6)
+        Out(part, sizeof(part), " %d%s%s %s%.0f %.0f %.0f f%.0f p%+.0f %s%s%s +%.1fs;", i + 1, k.label[0] ? " " : "", k.label,
+            k.anchor ? "rel " : "", k.p[0], k.p[1], k.p[2], k.facing, k.pitch, look, fov, shake, i ? k.sec : 0.0f);
         strncat_s(o, n, part, _TRUNCATE);
     }
 }
@@ -971,8 +1101,11 @@ bool RunCpDel(const char *arg, char *o, size_t n) {
 }
 void CpFile(char *o, size_t n) { TmGameFile("TruMenu.campaths.txt", o, n); }
 // name|key|unit|x y z|facing pitch|look|intro|lookz|fov|sec|shift x y z|label (one line per key)
-const char kCpHeader[] = "# TruMenu camera paths (0.23.68 campath.save): name|key|unit|x y z|facing pitch|look free/lara/intro|"
-                         "intro|look z|fov rad (0 = none)|seconds from the key before|unit shift P|label\n";
+// 0.23.77 (CAM6): two more fields (older lines without them load as before): anchor (- / lara / intro, its intro, the
+// "around" intro, the point of a "point" look) and shake (amplitude, Hz; 0 = none / the default 6 Hz)
+const char kCpHeader[] = "# TruMenu camera paths (0.23.68 campath.save, 0.23.77 anchor + shake): name|key|unit|x y z|facing "
+                         "pitch|look free/lara/intro/point|intro|look z|fov rad (0 = none)|seconds from the key before|unit "
+                         "shift P|label|anchor -/lara/intro, its intro, around intro, point x y z|shake amp hz\n";
 bool CpLineName(const char *line, const char *name) {
     const char *bar = strchr(line, '|');
     const size_t len = strlen(name);
@@ -1002,10 +1135,12 @@ bool RunCpSave(const char *arg, char *o, size_t n) {
     }
     for (int i = 0; i < g_cpN; ++i) {
         const CpKey &k = g_cpKeys[i];
-        fprintf(out, "%s|%d|%s|%.2f %.2f %.2f|%.3f %.3f|%s|%ld|%.1f|%.4f|%.3f|%.3f %.3f %.3f|%s\n", name, i + 1,
+        fprintf(out, "%s|%d|%s|%.2f %.2f %.2f|%.3f %.3f|%s|%ld|%.1f|%.4f|%.3f|%.3f %.3f %.3f|%s|%s %ld %ld %.2f %.2f %.2f|"
+                "%.2f %.2f\n", name, i + 1,
                 k.unit[0] ? k.unit : "-", k.p[0], k.p[1], k.p[2], k.facing, k.pitch, kCpLookName[k.look], k.intro, k.lookZ,
                 k.fov, k.sec, k.shiftOk ? k.shift[0] : 0.0f, k.shiftOk ? k.shift[1] : 0.0f, k.shiftOk ? k.shift[2] : 0.0f,
-                k.label[0] ? k.label : "-");
+                k.label[0] ? k.label : "-", k.anchor == kCpLara ? "lara" : k.anchor == kCpIntro ? "intro" : "-",
+                k.anchorIntro, k.around, k.at[0], k.at[1], k.at[2], k.shake, k.shakeHz);
     }
     const bool ok = fclose(out) == 0 && MoveFileExA(tmp, path, MOVEFILE_REPLACE_EXISTING) != 0;
     if (!ok) { Out(o, n, "cannot replace %s (error %lu)", path, GetLastError()); return false; }
@@ -1016,10 +1151,33 @@ bool RunCpSave(const char *arg, char *o, size_t n) {
         replaced ? ", the older path of this name replaced" : "");
     return true;
 }
+// 0.23.77 (CAM6): the anchor and shake fields (13, 14) when the line has them
+void CpParseExtra(char **f, int c, CpKey *k) {
+    if (c >= 13) {
+        char kind[12] = "";
+        long intro = 0, around = 0;
+        float a[3] = {};
+        if (sscanf_s(f[12], "%11s %ld %ld %f %f %f", kind, static_cast<unsigned>(sizeof(kind)), &intro, &around, &a[0], &a[1],
+                     &a[2]) == 6 && CpFinite(a, 3)) {
+            k->anchor = !_stricmp(kind, "lara") ? kCpLara : !_stricmp(kind, "intro") ? kCpIntro : kCpFree;
+            k->anchorIntro = intro;
+            k->around = around;
+            memcpy(k->at, a, 12);
+        }
+    }
+    if (c >= 14) {
+        float s[2] = {};
+        if (sscanf_s(f[13], "%f %f", &s[0], &s[1]) == 2 && CpFinite(s, 2)) {
+            k->shake = fmaxf(0.0f, fminf(kCpShakeMax, s[0]));
+            k->shakeHz = s[1] >= 0.1f && s[1] <= 30.0f ? s[1] : 0.0f;
+        }
+    }
+    if (k->anchor) k->shiftOk = false;
+}
 bool CpParseLine(char *line, CpKey *k) {
-    char *context = nullptr, *f[13] = {};
+    char *context = nullptr, *f[15] = {};
     int c = 0;
-    for (char *t = strtok_s(line, "|\r\n", &context); t && c < 13; t = strtok_s(nullptr, "|\r\n", &context)) f[c++] = t;
+    for (char *t = strtok_s(line, "|\r\n", &context); t && c < 15; t = strtok_s(nullptr, "|\r\n", &context)) f[c++] = t;
     if (c < 12) return false;
     memset(k, 0, sizeof(*k));
     float fp[2] = {};
@@ -1028,13 +1186,15 @@ bool CpParseLine(char *line, CpKey *k) {
     k->facing = fp[0];
     k->pitch = fp[1];
     strncpy_s(k->unit, sizeof(k->unit), strcmp(f[2], "-") ? f[2] : "", _TRUNCATE);
-    k->look = !_stricmp(f[5], "lara") ? kCpLara : !_stricmp(f[5], "intro") ? kCpIntro : kCpFree;
+    k->look = !_stricmp(f[5], "lara") ? kCpLara : !_stricmp(f[5], "intro") ? kCpIntro : !_stricmp(f[5], "point") ? kCpPoint :
+              kCpFree;
     k->intro = atol(f[6]);
     k->lookZ = static_cast<float>(atof(f[7]));
     k->fov = static_cast<float>(atof(f[8]));
     k->sec = fmaxf(0.05f, static_cast<float>(atof(f[9])));
     k->shiftOk = sscanf_s(f[10], "%f %f %f", &k->shift[0], &k->shift[1], &k->shift[2]) == 3 && k->unit[0];
     if (c >= 12 && strcmp(f[11], "-")) strncpy_s(k->label, sizeof(k->label), f[11], _TRUNCATE);
+    CpParseExtra(f, c, k);
     return CpFinite(k->p, 3);
 }
 bool RunCpLoad(const char *arg, char *o, size_t n) {
@@ -1113,10 +1273,164 @@ bool RunCpOrbit(const char *arg, char *o, size_t n) {
         "look z %+.0f) - campath.play [speed] [loop]", intro, g_cpN, c[0], c[1], c[2], v[1], v[2], v[4], a0, v[3], v[5]);
     return true;
 }
+// ---- 0.23.77 (CAM6): campath.spiral - a helix of keys around a target (workspace docs\Befund-CAM6-1212.md 2) ----
+// campath.spiral <lara | intro | x y z> <r0> <r1> <h0> <h1> <turns> <seconds> [fov0 fov1] [look <z>] [around <intro>]
+//   [shake <amp> [hz]]: one key per 30 deg (more turns: wider steps, at most 64 keys), radius r0 -> r1, height h0 -> h1
+//   above the target, from the angle the camera has now (seen from the centre), every key looking at the target + look z
+//   (Lara / an intro: 100, a point: 0). Lara / an intro = the keys are offsets from the target, read every tick while the
+//   path plays (Lara on the rising machine column: the helix rises with her); "around <intro>" takes the centre's x / y
+//   from that instance (the column's axis) while height and look stay on the target. A point = absolute keys.
+// The numbers decide the target: 7 = intro, 11 = x y z (both + fov0 fov1 = 9 / 13 is not possible: 9 = an intro with
+// fov when an instance with that id exists, else x y z). Replaces the keys like campath.orbit.
+int CpSpiralNumbers(char **tok, int t, float *num, int max, bool *lara, float *lookZ, bool *lookSet, LONG *around,
+                    float *shake, float *shakeHz) {
+    int nn = 0;
+    for (int i = 0; i < t; ++i) {
+        float v = 0.0f;
+        if (i == 0 && !_stricmp(tok[i], "lara")) {
+            *lara = true;
+        } else if (!_stricmp(tok[i], "look") && i + 1 < t && CpNumber(tok[i + 1], &v)) {
+            *lookZ = v;
+            *lookSet = true;
+            ++i;
+        } else if (!_stricmp(tok[i], "around") && i + 1 < t && CpNumber(tok[i + 1], &v) && v > 0.0f) {
+            *around = static_cast<LONG>(v);
+            ++i;
+        } else if (!_stricmp(tok[i], "shake")) {
+            if (!CpShakeArgs(tok, t, &i, shake, shakeHz)) return -1;
+        } else if (nn < max && CpNumber(tok[i], &v)) {
+            num[nn++] = v;
+        } else {
+            return -1;
+        }
+    }
+    return nn;
+}
+// how many leading numbers name the target: 0 = lara, 1 = an intro, 3 = x y z; -1 = no valid shape
+int CpSpiralHead(const float *num, int nn, bool lara) {
+    if (lara) return nn == 6 || nn == 8 ? 0 : -1;
+    if (nn == 7) return 1;
+    if (nn == 11) return 3;
+    if (nn != 9) return -1;
+    const bool introLike = num[0] > 0.0f && num[0] == floorf(num[0]) && num[0] < 2147483647.0f;
+    return introLike && TmIntroInst(static_cast<LONG>(num[0])) ? 1 : 3;
+}
+void CpSpiralUsage(char *o, size_t n) {
+    Out(o, n, "usage: campath.spiral <lara | intro | x y z> <r0> <r1> <h0> <h1> <turns 0.1 .. 20, - = the other way> "
+        "<seconds 1 .. 600> [fov0 fov1] [look <z>] [around <intro>] [shake <amp> [hz]] (replaces the keys)");
+}
+bool RunCpSpiral(const char *arg, char *o, size_t n) {
+    if (!CpNeedOk(o, n)) return false;
+    char buf[240], *tok[24];
+    const int t = CpSplit(arg, buf, sizeof(buf), tok, 24);
+    float num[11] = {}, lookZ = kCpLookZ, shake = 0.0f, shakeHz = 0.0f;
+    bool lara = false, lookSet = false;
+    LONG around = 0;
+    const int nn = CpSpiralNumbers(tok, t, num, 11, &lara, &lookZ, &lookSet, &around, &shake, &shakeHz);
+    const int head = nn < 0 ? -1 : CpSpiralHead(num, nn, lara);
+    if (head < 0) { CpSpiralUsage(o, n); return false; }
+    const float *v = num + head;             // r0 r1 h0 h1 turns seconds [fov0 fov1]
+    const bool fovs = nn - head == 8;
+    if (v[0] < 10.0f || v[0] > 100000.0f || v[1] < 10.0f || v[1] > 100000.0f || fabsf(v[4]) < 0.1f || fabsf(v[4]) > 20.0f ||
+        v[5] < 1.0f || v[5] > 600.0f || (fovs && (v[6] < 5.0f || v[6] > 150.0f || v[7] < 5.0f || v[7] > 150.0f))) {
+        CpSpiralUsage(o, n);
+        return false;
+    }
+    CpKey proto = {};
+    proto.anchor = lara ? kCpLara : head == 1 ? kCpIntro : kCpFree;
+    proto.anchorIntro = head == 1 ? static_cast<LONG>(num[0]) : 0;
+    proto.around = around;
+    proto.look = lara ? kCpLara : head == 1 ? kCpIntro : kCpPoint;
+    proto.intro = proto.anchorIntro;
+    proto.lookZ = lookSet ? lookZ : head == 3 ? 0.0f : kCpLookZ;
+    if (head == 3) memcpy(proto.at, num, 12);
+    proto.shake = shake;
+    proto.shakeHz = shakeHz;
+    float c[3], target[3];                   // the helix centre and the look target now
+    DWORD ia = 0, ib = 0;
+    bool ok = proto.anchor ? CpAnchorRead(proto, &ia, &ib, c, true) : true;
+    if (ok && !proto.anchor) {
+        memcpy(c, proto.at, 12);
+        float ac[3];
+        if (around) ok = CpIntroPos(around, &ib, ac, true);
+        if (ok && around) { c[0] = ac[0]; c[1] = ac[1]; }
+    }
+    if (!ok || !CpTarget(proto, ia, target, true)) {
+        Out(o, n, "refused: %s not found now", lara ? "Lara" : head == 1 ? "the intro's instance" : "the around intro's instance");
+        return false;
+    }
+    float cam[3], f = 0.0f, p = 0.0f, a0 = 0.0f;
+    if (TmCamRead(cam, &f, &p) && (fabsf(cam[0] - c[0]) > 1.0f || fabsf(cam[1] - c[1]) > 1.0f))
+        a0 = CpBearing(cam[0] - c[0], cam[1] - c[1]);   // start where the camera is now, seen from the centre
+    const float sweep = v[4] * 360.0f, stepDeg = fmaxf(30.0f, fabsf(sweep) / static_cast<float>(kCpMax - 1));
+    const int steps = static_cast<int>(fminf(static_cast<float>(kCpMax - 1), fmaxf(4.0f, ceilf(fabsf(sweep) / stepDeg))));
+    if (g_cpRun.on) CpEnd("keys changed (campath.spiral)");
+    char unit[48];
+    TmLaraUnit(unit, sizeof(unit));
+    g_cpN = 0;
+    for (int i = 0; i <= steps; ++i) {
+        const float fr = static_cast<float>(i) / static_cast<float>(steps), ang = (a0 + sweep * fr) / kCpDeg;
+        const float r = v[0] + (v[1] - v[0]) * fr, off[3] = {r * sinf(ang), r * cosf(ang), v[2] + (v[3] - v[2]) * fr};
+        CpKey k = proto;
+        float wp[3];                         // the key's world position now
+        for (int a = 0; a < 3; ++a) {
+            wp[a] = c[a] + off[a];
+            k.p[a] = proto.anchor ? off[a] : wp[a];
+        }
+        k.sec = v[5] / static_cast<float>(steps);
+        if (fovs) k.fov = (v[6] + (v[7] - v[6]) * fr) / kCpDeg;
+        CpAnglesTo(wp, target, &k.facing, &k.pitch);
+        strncpy_s(k.unit, sizeof(k.unit), unit, _TRUNCATE);
+        k.shiftOk = !proto.anchor && TmUnitShift(k.unit, k.shift);
+        Out(k.label, sizeof(k.label), "spiral%d", i + 1);
+        g_cpKeys[g_cpN++] = k;
+    }
+    char who[48];
+    CpAnchorText(proto, who, sizeof(who));
+    if (head == 3) Out(who, sizeof(who), "point %.0f %.0f %.0f%s", num[0], num[1], num[2], around ? " (around)" : "");
+    Out(g_cpName, sizeof(g_cpName), "spiral_%s", lara ? "lara" : head == 1 ? "intro" : "point");
+    Log(1, "[CamPath] spiral around %s: centre %.0f %.0f %.0f, radius %.0f -> %.0f, height %+.0f -> %+.0f, %.2f turns from %.0f "
+        "deg in %.1f s, look z %+.0f, fov %s, shake %.0f: %d keys (%s)", who, c[0], c[1], c[2], v[0], v[1], v[2], v[3], v[4],
+        a0, v[5], proto.lookZ, fovs ? "keyed" : "the game's", shake, g_cpN,
+        proto.anchor ? "offsets from the target, read every tick while it plays" : "absolute keys");
+    Out(o, n, "campath.spiral %s: %d keys, radius %.0f -> %.0f, height %+.0f -> %+.0f, %.2f turns, %.1f s%s%s - campath.play "
+        "[speed] [loop] [world]", who, g_cpN, v[0], v[1], v[2], v[3], v[4], v[5], fovs ? ", fov keyed" : "",
+        proto.anchor ? ", follows the target every tick" : "");
+    return true;
+}
+// 0.23.77 (CAM6): campath.shake <amp 0 .. 500> [hz]: the shake of every key (0 = off); campath.key ... shake sets one key
+bool RunCpShake(const char *arg, char *o, size_t n) {
+    char buf[64], *tok[4];
+    const int t = CpSplit(arg, buf, sizeof(buf), tok, 4);
+    float amp = 0.0f, hz = 0.0f;
+    char *words[5] = {const_cast<char *>("shake"), t > 0 ? tok[0] : nullptr, t > 1 ? tok[1] : nullptr};
+    int at = 0;
+    if (t < 1 || t > 2 || !CpShakeArgs(words, t + 1, &at, &amp, &hz) || at != t) {
+        Out(o, n, "usage: campath.shake <amp 0 .. %.0f units (20 = 1 deg wobble)> [hz 0.1 .. 30, %.0f]", kCpShakeMax, kCpShakeHz);
+        return false;
+    }
+    if (!g_cpN) { Out(o, n, "refused: no keys (campath.key, campath.spiral, campath.orbit)"); return false; }
+    for (int i = 0; i < g_cpN; ++i) {
+        g_cpKeys[i].shake = amp;
+        g_cpKeys[i].shakeHz = hz;
+    }
+    if (g_cpRun.on) CpEnd("keys changed (campath.shake)");
+    Log(1, "[CamPath] shake %.0f (%.1f Hz) on all %d keys", amp, hz > 0.0f ? hz : kCpShakeHz, g_cpN);
+    Out(o, n, "campath.shake %.0f (%.1f Hz) on %d keys: position +-%.0f units, yaw / pitch +-%.1f deg - campath.play", amp,
+        hz > 0.0f ? hz : kCpShakeHz, g_cpN, amp, amp * kCpShakeDeg);
+    return true;
+}
 // the run's keys: positions with the unit shift of now (pos.go's frame); false + o = a unit is not loaded
 bool CpRunKeys(CpRun &r, char *o, size_t n) {
     char lara[48];
     TmLaraUnit(lara, sizeof(lara));
+    r.anchored = g_cpKeys[0].anchor != 0;    // 0.23.77 (CAM6): every key relative to key 1's anchor, or none
+    for (int i = 1; i < g_cpN; ++i) {
+        const CpKey &k = g_cpKeys[i], &f = g_cpKeys[0];
+        if (k.anchor == f.anchor && k.anchorIntro == f.anchorIntro && k.around == f.around) continue;
+        Out(o, n, "refused: key %d follows another target than key 1 (one anchor per path; campath.list)", i + 1);
+        return false;
+    }
     for (int i = 0; i < g_cpN; ++i) {
         CpKey k = g_cpKeys[i];
         float now[3];
@@ -1148,12 +1462,18 @@ void CpRunTimes(CpRun &r) {
 bool RunCpPlay(const char *arg, char *o, size_t n) {
     if (!CpNeedOk(o, n)) return false;
     if (g_cpN < 2) { Out(o, n, "refused: %d key(s) - a path needs 2 (campath.key, campath.load, campath.orbit)", g_cpN); return false; }
-    char buf[64], *tok[4];
-    const int t = CpSplit(arg, buf, sizeof(buf), tok, 4);
+    char buf[64], *all[5], *tok[4];
+    const int ta = CpSplit(arg, buf, sizeof(buf), all, 5);
+    int t = 0;
+    bool world = false;                      // 0.23.77 (CAM6): "world" = time.pause 0 after photo.on (the world runs)
+    for (int i = 0; i < ta; ++i) {
+        if (!_stricmp(all[i], "world")) world = true;
+        else if (t < 4) tok[t++] = all[i];
+    }
     float speed = 1.0f, loop = 0.0f;
     if ((t >= 1 && (!CpNumber(tok[0], &speed) || speed < 0.05f || speed > 10.0f)) ||
         (t >= 2 && (!CpNumber(tok[1], &loop) || (loop != 0.0f && loop != 1.0f))) || t > 2) {
-        Out(o, n, "usage: campath.play [speed 0.05 .. 10, 1 = as keyed] [loop 0|1]");
+        Out(o, n, "usage: campath.play [speed 0.05 .. 10, 1 = as keyed] [loop 0|1] [world]");
         return false;
     }
     if (g_cpRun.on) CpEnd("campath.play again");
@@ -1172,6 +1492,14 @@ bool RunCpPlay(const char *arg, char *o, size_t n) {
     }
     DWORD cur = 0, flags = 0, lookAt = 0;
     if (!CpFreeCamCurrent(&cur)) { Out(o, n, "refused: the FreeCamera is not current (0x%08lx)", cur); return false; }
+    if (r.anchored) {                        // 0.23.77 (CAM6): the target must be readable at the start
+        CpRefreshTargets(r);
+        if (!CpAnchorTick(r)) { Out(o, n, "refused: the path follows a target that is not readable now"); return false; }
+    }
+    if (world) {                             // 0.23.77 (CAM6): the core's time.pause 0 (the world runs under the path)
+        char res[200];
+        if (!ItemRunNow("time.pause", "0", res, sizeof(res))) Log(0, "[CamPath] play ... world: time.pause 0 refused: %s", res);
+    }
     ReadDword(kCpFreeCam + 0xd4, &lookAt);
     const bool paused = ReadDword(kStreamFlags, &flags) && (flags & 0x1000);
     r.ease = fminf(static_cast<float>(g_cpEaseMs) / 1000.0f, 0.25f * r.total);
@@ -1189,13 +1517,20 @@ bool RunCpPlay(const char *arg, char *o, size_t n) {
     if (!r.on) { Out(o, n, "refused: no performance counter"); return false; }
     g_cpRun = r;
     const float real = (r.total + (r.loop ? 0.5f * r.ease : r.ease)) / r.speed;
+    char anchor[120] = "absolute keys";   // 0.23.77 (CAM6)
+    if (r.anchored) {
+        char who[48];
+        CpAnchorText(r.k[0], who, sizeof(who));
+        Out(anchor, sizeof(anchor), "keys relative to %s, read every tick (now %.0f %.0f %.0f)", who, r.anchorNow[0],
+            r.anchorNow[1], r.anchorNow[2]);
+    }
     Log(1, "[CamPath] play %s: %d keys (%d in the run%s), path %.2f s at speed %.2f = %.2f s%s, ease %.2f s; photo mode %s; "
-        "world %s; FOV %s (now %.3f); FreeCamera +0xd4 look-at 0x%08lx; key 1 at %.0f %.0f %.0f facing %.0f pitch %+.0f",
+        "world %s; FOV %s (now %.3f); FreeCamera +0xd4 look-at 0x%08lx; key 1 at %.0f %.0f %.0f facing %.0f pitch %+.0f; %s",
         r.name, g_cpN, r.n, r.loop ? ", loop" : "", r.total, r.speed, real, r.loop ? " per round" : "", r.ease, pm,
         paused ? "paused (the path ticks on the pad polls; time.pause 0 lets the world run)" : "runs",
         !r.fovDriven ? "the game's" : g_cpFovOk ? "driven by the keys (camera data record + FreeCamera +0xb0)" :
         "driven by the keys (FreeCamera +0xb0 only: FOV byte checks failed)", r.fovBase,
-        lookAt, r.k[0].p[0], r.k[0].p[1], r.k[0].p[2], r.k[0].facing, r.k[0].pitch);
+        lookAt, r.k[0].p[0], r.k[0].p[1], r.k[0].p[2], r.k[0].facing, r.k[0].pitch, anchor);
     Out(o, n, "campath.play %s: %d keys, %.1f s%s at speed %.2f; photo mode %s; world %s; campath.stop ends", r.name, g_cpN,
         real, r.loop ? " per round, loop" : "", r.speed, pm, paused ? "paused (the path runs anyway; time.pause 0 lets the "
         "world run)" : "runs");
@@ -1268,18 +1603,297 @@ void CpStart() {
                 "world is paused (pollTick)", static_cast<int>(_countof(kCpFovChecks)) + 1, getter);
 }
 
-// ---- the module's callbacks: SceneEnd + Path ----
+// ---- sub-module Rides (CAM6, TruMenu 0.23.77; workspace docs\Befund-CAM6-1212.md 1) ----
+// The game's camera rides are reveal_object scripts on the generalbank base 3586 (ENGINE "Camera drives (reveals) and
+// their skip (SKC1)"): state 1 = 3586 f7 sets +41 = 1, starts `autosplinecamera` f0 on the subclass's spline and puts
+// the camera manager into mode 8 (gamebase f52 / f53(8) -> manager vf+0x50 / +0x54 -> layer 3, slot 8 = the
+// AutoSplineCamera, vtable 0x8556b4). How such a ride ends (tru.exe 6905b046, read with tools/pe_dis.py):
+//   * the camera's update 0x5e2d90 (vtable +4): its spline player +0xe0 has its state at +0x1c (= camera +0xfc:
+//     1 plays, 2 waits, 3 = reached the end - written by the player 0x60a7d0 / 0x60aadf); with state 3 the update only
+//     calls 0x5e2ca0 and returns (0x5e2daa) - no further movement;
+//   * 0x5e2ca0, once (+0x1a0): a camera that ends itself (+0x1a1) puts the manager back to mode 1, else it posts the end
+//     to the listener list [0xfae874] (0x5e2cfb -> 0x77a3d0): every NsDispatcherBase object is on that list (vtable
+//     0x846418 slot 5 = 0x4af980 adds itself) and gets the script call vt [0x105b814] with one argument (the camera's
+//     handle) through the exe's own 0x575fb0 + 0x57b380 (0x7972e0); [0x105b814] = the vtable index of dispatcherbase
+//     (3564) prototype 7 (binder 0x7b3eea) = vt 60, Symbol 6197 - the same as 3586 f5;
+//   * 3586 f5 (+41 == 1): +41 = 0, wait +48 (0 in all 14 machine-room rides), state 2 -> f8: corebase f19 (= one frame,
+//     1 / 30 s), +41 = 0, gamebase f52 / f53(1) (manager mode 1 -> 11 = the gameplay camera, 0x5ee0a1), own vt 64 (the
+//     subclass's end hook: puzzles advance there, e.g. 22892 -> f54 + script25414 vt 60), gamebase f30(1), control back
+//     (script205 vt 58), uigamedata f14(0);
+//   * leaving the camera (manager switch 0x5edd70 -> old vf+0x20 = 0x5e30f0) calls 0x5e2ca0 too - after the end it does
+//     nothing (+0x1a0), and 3586 f5 ignores a second vt 60 (+41 = 0).
+// Section [CamRides], not [Camera]: the module's keys stand after [CamPath] in TruMenu.ini, a second [Camera] header
+// there would come first and hide the core's [Camera] ShakeScale / Rumble from the INI reads (first section wins).
+// So [CamRides] SkipRides writes 3 into the running ride camera's player state (+0xfc): on its next update the game runs
+// its own end exactly as after the last key - the same message, the same handle, to every dispatcher, from the camera
+// update - only earlier. Not run: the last key's events (0x5e3430 -> 0x5e3100: per key event list, e.g. a vt 61 "key
+// event" message) - the game's own skip (3586 f4, +43 == 0 + input action 0x32) drops them too; a ride whose script
+// answers key events itself (own vt 61) is left alone. Other ways weighed (Befund 1.3): TruMenu calling vt 60 itself
+// (one listener only, the camera keeps moving, the real end message arrives later at the camera switch), vt 65
+// "StopRevealForced" / the game's skip (no end message before f8), +43 = 0 (needs the unknown button of action 0x32).
+// Only a ride is touched: the current camera has the AutoSplineCamera vtable, its player plays (1) or waits (2), it has
+// not ended (+0x1a0 0) and does not end itself (+0x1a1 0), [0x105b814] is 60 and an instance of a 3586 class has
+// +41 = 1. 150 ms after the ride camera became current (the start hook vt 63 ran in f7 before), one write of the DWORD
+// +0xfc on the game thread (gameTick, PadHook). Lines: "[Camera] ride <intro> ... skipping" at the write and
+// "[Camera] ride <intro> skipped - end hook <vt64 / none> ran" once +41 is 0 and the camera is back (f8 calls vt 64 right
+// after its camera switch, no wait in between) or "... NOT confirmed" after 5 s.
+const DWORD kRdSplineVt = 0x008556b4;        // AutoSplineCamera
+const DWORD kRdState = 0xfc, kRdSent = 0x1a0, kRdSelf = 0x1a1;   // player +0xe0 state +0x1c; end posted; ends itself
+const DWORD kRdEndVtAt = 0x0105b814;         // dispatcherbase proto 7's vt index (binder 0x7b3eea)
+const DWORD kRdEndVt = 60;
+const DWORD kRdRevealScript = 3586;          // reveal_object base (generalbank)
+const DWORD kRdRunning = 0x29, kRdLock = 0x2b;   // 3586 data bytes +41 running, +43 "no skip"
+const DWORD kRdInstFirst = 0x00d98d54;       // first instance, +8 next (core kFirstInstance)
+const DWORD kRdScriptTypeVt = 0x0084e4d4;    // runtime ScriptType (core kS5ScrObjVt)
+const DWORD kRdDelayMs = 150, kRdConfirmMs = 5000;
+const CeCheck kRdChecks[] = {                // tools/pe_dis.py data/pc/tru.exe (CAM6)
+    {0x008556b4, "10335e00 902d5e00"},                                          // AutoSplineCamera vtable +0, +4 update
+    {0x008556d4, "f0305e00"},                                                   // ... +0x20 (leave) 0x5e30f0
+    {0x005e2daa, "83bffc00000003 d95c241c 750c e8e4feffff"},                    // update: player state 3 -> 0x5e2ca0, return
+    {0x005e2ca0, "56 8bf1 80bea001000000 57 7565 80bea101000000 7428"},         // once (+0x1a0), ends itself (+0x1a1)
+    {0x005e2cfb, "e8302d1900 8b0d74e8fa00 e8c5761900 c686a001000001"},          // end message to the list [0xfae874]
+    {0x005e30f0, "e8abfbffff c20400"},                                          // leave = 0x5e2ca0
+    {0x0077a3d0, "51 56 57 8b7904 85ff 7504 33f6 eb02 8b37 3bf7 741b 8b4608 8d4c2410 51 8d4c240c 8944240c e8e7ce0100"},
+    {0x007972fb, "6a00 8d54240c 52 8b1514b80501 6a01 0fb6c0 52 50 e89cecddff 8b0e 50 e86440deff"},   // vt [0x105b814], 1 arg
+    {0x007b3eea, "0fb791ca000000 891514b80501"},                                // dispatcherbase proto 7 -> [0x105b814]
+    {0x004af980, "56 8bf1 8b0df03ea100 56 e871faffff"},                         // NsDispatcherBase slot 5: onto the list
+    {0x0077a34e, "893574e8fa00 8935f03ea100"},                                  // the list object 0xfae874 = 0xa13ef0
+    {0x0060a7d0, "c7461c03000000 894628"},                                      // the player's own end: state 3
+    {0x007767a0, "6a00 e8c90fe7ff 8b4c2408 8b10 8b5250 83c404 6a01 51 8bc8 ffd2"},   // gamebase f52 -> manager vf+0x50
+    {0x005ee0a1, "83ff01 750c bf0b000000"},                                     // ... mode 1 -> 11 (gameplay camera)
+};
+volatile LONG g_rdWant = 0;                   // [CamRides] SkipRides
+volatile LONG g_rdSkips = 0;
+bool g_rdOk = false, g_rdFailed = false;
+char g_rdWhy[96] = "not started";
+char g_rdLast[260] = "none yet";
+struct RdRide {
+    DWORD cam, inst, so, data, seenAt, skipAt;
+    LONG intro;
+    int phase;                               // 0 none, 1 ride camera seen (waiting kRdDelayMs), 2 written (confirming)
+    bool hook;                               // the subclass has its own vt 64 (end hook)
+    BYTE lock;                               // +43 when found
+    char unit[48];
+};
+RdRide g_rd = {};                             // game thread
+bool g_rdDecided = false;                     // this activation of the ride camera is decided (left alone / done)
+
+void RdNote(int level, const char *text) {
+    strncpy_s(g_rdLast, sizeof(g_rdLast), text, _TRUNCATE);
+    Log(level, "[Camera] %s", text);
+}
+bool RdChainHas(DWORD so, DWORD base) {      // the script class chain of so holds the runtime ScriptType base
+    DWORD type = 0;
+    if (!ReadDword(so + 8, &type)) return false;
+    for (int depth = 0; type && depth < 16; ++depth) {
+        DWORD vt = 0, root = 0;
+        if (!ReadDword(type, &vt) || vt != kRdScriptTypeVt) return false;
+        if (type == base) return true;
+        if (!ReadDword(type + 8, &root) || !root || !ReadDword(root + 0x18, &type)) return false;
+    }
+    return false;
+}
+// the chain's functions of a vt: 3586 has f3 (vt 64, empty), 3564 f8 (vt 61, empty) - a second one is the subclass's
+int RdVtCount(DWORD so, WORD vt) {
+    DWORD e[8];
+    return SpVtEntries(so, vt, e, 8);
+}
+struct RdInst { DWORD inst, so, data; LONG intro; BYTE running, lock; };
+// the instances of a 3586 class (cam.rides) or the first one with +41 = 1 (running = true); count
+int RdReveals(DWORD base, bool running, RdInst *out, int max) {
+    DWORD inst = 0;
+    int k = 0;
+    ReadDword(kRdInstFirst, &inst);
+    for (int guard = 0; inst && guard < 4096 && k < max; ++guard) {
+        RdInst r = {inst};
+        DWORD intro = 0, next = 0;
+        if (ReadDword(inst + 0x60, &r.so) && r.so && ReadDword(r.so + 0xc, &r.data) && r.data &&
+            ReadByte(r.data + kRdRunning, &r.running) && (!running || r.running == 1) && RdChainHas(r.so, base)) {
+            ReadByte(r.data + kRdLock, &r.lock);
+            ReadDword(inst + 0x58, &intro);
+            r.intro = static_cast<LONG>(intro);
+            out[k++] = r;
+            if (running) return k;
+        }
+        if (!ReadDword(inst + 8, &next)) break;
+        inst = next;
+    }
+    return k;
+}
+bool RdSame() {                               // the ride's instance still has the same script object and data
+    DWORD so = 0, data = 0;
+    return g_rd.inst && ReadDword(g_rd.inst + 0x60, &so) && so == g_rd.so && ReadDword(so + 0xc, &data) && data == g_rd.data;
+}
+bool RdRideCamera(DWORD *cur, DWORD *state, BYTE *self) {   // the current camera is a playing AutoSplineCamera
+    DWORD vt = 0;
+    BYTE sent = 1;
+    *cur = 0;
+    if (!ReadDword(kCeCurCam, cur) || !*cur || !ReadDword(*cur, &vt) || vt != kRdSplineVt) return false;
+    if (!ReadDword(*cur + kRdState, state) || !ReadByte(*cur + kRdSent, &sent) || !ReadByte(*cur + kRdSelf, self)) return false;
+    return !sent && (*state == 1 || *state == 2);
+}
+// a new ride camera: find its reveal (or leave it alone with one line)
+void RdFind(DWORD cur, BYTE self, DWORD now) {
+    g_rdDecided = true;
+    char why[200] = "";
+    DWORD endVt = 0;
+    const DWORD base = S5ScriptObject(kRdRevealScript);
+    RdInst r = {};
+    if (!base) Out(why, sizeof(why), "script 3586 is not resident");
+    else if (self) Out(why, sizeof(why), "the spline camera ends itself (+0x1a1 = 1: camera mode 1, no end message)");
+    else if (!ReadDword(kRdEndVtAt, &endVt) || endVt != kRdEndVt)
+        Out(why, sizeof(why), "the spline end calls vt %lu, not %lu ([0x0105b814])", endVt, kRdEndVt);
+    else if (!RdReveals(base, true, &r, 1)) Out(why, sizeof(why), "no reveal_object (3586) has +41 = 1 - not a camera ride");
+    else if (RdVtCount(r.so, 61) > 1)
+        Out(why, sizeof(why), "intro %ld answers spline key events itself (own vt 61) - the skip would drop them", r.intro);
+    if (why[0]) {
+        char line[260];
+        Out(line, sizeof(line), "ride camera 0x%08lx left alone: %s", cur, why);
+        RdNote(1, line);
+        return;
+    }
+    g_rd = {};
+    g_rd.cam = cur;
+    g_rd.inst = r.inst;
+    g_rd.so = r.so;
+    g_rd.data = r.data;
+    g_rd.intro = r.intro;
+    g_rd.lock = r.lock;
+    g_rd.hook = RdVtCount(r.so, 64) > 1;
+    g_rd.seenAt = now ? now : 1;
+    g_rd.phase = 1;
+    TmInstUnit(r.inst, g_rd.unit, sizeof(g_rd.unit));
+}
+bool RdStateWrite(DWORD at, DWORD v) {        // game data (the camera object), no code: a guarded store like CpWrite
+    __try {
+        *reinterpret_cast<volatile DWORD *>(at) = v;
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+}
+void RdSkip(DWORD cur, DWORD state, DWORD now) {
+    BYTE run = 0;
+    if (!RdSame() || !ReadByte(g_rd.data + kRdRunning, &run) || run != 1) { g_rd = {}; return; }
+    char line[260];
+    if (!RdStateWrite(cur + kRdState, 3)) {
+        Out(line, sizeof(line), "ride %ld: write of the spline camera 0x%08lx +0xfc failed - left alone", g_rd.intro, cur);
+        RdNote(0, line);
+        g_rd = {};
+        return;
+    }
+    g_rd.phase = 2;
+    g_rd.skipAt = now ? now : 1;
+    InterlockedIncrement(&g_rdSkips);
+    Out(line, sizeof(line), "ride %ld (unit %s, lock +43 = %u, end hook %s) skipping: spline camera 0x%08lx player state %lu "
+        "-> 3 after %lu ms - the game's own end follows on its next camera update (vt %lu to the dispatchers -> 3586 f5 -> "
+        "state 2 -> f8)", g_rd.intro, g_rd.unit[0] ? g_rd.unit : "-", g_rd.lock, g_rd.hook ? "vt64" : "none", cur, state,
+        now - g_rd.seenAt, kRdEndVt);
+    RdNote(1, line);
+}
+void RdFollow(DWORD now) {                    // phase 2: +41 back to 0 and the camera switched back = f8 ran
+    BYTE run = 1;
+    DWORD cur = 0, vt = 0;
+    const bool gone = !RdSame();
+    const bool ended = gone || (ReadByte(g_rd.data + kRdRunning, &run) && run == 0);
+    const bool back = ReadDword(kCeCurCam, &cur) && cur && ReadDword(cur, &vt) && vt != kRdSplineVt;
+    char line[260];
+    if (ended && back) {
+        Out(line, sizeof(line), "ride %ld skipped - end hook %s ran (+41 0%s, camera back to 0x%08lx after %lu ms; f8 calls "
+            "its end hook right after the camera switch)", g_rd.intro, g_rd.hook ? "vt64" : "none",
+            gone ? ", instance gone" : "", cur, now - g_rd.skipAt);
+        RdNote(1, line);
+        g_rd = {};
+        return;
+    }
+    if (now - g_rd.skipAt < kRdConfirmMs) return;
+    Out(line, sizeof(line), "ride %ld skip NOT confirmed after %lu ms: +41 %u, current camera 0x%08lx (vtable 0x%08lx) - "
+        "end path not seen", g_rd.intro, now - g_rd.skipAt, run, cur, vt);
+    RdNote(0, line);
+    g_rd = {};
+}
+void RdTick() {                               // game thread, gameTick (a ride plays only while the world runs)
+    if (!g_rdOk) return;
+    const DWORD now = GetTickCount();
+    if (g_rd.phase == 2) { RdFollow(now); return; }   // followed to its end even when the switch went off
+    DWORD cur = 0, state = 0;
+    BYTE self = 0;
+    if (!RdRideCamera(&cur, &state, &self)) {
+        g_rd = {};                           // no playing ride camera (none, another camera, ended by itself)
+        DWORD vt = 0;
+        if (!cur || !ReadDword(cur, &vt) || vt != kRdSplineVt) g_rdDecided = false;   // next activation is new
+        return;
+    }
+    if (!g_rdWant) { g_rd = {}; return; }
+    if (g_rd.phase == 1 && g_rd.cam == cur) {
+        if (now - g_rd.seenAt >= kRdDelayMs) RdSkip(cur, state, now);
+        return;
+    }
+    if (!g_rdDecided) RdFind(cur, self, now);
+}
+void RdReadOptions(const char *ini) { InterlockedExchange(&g_rdWant, OptInt(ini, "CamRides", "SkipRides") ? 1 : 0); }
+void RdStart() {
+    for (const CeCheck &c : kRdChecks) {
+        if (HexBytesAt(c.at, c.hex)) continue;
+        Out(g_rdWhy, sizeof(g_rdWhy), "byte check 0x%08lx failed", c.at);
+        g_rdFailed = true;
+        Log(0, "0.23.77 module Camera: [Camera] Rides %s - sub-module Rides off, cam.skiprides / cam.rides grey", g_rdWhy);
+        return;
+    }
+    g_rdOk = true;
+    Out(g_rdWhy, sizeof(g_rdWhy), "%d byte checks ok", static_cast<int>(_countof(kRdChecks)));
+    Log(1, "0.23.77 module Camera: Rides %s; [CamRides] SkipRides %ld", g_rdWhy, g_rdWant);
+}
+void ValRdWant(char *o, size_t n) { Out(o, n, "%ld", g_rdWant); }
+bool RunRdWant(const char *a, char *o, size_t n) {
+    const bool on = BoolArg(a, g_rdWant != 0);
+    InterlockedExchange(&g_rdWant, on ? 1 : 0);
+    IniKeepInt("CamRides", "SkipRides", on ? 1 : 0);
+    Out(o, n, "cam.skiprides %d: %s", on ? 1 : 0, on ? "a camera ride of the game (reveal_object) ends 150 ms after its "
+        "start through the game's own end path (end hook, puzzle steps run) - [Camera] ride lines" : "the game's camera "
+        "rides play as usual");
+    return true;
+}
+// cam.rides (game thread): the reveal rides of the loaded units - intro, unit, running, lock +43, own end hook (vt 64)
+bool RunRdList(const char *, char *o, size_t n) {
+    const DWORD base = S5ScriptObject(kRdRevealScript);
+    if (!base) { Out(o, n, "cam.rides: script 3586 (reveal_object) is not resident - no rides loaded"); return true; }
+    static RdInst list[64];
+    const int k = RdReveals(base, false, list, 64);
+    Out(o, n, "cam.rides: %d reveal ride(s) loaded (SkipRides %ld, skipped so far %ld)%s", k, g_rdWant, g_rdSkips,
+        k ? ":" : "");
+    for (int i = 0; i < k; ++i) {
+        char unit[48], part[120];
+        TmInstUnit(list[i].inst, unit, sizeof(unit));
+        Out(part, sizeof(part), " %ld (%s) lock %u, end hook %s, key events %s%s;", list[i].intro, unit[0] ? unit : "-",
+            list[i].lock, RdVtCount(list[i].so, 64) > 1 ? "yes" : "no", RdVtCount(list[i].so, 61) > 1 ? "own" : "-",
+            list[i].running == 1 ? ", RUNNING" : "");
+        strncat_s(o, n, part, _TRUNCATE);
+    }
+    Log(1, "[Camera] %s", o);
+    return true;
+}
+void RdStateText(char *o, size_t n) {
+    Out(o, n, "Rides %s, SkipRides %ld, skipped %ld, now %s; last: %s", g_rdWhy, g_rdWant, g_rdSkips,
+        g_rd.phase == 2 ? "confirming a skip" : g_rd.phase == 1 ? "a ride seen" : "idle", g_rdLast);
+}
+
+// ---- the module's callbacks: SceneEnd + Path + Rides ----
 void CamReadOptions(const char *ini) {
     CeReadOptions(ini);
     CpReadOptions(ini);
+    RdReadOptions(ini);                      // 0.23.77 (CAM6)
 }
 void CamStart() {
     CeStart();
     CpStart();
+    RdStart();
 }
 void CamTick() {
     CeTick();
     CpTick();
+    RdTick();
     g_cpFrame = g_dpFrame;                   // 0.23.69: CamPollTick skips the further polls of this frame
     g_cpFrameAt = GetTickCount();
 }
@@ -1288,16 +1902,22 @@ void CamShutdown() {                         // 0.23.69: DLL unload - a FOV reco
     CeShutdown();
 }
 bool CamItemWhy(const char *id, char *why, size_t n) {
+    if (!_stricmp(id, "cam.skiprides") || !_stricmp(id, "cam.rides")) {   // 0.23.77 (CAM6): sub-module Rides
+        if (!g_rdFailed) return false;
+        Out(why, n, "Rides: %s", g_rdWhy);
+        return true;
+    }
     if (_strnicmp(id, "campath.", 8)) return CeItemWhy(id, why, n);
     if (!g_cpFailed) return false;
     Out(why, n, "Path: %s", g_cpWhy);
     return true;
 }
 void CamModuleState(char *o, size_t n) {
-    char scene[400], path[400];
+    char scene[400], path[400], rides[400];
     CeModuleState(scene, sizeof(scene));
     CpStateText(path, sizeof(path));
-    Out(o, n, "%s; %s", scene, path);
+    RdStateText(rides, sizeof(rides));
+    Out(o, n, "%s; %s; %s", scene, path, rides);
 }
 
 }  // namespace
@@ -1316,6 +1936,10 @@ const OptDef kCameraOpts[] = {   TRUMENU_MODULE_TABLE(Camera, OPTS)
                             "time, key, wanted and read camera,\nFOV wanted / read); 0 = only the start / end lines"},
     {"CamPath", "EaseMs", "1000", "0.23.68 (CAM5, campath.ease): soft start / stop of campath.play in ms (0 .. 5000, at most "
                                   "a quarter of the path; 0 = full speed\nfrom the first frame); a loop eases in only"},
+    {"CamRides", "SkipRides", "0", "0.23.77 (CAM6, cam.skiprides): 1 = a camera ride of the game (reveal_object 3586) ends "
+                                   "150 ms after its start:\nthe ride camera's player state is set to its end, the game runs "
+                                   "its own end path (end message vt 60, 3586 f5 -> f8,\nthe subclass's end hook vt 64: "
+                                   "puzzles advance as after a full ride); 0 = rides play as usual"},
 };
 const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
     {"cam.scene.log", "bool", "0.23.47: a [CamScene] line per gamebase f54 call (camera after a scene; [CamScene] Log)", false,
@@ -1348,6 +1972,16 @@ const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
      RunCpEase},
     {"campath.state", "info", "0.23.68: byte checks, keys, the running path, the last end with its reason", false, ValCpState,
      nullptr, kTmReading},
+    // 0.23.77 (CAM6): Path - helix keys, shake; sub-module Rides - the game's camera rides
+    {"campath.spiral", "action", "0.23.77 <lara|intro|x y z> <r0> <r1> <h0> <h1> <turns> <s> [fov0 fov1] [look z] [around "
+                                 "intro] [shake amp [hz]]: helix keys around a target (replaces the keys)", true, ValCpList,
+     RunCpSpiral, kTmSession},
+    {"campath.shake", "action", "0.23.77 <amp 0 .. 500> [hz]: shake on every key (units; 20 = 1 deg wobble; 0 = off)", true,
+     ValCpList, RunCpShake, kTmSession},
+    {"cam.skiprides", "bool", "0.23.77 0|1: end the game's camera rides at once through the game's own end path (end hook, "
+                              "puzzle steps; [CamRides] SkipRides)", false, ValRdWant, RunRdWant},
+    {"cam.rides", "action", "0.23.77: the camera rides (reveal_object) of the loaded units: intro, unit, lock +43, end hook, "
+                            "running", true, nullptr, RunRdList, kTmSession},
 };
 const QbRow kCameraRows[] = {   TRUMENU_MODULE_TABLE(Camera, ROWS)
     {"Kamera nach Szene", "Camera after a scene", "-", "cam_scene", kQbGroup, -1, kQcNone, 0, 0, 0},
@@ -1372,7 +2006,20 @@ const QbRow kCameraRows[] = {   TRUMENU_MODULE_TABLE(Camera, ROWS)
     {"Alle Punkte l\303\266schen", "Clear all keys", "campath.clear", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfConfirm},
     {"Protokoll je Sekunde ([CamPath])", "Log every second ([CamPath])", "campath.log", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
+    // 0.23.77 (CAM6)
+    {"Spirale um Ziel (Ziel r0 r1 h0 h1 Runden s)", "Spiral around a target (target r0 r1 h0 h1 turns s)", "campath.spiral",
+     "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Wackeln aller Punkte (Weite Hz)", "Shake all keys (amplitude Hz)", "campath.shake", "", kQbAction, -1, kQcNone, 0,
+     kQbWhite, kQfLine},
+    {"Abspielen, Welt l\303\244uft", "Play, the world runs", "campath.play", "1 0 world", kQbAction, -1, kQcNone, 0, kQbWhite,
+     0},
     {"Stand", "State", "campath.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.77 (CAM6): sub-module Rides - the game's own camera rides
+    {"Kamerafahrten (Spiel)", "Camera rides (game)", "-", "cam_rides", kQbGroup, -1, kQcNone, 0, 0, 0},
+    {"Kamerafahrten des Spiels \303\274berspringen", "Skip the game's camera rides", "cam.skiprides", "", kQbBool, -1,
+     kQcNone, 0, kQbWhite, 0},
+    {"Kamerafahrten auflisten (geladene Units)", "List camera rides (loaded units)", "cam.rides", "", kQbAction, -1, kQcNone,
+     0, kQbWhite, 0},
 };
 const QbHelp kCameraHelp[] = {   TRUMENU_MODULE_TABLE(Camera, HELP)
     // (help rows hold at most 60 characters per language)
@@ -1391,10 +2038,19 @@ const QbHelp kCameraHelp[] = {   TRUMENU_MODULE_TABLE(Camera, HELP)
     {"campath.clear", "", "Alle Punkte l\303\266schen|Delete every key"},
     {"campath.log", "", "Eine [CamPath]-Zeile je Sekunde|One [CamPath] line per second"},
     {"campath.state", "", "Pr\303\274fungen, Punkte, laufende Fahrt, letztes Ende|Checks, keys, running path, last end"},
+    {"campath.spiral", "", "Spirale um Ziel (lara / Intro / x y z), r, h, Runden, s|Helix around a target (lara / intro / x y "
+                           "z), r, h, turns"},
+    {"campath.shake", "", "Wackeln aller Punkte (Weite in Einheiten, Hz), 0 = aus|Shake on every key (amplitude units, Hz), "
+                          "0 = off"},
+    {"cam.skiprides", "", "Spielfahrten sofort beenden, Ende wie im Spiel (0 / 1)|End the game's camera rides at once (0 / "
+                          "1)"},
+    {"cam.rides", "", "Kamerafahrten der Units: Intro, Sperre +43, Ende-Haken|Camera rides of the units: intro, lock +43, "
+                      "end hook"},
 };
 const TmSub kCameraSubs[] = {
     {"SceneEnd", "Kamera nach Zwischensequenz / Intro (gamebase f54)", "Camera after a cutscene / intro (gamebase f54)"},
     {"Path", "Eigene Kamerafahrten (Freikamera des Foto-Modus)", "Own camera paths (the photo mode's FreeCamera)"},
+    {"Rides", "Kamerafahrten des Spiels \303\274berspringen (reveal_object)", "Skip the game's camera rides (reveal_object)"},
 };
 const TmModule kCameraModule = {
     "Camera", "Kamera", "Camera",

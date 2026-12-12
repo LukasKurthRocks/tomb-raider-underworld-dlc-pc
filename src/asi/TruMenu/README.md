@@ -2980,6 +2980,52 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.77 - CAM6: skip the game's camera rides, spiral path around a moving target, shake (2026-12-12)
+
+Built on 0.23.76 (workspace `docs\Befund-CAM6-1212.md`). Module Camera gets a third sub-module **Rides**; sub-module
+**Path** gets a helix, keys relative to a moving target and a shake per key.
+
+* **`cam.skiprides 0|1`** / `[CamRides] SkipRides` (default 0; section `CamRides`, because a second `[Camera]` header
+  after `[CamPath]` would hide the core's `[Camera] ShakeScale` / `Rumble`): a camera ride of the game (`reveal_object`,
+  base script 3586, with its `autosplinecamera`) ends 150 ms after it started. TruMenu writes the end state 3 into the
+  ride camera's spline player (AutoSplineCamera, vtable 0x8556b4, +0xfc); on its next update the game runs its **own**
+  end: 0x5e2ca0 posts the end to every dispatcher (list 0xfae874, script vt [0x105b814] = 60 with the camera's handle),
+  3586 f5 -> state 2 -> f8 = camera back (mode 11), the subclass's end hook vt 64 (puzzles advance, e.g. the machine
+  room's 22892 -> script25414 vt 60), control back. Left alone (one line): a camera that ends itself (+0x1a1), no
+  reveal with +41 = 1, a ride whose script answers spline key events itself (own vt 61), [0x105b814] not 60. Lines
+  `[Camera] ride <intro> ... skipping: spline camera ... state 1 -> 3` and `[Camera] ride <intro> skipped - end hook
+  vt64 | none ran (+41 0, camera back ...)` or `... NOT confirmed after 5000 ms`. 14 byte checks (`kRdChecks`); a
+  failed check greys `cam.skiprides` / `cam.rides` with the reason, one start line, nothing written.
+* **`cam.rides`** (game thread): every reveal ride of the loaded units - intro, unit, lock +43, own end hook (vt 64),
+  own key-event handler (vt 61), RUNNING; one `[Camera]` line.
+* **`campath.spiral <lara | intro | x y z> <r0> <r1> <h0> <h1> <turns> <seconds> [fov0 fov1] [look <z>] [around
+  <intro>] [shake <amp> [hz]]`**: replaces the keys by a helix (one key per 30 deg, at most 64 keys), radius r0 -> r1,
+  height h0 -> h1 above the target, from the camera's current angle around the centre, every key looking at the target
+  + look z (Lara / intro 100, point 0). With Lara or an intro the keys are **offsets from the target, read every tick**
+  (instances looked up once a second) - the helix follows a moving target (Lara on the rising machine column);
+  `around <intro>` takes the centre's x / y from that instance (the column's axis, intro 11688) while height and look
+  stay on the target. 7 numbers = intro, 11 = x y z, 9 = intro + fov when such an instance exists, else x y z.
+* **Shake**: `campath.key ... shake <amp> [hz]` per key, `campath.shake <amp> [hz]` on every key (0 = off; default
+  6 Hz): a deterministic wobble from the path time on top of the curve (position +-amp units, yaw / pitch +-amp * 0.05
+  deg; amp 20 = 1 deg), ramped linearly between keys - the same wobble at every play.
+* **`campath.play [speed] [loop] [world]`**: `world` runs the core's `time.pause 0` after `photo.on` (the world moves
+  under the path).
+* `TruMenu.campaths.txt` gets two fields per line (anchor: kind, intro, around, point; shake: amp, Hz); older lines load
+  as before. Bar page Time / flow: group "Camera path (own)" + rows "Spiral around a target (target r0 r1 h0 h1 turns
+  s)", "Shake all keys (amplitude Hz)", "Play, the world runs"; new group "Camera rides (game)" with "Skip the game's
+  camera rides" and "List camera rides (loaded units)".
+* Checks: `tools/trumenu_quick_check.py` case `cam6` (ride-skip model incl. left-alone cases and a reused camera
+  object, spiral keys, target shapes, shake constants = source, pdaformat exact on `TruMenu_Camera.cpp`, the
+  `campath.save` fprintf and the load's sscanf_s); `tools/trumenu_ini_check.py` KOPTS_CHANGES 0.23.77.
+
+### TO TEST 0.23.77
+
+| # | Test (workspace `docs\Testliste-CAM6-1212.md`) | expected |
+|---|---|---|
+| CAM6 R1 | machine room, `menu cam.skiprides 1`, solve one switch | `[Camera] ride <intro> ... skipping` then `... skipped - end hook vt64 ran`; no ride in the picture, the puzzle step happens (log / next part moves) |
+| CAM6 R2 | all switches -> the column rises; `menu campath.spiral lara 2500 1800 -2500 600 1.5 20 around 11688`, `menu campath.play 1 0 world` | `[CamPath] play ... keys relative to lara around 11688`, per-second lines with `anchor` z rising; shots / video |
+| CAM6 R3 | `menu campath.shake 20 6`, spiral with `50 35` (zoom) | wobble visible, FOV 50 -> 35 deg |
+
 ## 0.23.76 - BCS2a: quick fixes as bar rows - scenes allowed again (page Story, group Gates) (2026-12-12)
 
 Built on 0.23.75 (workspace `docs\Befund-BCS2a-1212.md`). The live page's Broadcast tab has quick-fix buttons since

@@ -5446,6 +5446,7 @@ KOPTS_CHANGES = (
                  'Perf:WarnVqMs', 'Perf:WarnSeconds'), ()),   # (BCS1) broadcast switch, story entry, puzzle log, PerfWarn
     ('0.23.68', ('CamPath:Log', 'CamPath:EaseMs'), ()),   # (CAM5) module Camera sub-module Path (own camera paths)
     ('0.23.74', ('PDA:Unify', 'PDA:UnifyControls'), ()),   # (PD5) module Pda: DLC 2 journal row = objectives / tips, row 3
+    ('0.23.77', ('CamRides:SkipRides',), ()),   # (CAM6) module Camera sub-module Rides (skip the game's camera rides)
 )
 
 

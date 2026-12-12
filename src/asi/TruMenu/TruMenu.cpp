@@ -74,7 +74,12 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.76 (build BCS2a 2026-12-12, quick fixes as bar rows: page Story, group "
+const char *const kVersion = "TruMenu 0.23.77 (build CAM6 2026-12-12, module Camera: sub-module Rides - cam.skiprides / "
+    "[Camera] SkipRides ends a camera ride of the game (reveal_object 3586) at once by putting its spline camera's player "
+    "into its end state, the game then runs its own end path (end message vt 60, f8, the end hook vt 64), cam.rides lists "
+    "the loaded rides; Path - campath.spiral (helix keys around Lara / an intro / a point, relative to a moving target), "
+    "shake per key (campath.key ... shake, campath.shake), campath.play ... world; before: "
+    "0.23.76 BCS2a 2026-12-12, quick fixes as bar rows: page Story, group "
     "Gates - one row per DLC 2 scene of the story gates (9611, 11868), right = story.allow <scene> = sticky.set int <scene> "
     "5968 0 (the live page's fix scene-allow), refused while a scene plays, grey with the reason; the row shows the value "
     "now (module hook rowView); frame.spikes help names its quick fix; before: "
