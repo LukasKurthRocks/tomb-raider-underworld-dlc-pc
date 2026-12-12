@@ -1,4 +1,29 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.28)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.29)
+
+0.6.29 (2026-12-12, TSC1, offline build `local_results\tsc1_1212\build` in the workspace, not installed, not played).
+The hit structures (K-1) and the knockback force became the proposed exe stage 47 `hit` (branch `lukas/stage-hit-47`,
+on stage 46; mask bits 16 / 17 / 18 tested in the third byte 0x1243002). **Recognition and log only**:
+- Selector (bit 16) steps back when the calls tru+0x223429 / +0x23b157 / +0x24f338 all lead to entries `test byte ptr
+  [<.tucmb mask + 2>], 1`; knockback force (bit 17) when the jumps tru+0x220940 / +0x220971 lead to `..., 2` entries.
+  Lines `0.6.29 hit: selector ...: in the exe (stage 47, bit 16, on / off) - ...` and `0.6.29 knockback: ... bit 17`
+  instead of `0.6.6 0.6.7 hit: ... does not match - not placed (PC)` (up to 0.6.28 every hook of the part fell away on
+  stage 47 through that failed byte check, without a positive proof). Only one of the two parts in an exe: one
+  `0.6.29 hit: MISSING - ...` line, no half placed.
+- The knockback flag (bit 18, jump tru+0x220983, TU 0x822f7890) was never a part of this plugin: logged only
+  (`0.6.29 knockback flag: ... bit 18`).
+- The decision log tru+0x23b183 (log only, `[Hit] Log`) stays on stage 47 with its own byte check (the selector call
+  inside the decision is the stage's, proven); its structure field reads the stage counters .tucmb+0x80 / +0x84 / +0x88.
+- Start lines `0.6.29 stage part 47/bit16` / `47/bit17` / `47/bit18`; the stage poll names bits 16..18 (24-bit mask
+  lines) and logs `0.6.29 stage 47 hit in the exe: selections from a record +n ...` when a counter changes.
+- On exes without stage 47 every part is placed as in 0.6.28 (offline twin `local_results\tsc1_1212\tmp_tsc1_s47probe.py`
+  in the workspace: none of the three parts on `ba0568fb` / `ff579bbe` (stage 46), all three on `6b81833c` (stage 47)).
+
+| # | TO TEST TSC1 (0.6.29), A = our exe `ba0568fb`, H = stage 47 `6b81833c` | expected log line |
+|---|---|---|
+| 1 | start A | as 0.6.28: `0.6.7: hit structures on (...), decision log on (tru+0x23b183), knockback on (...)`; `0.6.29 stage part 47/bit16 ...: this plugin`, `47/bit17 ...: this plugin`, `47/bit18 ...: PC (not in this exe; no part of this plugin)`; no `0.6.29 hit:` / `0.6.29 knockback` line; poll line ends `stage 47 counters ... no (no stage 47 entry)` |
+| 2 | start H | `0.6.29 knockback flag: ...: in the exe (stage 47, bit 18, on)`, `0.6.29 hit: selector ...: in the exe (stage 47, bit 16, on)`, `0.6.29 knockback: ...: in the exe (stage 47, bit 17, on)`; `0.6.7: hit structures in the exe (stage 47) (...), decision log on (tru+0x23b183), knockback in the exe (stage 47)`; three `0.6.29 stage part 47/bitN ...: in the exe (stage 47, bit N, on)`; no `0.6.7 hit ... does not match` and no `0.6.29 ... MISSING` line |
+| 3 | H: four-hit combo on a thrall (hall02) | `0.6.7 hit: <thrall> type 18.. ... structure: in the exe (stage 47 bit 16 on; so far n from a record, ...)` per hit; `0.6.29 stage 47 hit in the exe: selections from a record +n (total n, bit 16 on), knockbacks with record force +n ...`; no `0.6.7 knockback:` line (that is this plugin's own part) |
+| 4 | H: TruLink `write 0x01243002 00 force`, hit again, then `write 0x01243002 07 force` | `0.6.25 stage mask .tucmb 0x1243000 0x7fffc -> 0xfffc ...: bit 16 hit selector companion records (stage 47) off, bit 17 knockback force (stage 47) off, bit 18 knockback flag (stage 47) off`; counters stand (no `0.6.29 stage 47 hit` line); back `... ON` |
 
 0.6.28 (2026-12-11, CDL1, offline build `local_results\cdl1_1112\build` in the workspace, not installed, not played).
 Origin: the owner on the chunkdoll limit (10.12.): "8 in PR, 12 durch uns setzbar" - 8 is the TU value in the exe stage
