@@ -3003,8 +3003,9 @@ Built on 0.23.76 (workspace `docs\Befund-CAM6-1212.md`). Module Camera gets a th
   height h0 -> h1 above the target, from the camera's current angle around the centre, every key looking at the target
   + look z (Lara / intro 100, point 0). With Lara or an intro the keys are **offsets from the target, read every tick**
   (instances looked up once a second) - the helix follows a moving target (Lara on the rising machine column);
-  `around <intro>` takes the centre's x / y from that instance (the column's axis, intro 11688) while height and look
-  stay on the target. 7 numbers = intro, 11 = x y z, 9 = intro + fov when such an instance exists, else x y z.
+  `around <intro>` takes the centre's x / y from that instance while height and look stay on the target (for the
+  column, intro 11688, only after measuring: its placed origin lies about 6 200 units from the spot where Lara stood
+  on the risen top). 7 numbers = intro, 11 = x y z, 9 = intro + fov when such an instance exists, else x y z.
 * **Shake**: `campath.key ... shake <amp> [hz]` per key, `campath.shake <amp> [hz]` on every key (0 = off; default
   6 Hz): a deterministic wobble from the path time on top of the curve (position +-amp units, yaw / pitch +-amp * 0.05
   deg; amp 20 = 1 deg), ramped linearly between keys - the same wobble at every play.
@@ -3023,7 +3024,7 @@ Built on 0.23.76 (workspace `docs\Befund-CAM6-1212.md`). Module Camera gets a th
 | # | Test (workspace `docs\Testliste-CAM6-1212.md`) | expected |
 |---|---|---|
 | CAM6 R1 | machine room, `menu cam.skiprides 1`, solve one switch | `[Camera] ride <intro> ... skipping` then `... skipped - end hook vt64 ran`; no ride in the picture, the puzzle step happens (log / next part moves) |
-| CAM6 R2 | all switches -> the column rises; `menu campath.spiral lara 2500 1800 -2500 600 1.5 20 around 11688`, `menu campath.play 1 0 world` | `[CamPath] play ... keys relative to lara around 11688`, per-second lines with `anchor` z rising; shots / video |
+| CAM6 R2 | all switches -> the column rises with Lara on its top; `menu campath.spiral lara 2500 1800 -2500 600 1.5 20 50 35`, `menu campath.play 1 0 world` | `[CamPath] play ... keys relative to lara, read every tick`, per-second lines with `anchor` z rising; shots / video (`around 11688` only once the column's axis is measured: its instance origin is not the top's centre in the data) |
 | CAM6 R3 | `menu campath.shake 20 6`, spiral with `50 35` (zoom) | wobble visible, FOV 50 -> 35 deg |
 
 ## 0.23.76 - BCS2a: quick fixes as bar rows - scenes allowed again (page Story, group Gates) (2026-12-12)
