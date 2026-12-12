@@ -141,6 +141,12 @@ struct TmModule {
     void (*pollTick)();                       // game thread, every PadHook poll whose game clock did not move - the world
                                               // is paused (pause menu, photo mode, time.pause: gameTick does not run) or a
                                               // further pad poll of the same frame; keep it to one flag while idle
+    // 0.23.76 (BCS2a): optional, at the end (left out = nullptr)
+    bool (*rowView)(const char *id, const char *arg, bool de, char *label, size_t ln, char *why, size_t wn);
+                                              // a bar / ring / menu row of one of the module's items with its argument:
+                                              // label = the row's text now ("" = the table's), why = the grey reason ("" =
+                                              // usable); false = nothing to say. Render thread, every frame of an open
+                                              // bar: no game calls - read what the module keeps on the game thread
 };
 bool ModuleRegister(const TmModule *module);   // TruMenu.cpp; false = registry full (logged at the start)
 struct TmRegistrar {

@@ -13773,8 +13773,10 @@ def check_02345():
     read = fn_body(story, 'bool StStickyRead(')
     if 'ItemRunNow("sticky.get"' not in read:
         problems.append('TruMenu_Story.cpp: StStickyRead must read through sticky.get')
-    if '"sticky.set"' in story:
-        problems.append('TruMenu_Story.cpp: the story gates must never write a sticky (sticky.set found)')
+    # 0.23.76 (BCS2a): story.allow (RunStAllow) is the one deliberate write - the gates themselves stay read only
+    if '"sticky.set"' in story.replace(fn_body(story, 'bool RunStAllow('), ''):
+        problems.append('TruMenu_Story.cpp: the story gates must never write a sticky (sticky.set found outside '
+                        'RunStAllow)')
     check = fn_body(story, 'int StGateCheck(')
     for need in ('p.id == 10026', 'p.id == 10516', 'p.nr == 37', 'p.nr == 53', 'StStickyAll(v, have);'):
         if need not in check: problems.append('TruMenu_Story.cpp: StGateCheck must hold %r' % need)
@@ -15657,6 +15659,70 @@ def check_pd5b():
     if '\n## 0.23.75 - PD5b' not in readme or 'PD5b P1' not in section(readme, '\n### TO TEST 0.23.75', '\n## '):
         problems.append('README.md: section "## 0.23.75 - PD5b ..." with "### TO TEST 0.23.75" naming PD5b P1 missing')
     return problems, 'PD5b (PdSetState 12 placeholders, the state text guarded by __try with one log line, README P1)'
+
+
+def check_bcs2a():
+    """0.23.76 (BCS2a, workspace docs/Befund-BCS2a-1212.md): the live page's quick fixes as bar rows.
+    1 kVersion starts with 0.23.76 BCS2a (or keeps its part), keeps the 0.23.75 PD5b part, no '%' in the new part.
+    2 TmModule ends with the optional rowView; the core asks it only for a module that is on (TmRowView), RadialWhy
+      takes its reason after the module's own (ModuleRowWhy), QbViewOf its text (TmRowLabel).
+    3 module Story: kStSticky holds scene 11868:5968 (static_assert against the kSg enum); story.allow (kTmSession) refuses
+      while a scene plays before it writes through sticky.set, logs the [Story] line; StRowView / StAllowWhy read only the
+      kept numbers (no game call on the render thread); pollTick + rowView in kStoryModule; group story_gates.
+    4 the frame.spikes help names its quick fix; README section 0.23.76 with TO TEST BCS2a T1 - T3."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.76 (build BCS2a' not in ver and '0.23.76 BCS2a ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.76 (build BCS2a" or keep its part')
+    if '0.23.75 PD5b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.75 PD5b part')
+    if '%' in ver[:ver.find('0.23.75 PD5b ')]:
+        problems.append('TruMenu.cpp: the 0.23.76 part of kVersion holds a %% character')
+    folder = os.path.dirname(CPP)
+    header = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    tm = header[header.index('struct TmModule {'):]
+    tm = tm[:tm.index('\n};')]
+    if 'bool (*rowView)(const char *id, const char *arg, bool de, char *label, size_t ln, char *why, size_t wn);' not in tm \
+            or tm.rfind('(*') != tm.find('(*rowView)'):
+        problems.append('TruMenu_Module.h: TmModule must end with bool (*rowView)(id, arg, de, label, ln, why, wn)')
+    view = fn_body(src, 'bool TmRowView(')
+    if 'TmOn(m) && m->rowView(' not in view:
+        problems.append('TruMenu.cpp: TmRowView must ask rowView only for a module that is on')
+    radial = fn_body(src, 'const char *RadialWhy(')
+    a, b = radial.find('ModuleItemWhy(id)'), radial.find('ModuleRowWhy(id, e.arg)')
+    if a < 0 or b < a:
+        problems.append('TruMenu.cpp: RadialWhy must take ModuleRowWhy(id, e.arg) after ModuleItemWhy(id)')
+    if 'TmRowLabel(r, de, v.name, sizeof(v.name));' not in fn_body(src, 'void QbViewOf('):
+        problems.append('TruMenu.cpp: QbViewOf must call TmRowLabel')
+    m = re.search(r'\{"frame\.spikes", "\*", "([^"]*)"\}', src)
+    if not m or 'quick fix' not in m.group(1).lower():
+        problems.append('TruMenu.cpp: the frame.spikes help row must name its quick fix')
+    story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
+    if '{11868, 5968, "scene 11868 played"}' not in story or 'static_assert(kSgN ==' not in story:
+        problems.append('TruMenu_Story.cpp: kStSticky must hold {11868, 5968, ...} with the static_assert against kSgN')
+    run = fn_body(story, 'bool RunStAllow(')
+    c, s = run.find('CinematicNow()'), run.find('ItemRunNow("sticky.set"')
+    if c < 0 or s < c or '"[Story] scene %ld allowed again (was %ld) - memory only, a death reload brings the saved ' \
+            'value back"' not in run.replace('"\n        "', ''):
+        problems.append('TruMenu_Story.cpp: RunStAllow must refuse while a scene plays before sticky.set and log the '
+                        '[Story] line')
+    for fn in ('bool StRowView(', 'void StAllowWhy('):
+        body = fn_body(story, fn)
+        if not body or any(x in body for x in ('ItemRunNow(', 'StStickyRead(', 'CinematicNow(', 'InLevel(')):
+            problems.append('TruMenu_Story.cpp: %s must read only the kept numbers (no game call)' % fn.split('(')[0])
+    if not re.search(r'\{"story\.allow", "action", .*?RunStAllow, kTmSession\}', story, re.S):
+        problems.append('TruMenu_Story.cpp: item story.allow (action, RunStAllow, kTmSession) missing')
+    mod = story[story.index('const TmModule kStoryModule = {'):]
+    mod = mod[:mod.index('\n};')]
+    if 'StoryPoll,' not in mod or 'StRowView,' not in mod or '"story_gates", kQbGroup' not in story:
+        problems.append('TruMenu_Story.cpp: kStoryModule must carry StoryPoll / StRowView and the group story_gates')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    test = section(readme, '\n### TO TEST 0.23.76', '\n## ')
+    if '\n## 0.23.76 - BCS2a' not in readme or any('BCS2a T%d' % k not in test for k in (1, 2, 3)):
+        problems.append('README.md: section "## 0.23.76 - BCS2a ..." with "### TO TEST 0.23.76" naming BCS2a T1 - T3 '
+                        'missing')
+    return problems, 'BCS2a (rows Story -> Gates, story.allow, rowView, frame.spikes help, README T1 - T3)'
 
 
 def section(src, start, end):
@@ -17782,6 +17848,10 @@ def main(argv):
     for p in cproblemspd5b: print('QPD5B %s' % p)
     if not cproblemspd5b: print('ok: 0.23.75 %s' % csummarypd5b)
     problems += cproblemspd5b
+    cproblemsbcs2a, csummarybcs2a = check_bcs2a()   # 0.23.76 (BCS2a)
+    for p in cproblemsbcs2a: print('QBCS2A %s' % p)
+    if not cproblemsbcs2a: print('ok: 0.23.76 %s' % csummarybcs2a)
+    problems += cproblemsbcs2a
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

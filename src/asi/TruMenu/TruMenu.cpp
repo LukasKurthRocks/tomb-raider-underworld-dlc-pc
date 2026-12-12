@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.75 (build PD5b 2026-12-12, module Pda: the state text of pda.unify / "
+const char *const kVersion = "TruMenu 0.23.76 (build BCS2a 2026-12-12, quick fixes as bar rows: page Story, group "
+    "Gates - one row per DLC 2 scene of the story gates (9611, 11868), right = story.allow <scene> = sticky.set int <scene> "
+    "5968 0 (the live page's fix scene-allow), refused while a scene plays, grey with the reason; the row shows the value "
+    "now (module hook rowView); frame.spikes help names its quick fix; before: "
+    "0.23.75 PD5b 2026-12-12, module Pda: the state text of pda.unify / "
     "pda.unifyctl / pda.unifystate had 11 placeholders for 12 arguments - a string placeholder read s.writes (4) as a "
     "pointer, the game "
     "crashed right after the first writes (live test 2026-12-12); format fixed, the state text guarded (a fault = one log line); "
@@ -56073,6 +56077,7 @@ void RadialLoad() {
 }
 
 const char *ModuleItemWhy(const char *id);   // 0.23.1 (MOD1), section "0.23.1 modules"
+const char *ModuleRowWhy(const char *id, const char *arg);   // 0.23.76 (BCS2a), same section
 const char *HintsRowWhy(const char *id);     // 0.23.24 (HN2), section "[Hints] NoFreeze"
 // why an entry is greyed out right now ("" = usable): the item's byte pre-check, the INI switches, a level
 const char *RadialWhy(const RadItem &e) {
@@ -56081,6 +56086,8 @@ const char *RadialWhy(const RadItem &e) {
     const char *id = e.id;
     const char *modWhy = ModuleItemWhy(id);  // 0.23.1 (MOD1): its module is off / its sub-module has no state
     if (modWhy[0]) return modWhy;
+    const char *rowWhy = ModuleRowWhy(id, e.arg);   // 0.23.76 (BCS2a): the module's reason for this argument
+    if (rowWhy[0]) return rowWhy;
     const char *dsWhy = DsRowWhy(id, e.arg);   // 0.23.15 (DS1): a diagnosis point / set member: its item's reason
     if (dsWhy[0]) return dsWhy;
     const char *flowWhy = FlowRadWhy(id);   // 0.11: flow.* entries need a loaded flow
@@ -59950,7 +59957,8 @@ const QbHelp kQbHelp[] = {
     {"set.on", "*", "An = Mitglieder an, aus = nur die vom Satz|On = members on; off = only the ones it switched on"},
     {"set.member", "*", "Haken = der Satz schaltet diese Zeile mit|Ticked = the set switches this row too"},
     // 0.23.22 (FRM1): slow frames ([Frame])
-    {"frame.spikes", "*", "Je langsames Bild eine [Frame]-Zeile, 10 s Summe|A [Frame] line per slow frame, 10 s summary"},
+    // 0.23.76 (BCS2a): off = the quick fix frame-spikes-off of the live page (workspace docs\Quick-Fix-Legende.md)
+    {"frame.spikes", "*", "[Frame] slow frame-Zeilen; aus = deren Quick Fix|[Frame] slow frame lines; off = their quick fix"},
     {"frame.slowms", "*", "Ab wie vielen ms ein Bild langsam ist (50)|From how many ms a frame is slow (50)"},
     {"frame.spikerate", "*", "H\303\266chstens so viele Zeilen je Sekunde (2)|At most this many lines a second (2)"},
     // 0.22.94 (LL1b)
@@ -60561,6 +60569,33 @@ const char *ModuleItemWhy(const char *id) {
     t_tmWhy[0] = 0;
     TmItemOff(id, t_tmWhy, sizeof(t_tmWhy));
     return t_tmWhy;
+}
+// 0.23.76 (BCS2a): a module row's own text / grey reason for its argument (TmModule::rowView; module on only)
+// (only the modules that have a rowView are searched: per row and frame a few compares)
+bool TmRowView(const char *id, const char *arg, bool de, char *label, size_t ln, char *why, size_t wn) {
+    label[0] = why[0] = 0;
+    for (int k = 0; id && k < g_tmN; ++k) {
+        const TmModule *m = g_tm[k].def;
+        if (!m->rowView) continue;
+        for (int i = 0; i < m->itemN; ++i) {
+            if (_stricmp(m->items[i].id, id)) continue;
+            return TmOn(m) && m->rowView(id, arg ? arg : "", de, label, ln, why, wn);
+        }
+    }
+    return false;
+}
+// RadialWhy (ring, bar, menu): "" = usable
+const char *ModuleRowWhy(const char *id, const char *arg) {
+    char label[8];
+    t_tmWhy[0] = 0;
+    if (!TmRowView(id, arg, g_qbLang == 0, label, sizeof(label), t_tmWhy, sizeof(t_tmWhy))) t_tmWhy[0] = 0;
+    return t_tmWhy;
+}
+// QbViewOf: the module's live text in place of the table's (nothing = the table's stays)
+void TmRowLabel(const QbRow &r, bool de, char *name, size_t n) {
+    char label[sizeof(t_tmWhy)], why[200];
+    if (!TmRowView(r.id, r.arg, de, label, sizeof(label), why, sizeof(why)) || !label[0]) return;
+    Out(name, n, "%s", label);
 }
 bool ModuleRefuses(const Item *item, char *o, size_t n) {
     return item && item->run && TmItemOff(item->id, o, n);   // info items keep their value (golden.state)
@@ -62238,6 +62273,7 @@ void QbViewOf(int page, const QbRow &r, QbView &v, bool de) {
     v.square = 0;
     v.skip = false;
     Out(v.name, sizeof(v.name), "%s", de ? r.de : r.en);
+    TmRowLabel(r, de, v.name, sizeof(v.name));   // 0.23.76 (BCS2a): a module row's live text (story.allow: the value)
     if (!_stricmp(r.id, "chapter.reload") && ChapInDlc())   // 0.22.58 (S7): no sub-chapters in the DLCs
         Out(v.name, sizeof(v.name), "%s", de ? "DLC-Start neu laden" : "Reload DLC start");
     const char *note = "";                   // 0.21.6: a nav.draw row that is on but cannot draw (NavRowNote)

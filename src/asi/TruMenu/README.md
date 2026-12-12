@@ -2950,7 +2950,10 @@ line with `TRUMENU_MODULE_TABLE(<Name>, OPTS | ITEMS | ROWS | HELP)`; one `TmMod
 `readOptions(ini)` (every ReadOptions), `start()` (end of Start, after the core's byte checks), `gameTick()` (game
 thread, once per game frame from PadHook), `shutdown()` (unload), `weaponNote(name, given)` (weapon.give / weapon.take),
 `itemWhy(id, why, n)` (a sub-module without a state, e.g. failed byte checks: the reason) and `state(o, n)` (its line in
-`menu.modules`); registered by `TmRegistrar g_<x>Registrar(k<X>Module);` before DllMain.
+`menu.modules`); registered by `TmRegistrar g_<x>Registrar(k<X>Module);` before DllMain. Optional fields at the end
+(left out = none): `beforeRestart`, `liveRepair` (0.23.53), `pollTick` (0.23.69, the world is paused) and `rowView(id,
+arg, de, label, ln, why, wn)` (0.23.76): the text and grey reason of one row of the module's item **with its argument**
+(itemWhy only knows the id) - render thread, so it reads only what the module keeps on the game thread.
 
 **In the core** a module has one row in `kTmKnown` (name, item prefix, file - the fixed order of every call) and one
 **marker row** where its rows belong: `TRUMENU_MODULE_OPTS("<Name>")` in `kOpts`, `TRUMENU_MODULE_ITEMS` in `kItems`,
@@ -2976,6 +2979,42 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.76 - BCS2a: quick fixes as bar rows - scenes allowed again (page Story, group Gates) (2026-12-12)
+
+Built on 0.23.75 (workspace `docs\Befund-BCS2a-1212.md`). The live page's Broadcast tab has quick-fix buttons since
+2026-12-12 (workspace `scripts\LivePage\quickfix.json`, legend `docs\Quick-Fix-Legende.md`); the same fixes now work in
+the game without the live page:
+
+* **`story.allow <scene>`** (module Story, game thread): a DLC 2 scene of the story gates whose sticky `<scene>:5968` says
+  "played" is allowed again - `sticky.set int <scene> 5968 0` through the core's `sticky.set` (the live page's fix
+  `scene-allow`, the same write). Refused while a scene plays (`CinematicNow`, or the sticky is 2 = starting / playing),
+  outside DLC 2, without a level and without a sticky entry; at 0 nothing is written. One line
+  `[Story] scene <id> allowed again (was <v>) - memory only, a death reload brings the saved value back`.
+* The scenes are the rows of the story gates' sticky table with key 5968 (`kStSticky`): **9611** (Natla, trigger 10026 in
+  `dlc_yggdrasil_end`) and, new in the table, **11868** (the ceremony room's opening scene; at 1 its script plays
+  nothing and never saves on checkpoint 11845 - live 2026-12-11 22:16). `story.gates` shows `scene 11868 played <v>`
+  too.
+* **Bar page Story → group Gates**: one row per scene, `Allow scene <id> again (played <v>)` with the value now; grey with
+  the reason when it is already 0, has no entry, Lara is not in DLC 2 (the loaded part) or a scene plays. The value is
+  read every 500 ms on the game thread while the bar / menu / ring is open (also in a paused world, `pollTick`), never
+  otherwise; right / Ⓐ runs `story.allow <id>`.
+* New optional module field `rowView` (see "Modules"): the core asks it for the text (QbViewOf) and the grey reason
+  (RadialWhy - bar, ring, menu) of a row with its argument, only while the module is on.
+* `frame.spikes` (page Debug / display → group Display → row "Slow frames to the log ([Frame])"): the help row names it
+  as the quick fix of the `[Frame] slow frame` lines (fix `frame-spikes-off` = `frame.spikes 0`).
+* Checks: `tools/trumenu_quick_check.py` case `quickfix` (every command of the workspace `quickfix.json` has its item,
+  every fix names its bar item, the `story.allow` rows equal the scene rows of `kStSticky`; four model cases), case
+  `pdaformat` also exact on `TruMenu_Story.cpp` and "no call with more placeholders than arguments" on `TruMenu.cpp`;
+  `tools/trumenu_ini_check.py` `check_bcs2a`.
+
+### TO TEST 0.23.76
+
+| # | Test (workspace `docs\Testliste-BCS2a-1212.md`) | expected |
+|---|---|---|
+| BCS2a T1 | DLC 2 `dlc_yggdrasil_end`: `menu story.gates`, `menu sticky.get 9611 5968` (1), `menu story.allow 9611`, `menu sticky.get 9611 5968` | `scene 9611 allowed again (was 1; sticky 0:9611 key 5968 (int): 1 -> 0) ...`, the `[Story]` line in TruMenu.log, then `... = int 0` |
+| BCS2a T2 | `menu story.allow 9611` again; `menu story.allow 1234` | `scene 9611 is allowed already ... - nothing written`; `usage: story.allow <scene> - the scenes of story.gates: 9611 11868` |
+| BCS2a T3 | bar open on page Story, group Gates; `menu shot.save ui bcs2a_gates` | two rows `Allow scene 9611 again (played 0)` (grey: allowed already) and `Allow scene 11868 again (...)` |
 
 ## 0.23.75 - PD5b: module Pda - the crash after `pda.unify 1` fixed (2026-12-12)
 

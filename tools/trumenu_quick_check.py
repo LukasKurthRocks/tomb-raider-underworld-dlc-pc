@@ -2257,18 +2257,113 @@ def check_pdaformat():
              ('TruMenu_Pda.cpp: every Out / Log with a literal format has as many arguments as placeholders (%d calls, '
               '%d differ%s)' % (len(calls), len(bad), ''.join('; line %d %s %d / %d' % b[:4] for b in bad[:4])),
               len(calls) >= 25 and not bad)]
+    # 0.23.76 (BCS2a): the files BCS2a touched - TruMenu_Story.cpp exactly; the core: no call with MORE placeholders than
+    # arguments (the crash class of 0.23.74); one more argument than placeholders is listed (harmless, its owner decides)
+    story = open(os.path.join(folder, 'TruMenu_Story.cpp'), encoding='utf-8').read()
+    sc = pf_calls(story)
+    sb = [c for c in sc if c[2] != c[3]]
+    cases.append(('TruMenu_Story.cpp: every Out / Log with a literal format has as many arguments as placeholders (%d '
+                  'calls, %d differ%s)' % (len(sc), len(sb), ''.join('; line %d %s %d / %d' % b[:4] for b in sb[:4])),
+                  len(sc) >= 140 and not sb))
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8', errors='replace').read()
+    cc = pf_calls(core)
+    cshort = [c for c in cc if c[2] > c[3]]
+    cases.append(('TruMenu.cpp: no Out / Log with more placeholders than arguments (%d calls, %d short%s)' %
+                  (len(cc), len(cshort), ''.join('; line %d %s %d / %d' % b[:4] for b in cshort[:4])),
+                  len(cc) >= 5000 and not cshort))
     good = True
     for name, ok in cases:
         print('pdaformat: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
         good &= bool(ok)
     others = [f for f in sorted(os.listdir(folder)) if f.startswith('TruMenu') and f.endswith('.cpp') and
-              f != 'TruMenu_Pda.cpp']
+              f not in ('TruMenu_Pda.cpp', 'TruMenu_Story.cpp')]
     for f in others:                                  # the other files: information only (their owners decide)
         src = open(os.path.join(folder, f), encoding='utf-8', errors='replace').read()
         fc = pf_calls(src)
         fb = [c for c in fc if c[2] != c[3]]
         print('pdaformat: info %-24s %5d calls, %d differ%s' % (f, len(fc), len(fb),
               ''.join('; line %d %s %d / %d' % b[:4] for b in fb[:6])))
+    return good
+
+
+# ---- 0.23.76 (BCS2a) the live page's quick fixes and the TruMenu items / rows behind them ----
+# Owner 2026-12-11 ~22:05: the fixes of the Broadcast tab (workspace scripts\LivePage\quickfix.json, legend
+# docs\Quick-Fix-Legende.md) also as TruMenu rows. Every fix sends "menu <item> ..." - that item must exist; every fix id
+# names the bar item that does the same in the game (QF_ROWS: a new fix without a row here fails); the story.allow rows
+# are exactly the scene rows (key 5968) of kStSticky in TruMenu_Story.cpp (no second list).
+QF_ROWS = {'scene-allow': 'story.allow', 'frame-spikes-off': 'frame.spikes'}
+QF_ITEM_TYPES = ('action', 'bool', 'float', 'info', 'int', 'value')
+
+
+def qf_items(src):
+    """{item id} of every item table (core kItems and the modules' ITEMS tables spliced in)"""
+    import re
+    return set(re.findall(r'\{"([a-z][a-z0-9_.]*)", "(?:%s)", "' % '|'.join(QF_ITEM_TYPES), src))
+
+
+def qf_row_items(src):
+    """{item id} of every bar row (QbRow: de, en, id, arg, kQb<kind>)"""
+    import re
+    lit = r'"(?:[^"\\]|\\.)*"'
+    return set(re.findall(r'\{%s, %s, "([a-z][a-z0-9_.]*)", %s, kQb' % (lit, lit, lit), src))
+
+
+def qf_problems(fixes, items, rows):
+    """[(fix id, problem)] of a quickfix.json "fixes" list against the item / row sets"""
+    out = []
+    for f in fixes:
+        fid, cmd = f.get('id', '?'), f.get('command', '')
+        words = cmd.split()
+        if len(words) < 2 or words[0] != 'menu':
+            out.append((fid, 'command "%s" is not "menu <item> ..."' % cmd))
+            continue
+        if words[1] not in items:
+            out.append((fid, 'command "%s": no TruMenu item %s' % (cmd, words[1])))
+        row = QF_ROWS.get(fid)
+        if not row:
+            out.append((fid, 'no TruMenu row named for this fix (QF_ROWS in tools/trumenu_quick_check.py)'))
+        elif row not in items or row not in rows:
+            out.append((fid, 'its TruMenu item %s has no item / bar row' % row))
+    return out
+
+
+def check_quickfix():
+    import json, os, re
+    here = os.path.dirname(os.path.abspath(__file__))
+    src = trumenu_core_and_modules()
+    items, rows = qf_items(src), qf_row_items(src)
+    cases = []
+    model = [{'id': 'scene-allow', 'command': 'menu sticky.set int {1} 5968 0'},
+             {'id': 'frame-spikes-off', 'command': 'menu frame.spikes 0'}]
+    cases.append(('model: the two fixes of 2026-12-12 against the tables: no problem (%d items, %d row items)' %
+                  (len(items), len(rows)), not qf_problems(model, items, rows) and len(items) > 500))
+    bad_item = qf_problems([{'id': 'scene-allow', 'command': 'menu sticky.sett int {1} 5968 0'}], items, rows)
+    cases.append(('model: a command whose item does not exist (sticky.sett) is caught', len(bad_item) == 1 and
+                  'no TruMenu item sticky.sett' in bad_item[0][1]))
+    bad_row = qf_problems([{'id': 'new-fix', 'command': 'menu frame.spikes 0'}], items, rows)
+    cases.append(('model: a new fix id without a named TruMenu row is caught', len(bad_row) == 1 and
+                  'no TruMenu row named' in bad_row[0][1]))
+    bad_word = qf_problems([{'id': 'frame-spikes-off', 'command': 'game.quit'}], items, rows)
+    cases.append(('model: a command without "menu " is caught', len(bad_word) == 1))
+    path = os.path.normpath(os.path.join(here, '..', '..', 'scripts', 'LivePage', 'quickfix.json'))
+    if os.path.isfile(path):                          # the workspace file (not part of this repository)
+        fixes = json.load(open(path, encoding='utf-8-sig')).get('fixes', [])
+        probs = qf_problems(fixes, items, rows)
+        cases.append(('workspace scripts/LivePage/quickfix.json: %d fixes, every command has its item and every fix its '
+                      'row%s' % (len(fixes), ''.join('; %s: %s' % p for p in probs[:4])), bool(fixes) and not probs))
+    else:
+        print('quickfix: info workspace scripts/LivePage/quickfix.json not found - only the model cases run')
+    story = open(os.path.join(here, '..', 'src', 'asi', 'TruMenu', 'TruMenu_Story.cpp'), encoding='utf-8').read()
+    block = story[story.index('const StSticky kStSticky[] = {'):]
+    block = block[:block.index('\n};')]
+    scenes = sorted(int(x) for x in re.findall(r'\{(\d+), 5968, "', block))
+    allow = sorted(int(x) for x in re.findall(r'"story\.allow", "(\d+)", kQb', story))
+    cases.append(('story.allow rows = the scene rows (key 5968) of kStSticky: rows %s, scenes %s' % (allow, scenes),
+                  bool(scenes) and allow == scenes and 9611 in scenes))
+    good = True
+    for name, ok in cases:
+        print('quickfix: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
     return good
 
 
@@ -5265,6 +5360,7 @@ def main():
                check_padhold(),                                                       # 0.23.73 (PADH1)
                check_pdaunify(),                                                      # 0.23.74 (PD5)
                check_pdaformat(),                                                     # 0.23.75 (PD5b)
+               check_quickfix(),                                                      # 0.23.76 (BCS2a)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

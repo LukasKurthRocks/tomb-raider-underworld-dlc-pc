@@ -895,7 +895,12 @@ void StMemCheck(const StPoint &p, char *note, size_t nn) {
 //                    room: "prep visit 1" when power 0 and visits 0, "prep visit 2" when power 1 and visits 1, "prep visit 3"
 //                    when power 0 and visits 2
 //   10107:17520 int  the DLC objective count (10107 f8 with Symbol 17520, "Broadcasting new dlc obj count of N")
+//   11868:5968  int  0.23.76 (BCS2a): scene 11868 played - the ceremony room's opening scene (030_pod); at 1 its script
+//                    branches to WaitThenPlayOpeningCinematic, plays nothing and so never saves on checkpoint 11845 (live
+//                    2026-12-11 22:16, workspace docs\Quick-Fix-Legende.md, local_results\natla_1112\q3_out.txt)
+// Every row with key kStSceneKey is a scene: story.allow and the rows Story -> Gates come from these rows (no list).
 struct StSticky { DWORD owner; WORD key; const char *name; };
+const WORD kStSceneKey = 5968;               // the "cinematic played" Symbol of class 3523 (PlayCinematic f0)
 const StSticky kStSticky[] = {
     {9611, 5968, "scene 9611 played"},
     {10026, 1724, "trigger 10026 entered"},
@@ -904,8 +909,9 @@ const StSticky kStSticky[] = {
     {11425, 19385, "machine power turned off"},
     {11913, 19317, "ceremony visits"},
     {10107, 17520, "objective count"},
+    {11868, 5968, "scene 11868 played"},
 };
-enum { kSgScene, kSgTrig10026, kSgTrig10516, kSgPower, kSgPowerOff, kSgVisits, kSgCount, kSgN };
+enum { kSgScene, kSgTrig10026, kSgTrig10516, kSgPower, kSgPowerOff, kSgVisits, kSgCount, kSgScene11868, kSgN };
 enum { kGateRun = 0, kGateDone = 1, kGateNoVisit = 2 };
 // one sticky through the core's sticky.get ("sticky 0:9611 key 5968 = int 1 (index 26)"); false = no entry / no store
 bool StStickyRead(int which, LONG *v) {
@@ -1053,6 +1059,128 @@ void StGateTrigNote(long id, char *note, size_t nn) {
         StGateNote(kStPoints[i], note, nn);
         return;
     }
+}
+
+// ---- 0.23.76 (BCS2a): story.allow - a played DLC 2 scene allowed again, the bar rows Story -> Gates ----
+// Owner 2026-12-11 ~22:05: the quick fixes of the live page's Broadcast tab (workspace scripts\LivePage\quickfix.json,
+// docs\Quick-Fix-Legende.md) also as TruMenu rows, so they work in the game without the live page. Fix scene-allow =
+// sticky.set int <scene> 5968 0: the scene's PlayCinematic plays again only while its sticky is 0. story.allow writes
+// exactly that through the core's sticky.set (the game's set + change notification), refuses while a scene plays and
+// logs one [Story] line. Memory only: the next save keeps it, a death reload copies the saved value back.
+// The rows' text and grey reason come from g_stAllow, kept on the game thread every 500 ms while the bar / menu / ring
+// is open (gameTick and pollTick: the menu may pause the world); the render thread only reads those numbers.
+static_assert(kSgN == static_cast<int>(sizeof(kStSticky) / sizeof(kStSticky[0])), "kStSticky and the kSg enum differ");
+const DWORD kStAllowMs = 500;
+struct StAllow { volatile LONG read, have, value; };   // read 0 = not read yet; have 0 = no sticky entry
+StAllow g_stAllow[kSgN];
+volatile LONG g_stAllowLevel = 0, g_stAllowPart = 0, g_stAllowCine = 0;   // in a level, Lara in DLC 2, a scene plays
+DWORD g_stAllowAt = 0;                       // game thread only
+// the kStSticky row of scene `id` (key kStSceneKey), -1 = not a scene of the story gates
+int StSceneIndex(long id) {
+    for (int k = 0; k < kSgN; ++k)
+        if (kStSticky[k].key == kStSceneKey && static_cast<long>(kStSticky[k].owner) == id) return k;
+    return -1;
+}
+void StSceneList(char *o, size_t n) {
+    size_t used = 0;
+    o[0] = 0;
+    for (int k = 0; k < kSgN; ++k) {
+        if (kStSticky[k].key != kStSceneKey) continue;
+        StAppend(o, n, &used, "%s%lu", used ? " " : "", kStSticky[k].owner);
+    }
+}
+bool StLaraInDlc2() {
+    char unit[48];
+    CurrentUnit(unit, sizeof(unit));
+    return unit[0] && AsPartOf(unit) == 2;
+}
+// game thread: the scene stickies now (force = at once, else every kStAllowMs while a bar / menu / ring is open)
+void StAllowRefresh(DWORD now, bool force) {
+    if (!force && !g_qbOpen && !g_menuOpen && !g_radOpen) return;
+    if (!force && g_stAllowAt && now - g_stAllowAt < kStAllowMs) return;
+    g_stAllowAt = now ? now : 1;
+    const bool level = InLevel();
+    InterlockedExchange(&g_stAllowLevel, level ? 1 : 0);
+    InterlockedExchange(&g_stAllowPart, level && StLaraInDlc2() ? 1 : 0);
+    InterlockedExchange(&g_stAllowCine, level && CinematicNow() ? 1 : 0);
+    for (int k = 0; k < kSgN; ++k) {
+        if (kStSticky[k].key != kStSceneKey) continue;
+        LONG v = 0;
+        const bool have = level && StStickyRead(k, &v);
+        InterlockedExchange(&g_stAllow[k].value, have ? v : 0);
+        InterlockedExchange(&g_stAllow[k].have, have ? 1 : 0);
+        InterlockedExchange(&g_stAllow[k].read, 1);
+    }
+}
+// the reason a scene cannot be allowed now ("" = it can); from the kept numbers (any thread)
+void StAllowWhy(int k, char *why, size_t wn) {
+    const StAllow &a = g_stAllow[k];
+    const unsigned long id = kStSticky[k].owner;
+    why[0] = 0;
+    if (!a.read) return;                     // not read yet: the runner decides
+    if (!g_stAllowLevel) { Out(why, wn, "needs a level"); return; }
+    if (!g_stAllowPart) { Out(why, wn, "scene %lu is DLC 2 - Lara is not in DLC 2 (not in the loaded part)", id); return; }
+    if (!a.have) {
+        Out(why, wn, "sticky %lu:%u has no entry in this save (the scene's script has not used it yet)", id,
+            static_cast<unsigned>(kStSceneKey));
+        return;
+    }
+    if (g_stAllowCine) { Out(why, wn, "a scene plays now - after it"); return; }
+    if (a.value == 2) { Out(why, wn, "scene %lu is starting / playing (sticky %lu:%u = 2)", id, id, static_cast<unsigned>(kStSceneKey)); return; }
+    if (!a.value) Out(why, wn, "scene %lu is allowed already (sticky %lu:%u = 0)", id, id, static_cast<unsigned>(kStSceneKey));
+}
+// TmModule::rowView: "Allow scene <id> again (played <v>)" and the grey reason (render thread: kept numbers only)
+bool StRowView(const char *id, const char *arg, bool de, char *label, size_t ln, char *why, size_t wn) {
+    if (_stricmp(id, "story.allow")) return false;
+    const int k = StSceneIndex(strtol(arg, nullptr, 10));
+    if (k < 0) {
+        Out(why, wn, "story.allow %s: not a scene of story.gates", arg);
+        return true;
+    }
+    StAllowWhy(k, why, wn);
+    const StAllow &a = g_stAllow[k];
+    const unsigned long sid = kStSticky[k].owner;
+    char v[40];
+    if (!a.read || !g_stAllowLevel) Out(v, sizeof(v), "%s", de ? "nicht gelesen" : "not read");
+    else if (!g_stAllowPart) Out(v, sizeof(v), "%s", de ? "nicht in DLC 2" : "not in DLC 2");
+    else if (!a.have) Out(v, sizeof(v), "%s", de ? "kein Eintrag" : "no entry");
+    else Out(v, sizeof(v), "%s %ld", de ? "gespielt" : "played", static_cast<LONG>(a.value));
+    Out(label, ln, de ? "Szene %lu wieder erlauben (%s)" : "Allow scene %lu again (%s)", sid, v);
+    return true;
+}
+void ValStAllow(char *o, size_t n) {
+    char list[80];
+    StSceneList(list, sizeof(list));
+    Out(o, n, "story.allow <scene>: scenes of story.gates %s", list);
+}
+// story.allow <scene>: sticky.set int <scene> 5968 0 (game thread)
+bool RunStAllow(const char *arg, char *o, size_t n) {
+    char list[80];
+    StSceneList(list, sizeof(list));
+    const long id = arg && arg[0] ? strtol(arg, nullptr, 10) : 0;
+    const int k = StSceneIndex(id);
+    if (k < 0) { Out(o, n, "usage: story.allow <scene> - the scenes of story.gates: %s", list); return false; }
+    if (!InLevel()) { Out(o, n, "needs a level"); return false; }
+    if (!StLaraInDlc2()) { Out(o, n, "refused: scene %ld is DLC 2 - Lara is not in DLC 2 (not in the loaded part)", id); return false; }
+    if (CinematicNow()) { Out(o, n, "refused: a scene plays now - story.allow %ld after it", id); return false; }
+    LONG was = 0;
+    if (!StStickyRead(k, &was)) {
+        Out(o, n, "refused: sticky %ld:%u has no entry in this save (the scene's script has not used it yet)", id,
+            static_cast<unsigned>(kStSceneKey));
+        return false;
+    }
+    if (was == 2) { Out(o, n, "refused: scene %ld is starting / playing (sticky %ld:%u = 2)", id, id, static_cast<unsigned>(kStSceneKey)); return false; }
+    StAllowRefresh(GetTickCount(), true);
+    if (!was) { Out(o, n, "scene %ld is allowed already (sticky %ld:%u = 0) - nothing written", id, id, static_cast<unsigned>(kStSceneKey)); return true; }
+    char set[48], so[240];
+    Out(set, sizeof(set), "int %ld %u 0", id, static_cast<unsigned>(kStSceneKey));
+    if (!ItemRunNow("sticky.set", set, so, sizeof(so))) { Out(o, n, "sticky.set %s refused: %.180s", set, so); return false; }
+    Log(1, "[Story] scene %ld allowed again (was %ld) - memory only, a death reload brings the saved value back", id,
+        static_cast<LONG>(was));
+    StAllowRefresh(GetTickCount(), true);
+    Out(o, n, "scene %ld allowed again (was %ld; %.120s) - memory only, a death reload brings the saved value back; walk "
+        "into its trigger from outside", id, static_cast<LONG>(was), so);
+    return true;
 }
 
 // ---- 0.23.67 (BCS1): a [Story] line when Lara enters a story trigger ----
@@ -1788,13 +1916,23 @@ void StStart() {
         static_cast<LONG>(g_stGates));
     Log(1, "[Story] 0.23.67: [Story] EnterLog %ld (a line when Lara enters a story trigger; story.enterlog)",
         static_cast<LONG>(g_stEnterLog));
+    char scenes[80];
+    StSceneList(scenes, sizeof(scenes));
+    Log(1, "[Story] 0.23.76: story.allow <scene> for the scenes of the story gates %s (bar Story -> Gates; quick fix "
+        "scene-allow = sticky.set int <scene> 5968 0)", scenes);
 }
 void StoryTick() {
     const DWORD now = GetTickCount();
     StWatchTick(now);                        // 0.23.67 (BCS1): [Story] Lara entered trigger ...
+    StAllowRefresh(now, false);              // 0.23.76 (BCS2a): the rows Story -> Gates (only while a bar is open)
     StChainTick(now);
     if (g_run.job == kStTrigger) StTrigTick(now);
     else if (g_run.job == kStPortal) StPortalTick(now);
+}
+// 0.23.76 (BCS2a): TmModule::pollTick - the world is paused (the bar / menu may pause it): the rows Story -> Gates
+void StoryPoll() {
+    if (!g_qbOpen && !g_menuOpen && !g_radOpen) return;
+    StAllowRefresh(GetTickCount(), false);
 }
 void StShutdown() {
     if (g_scriptLine == StoryScriptLine) g_scriptLine = g_stPrevLine;
@@ -1894,8 +2032,18 @@ const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
                               "19 / 30 / 37 / 53 (read only); 0|1|2 sets [Story] Gates", true, ValStGates, RunStGates},
     {"story.enterlog", "bool", "0.23.67 (BCS1) 1|0: [Story] EnterLog - a [Story] line when Lara enters a story trigger "
                                "(id, story point, role, gate state)", false, ValStEnterLog, RunStEnterLog},
+    {"story.allow", "action", "0.23.76 (BCS2a) <scene>: a DLC 2 scene of story.gates (sticky <scene>:5968 = played) "
+                              "allowed again - sticky.set int <scene> 5968 0, the live page's quick fix scene-allow; "
+                              "refused while a scene plays; memory only (a death reload brings the saved value back)",
+     true, ValStAllow, RunStAllow, kTmSession},
 };
 const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
+    // 0.23.76 (BCS2a): one row per scene row of kStSticky (key 5968; tools/trumenu_quick_check.py case quickfix keeps
+    // them equal); the text with the value now and the grey reason come from StRowView
+    {"Story-Tore", "Gates", "-", "story_gates", kQbGroup, -1, kQcNone, 0, 0, 0},
+    {"Szene 9611 wieder erlauben", "Allow scene 9611 again", "story.allow", "9611", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
+    {"Szene 11868 wieder erlauben", "Allow scene 11868 again", "story.allow", "11868", kQbAction, -1, kQcNone, 0, kQbCheat,
+     0},
     {"Story-Kette", "Story chain", "-", "story_chain", kQbGroup, -1, kQcNone, 0, 0, 0},
     {"Weiter bis Trigger / \303\234bergang", "Next up to trigger / portal", "story.next", "", kQbAction, -1, kQcNone, 0,
      kQbCheat, 0},
@@ -2013,6 +2161,7 @@ const QbHelp kStoryHelp[] = {   TRUMENU_MODULE_TABLE(Story, HELP)
     {"trigger.list", "*", "N\303\244chste Trigger, alle im TruMenu.log|Nearest triggers, all in TruMenu.log"},
     {"trigger.go", "", "Befehlszeile: Trigger-Id; au\303\237en absetzen, hinein|Command line: trigger id; outside, then in"},
     {"story.enterlog", "", "Zeile, wenn Lara einen Story-Trigger betritt|A line when Lara enters a story trigger"},
+    {"story.allow", "*", "Quick Fix: Szene wieder erlauben (nur Speicher)|Quick fix: allow the scene again (memory only)"},
     {"portal.list", "", "Portale der geladenen Bereiche (Log)|Portals of the loaded units (log)"},
     {"portal.go", "", "Befehlszeile: Ziel-Unit; durch bis zum Wechsel|Command line: target unit; through to the change"},
 };
@@ -2031,6 +2180,9 @@ const TmModule kStoryModule = {
     kStoryRows, static_cast<int>(_countof(kStoryRows)),
     kStoryHelp, static_cast<int>(_countof(kStoryHelp)),
     StReadOptions, StStart, StoryTick, StShutdown, nullptr, StItemWhy, StModuleState,
+    nullptr, nullptr,                        // beforeRestart, liveRepair
+    StoryPoll,                               // 0.23.76 (BCS2a): pollTick - the rows Story -> Gates in a paused world
+    StRowView,                               // 0.23.76 (BCS2a): rowView - story.allow rows: value now, grey reason
 };
 TmRegistrar g_storyRegistrar(kStoryModule);
 
