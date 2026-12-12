@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.69 (build TMB2 2026-12-12, chapter.cp self-lock fixed (the byte check of "
+const char *const kVersion = "TruMenu 0.23.70 (build TMF1 2026-12-12, camera path FOV keys accept TruDataGuard's jump "
+    "at the camera data getter 0x54df80 (third form, as TruShadowPower 0.26); before: "
+    "0.23.69 TMB2 2026-12-12, chapter.cp self-lock fixed (the byte check of "
     "0x6a1e10 accepts TruMenu's own B7SaveGate call; refused while the guard blocks checkpoint saves and for scene-object "
     "targets); cp.reload and its bar rows refuse a scene-object checkpoint (cinematic_object: scene, live played value, a "
     "chapter.cp target; cp.reload force); camera paths tick while the world is paused (module pollTick from PadHook, game "

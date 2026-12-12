@@ -2974,6 +2974,34 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.70 - TMF1: camera path FOV keys with TruDataGuard's jump at 0x54df80 (2026-12-12)
+
+Built on 0.23.69 (workspace `docs\Befund-TMF1-1212.md` part 1, live cause `docs\Befund-TMB2-1212.md` 7 T6 and
+`docs\Befund-TRL1-1212.md` "TMB2b"). Live 2026-12-12 04:25 the start line said `[CamPath] FOV byte check 0x0054df80
+failed`: offline both exes have one of the two getter forms, live the plugin TruDataGuard had put its jump on the first 5
+bytes of the camera data getter (`e9 rel32` into `TruDataGuard.asi`, the game's tail `04 85 28 6f c3 00 ...` from +5;
+`src/asi/TruDataGuard` `kLookup` / `WriteJump`). TruShadowPower already accepts that form (0.26 `CamSettingsState` 2:
+target in a loaded module named `TruDataGuard.asi` + the original tail; its log 05:21:18 `settings lookup 0x0054df80
+(TruDataGuard's jump + original tail, accepted ...)`).
+
+* `CpFovGetterForm` accepts a third form with exactly that test (`CpFovDataGuardJump`: `e9` at 0x54df80, the 6 bytes
+  `0485286fc300` at 0x54df85, the jump target inside a loaded module whose file name is `TruDataGuard.asi`); every other
+  head stays refused (FOV keys write +0xb0 only, as before). The start line names the form: `(camera data record +0x6c,
+  TruDataGuard's jump + the game's tail)`.
+* With that form `CpTuneRec` refuses the records TruDataGuard's stub answers 0 for to the FreeCamera's call (0x5f982c is
+  one of its "tests for 0" callers): entry not 16-aligned, below 0x10000, type byte +5 > 0x7f (loading byte +4 != 0 was
+  refused before) - so TruMenu writes the record the update really reads.
+* The form is read again at the first FOV write of a path (TruDataGuard may write its jump after the module start); none
+  of the three forms then = one line per session, +0xb0 only.
+* TruDataGuard missing: the game's getter = form 1, unchanged.
+
+### TO TEST 0.23.70
+
+| # | Test (our exe, TruDataGuard installed; workspace `docs\Testliste-TMF1-1212.md` T1) | expected |
+|---|---|---|
+| TMF1 T1a | start in a level | `0.23.69 module Camera: Path FOV 5 byte checks ok (camera data record +0x6c, TruDataGuard's jump + the game's tail)` |
+| TMF1 T1b | `dlc2_machine_room`, `photo.on`, keys with `fov 30`, `campath.play` | `[CamPath] FOV keys: camera data <id> (record ... +0x6c) 50.0 deg ...`, per-second `(record held)`, shots narrower; after `photo.off` `... put back to 50.0 deg` |
+
 ## 0.23.69 - TMB2: chapter.cp self-lock, scene-object checkpoints, camera paths while paused, story entry gate (2026-12-12)
 
 Built on 0.23.68 into the workspace folder `local_results/tmb2_1212/build` (not installed, not played). Workspace

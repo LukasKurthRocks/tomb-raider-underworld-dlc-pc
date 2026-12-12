@@ -374,17 +374,45 @@ const CeCheck kCpChecks[] = {                // read on tools/pe_dis.py data/pc/
 // keys write +0xb0 only (0.23.68 behaviour). The getter's head is the game's `mov eax, [id*4 + 0xc36f28]` or, on the
 // upstream exe chain, the id guard `dtpg` (jmp 0x1242c00: id >= 0x8000 -> 0, else the same read; kIgChecks in the core):
 // CpFovGetterForm accepts exactly these two, the read here stops at 0x8000 as the guard does.
+// 0.23.70 (TMF1, TMB2b; live 12.12. 04:25 "FOV byte check 0x0054df80 failed"): the plugin TruDataGuard puts its own jump
+// on the first 5 bytes (`e9 rel32` into TruDataGuard.asi, the tail from +5 stays the game's `04 85 28 6f c3 00 ...`;
+// TruDataGuard.cpp kLookup / WriteJump) - the third form, the same test as TruShadowPower 0.26 CamSettingsState 2 (target
+// in a loaded module named TruDataGuard.asi + the original tail). Its stub answers 0 for implausible records (entry not
+// 16-aligned, below 0x10000, loading flag > 1, type > 0x7f) to the FreeCamera's call 0x5f9827 (a "tests for 0" caller),
+// so with that form CpTuneRec refuses the same records and picks what the update picks.
 const CeCheck kCpFovChecks[] = {
     {0x005f981b, "8b86d0000000 83f8ff 740d 50 e85447f5ff 83c404 85c0 7514 e848a8fdff 8b8034010000 50 e83c47f5ff 83c404"},
     {0x0054df8b, "85c0 740a 80780400 7504 83c010 c3"},                            // the record of an id: +4 = 0, +0x10
     {0x005d4080, "a150eee700 c3"},                                                // [0xe7ee50]
     {0x00843070, "000000a046df913f"},                                             // double pi / 180
 };
-const char *CpFovGetterForm() {              // nullptr = neither form
+bool g_cpFovDg = false;                      // 0.23.70: the getter is TruDataGuard's jump (CpTuneRec as its stub)
+// 0.23.70: `e9 rel32` at 0x54df80 whose target lies in a loaded module named TruDataGuard.asi, the game's bytes from +5
+bool CpFovDataGuardJump(DWORD *target) {
+    BYTE op = 0;
+    DWORD rel = 0;
+    *target = 0;
+    if (!ReadByte(0x0054df80, &op) || op != 0xe9 || !ReadDword(0x0054df81, &rel)) return false;
+    *target = 0x0054df85 + rel;
+    if (!HexBytesAt(0x0054df85, "0485286fc300")) return false;
+    HMODULE mod = nullptr;
+    char path[MAX_PATH] = "";
+    if (!GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                            reinterpret_cast<LPCSTR>(static_cast<ULONG_PTR>(*target)), &mod) || !mod ||
+        !GetModuleFileNameA(mod, path, sizeof(path)))
+        return false;
+    const char *name = strrchr(path, '\\');
+    return _stricmp(name ? name + 1 : path, "TruDataGuard.asi") == 0;
+}
+const char *CpFovGetterForm() {              // nullptr = none of the three forms
+    g_cpFovDg = false;
     if (HexBytesAt(0x0054df80, "8b442404 8b0485286fc300")) return "the game's getter";
     if (HexBytesAt(0x0054df80, "e97b4ccf00") && HexBytesAt(0x01242c00, "8b442404 3d00800000 730c 8b0485286fc300 e974b330ff"))
         return "the upstream id guard dtpg";
-    return nullptr;
+    DWORD target = 0;
+    if (!CpFovDataGuardJump(&target)) return nullptr;
+    g_cpFovDg = true;
+    return "TruDataGuard's jump + the game's tail";
 }
 const DWORD kCpTuneTable = 0x00c36f28, kCpGlobal = 0x00e7ee50;
 bool g_cpFovOk = false;
@@ -656,9 +684,11 @@ float CpFovNow() {
 }
 // ---- 0.23.69 (TMB2): FOV keys through the camera data record (kCpFovChecks) ----
 DWORD CpTuneRec(DWORD id, DWORD *entry) {    // 0x54df80, read only; 0 = no record
-    BYTE busy = 1;
+    BYTE busy = 1, type = 0;
     *entry = 0;
     if (id >= 0x8000 || !ReadDword(kCpTuneTable + id * 4, entry) || !*entry || !ReadByte(*entry + 4, &busy) || busy) return 0;
+    // 0.23.70: TruDataGuard's stub (LookupStub) answers 0 to this "tests for 0" caller for an implausible record
+    if (g_cpFovDg && ((*entry & 0x0f) || *entry < 0x10000 || !ReadByte(*entry + 5, &type) || type > 0x7f)) return 0;
     return *entry + 0x10;
 }
 bool CpFovRecord(DWORD *id, DWORD *entry, DWORD *rec) {   // the update's choice (0x5f981b .. 0x5f9844)
@@ -704,6 +734,16 @@ bool CpFovWrite(float rad) {
     if (!g_cpFovOk || !CpFovRecord(&id, &entry, &rec)) return false;
     if (f.on && rec != f.rec) CpFovRestore("the FreeCamera's camera data changed");
     if (!f.on) {
+        // 0.23.70: the getter's form again at the first write of a path (TruDataGuard may have written its jump after
+        // the module start) - none of the three forms = +0xb0 only, one line per session
+        static bool lostLogged = false;
+        if (!CpFovGetterForm()) {
+            if (!lostLogged) Log(0, "[CamPath] FOV: 0x0054df80 is no longer one of the three getter forms - FOV keys write "
+                                    "FreeCamera +0xb0 only");
+            lostLogged = true;
+            return false;
+        }
+        if (!CpFovRecord(&id, &entry, &rec)) return false;   // the record by the form now (CpTuneRec)
         float v = 0.0f;
         if (!CpFloatAt(rec + 0x6c, &v) || !(v > 1.0f && v < 179.0f)) return false;   // no FOV in degrees there
         f.on = true;
@@ -1221,8 +1261,9 @@ void CpStart() {
         if (!bad && !HexBytesAt(c.at, c.hex)) bad = &c;
     const char *getter = CpFovGetterForm();
     g_cpFovOk = !bad && getter;
-    if (!g_cpFovOk) Log(0, "0.23.69 module Camera: [CamPath] FOV byte check 0x%08lx failed - FOV keys write FreeCamera +0xb0 "
-                           "only", bad ? bad->at : 0x0054df80UL);
+    if (!g_cpFovOk) Log(0, "0.23.69 module Camera: [CamPath] FOV byte check 0x%08lx failed%s - FOV keys write FreeCamera +0xb0 "
+                           "only", bad ? bad->at : 0x0054df80UL, bad ? "" : " (0.23.70: neither the game's getter, the "
+                           "upstream dtpg guard nor TruDataGuard's jump + the game's tail)");
     else Log(1, "0.23.69 module Camera: Path FOV %d byte checks ok (camera data record +0x6c, %s); paths tick while the "
                 "world is paused (pollTick)", static_cast<int>(_countof(kCpFovChecks)) + 1, getter);
 }
