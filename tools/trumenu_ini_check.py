@@ -10779,8 +10779,9 @@ def check_02305():
     report = '\n'.join(trumenu_sources.report(CPP))
     # 0.23.6 (PAD2): + pad.stick; 0.23.20 (TL1): + pad.ring, game.status, wait.state, the game.status row and help;
     # 0.23.51 (CSK1): + cine.holdbskip / cine.holdbms, the cine.holdbskip row and help (keys in the core's [Cine]);
-    # 0.23.54 (CSK3): + cine.unlockskip, its row and help (key in the core's [Cine])
-    for kind, rows in (('OPTS', 1), ('ITEMS', 13), ('ROWS', 8), ('HELP', 7)):
+    # 0.23.54 (CSK3): + cine.unlockskip, its row and help (key in the core's [Cine]);
+    # 0.23.73 (PADH1): + pad.hold, its row "Release held buttons (pad.hold)" and help (no key)
+    for kind, rows in (('OPTS', 1), ('ITEMS', 14), ('ROWS', 9), ('HELP', 8)):
         if '  %s Pad: %d rows' % (kind, rows) not in report:
             problems.append('module Pad: marker / table %s with %d rows wanted (%s)' % (kind, rows, report))
     core = open(CPP, encoding='utf-8').read()
@@ -15476,6 +15477,73 @@ def check_tmb2():
                      'from before the entry; README T1 - T8)'
 
 
+def check_padh1():
+    """0.23.73 (PADH1, workspace docs/Befund-PADH1-1212.md): pad.hold - one hold without a release.
+    1 kVersion starts with 0.23.73 PADH1 (or keeps its part) and keeps the 0.23.72 TMF1 part.
+    2 Item pad.hold (action, not on the game thread, ValPadHold / RunPadHold, kTmSession), row "Release held buttons
+      (pad.hold)" with arg off, help row pad.hold off, sub-module Hold; kHoldSecMax 60 / kHoldLineMs 5000.
+    3 PadMix: the scene check (HoldSceneCheck) before the lock, HoldTimeoutLocked and HoldMixRun under it, HoldVerify
+      after PadPacket; HoldSceneEnds tests TmLevelChange, the main state, StLoadScreen and module Loading's counter;
+      HoldMixRun ends on the bar / menu / ring and the time; pad.stop and PadShutdown end the hold; HoldPublish refuses
+      like pad.press (PadIndexOrWhy) and on a pending level change; the four log line shapes.
+    4 README section 0.23.73 with TO TEST PADH1 H1 - H3."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.73 (build PADH1' not in ver and '0.23.73 PADH1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.73 (build PADH1" or keep its part')
+    if '0.23.72 TMF1, ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.72 TMF1 part')
+    folder = os.path.dirname(CPP)
+    pad = open(os.path.join(folder, 'TruMenu_Pad.cpp'), encoding='utf-8').read()
+    # 2 tables
+    item = pad[pad.find('{"pad.hold", "action", '):]
+    item = item[:item.find('},') + 2]
+    if not item.startswith('{"pad.hold", "action", ') or 'false, ValPadHold, RunPadHold, kTmSession},' not in item:
+        problems.append('TruMenu_Pad.cpp: item pad.hold must be an action off the game thread with ValPadHold / '
+                        'RunPadHold and kTmSession')
+    for need in ('{"Gehaltene Tasten loslassen (pad.hold)", "Release held buttons (pad.hold)", "pad.hold", "off", '
+                 'kQbAction,', '{"pad.hold", "off", ', '{"Hold", ', 'const DWORD kHoldSecMax = 60, kHoldLineMs = 5000;'):
+        if need not in pad: problems.append('TruMenu_Pad.cpp: %r missing' % need)
+    # 3 code
+    mix = fn_body(pad, 'void PadMix(')
+    i_scene, i_lock = mix.find('HoldSceneCheck(holdEnd'), mix.find('AcquireSRWLockExclusive(&g_padLockSim)')
+    i_mixrun, i_rel = mix.find('holdMask = HoldMixRun('), mix.find('ReleaseSRWLockExclusive(&g_padLockSim)')
+    i_pkt, i_ver = mix.find('PadPacket(index'), mix.find('HoldVerify(index, holdMask, realButtons)')
+    if not (0 <= i_scene < i_lock < i_mixrun < i_rel < i_pkt < i_ver) or 'HoldTimeoutLocked(now);' not in mix:
+        problems.append('TruMenu_Pad.cpp: PadMix must check the scene before the lock, mix the hold under it and verify '
+                        'it after PadPacket')
+    ends = fn_body(pad, 'bool HoldSceneEnds(')
+    for need in ('TmLevelChange(', 'ReadDword(kMainState, &state) && state != h.stateAt', 'StLoadScreen() == 1',
+                 'HoldLoads()'):
+        if need not in ends: problems.append('TruMenu_Pad.cpp: HoldSceneEnds must test %r' % need)
+    run = fn_body(pad, 'WORD HoldMixRun(')
+    for need in ('g_qbOpen || g_menuOpen || g_radOpen', 'held >= g_hold.btn.ms', 'HoldStateLine(held)'):
+        if need not in run: problems.append('TruMenu_Pad.cpp: HoldMixRun must hold %r' % need)
+    if 'HoldStop("stopped by pad.stop")' not in fn_body(pad, 'bool RunPadStop('):
+        problems.append('TruMenu_Pad.cpp: pad.stop must end the hold')
+    if 'InterlockedExchange(&g_holdActive, 0);' not in fn_body(pad, 'void PadShutdown('):
+        problems.append('TruMenu_Pad.cpp: PadShutdown must end the hold')
+    pub = fn_body(pad, 'bool HoldPublish(')
+    for need in ('PadIndexOrWhy(now, o, n)', 'TmLevelChange(lc, sizeof(lc))'):
+        if need not in pub: problems.append('TruMenu_Pad.cpp: HoldPublish must test %r' % need)
+    for need in ('"[Pad] hold %s %lu s queued on index %d', '"[Pad] hold %s %lu s: down at the first poll',
+                 '"[Pad] hold %s: %.1f s of %lu s, polls', '"[Pad] hold %s ended after %.1f s of %lu s: %s',
+                 '"[Pad] hold %s %lu s refused: %s"'):
+        if need not in pad: problems.append('TruMenu_Pad.cpp: log line %r missing' % need)
+    # 4 README
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.73 - PADH1' not in readme or '\n### TO TEST 0.23.73' not in readme:
+        problems.append('README.md: section "## 0.23.73 - PADH1 ..." with "### TO TEST 0.23.73" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.73', '\n## ')
+        for k in range(1, 4):
+            if 'PADH1 H%d' % k not in test: problems.append('README.md: TO TEST 0.23.73 must name PADH1 H%d' % k)
+    return problems, 'PADH1 (pad.hold: own slot, ends at the time / pad.hold off / pad.stop / bar / level change / ' \
+                     'loading screen, scene check outside the lock, TruMenuPadSim verified per poll; row, help, README ' \
+                     'H1 - H3)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -17587,6 +17655,10 @@ def main(argv):
     for p in cproblemstmb2: print('QTMB2 %s' % p)
     if not cproblemstmb2: print('ok: 0.23.69 %s' % csummarytmb2)
     problems += cproblemstmb2
+    cproblemspadh1, csummarypadh1 = check_padh1()   # 0.23.73 (PADH1)
+    for p in cproblemspadh1: print('QPADH1 %s' % p)
+    if not cproblemspadh1: print('ok: 0.23.73 %s' % csummarypadh1)
+    problems += cproblemspadh1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

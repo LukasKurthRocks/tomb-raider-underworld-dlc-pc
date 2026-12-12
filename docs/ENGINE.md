@@ -2817,7 +2817,17 @@ pad pointer now 0x62c1b090 (TruMenu.asi) - left in place`) = game -> TruMenu -> 
 (game 62)`) but not TruShadowPower's own meter (box `requests -`). Fix without a re-wrap: export `TruMenuPadSim(pad)` = the
 buttons the simulation added to TruMenu's last poll of that pad (`g_lastMix`), ORed into TruShadowPower's `GameButtons`
 minus `TruMenuPadBlock` (one poll late in this order, the same poll in the other) - model `padsim` in
-`tools/trumenu_quick_check.py` ✅, live ⬜ (Testliste TMF1 T3). Quick bar: View + Start within 250 ms. In front-end menus PadHook may not be called (TruMenu falls back to Present
+`tools/trumenu_quick_check.py` ✅, live ⬜ (Testliste TMF1 T3). **A long hold is one press only without a gap (TruMenu
+0.23.73, PADH1)** ✅ live cause: 2026-12-12 06:26 `pad.seq` 8 x `LB+RB:2000 gap=50` - every 50 ms gap empties
+`TruMenuPadSim`, TruShadowPower counts a release and `[Power]` went ON / off every ~2 s (TMF1 T3b); `pad.press` stops at
+2000 ms. `pad.hold <buttons> <1 .. 60 s>` has its own slot in module Pad: the buttons go into every successful poll of
+the picked index from the first one on (ORed with the real pad and pad.press / pad.seq / pad.stick), so `g_lastMix` never
+drops them and the packet number moves only at the start and the end (the game keeps an unchanged packet as the same
+held state, as for a real hold); a per-poll check counts polls whose `TruMenuPadSim` lacked a held button. It ends at
+the time, `pad.hold off` / `pad.stop`, TruMenu's bar / menu / ring, a level change (`LevelChangePending`, the main
+state leaving the one at the request), the loading screen of module Pad's Status (0 / -1 -> 1) or a new load counted by
+module Loading - checked outside the pad lock (those readers take their own locks). Model `padhold` ✅ (one press / one
+release in both orders, pad.seq 8 / 8), live ⬜ (Testliste PADH1 H1 - H3). Quick bar: View + Start within 250 ms. In front-end menus PadHook may not be called (TruMenu falls back to Present
 and cannot block buttons: X reaches the game in the mission menu, live 07.11.) ⬜.
 Sources: `Befund-Padkette-StartView-0711.md`, `Befund-TruShadowPower-017-0611.md`, [TruMenu README](../src/asi/TruMenu/README.md).
 

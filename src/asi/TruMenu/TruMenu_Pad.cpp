@@ -22,6 +22,9 @@
 //              script 7 on the UI stack (checked by m0xa70 = 14.0 and m0xa38 = 7.0). 0.23.8 (PAD3): those members are
 //              uifloatproperty / uiintproperty objects - read through their value object [[data+X]+4], data =
 //              [NsUIScreen+0xc]; pad.stick .. +A! presses A only when ring sel is the slot of the stick's angle.
+//   Hold     - 0.23.73 (PADH1) pad.hold <button>[+<button>..] <seconds 1 .. 60> | off: one hold without a release in its
+//              own slot (pad.press stops at 2 s, pad.seq's gaps are releases); ends at the time, pad.hold off, pad.stop,
+//              TruMenu's bar / menu / ring, a level change / the loading screen; a [Pad] hold line every 5 s.
 //   RealLog  - [Pad] LogReal 1 / 2: one line per real press of A (1) or of every button (2) with the same fields as the
 //              simulated line (held ms, Present frames, game clock, polls / polls by the game, index) - to compare a
 //              real press with pad.press on the same screen.
@@ -646,6 +649,144 @@ void SteerMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
     if (byGame) ++g_steer.pollsGame;
 }
 
+// ---- sub-module Hold (0.23.73, PADH1): pad.hold <button>[+<button>..] <seconds 1 .. 60> | off ----
+// One continuous hold for long scenes (M10: the shadow power held while its blur runs, videos with the power): pad.press
+// stops at 2 s and every gap of pad.seq is a release (TMF1 live 2026-12-12 06:26: [Power] ON / off every ~2 s). Own slot
+// beside pad.press / pad.seq / pad.stick, so pad.press A works while LB+RB are held (the buttons are ORed: the set that
+// TruShadowPower sees through TruMenuPadSim changes, it never drops to 0). From the first poll of the picked index the
+// buttons go into every successful poll of it, so g_lastMix (TruMenuPadSim) carries them the whole time and the packet
+// number moves only at the start and at the end. Ends: the time, pad.hold off, pad.stop, TruMenu's bar / menu / ring
+// opening, a level change (TmLevelChange: GameTracker+0xb9 request, main state 9 / 2, save.load), the main state leaving
+// the one at the request (game.mainmenu: 1 -> 10), the loading screen coming up (StLoadScreen 0 / -1 -> 1, also the
+// death reload in main state 1), a new load begun by module Loading (its counter; module off = not checked), no poll of
+// the index for 3 s. One [Pad] line at the request, one at the first poll, one every 5 s, one at the end with the reason;
+// a refused pad.hold logs one line.
+const DWORD kHoldSecMax = 60, kHoldLineMs = 5000;
+struct HoldRun {
+    PadStep btn;                              // the buttons (mask, triggers, name); btn.ms = the hold time
+    DWORD index, published, start, lastPoll, nextLine;   // start = the first poll with the buttons
+    DWORD stateAt;                            // the main state at the request
+    int loadAt;                               // StLoadScreen at the request (1 shown, 0 off, -1 unknown)
+    LONG loadsAt;                             // module Loading's load counter at the request (-1 = no module)
+    LONG serial;                              // one per request (a scene check never ends a newer hold)
+    int phase;                                // kPhIdle / kPhWait / kPhDown
+    LONG polls, pollsGame;
+};
+HoldRun g_hold = {};                          // guarded by g_padLockSim
+volatile LONG g_holdActive = 0;               // 1 = g_hold holds a run (cheap test in the mixer)
+LONG g_holdSerial = 0;                        // guarded by g_padLockSim
+volatile LONG g_holdMissing = 0;              // polls whose TruMenuPadSim lacked a held button the real pad did not hold
+char g_holdLast[240] = "none yet";            // the last ended hold (guarded by g_padLockSim)
+int StLoadScreen();                           // sub-module Status, below
+double HoldSec(DWORD ms) { return static_cast<double>(ms) / 1000.0; }
+// module Loading's count of loads begun; -1 = module Loading not there / off
+LONG HoldLoads() {
+    if (!g_loadState) return -1;
+    LONG loads = 0;
+    DWORD endAt = 0;
+    char kind[64] = "";
+    g_loadState(&loads, &endAt, kind, sizeof(kind));
+    return loads;
+}
+void HoldEndLocked(const char *how, DWORD now) {
+    if (!g_holdActive) return;
+    const DWORD held = g_hold.phase == kPhDown ? now - g_hold.start : 0;
+    const LONG missing = g_holdMissing;
+    Log(1, "[Pad] hold %s ended after %.1f s of %lu s: %s - polls %ld (game %ld), polls without the buttons in "
+        "TruMenuPadSim %ld, index %lu (released in this poll)", g_hold.btn.name, HoldSec(held), g_hold.btn.ms / 1000, how,
+        g_hold.polls, g_hold.pollsGame, missing, g_hold.index);
+    Out(g_holdLast, sizeof(g_holdLast), "hold %s: %.1f s of %lu s, %s (polls %ld, game %ld, without the buttons %ld)",
+        g_hold.btn.name, HoldSec(held), g_hold.btn.ms / 1000, how, g_hold.polls, g_hold.pollsGame, missing);
+    g_hold.phase = kPhIdle;
+    InterlockedExchange(&g_holdActive, 0);
+}
+// a hold that waits for its first poll ends unseen after kNoPollMs; a held one ends when its index was not polled for
+// kNoPollMs (the game stopped polling, e.g. while it loads)
+void HoldTimeoutLocked(DWORD now) {
+    if (!g_holdActive) return;
+    if (g_hold.phase == kPhWait && now - g_hold.published >= kNoPollMs)
+        HoldEndLocked("ended unseen: the game did not poll this pad index", now);
+    else if (g_hold.phase == kPhDown && now - g_hold.lastPoll >= kNoPollMs)
+        HoldEndLocked("ended: no poll of this pad index for 3 s (loading?)", now);
+}
+// why the game left the scene of the request (true + why); game thread, outside g_padLockSim (StLoadScreen and
+// g_loadState take their own locks)
+bool HoldSceneEnds(const HoldRun &h, char *why, size_t n) {
+    char lc[160] = "";
+    if (TmLevelChange(lc, sizeof(lc))) { Out(why, n, "level change (%s)", lc); return true; }
+    DWORD state = 0;
+    if (ReadDword(kMainState, &state) && state != h.stateAt) {
+        Out(why, n, "level change (main state %lu -> %lu)", h.stateAt, state);
+        return true;
+    }
+    if (StLoadScreen() == 1 && h.loadAt != 1) { Out(why, n, "loading screen shown"); return true; }
+    const LONG loads = HoldLoads();
+    if (loads < 0 || h.loadsAt < 0 || loads == h.loadsAt) return false;
+    Out(why, n, "level change (module Loading: load %ld began)", loads);
+    return true;
+}
+// the scene check of the running hold: its serial + why, or why = "" (goes on)
+void HoldSceneCheck(char *why, size_t n, LONG *serial) {
+    why[0] = 0;
+    AcquireSRWLockExclusive(&g_padLockSim);
+    const HoldRun h = g_hold;
+    const bool active = g_holdActive != 0;
+    ReleaseSRWLockExclusive(&g_padLockSim);
+    if (!active) return;
+    *serial = h.serial;
+    if (!HoldSceneEnds(h, why, n)) why[0] = 0;
+}
+// the first poll of the index: the buttons go down
+void HoldDown(bool byGame, DWORD now) {
+    g_hold.phase = kPhDown;
+    g_hold.start = now;
+    g_hold.lastPoll = now;
+    g_hold.nextLine = kHoldLineMs;
+    Log(1, "[Pad] hold %s %lu s: down at the first poll of index %lu (%s, %lu ms after the request), main state %lu, "
+        "loading screen %d, loads %ld - ends at the time, pad.hold off / pad.stop, a level change / loading screen, "
+        "TruMenu's bar / menu / ring", g_hold.btn.name, g_hold.btn.ms / 1000, g_hold.index,
+        byGame ? "called by the game" : "PadHook called through another pad hook", now - g_hold.published, g_hold.stateAt,
+        g_hold.loadAt, g_hold.loadsAt);
+}
+// every 5 s while held: one short state line
+void HoldStateLine(DWORD held) {
+    const DWORD index = g_hold.index & 3;
+    Log(1, "[Pad] hold %s: %.1f s of %lu s, polls %ld (game %ld), TruMenuPadSim 0x%04x, polls without the buttons %ld, "
+        "packet +%lu, index %lu", g_hold.btn.name, HoldSec(held), g_hold.btn.ms / 1000, g_hold.polls, g_hold.pollsGame,
+        g_lastMix[index], static_cast<LONG>(g_holdMissing), g_pktAdd[index], g_hold.index);
+}
+// game thread, a successful poll: the hold's buttons into the state; returns the buttons put in (0 = none this poll)
+WORD HoldMixRun(DWORD index, PadState *state, bool byGame, DWORD now) {
+    if (index != g_hold.index) return 0;
+    if (g_qbOpen || g_menuOpen || g_radOpen) {   // TruMenu took the pad (e.g. L3 + R3)
+        HoldEndLocked("stopped: TruMenu bar / menu / ring opened", now);
+        return 0;
+    }
+    if (g_hold.phase == kPhWait) HoldDown(byGame, now);
+    const DWORD held = now - g_hold.start;
+    if (held >= g_hold.btn.ms) {
+        HoldEndLocked("time is up", now);
+        return 0;
+    }
+    const PadStep &b = g_hold.btn;
+    state->wButtons = static_cast<WORD>(state->wButtons | b.mask);
+    if (b.lt > state->bLeftTrigger) state->bLeftTrigger = b.lt;
+    if (b.rt > state->bRightTrigger) state->bRightTrigger = b.rt;
+    ++g_hold.polls;
+    if (byGame) ++g_hold.pollsGame;
+    g_hold.lastPoll = now;
+    if (held >= g_hold.nextLine) {
+        HoldStateLine(held);
+        g_hold.nextLine += kHoldLineMs;
+    }
+    return b.mask;
+}
+// after PadPacket: TruMenuPadSim (g_lastMix) must carry every held button the real pad does not hold itself
+void HoldVerify(DWORD index, WORD mask, WORD realButtons) {
+    if (!mask || ((g_lastMix[index] | realButtons) & mask) == mask) return;
+    InterlockedIncrement(&g_holdMissing);
+}
+
 // ---- sub-module RealLog ----
 volatile LONG g_logReal = 0;                  // [Pad] LogReal: 0 off, 1 real A, 2 every button
 struct RealHold { DWORD start, clockFirst, clockLast; LONG frameFirst, frameLast; int polls, pollsGame; bool down; };
@@ -860,11 +1001,18 @@ void PadMix(DWORD index, PadState *state, DWORD result, bool byGame) {
     if (g_logReal) RealTrack(index, realButtons, byGame, now);
     HsPoll(index, realButtons, now);          // 0.23.51 (CSK1): before the run block - it may publish an A (own lock)
     g_pollStk = 0;
-    if (g_runActive || g_stkActive || g_steerActive) {
+    char holdEnd[200] = "";
+    LONG holdSerial = 0;
+    WORD holdMask = 0;
+    if (g_holdActive) HoldSceneCheck(holdEnd, sizeof(holdEnd), &holdSerial);   // 0.23.73 (PADH1): outside the lock
+    if (g_runActive || g_stkActive || g_steerActive || g_holdActive) {
         AcquireSRWLockExclusive(&g_padLockSim);
         PadTimeoutLocked(now);
         StickTimeoutLocked(now);
+        HoldTimeoutLocked(now);
+        if (holdEnd[0] && g_holdActive && g_hold.serial == holdSerial) HoldEndLocked(holdEnd, now);
         if (g_steerActive) SteerMixRun(index, state, byGame, now);   // 0.23.37 (TRV1c): first - pad.seq / pad.stick win
+        if (g_holdActive) holdMask = HoldMixRun(index, state, byGame, now);   // 0.23.73: buttons only, ORed with the rest
         if (g_runActive) PadMixRun(index, state, byGame, now);
         if (g_stkActive) StickMixRun(index, state, byGame, now);   // after the run: pad.stick wins over a pad.seq stick
         ReleaseSRWLockExclusive(&g_padLockSim);
@@ -873,6 +1021,7 @@ void PadMix(DWORD index, PadState *state, DWORD result, bool byGame) {
         !g_pollStk && state->wButtons == realButtons && state->bLeftTrigger == realLt && state->bRightTrigger == realRt)
         return;                               // nothing simulated on this index yet: the state as it came
     PadPacket(index, state, g_lastMix[index], g_lastMixLt[index], g_lastMixRt[index], realButtons, realLt, realRt);
+    HoldVerify(index, holdMask, realButtons);   // 0.23.73: TruMenuPadSim carried the held buttons in this poll
 }
 
 // ---- items ----
@@ -1337,9 +1486,109 @@ bool RunPadSeq(const char *arg, char *o, size_t n) {
         count, gap, index);
     return true;
 }
-bool RunPadStop(const char *, char *o, size_t n) {
+// 0.23.73 (PADH1): "30" / "30s" -> 30000 ms (1 .. kHoldSecMax s); false + why
+bool HoldParseSec(const char *text, DWORD *ms, char *why, size_t n) {
+    char *end = nullptr;
+    const long v = strtol(text, &end, 10);
+    if (!text[0] || !end || (*end && _stricmp(end, "s")) || v < 1 || v > static_cast<long>(kHoldSecMax)) {
+        Out(why, n, "seconds '%s' out of range (1 .. %lu s)", text, kHoldSecMax);
+        return false;
+    }
+    *ms = static_cast<DWORD>(v) * 1000;
+    return true;
+}
+// publish a hold (TruLink thread); false + why = refused / busy. The scene values are read here, outside the lock.
+bool HoldPublish(const PadStep &step, int *picked, char *o, size_t n) {
+    const DWORD now = GetTickCount();
+    const int index = PadIndexOrWhy(now, o, n);
+    *picked = index;
+    if (index < 0) return false;
+    char lc[160] = "";
+    if (TmLevelChange(lc, sizeof(lc))) { Out(o, n, "not now - %s", lc); return false; }
+    DWORD state = 0;
+    ReadDword(kMainState, &state);
+    const int load = StLoadScreen();
+    const LONG loads = HoldLoads();
     AcquireSRWLockExclusive(&g_padLockSim);
-    const bool was = g_runActive != 0 || g_stkActive != 0 || g_steerActive != 0;
+    HoldTimeoutLocked(now);
+    if (g_holdActive) {
+        Out(o, n, "busy - hold %s runs (%.1f s of %lu s; pad.hold off ends it)", g_hold.btn.name,
+            HoldSec(g_hold.phase == kPhDown ? now - g_hold.start : 0), g_hold.btn.ms / 1000);
+        ReleaseSRWLockExclusive(&g_padLockSim);
+        return false;
+    }
+    memset(&g_hold, 0, sizeof(g_hold));
+    g_hold.btn = step;
+    g_hold.index = static_cast<DWORD>(index);
+    g_hold.published = now;
+    g_hold.phase = kPhWait;
+    g_hold.stateAt = state;
+    g_hold.loadAt = load;
+    g_hold.loadsAt = loads;
+    g_hold.serial = ++g_holdSerial;
+    InterlockedExchange(&g_holdMissing, 0);
+    ++g_padRuns;
+    Log(1, "[Pad] hold %s %lu s queued on index %d (main state %lu, loading screen %d, loads %ld)", step.name,
+        step.ms / 1000, index, state, load, loads);   // before the first poll can log "down"
+    InterlockedExchange(&g_holdActive, 1);
+    ReleaseSRWLockExclusive(&g_padLockSim);
+    return true;
+}
+// pad.hold off / pad.stop: true = a hold was running
+bool HoldStop(const char *how) {
+    AcquireSRWLockExclusive(&g_padLockSim);
+    const bool was = g_holdActive != 0;
+    HoldEndLocked(how, GetTickCount());
+    ReleaseSRWLockExclusive(&g_padLockSim);
+    return was;
+}
+// 0.23.73 (PADH1): pad.hold <button>[+<button>..] <seconds 1 .. 60> | off
+bool RunPadHold(const char *arg, char *o, size_t n) {
+    char buf[96] = "", keys[64] = "", sec[16] = "";
+    strncpy_s(buf, sizeof(buf), arg ? arg : "", _TRUNCATE);
+    const int got = sscanf_s(buf, "%63s %15s", keys, static_cast<unsigned>(sizeof(keys)), sec,
+                             static_cast<unsigned>(sizeof(sec)));
+    if (got >= 1 && !_stricmp(keys, "off")) {
+        Out(o, n, "%s", HoldStop("stopped by pad.hold off") ? "released (at the next poll)" : "no hold runs");
+        return true;
+    }
+    if (got < 2) {
+        Out(o, n, "usage: pad.hold <button>[+<button>..] <seconds 1 .. %lu> | pad.hold off (one hold without a release; "
+                  "pad.stop ends it too)", kHoldSecMax);
+        return false;
+    }
+    PadStep step;
+    if (!PadParseKeys(keys, &step, o, n)) return false;
+    if (!HoldParseSec(sec, &step.ms, o, n)) return false;
+    int index = -1;
+    if (!HoldPublish(step, &index, o, n)) {
+        Log(1, "[Pad] hold %s %lu s refused: %s", step.name, step.ms / 1000, o);
+        return false;
+    }
+    Out(o, n, "holding %s for %lu s on pad index %d without a release (lines [Pad] hold in TruMenu.log every 5 s; "
+        "pad.hold off / pad.stop end it)", step.name, step.ms / 1000, index);
+    return true;
+}
+// the hold now, one text (value of pad.hold, a part of pad.state)
+void HoldText(char *o, size_t n) {
+    const DWORD now = GetTickCount();
+    AcquireSRWLockExclusive(&g_padLockSim);
+    HoldTimeoutLocked(now);
+    if (!g_holdActive) Out(o, n, "hold idle (last: %s)", g_holdLast);
+    else if (g_hold.phase == kPhWait)
+        Out(o, n, "hold %s %lu s waits for a poll of index %lu (%lu ms)", g_hold.btn.name, g_hold.btn.ms / 1000,
+            g_hold.index, now - g_hold.published);
+    else
+        Out(o, n, "hold %s %.1f s of %lu s, polls %ld (game %ld), without the buttons %ld, index %lu", g_hold.btn.name,
+            HoldSec(now - g_hold.start), g_hold.btn.ms / 1000, g_hold.polls, g_hold.pollsGame,
+            static_cast<LONG>(g_holdMissing), g_hold.index);
+    ReleaseSRWLockExclusive(&g_padLockSim);
+}
+void ValPadHold(char *o, size_t n) { HoldText(o, n); }
+bool RunPadStop(const char *, char *o, size_t n) {
+    const bool held = HoldStop("stopped by pad.stop");   // 0.23.73 (PADH1)
+    AcquireSRWLockExclusive(&g_padLockSim);
+    const bool was = held || g_runActive != 0 || g_stkActive != 0 || g_steerActive != 0;
     if (g_runActive) PadFinishLocked("stopped by pad.stop");
     if (g_stkActive) StickFinishLocked("stopped by pad.stop");   // 0.23.6
     SteerEndLocked("stopped by pad.stop", GetTickCount());       // 0.23.37 (TRV1c): module Story's walk
@@ -1367,6 +1616,8 @@ void ValPadState(char *o, size_t n) {
     char last[400];
     strncpy_s(last, sizeof(last), g_padLast, _TRUNCATE);
     ReleaseSRWLockExclusive(&g_padLockSim);
+    char hold[300];
+    HoldText(hold, sizeof(hold));             // 0.23.73 (PADH1)
     RingText(ring, sizeof(ring));
     size_t used = 0;
     for (int i = 0; i < 4; ++i) {
@@ -1375,8 +1626,9 @@ void ValPadState(char *o, size_t n) {
         int w = _snprintf_s(polls + used, sizeof(polls) - used, _TRUNCATE, "%s%d %lu ms ago", used ? ", " : "", i, now - t);
         if (w > 0) used += static_cast<size_t>(w);
     }
-    Out(o, n, "%s; %s; %s; last: %s; pad polls ok: %s; LogReal %ld; runs %ld; game.mainmenu: %s; player-status screen: %s",
-        run, stick, ring, last, used ? polls : "none yet", static_cast<LONG>(g_logReal), g_padRuns, g_mm.result, g_mb.result);
+    Out(o, n, "%s; %s; %s; %s; last: %s; pad polls ok: %s; LogReal %ld; runs %ld; game.mainmenu: %s; player-status screen: "
+        "%s", run, stick, hold, ring, last, used ? polls : "none yet", static_cast<LONG>(g_logReal), g_padRuns, g_mm.result,
+        g_mb.result);
 }
 void ValPadLast(char *o, size_t n) {
     AcquireSRWLockExclusive(&g_padLockSim);
@@ -2012,6 +2264,7 @@ void PadShutdown() {
     InterlockedExchange(&g_runActive, 0);
     InterlockedExchange(&g_stkActive, 0);
     InterlockedExchange(&g_steerActive, 0);
+    InterlockedExchange(&g_holdActive, 0);    // 0.23.73 (PADH1)
 }
 bool PadItemWhy(const char *id, char *why, size_t n) {
     if (_stricmp(id, "game.mainmenu") || g_mmOk) return false;
@@ -2019,8 +2272,9 @@ bool PadItemWhy(const char *id, char *why, size_t n) {
     return true;
 }
 void PadModuleState(char *o, size_t n) {
-    Out(o, n, "Press %s, Stick %s, RealLog %ld, MainMenu %s, Status %s, HoldSkip %s (%ld ms, %ld skips), SkipUnlock %s "
-        "(%ld unlocked)", g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle", static_cast<LONG>(g_logReal),
+    Out(o, n, "Press %s, Stick %s, Hold %s, RealLog %ld, MainMenu %s, Status %s, HoldSkip %s (%ld ms, %ld skips), "
+        "SkipUnlock %s (%ld unlocked)", g_runActive ? "runs" : "idle", g_stkActive ? "runs" : "idle",
+        g_holdActive ? "runs" : "idle", static_cast<LONG>(g_logReal),
         g_mmOk ? "ok" : g_mmWhy, g_stOn ? (g_scriptLog ? "ok" : "ok (loading screen needs log.script)") : "off",
         g_hsWant ? "on" : "off", static_cast<LONG>(g_hsMs), static_cast<LONG>(g_hsSkips), g_usWant ? "on" : "off",
         static_cast<LONG>(g_usUnlocks));
@@ -2052,7 +2306,13 @@ const Item kPadItems[] = {   TRUMENU_MODULE_TABLE(Pad, ITEMS)
                             "stays until A is up; never matched = not pressed, the line says so)", false, ValPadLast,
      RunPadStick},
     {"pad.stop", "action", "0.23.5: ends pad.press / pad.seq (the buttons are released at the next poll); 0.23.6 also "
-                           "pad.stick", false, ValPadLast, RunPadStop},
+                           "pad.stick; 0.23.73 also pad.hold", false, ValPadLast, RunPadStop},
+    {"pad.hold", "action", "0.23.73 (PADH1) <button>[+<button>..] <seconds 1 .. 60> | off: holds the buttons without a "
+                           "release (one press for the game and for TruShadowPower's meter through TruMenuPadSim), e.g. "
+                           "pad.hold LB+RB 30 = the shadow power held 30 s; own slot (pad.press A works meanwhile); ends at "
+                           "the time, pad.hold off, pad.stop, TruMenu's bar / menu / ring, a level change or the loading "
+                           "screen (one line with the reason); refused like pad.press; a [Pad] hold line every 5 s",
+     false, ValPadHold, RunPadHold, kTmSession},
     {"pad.state", "info", "0.23.5: simulation running / idle, the last simulated press (ms, frames, polls by the game), the "
                           "polled pad indexes, [Pad] LogReal, the last game.mainmenu; 0.23.6: pad.stick, the ring's "
                           "selection (ring sel, m0xa80 of script 7; 0.23.8 read through its uiintproperty value "
@@ -2097,6 +2357,9 @@ const QbRow kPadRows[] = {   TRUMENU_MODULE_TABLE(Pad, ROWS)
     {"Stand", "State", "pad.state", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"Spielzustand (game.status)", "Game state (game.status)", "game.status", "", kQbInfo, -1, kQcNone, 0, kQbWhite, 0},
     {"Simulation abbrechen", "Stop the simulation", "pad.stop", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    // 0.23.73 (PADH1): pad.hold itself only over TruLink (an open bar refuses it, as pad.press); this row releases it
+    {"Gehaltene Tasten loslassen (pad.hold)", "Release held buttons (pad.hold)", "pad.hold", "off", kQbAction, -1, kQcNone,
+     0, kQbWhite, 0},
     {"Echte Tasten ins Log (0 / 1 A / 2 alle)", "Real buttons to the log (0 / 1 A / 2 all)", "pad.logreal", "", kQbAction,
      -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Zur\303\274ck ins Hauptmen\303\274", "Back to the main menu", "game.mainmenu", "", kQbAction, -1, kQcNone, 0, kQbCheat,
@@ -2109,7 +2372,9 @@ const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
     // (help rows hold at most 60 characters per language)
     {"pad.state", "", "Nur lesen: Simulation, Stick, Ring-Auswahl, LogReal|Read only: simulation, stick, ring selection, "
                       "LogReal"},
-    {"pad.stop", "", "Bricht pad.press / seq / stick ab, alles los|Ends pad.press / seq / stick, all released"},
+    {"pad.stop", "", "Bricht pad.press / seq / stick / hold ab, alles los|Ends pad.press / seq / stick / hold, all "
+                     "released"},
+    {"pad.hold", "off", "L\303\244sst die von pad.hold gehaltenen Tasten los|Releases the buttons pad.hold holds"},
     {"pad.logreal", "", "0 aus, 1 echtes A, 2 alle Tasten ins Log|0 off, 1 real A, 2 every button to the log"},
     {"game.mainmenu", "", "Wie Pause > Spiel beenden > Ja: ins Hauptmen\303\274|As pause > quit game > yes: to the main "
                           "menu"},
@@ -2120,6 +2385,7 @@ const QbHelp kPadHelp[] = {   TRUMENU_MODULE_TABLE(Pad, HELP)
 };
 const TmSub kPadSubs[] = {
     {"Press", "Tastendruck simulieren (pad.press, pad.seq)", "Simulated press (pad.press, pad.seq)"},
+    {"Hold", "Tasten lange halten (pad.hold, bis 60 s)", "Buttons held for long (pad.hold, up to 60 s)"},   // 0.23.73
     {"Stick", "Stick halten (pad.stick, pad.seq LS=, pad.ring), Ring-Auswahl", "Held stick (pad.stick, pad.seq LS=, "
                                                                                "pad.ring), ring selection"},
     {"RealLog", "Echte Tasten ins Log ([Pad] LogReal)", "Real buttons to the log ([Pad] LogReal)"},
@@ -2143,7 +2409,8 @@ TmRegistrar g_padRegistrar(kPadModule);
 }  // namespace trumenu
 
 // 0.23.72 (TMF1, PADSP1; live 12.12. 05:21: pad.press LB+RB reached the game, TruShadowPower's meter saw nothing): the
-// buttons TruMenu's simulation (pad.press / pad.seq / pad.stick +A / game.mainmenu's B) added to its last poll of this
+// buttons TruMenu's simulation (pad.press / pad.seq / pad.stick +A / game.mainmenu's B; 0.23.73 pad.hold the whole time
+// it holds) added to its last poll of this
 // pad - for plugins that read the pad themselves. PadHook mixes them in after the call of the hook below it, so a plugin
 // TruMenu wraps (game -> TruMenu -> TruShadowPower -> XInputGetState, live order) never sees them in its state; it ORs
 // these in instead (one poll late when TruMenu is outside, the same poll when it is inside). Buttons the real pad holds

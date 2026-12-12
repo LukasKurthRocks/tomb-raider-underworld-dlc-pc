@@ -32,6 +32,8 @@ unitgo (the shortcut step expansion), favrecent (page 0, QbRecentAdd, [Quick] Re
             its close - never counted; plain RB before / after - counted.
 2026-12-12 TruMenu 0.23.72 / TruShadowPower 0.27.9 add padsim (TMF1 PADSP1): pad.press LB+RB with the real pad idle in
             both hook orders, with and without the export TruMenuPadSim, and with the long menu opening mid-press.
+2026-12-12 TruMenu 0.23.73 adds padhold (PADH1): pad.hold LB+RB 30 s = one press / one release for TruShadowPower (pad.seq
+            with gaps = 8 / 8), pad.press A meanwhile, pad.stop / level change / bar end it at once, 5 s state lines.
 2026-11-07 TruMenu 0.21.3 extends chord (X / Y owned by the open bar, passed while closed, one held at the close kept until
 released) and adds four (docs/Befund-TruMenu-0213-0711.md):
   xyfav     Y = QbFavPin / FavSet: pin / unpin toggled by item id (two rows of one item, 500 random presses: never twice;
@@ -1866,6 +1868,116 @@ def check_padsim():
     good = True
     for name, ok in cases:
         print('padsim: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
+# ---- 0.23.73 (PADH1) pad.hold: one hold without a release (M10, videos with the shadow power) ----
+PH_POLL_MS, PH_A = 16, 0x1000
+
+
+def padhold_source():
+    """kHoldSecMax / kHoldLineMs / kNoPollMs of TruMenu_Pad.cpp (core + modules), None = not found"""
+    import re
+    src = trumenu_core_and_modules()
+    m = re.search(r'const DWORD kHoldSecMax = (\d+), kHoldLineMs = (\d+);', src)
+    n = re.search(r'const DWORD kNoPollMs = (\d+);', src)
+    return (int(m.group(1)), int(m.group(2)), int(n.group(1))) if m and n else None
+
+
+def padhold_hold(st, t, ms, line_ms, ends):
+    """HoldMixRun for one poll at t: the buttons put in (0 = none); st holds active / next_line / lines / end / why.
+    ends = (level_at, stop_at, menu): the scene check and pad.stop come before the mix of that poll (PadMix: scene check
+    outside the lock, HoldEndLocked under it; pad.stop on the TruLink thread), the bar / menu in the mix."""
+    if not st['active']: return 0
+    level_at, stop_at, menu = ends
+    why = ('level change' if level_at is not None and t >= level_at else
+           'stopped by pad.stop' if stop_at is not None and t >= stop_at else
+           'stopped: TruMenu bar / menu / ring opened' if menu else 'time is up' if t >= ms else None)
+    if why:
+        st.update(active=False, end=t, why=why)
+        return 0
+    if t >= st['next_line']:
+        st['lines'] += 1
+        st['next_line'] += line_ms
+    return P_LB | P_RB
+
+
+def padhold_run(sec, inside=True, line_ms=5000, press_a_at=None, stop_at=None, level_at=None, menu_at=None, seq=None,
+                export=True):
+    """TruMenu 0.23.73 (PADH1) pad.hold LB+RB <sec> s against TruShadowPower 0.27.9 (GameButtons + SimLog: g_buttons =
+    LB | RB), one poll every 16 ms, the real pad idle. inside = live order game -> TruMenu -> TruShadowPower (the export
+    answers TruMenu's previous poll). press_a_at = pad.press A (100 ms, own slot, ORed). seq = (step ms, gap ms, steps):
+    pad.seq LB+RB instead of the hold (TMF1 T3b). export False = TruMenu without TruMenuPadSim / module Pad off. Returns
+    the held / released lines, polls counted, state lines, end time / reason, the time of the release line, polls whose
+    export lacked a held button (HoldVerify)."""
+    ms = sec * 1000
+    st = {'active': seq is None, 'next_line': line_ms, 'lines': 0, 'end': None, 'why': None}
+    out = {'held': 0, 'released': 0, 'counted': 0, 'released_at': None, 'missing': 0}
+    last_mix, before = 0, 0
+    for k in range((ms + 3000) // PH_POLL_MS):
+        t = k * PH_POLL_MS
+        menu = menu_at is not None and t >= menu_at
+        hold = padhold_hold(st, t, ms, line_ms, (level_at, stop_at, menu))
+        if seq is not None:
+            step_ms, gap_ms, steps = seq
+            period = step_ms + gap_ms
+            hold = (P_LB | P_RB) if t < period * steps and t % period < step_ms else 0
+        a = PH_A if press_a_at is not None and press_a_at <= t < press_a_at + 100 and not menu else 0
+        sim = last_mix if inside else hold | a
+        last_mix = hold | a
+        out['missing'] += 1 if hold and (last_mix & hold) != hold else 0
+        sim = (sim if export else 0) & (P_LB | P_RB) & ~(0xFFFF if menu else 0)
+        out['held'] += 1 if sim and not before else 0
+        if before and not sim:
+            out['released'] += 1
+            out['released_at'] = t
+        out['counted'] += 1 if sim else 0
+        before = sim
+    out.update(lines=st['lines'], end=st['end'], why=st['why'])
+    return out
+
+
+def check_padhold():
+    consts = padhold_source()
+    sec_max, line_ms, no_poll = consts if consts else (0, 0, 0)
+    h30 = padhold_run(30, line_ms=line_ms or 5000)
+    seq = padhold_run(30, seq=(2000, 50, 8))
+    with_a = padhold_run(20, press_a_at=5000)
+    stop = padhold_run(30, stop_at=5000)
+    level = padhold_run(30, level_at=10000)
+    menu = padhold_run(30, menu_at=3000)
+    out30 = padhold_run(30, inside=False)
+    missing = padhold_run(30, export=False)
+    cases = [('source: kHoldSecMax 60, kHoldLineMs 5000, kNoPollMs 3000 in TruMenu_Pad.cpp (%s)' % (consts,),
+              consts == (60, 5000, 3000)),
+             ('hold LB+RB 30 s, live order: TruShadowPower "held" once, "released" once, at 30 s (one poll late)',
+              h30['held'] == 1 and h30['released'] == 1 and h30['why'] == 'time is up' and
+              30000 <= h30['released_at'] <= 30000 + 2 * PH_POLL_MS),
+             ('hold 30 s: counted for the power the whole time (>= 30000 / 16 polls), 0 polls without the buttons',
+              h30['counted'] >= 30000 // PH_POLL_MS and h30['missing'] == 0),
+             ('hold 30 s: state lines at 5 / 10 / 15 / 20 / 25 s (5), none at 30 s (the time ends first)', h30['lines'] == 5),
+             ('pad.seq 8 x LB+RB:2000 gap=50 (TMF1 T3b): 8 presses and 8 releases - the reason for pad.hold',
+              seq['held'] == 8 and seq['released'] == 8),
+             ('hold 20 s + pad.press A at 5 s: still one press (A is no power button, the set never drops to 0)',
+              with_a['held'] == 1 and with_a['released'] == 1),
+             ('pad.stop at 5 s (H2): released at once (within 2 polls), reason stopped by pad.stop',
+              stop['why'] == 'stopped by pad.stop' and stop['released'] == 1 and
+              stop['released_at'] - 5000 <= 2 * PH_POLL_MS),
+             ('level change at 10 s (H3): released within 2 polls, reason level change',
+              level['why'] == 'level change' and level['released'] == 1 and
+              level['released_at'] - 10000 <= 2 * PH_POLL_MS),
+             ('TruMenu bar / menu opens at 3 s: ended, TruMenuPadBlock = 0xFFFF, nothing counted after it',
+              menu['why'].startswith('stopped: TruMenu') and menu['released_at'] <= 3000 + PH_POLL_MS and
+              menu['counted'] <= 3000 // PH_POLL_MS + 1),
+             ('TruMenu inside TruShadowPower: one press, released at 30 s', out30['held'] == 1 and out30['released'] == 1),
+             ('no export (TruMenu older / module Pad off): TruShadowPower counts nothing in the live order',
+              missing['held'] == 0 and missing['counted'] == 0),
+             ('pad.hold accepts 1 .. %d s (kHoldSecMax): 60 s is one press too' % sec_max,
+              sec_max == 60 and padhold_run(60)['held'] == 1)]
+    good = True
+    for name, ok in cases:
+        print('padhold: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
         good &= bool(ok)
     return good
 
@@ -4860,6 +4972,7 @@ def main():
                check_groups(),
                check_padchain(), check_padblock(),                                    # 0.21.2 / TruShadowPower 0.19
                check_padsim(),                                                        # 0.23.72 / TruShadowPower 0.27.9
+               check_padhold(),                                                       # 0.23.73 (PADH1)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

@@ -2976,6 +2976,50 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.73 - PADH1: pad.hold - buttons held for long without a release (2026-12-12)
+
+Built on 0.23.72 (workspace `docs\Befund-PADH1-1212.md`, live cause `docs\Befund-TMF1-1212.md` part 8 T3b). Live
+2026-12-12 06:26: `pad.seq` 8 x `LB+RB:2000 gap=50` - every 50 ms gap is a release, `[Power]` went ON / off every ~2 s and
+the blur started again each time; `pad.press` stops at 2000 ms. M10 (the blur of infinite power) and videos with the
+power held need one press of 30 s and more.
+
+* **`pad.hold <button>[+<button>..] <seconds 1 .. 60>`** (module Pad, new sub-module Hold, `TruMenu_Pad.cpp`): its own
+  slot beside pad.press / pad.seq / pad.stick - from the first poll of the picked pad index the buttons go into every
+  successful poll of it (ORed with the real pad and the other slots), so the game sees one press and `TruMenuPadSim`
+  carries them the whole time (TruShadowPower 0.27.9: one `buttons 0x0300 held (simulated ...)` line and one
+  `released` at the end). `pad.press A` works meanwhile (the set TruShadowPower counts never drops to 0).
+* **Ends:** the time, `pad.hold off`, `pad.stop`, TruMenu's bar / menu / ring opening, a level change (core
+  `TmLevelChange`: GameTracker+0xb9 request, main state 9 / 2, save.load; or the main state leaving the one at the
+  request, e.g. game.mainmenu 1 -> 10), the loading screen coming up (sub-module Status: 0 / -1 -> 1, also the death
+  reload), a new load begun by module Loading (its counter; module Loading off = not checked), no poll of the index
+  for 3 s. **Refused** like pad.press (bar / menu / ring open, loading screen, no pad polled) and while a level change
+  is pending; a second pad.hold while one runs = `busy`.
+* **Log lines** (`TruMenu.log`): `[Pad] hold LB+RB 30 s queued on index 0 (main state 1, loading screen 0, loads 3)`,
+  `[Pad] hold LB+RB 30 s: down at the first poll of index 0 ...`, every 5 s `[Pad] hold LB+RB: 5.0 s of 30 s, polls ..
+  (game ..), TruMenuPadSim 0x0300, polls without the buttons 0, packet +1, index 0`, at the end `[Pad] hold LB+RB ended
+  after 30.0 s of 30 s: time is up - polls .., polls without the buttons in TruMenuPadSim 0, index 0`; refused:
+  `[Pad] hold LB+RB 30 s refused: not now - TruMenu bar open`. "polls without the buttons" counts polls whose
+  `TruMenuPadSim` lacked a held button the real pad did not hold (0 = one unbroken press).
+* `pad.state` shows the hold (`hold LB+RB 12.3 s of 30 s ...` / `hold idle (last: ...)`), `menu.modules` the
+  sub-module Hold. Bar row page **Time / flow** -> group **Pad simulation (Claude)** -> **Release held buttons
+  (pad.hold)** (= `pad.hold off`; pad.hold itself only over TruLink - an open bar refuses it, as pad.press). Item class
+  `kTmSession` (never written), no INI key.
+* Why not `pad.press` up to 30 s: pad.press is also the path of HoldSkip's A and game.mainmenu's B (one slot, `busy`
+  while it runs), it has no 5 s lines and does not end on a level change; with its own slot the power stays held while
+  pad.press A / pad.seq / pad.stick act.
+* Model check `padhold` in `tools/trumenu_quick_check.py` (one press / one release in both hook orders, pad.seq 8 / 8 for
+  comparison, pad.press A meanwhile, pad.stop / level change / bar end it within 2 polls, 5 state lines in 30 s).
+* `[Modules] Pad=0`: `pad.hold` answers `module Pad off`, the bar row is grey; TruShadowPower missing: the game still
+  gets the hold; module Loading off: only its load counter is not checked.
+
+### TO TEST 0.23.73
+
+| # | Test (workspace `docs\Testliste-PADH1-1212.md`) | expected |
+|---|---|---|
+| PADH1 H1 | `dlc2_goo_room`, `ai.kill all`, `power.box 1`, `menu pad.hold LB+RB 30` | power ON once, stays ON 30 s with `[Meter] Infinite=1`, `[Power]` lines each second; TruShadowPower `held` once, `released` at the end; `[Pad] hold` lines at 5 .. 25 s, end `time is up`, `polls without the buttons ... 0` |
+| PADH1 H2 | `menu pad.hold LB+RB 30`, after 5 s `menu pad.stop` | `ended after 5.x s of 30 s: stopped by pad.stop`, TruShadowPower `released` at once |
+| PADH1 H3 | `menu pad.hold LB+RB 30`, then `menu level.start dlc2` | `ended ...: level change (...)` or `loading screen shown` |
+
 ## 0.23.72 - TMF1: export TruMenuPadSim - simulated buttons for TruShadowPower's meter (2026-12-12)
 
 Built on 0.23.71 (workspace `docs\Befund-TMF1-1212.md` part 3, live cause `docs\Befund-TRL1-1212.md` M10). Live
