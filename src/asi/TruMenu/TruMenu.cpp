@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.70 (build TMF1 2026-12-12, camera path FOV keys accept TruDataGuard's jump "
+const char *const kVersion = "TruMenu 0.23.71 (build TMF1 2026-12-12, puzzle.pullout / \"Pull the door out\": a link "
+    "whose object check waits for its own \"joint range left\" node is no lock (4526); before: "
+    "0.23.70 TMF1, camera path FOV keys accept TruDataGuard's jump "
     "at the camera data getter 0x54df80 (third form, as TruShadowPower 0.26); before: "
     "0.23.69 TMB2 2026-12-12, chapter.cp self-lock fixed (the byte check of "
     "0x6a1e10 accepts TruMenu's own B7SaveGate call; refused while the guard blocks checkpoint saves and for scene-object "
@@ -68116,7 +68118,26 @@ bool PzHoldRows(const PzObj &o, DWORD x, const PzKind &k, LONG story, bool de) {
 // node / lock written) 8 deg / 20 units past the nearer range edge that the joint's limits allow; the drive ends on the
 // first node change of any link (the game reacts), 10 s, no progress or leaving the limits; every link's node change in
 // the 4 s after the start goes into the log by name. Not for a lock of an object check (shadow door 4835).
-struct PoCand { int link, joint, type; float lo, hi, v, target; bool ok; char why[48]; };
+// 0.23.71 (TMF1, N5b; live 12.12. 05:16 "err 4526 joint 0: lock of the object check - refused"): 4526's uber block
+// (work/tmf1_1212/tmp_tmf1_objcheck.py) has 2 links: link 0 (ring watcher: start / no_grapple / kill_ring) holds the only
+// object checks, 'start' -> 'no_grapple' when link 1 is in node 1 'door_pulled_out' (or 5 'manually_explode'); link 1 is
+// the door, 'start' -> 'door_pulled_out' on "joint range left" (joint 0, [-47.41, 31.61)). PzBestCheck picks link 0's
+// check, so link 1 counted as a lock - but that check WAITS for the pull, it does not lock it. A link of the check is a
+// lock only when the node the check wants is not entered by one of the link's own "joint range left" transitions
+// (PoWantsPull). Shadow door 4835: link 2's check wants links 3 / 4 in 'unlocked', entered only by a command (cond 16)
+// = locks as before (and they have no cond-15 transition, so no row either). Over the 821 base objects only 4526 and
+// ms_rb_grapple_snake_head (link 1 'fall') change.
+struct PoCand { int link, joint, type, waiter; float lo, hi, v, target; bool ok; char why[48]; };   // waiter: 0.23.71
+bool PoWantsPull(DWORD lb, int want) {
+    for (int k = 0; lb && k < tlobj::NodeCount(lb); ++k) {
+        const DWORD node = tlobj::NodeAddr(lb, k);
+        for (int j = 0; node && j < tlobj::TransCount(node); ++j) {
+            const DWORD tr = tlobj::TransAt(node, j);
+            if (tr && tlobj::D(tr + 0x18) == 15 && static_cast<int>(tlobj::D(tr + 4)) == want) return true;
+        }
+    }
+    return false;
+}
 bool PoFind(DWORD x, PoCand *out, int max, int *count) {
     *count = 0;
     if (!x || !PzNeed(tlobj::kGrpMulti, tlobj::kGrpJoint, tlobj::kGrpUber)) return false;
@@ -68135,10 +68156,15 @@ bool PoFind(DWORD x, PoCand *out, int max, int *count) {
             if (ji < 0 || !tlobj::JointAt(x, ji, &jrec, &jt)) continue;
             const int type = tlobj::JointType(jt);
             if (type != 1 && type != 3) continue;
-            bool lock = false;
-            for (int q = 0; hasChk && q < chk.n && !lock; ++q) lock = chk.link[q] == i;
+            bool lock = false, waits = false;   // 0.23.71: an entry that waits for this link's pull is no lock
+            for (int q = 0; hasChk && q < chk.n && !lock; ++q) {
+                if (chk.link[q] != i) continue;
+                if (PoWantsPull(lb, chk.want[q])) waits = true;
+                else lock = true;
+            }
             PoCand &c = out[(*count)++];
             memset(&c, 0, sizeof(c));
+            c.waiter = waits && !lock ? chk.holder : -1;
             c.link = i;
             c.joint = ji;
             c.type = type;
@@ -70455,12 +70481,15 @@ bool RunPzPullOut(const char *arg, char *o, size_t n) {
     g_poW.start = d.start;
     g_poW.links = d.links > 16 ? 16 : d.links;
     for (int i = 0; i < g_poW.links; ++i) g_poW.nodes[i] = d.nodes[i];
+    char waits[96] = "";                     // 0.23.71 (N5b): the object check that waits for this pull
+    if (k->waiter >= 0)
+        Out(waits, sizeof(waits), "; the object check of link %d waits for this pull (0.23.71: not a lock)", k->waiter);
     Log(1, "puzzle.pullout %ld joint %d (src=%s): %s %.2f -> %.2f past the range [%.2f, %.2f) of link %d (TruLinkAct motor drive "
-        "%.0f /s, force %.0f; limits %s [%.2f, %.2f] kept; saved motor %s vel %.5f force %.6g back at the end)", intro, joint,
+        "%.0f /s, force %.0f; limits %s [%.2f, %.2f] kept; saved motor %s vel %.5f force %.6g back at the end)%s", intro, joint,
         ShotSource("puzzle.pullout"), hinge ? "hinge" : "rail", static_cast<double>(k->v), static_cast<double>(target),
         static_cast<double>(k->lo), static_cast<double>(k->hi), k->link, static_cast<double>(d.speed), static_cast<double>(d.force),
         d.limits ? "on" : "off", static_cast<double>(d.lo), static_cast<double>(d.hi), d.saveMotor ? "on" : "off",
-        static_cast<double>(vel), static_cast<double>(force));
+        static_cast<double>(vel), static_cast<double>(force), waits);
     Out(o, n, "%ld joint %d: %.0f -> %.0f (the game decides; node changes in the log)", intro, joint, static_cast<double>(k->v),
         static_cast<double>(target));
     return true;
@@ -75727,9 +75756,9 @@ bool B5PullOutList(LONG intro, char *o, size_t n) {
     int nc = 0;
     PoFind(x, c, 8, &nc);
     for (int i = 0; i < nc; ++i)
-        Log(1, "[PullOut]   candidate joint %d (link %d, %s): range [%.2f, %.2f), value %.2f -> %s", c[i].joint, c[i].link,
+        Log(1, "[PullOut]   candidate joint %d (link %d, %s): range [%.2f, %.2f), value %.2f -> %s%s", c[i].joint, c[i].link,
             c[i].type == 1 ? "hinge" : "rail", static_cast<double>(c[i].lo), static_cast<double>(c[i].hi), static_cast<double>(c[i].v),
-            c[i].ok ? "ok" : c[i].why);
+            c[i].ok ? "ok" : c[i].why, c[i].waiter >= 0 ? " (0.23.71: the object check waits for this pull, not a lock)" : "");
     Out(o, n, "%ld %s: %d candidate(s), %d link(s) - TruMenu.log [PullOut]", intro, nm, nc, links);
     return true;
 }

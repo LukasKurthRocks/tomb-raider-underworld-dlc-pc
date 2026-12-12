@@ -304,13 +304,18 @@ inline bool PzBestCheck(DWORD x, PzCheck *c) {
                 if (tlobj::D(t + 0x18) != 9) continue;
                 const DWORD rec = tlobj::D(t + 0x1c), n = rec ? tlobj::D(rec + 4) : 0, e = rec ? tlobj::D(rec + 8) : 0;
                 if (!e || n > 16 || static_cast<int>(n) <= c->n) continue;
-                int m = 0;
+                // TruMenu 0.23.71 (TMF1, N5b): the entries go into the result only when this check wins - up to 0.23.69 a
+                // check with more entries but fewer of kind 1 overwrote the head of the best one (never in the 821 base
+                // objects, work/tmf1_1212/tmp_tmf1_objcheck.py --scan)
+                int m = 0, link[16], want[16];
                 for (DWORD q = 0; q < n; ++q)
                     if (tlobj::D(e + 12 * q + 4) == 1) {
-                        c->link[m] = static_cast<int>(tlobj::D(e + 12 * q));
-                        c->want[m++] = static_cast<int>(tlobj::D(e + 12 * q + 8));
+                        link[m] = static_cast<int>(tlobj::D(e + 12 * q));
+                        want[m++] = static_cast<int>(tlobj::D(e + 12 * q + 8));
                     }
                 if (m <= c->n) continue;
+                memcpy(c->link, link, sizeof(int) * m);
+                memcpy(c->want, want, sizeof(int) * m);
                 c->n = m;
                 c->holder = i;
             }

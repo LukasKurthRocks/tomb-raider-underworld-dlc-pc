@@ -2974,6 +2974,34 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.71 - TMF1: "Pull the door out" takes the pull-out door 4526 (2026-12-12)
+
+Built on 0.23.70 (workspace `docs\Befund-TMF1-1212.md` part 2, live cause `docs\Befund-TRL1-1212.md` M7 N5: prologue
+`l3_main_bedroom`, `menu puzzle.pullout 4526 0` -> `err 4526 joint 0: lock of the object check - refused`).
+
+* **Why**: the uber block of `ma_uo_bedroom_door` (tool `work/tmf1_1212/tmp_tmf1_objcheck.py`) has 2 links. Link 0 (nodes
+  `start` / `no_grapple` / `kill_ring`) holds the only object checks (condition 9): `start -> no_grapple` when link 1 is
+  in node 1 `door_pulled_out`, or in node 5 `manually_explode`. Link 1 is the door: `start -> door_pulled_out` on
+  condition 15 "joint range left" (joint 0, [-47.41, 31.61)), `start_no_explode -> door_pulled_out_no_squib` the same.
+  `PzBestCheck` picks link 0's first check, so `PoFind` counted link 1 as a lock - but that check waits for the pull
+  (the live grapple pull 2026-11-19 21:07 moved link 1 to `door_pulled_out` and link 0 to `no_grapple` in the same frame).
+* **Rule** (`PoWantsPull`): an entry of the best check for link L is a lock only when the node it wants is **not** entered
+  by one of L's own condition-15 transitions. Shadow door `ma_rb_shadow_door_b` 4835: link 2's check wants links 3 / 4 in
+  `unlocked`, entered only by a command (condition 16) - locks as before; links 3 / 4 have no condition-15 transition,
+  so they never were candidates. Over the 821 base objects (`--scan`) the verdict changes for 2 links: 4526 link 1 and
+  `ms_rb_grapple_snake_head` link 1 (`fall`, also a grapple pull); the 6 other cond-15 links in a best check stay locks.
+  The hold rows (`PzHoldRows`, `puzzle.hold`) keep the old lock test.
+* `puzzle.pullout` names the waiting check: `...; the object check of link 0 waits for this pull (0.23.71: not a lock)`;
+  `puzzle.pullout <id>` (candidate list) marks it the same way.
+* `PzBestCheck` (`TruPuzzleCore.h`) writes the entries of a check only when it wins (up to 0.23.70 a check with more
+  entries but fewer of kind 1 overwrote the head of the best one; 0 of the 821 base objects have that case).
+
+### TO TEST 0.23.71
+
+| # | Test (workspace `docs\Testliste-TMF1-1212.md` T2) | expected |
+|---|---|---|
+| TMF1 T2 | prologue `l3_main_bedroom`, `player.teleport 1730 -10222 -1100` (flight), `menu puzzle.pullout 4526 0` | `puzzle.pullout 4526 joint 0 (src=TruLink): hinge ... past the range [-47.41, 31.61) of link 1 (...); the object check of link 0 waits for this pull (0.23.71: not a lock)`, then `link 1 'start' -> 'door_pulled_out'`, `link 0 'start' -> 'no_grapple'`, later `-> 'FX Burst'` |
+
 ## 0.23.70 - TMF1: camera path FOV keys with TruDataGuard's jump at 0x54df80 (2026-12-12)
 
 Built on 0.23.69 (workspace `docs\Befund-TMF1-1212.md` part 1, live cause `docs\Befund-TMB2-1212.md` 7 T6 and
