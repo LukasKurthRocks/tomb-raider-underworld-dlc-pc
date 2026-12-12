@@ -74,7 +74,10 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.73 (build PADH1 2026-12-12, pad.hold <buttons> <1 .. 60 s>: one hold without "
+const char *const kVersion = "TruMenu 0.23.74 (build PD5 2026-12-12, module Pda: pda.unify - DLC 2 with the base PDA gets "
+    "the same 7 rows and the journal row opens the objectives / tips 26427 (4 words of g_pda 3347 in memory, PDA closed, "
+    "back at 0 / another part / unload), pda.unifyctl row 3 = controls 26428, pda.unifystate; default off; before: "
+    "0.23.73 PADH1 2026-12-12, pad.hold <buttons> <1 .. 60 s>: one hold without "
     "a release - the shadow power held for M10 / videos; ends at the time, pad.hold off / pad.stop, a level change; "
     "before: "
     "0.23.72 TMF1, export TruMenuPadSim: the buttons of pad.press / "
@@ -1405,6 +1408,7 @@ const OptDef kOpts[] = {
                                        "returns 0 (word 04000001 -> 04000000), written\nonly while the PDA is closed, back "
                                        "on 0. Acts only with the DLC g_pda (the PC's own has no DLC branch:\n'keine "
                                        "DLC-PDA geladen', nothing written). Live"},
+    TRUMENU_MODULE_OPTS("Pda"),              // 0.23.74 (PD5): [PDA] Unify / UnifyControls - TruMenu_Pda.cpp kPdaOpts
     {"SoundGroups", "Ambience", "100", "0.21.8 (snd.group Ambience / snd.vol.ambience): sound group slider in percent, 0 = "
                                        "silent, 100 = untouched;\nbar page Zeit / Test, group Ton-Gruppen. The factor goes "
                                        "on the FMOD channel groups of the slider's sound\ngroups (docs "
@@ -53478,6 +53482,8 @@ const Item kItems[] = {
                             "ShadowPdaAsBasePda, live", true, ValS5Pda, RunS5Pda},
     {"pda.state", "info", "0.22.51: the base PDA switch - DLC g_pda loaded?, the word, waiting reason, writes", false,
      ValS5PdaState, nullptr},
+    // 0.23.74 (PD5): pda.unify / pda.unifyctl / pda.unifystate - TruMenu_Pda.cpp kPdaItems
+    TRUMENU_MODULE_ITEMS("Pda"),
     // 0.21 Arachnophobie / camera / ai.remove (section "0.21 arachnophobia")
     {"arachno.on", "bool", "0.21: Arachnophobie - spiders replaced: master switch of model off / picture / sounds off "
                            "([Arachno] Enabled)", false, ValArOn, RunArOn, kTmSet, "Arachno:Enabled", false, "test"},
@@ -58265,6 +58271,7 @@ const QbRow kQbSettings[] = {
     {"Shadow-PDA durch Basis-PDA ersetzen", "Replace the shadow PDA with the base PDA", "pda.basepda", "", kQbBool, -1,
      kQcNone, 0, kQbBlue, 0},
     {"Basis-PDA: Stand", "Base PDA: state", "pda.state", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
+    TRUMENU_MODULE_ROWS("Pda"),              // 0.23.74 (PD5): Unify PDA (journal = objectives / tips, row 3, state)
     {"Bild / Grafik (live)", "Picture / graphics (live)", "-", "set_gfx", kQbGroup, -1, kQcNone, 0, kQbBlue, 0},
     {"Vollbild-Effekte", "Fullscreen effects", "gfx.fsfx", "", kQbBool, -1, kQcNone, 0, kQbBlue, 0},
     {"Tiefenunsch\303\244rfe", "Depth of field", "gfx.dof", "", kQbBool, -1, kQcNone, 0, kQbBlue, 0},
@@ -60308,6 +60315,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Restart"),          // 0.23.55 (RS3): restart.now - TruMenu_Restart.cpp kRestartHelp
     TRUMENU_MODULE_HELP("Perf"),             // 0.23.59 (PERF1): perf.* - TruMenu_Perf.cpp kPerfHelp
     TRUMENU_MODULE_HELP("Graphics"),         // 0.23.65 (GFX2): gfx.ab.*, gfx.dofguard - TruMenu_Graphics.cpp kGraphicsHelp
+    TRUMENU_MODULE_HELP("Pda"),              // 0.23.74 (PD5): pda.unify* - TruMenu_Pda.cpp kPdaHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -60351,6 +60359,8 @@ const TmKnown kTmKnown[] = {
                                                    // lines / overlay line), Purge (perf.purge: list, kill flag 0x20)
     {"Graphics", "gfx.ab", "TruMenu_Graphics.cpp"},   // 0.23.65 (GFX2): sub-modules Ab (data A/B per file group over
                                                       // module Loading's read hook), Dof (gfx.dofguard, gfx.dofstate)
+    {"Pda", "pda.unify", "TruMenu_Pda.cpp"},       // 0.23.74 (PD5): sub-modules Unify (DLC 2 journal row = objectives /
+                                                   // tips 26427), Controls (row 3 = 26428); pda.basepda stays a core item
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)

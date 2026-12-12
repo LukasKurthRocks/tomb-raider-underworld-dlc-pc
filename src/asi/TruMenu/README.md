@@ -2942,6 +2942,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 | `TruMenu_Golden.cpp` | module **Golden** (the golden shotgun): sub-module **Port** = the HUD name of weapon kind 5 (what the title update has), sub-module **Unlock** = the relic trigger, unlock screen 23339, give and give-back, PDA weapon page entry 6 (a TruMenu build). Moved unchanged from TruMenu.cpp 0.22.97 .. 0.23.0; 0.23.2 adds `golden.reset`; 0.23.3 adds sub-module **UnlockStyle** (the unlock message in four styles, `golden.style`); 0.23.4 adds `golden.hold`, `golden.status`, the bar group "Golden shotgun" and the row notes; 0.23.7 closes the style-1 box after accept and lets `golden.hold 0` reach 23339 |
 | `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it (0.23.6: then B on the player-status screen up to the ring main menu); **Stick** (0.23.6, PAD2) = `pad.stick`, `pad.seq LS=` / `RS=`, the ring's selection in `pad.state` |
 | `TruMenu_Restart.cpp` | module **Restart** (0.23.55, RS3): sub-module **Direct** = `restart.now` (twice: saves copied, tru.exe again suspended with the same command line, this process ends with exit code 0x5253, the new one waits before WinMain), `restart.state`, `restart.backup` |
+| `TruMenu_Pda.cpp` | module **Pda** (0.23.74, PD5): sub-module **Unify** = `pda.unify` (DLC 2 with the base PDA: the main game's 7 rows, the journal row opens the objectives / tips 26427), **Controls** = `pda.unifyctl` (row 3 = controls 26428), `pda.unifystate`; words of g_pda 3347 in memory, default off |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2975,6 +2976,50 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.74 - PD5: module Pda - one PDA menu, DLC 2's journal row opens the objectives / tips (2026-12-12)
+
+Built on 0.23.73 (workspace `docs\Befund-PD5-1212.md`; design `docs\Befund-PD1-1012.md` section 3 "V1", owner
+answer 2026-12-10: build V1, default off). The game has one `g_pda` for every part and DLC 2 relabels / drops rows of
+the same script 3347 by the level tag; with the base PDA switch (0.22.51 `pda.basepda`) DLC 2 shows the base menu, but
+its journal row is grey there and the DLC 2 pages objectives / tips (26427) and controls (26428) are unreachable.
+
+* **`pda.unify 0|1`** (new module **Pda**, `TruMenu_Pda.cpp`, sub-module **Unify**, `[PDA] Unify`, default 0): in
+  DLC 2 with the base PDA the menu has the main game's 7 rows and the journal row (label OBJECTIVES / TIPS, text 1317)
+  opens the DLC 2 objectives / tips page 26427. Four words of the resident g_pda script 3347 in memory: J1 +0x4850
+  `'dlc1'` -> `'dlc2'` (f2 enables the journal row for the level tag dlc2), J2 +0x46d8 / J4 +0x4744 label local +1220 /
+  +1228 -> +1308, J3 +0x5a88 `op10 1176` -> `op10 1324` (f9: the row opens member 26427 instead of 3367; op6a calls
+  virtually, both first functions are (1, vt 2, 521)).
+* **`pda.unifyctl 0|1`** (sub-module **Controls**, `[PDA] UnifyControls`, default 0; the owner has not decided weapons
+  or controls for row 3 in DLC 2): S1 +0x59f4 `op64 10` -> `op64 0` (row 3 always takes the DLC 2 branch: 26428),
+  S2 +0x4564 label local +1380 -> +1372 (text 1328 CONTROLS).
+* **When:** only while the unit is DLC 2, the base menu runs there (the base PDA's f1 word +0x22b4 = 04000000), the 18
+  check words of the B+ layout and the f1 word match, and the PDA cannot be open (`S5PdaSafe`: level, no pause / PDA,
+  sonar and TruMenu menu closed). Every word is read before its write and must be the game's or ours (else the set is
+  refused with one log line per g_pda), read back after it. Switch off, another part (DLC 1, main game), the base PDA
+  off: the words back - only where TruMenu wrote them (a rebuilt g_pda that carries them is left alone); DLL unload:
+  back. `pda.basepda` and its log lines are unchanged.
+* **Help in DLC 2 like DLC 1** (PD1 H1, four more words) is **not built**: owner question PD1 F2 is open - the note row
+  and the item text say so.
+* `pda.unifystate`: unit, part, base PDA active?, per switch the words (ours of n), what it waits for, writes, the last
+  write. Log lines: `[PDA] unify (PD5): pda.unify 1 (was 0), [PDA] Unify=1 - ...`, per word
+  `[PDA] unify (PD5): 3347 +0x4850 (0x...) 0x31636c64 -> 0x32636c64 written - J1 ... (switch on, DLC 2 with the base
+  PDA)` / `... restored - ... (not DLC 2)`, `[PDA] unify (PD5): refused - 3347 +0x... = ..., neither the game's ... nor
+  ours ...`, once per start `... is not the B+ layout - <check word> - nothing written`.
+* Bar: page **Game settings** -> group **PDA / sonar** -> **Unify PDA: journal = objectives / tips (DLC 2)**, **Unify
+  PDA: row 3 = controls (DLC 2)**, **Unify PDA: state**, note **Help in DLC 2 like DLC 1: not yet (PD1 F2 open)**.
+  A switch row is grey while the resident g_pda is not the B+ layout (unless it is on).
+* `[Modules] Pda=0`: no tick, nothing written, `pda.unify*` answer `module Pda off`, rows grey (or hidden with
+  `HideOff=1`); module not built in: one note row. The PC's own g_pda (no DLC branch): check words differ, rows grey,
+  nothing written.
+
+### TO TEST 0.23.74
+
+| # | Test (workspace `docs\Testliste-PD5-1212.md`) | expected |
+|---|---|---|
+| PD5 P1 | `dlc2_goo_room`, `menu pda.basepda 1`, `menu pda.unify 1`, PDA open (`pad.press Back 150`) | 7 rows Croft VX2, row 6 OBJECTIVES / TIPS active; 4 log lines `written`; row 6 -> A opens 26427 (the groups of the DLC 2 tips page) |
+| PD5 P2 | `menu pda.unify 0` (PDA closed) | 4 lines `restored (switch off)`; PDA: row 6 grey journal as before |
+| PD5 P3 | DLC 1 `dlc_caverns` and the main game with `pda.unify 1` | `restored (not DLC 2)` / nothing written; DLC 1 father's journal row opens 3367, main game unchanged |
 
 ## 0.23.73 - PADH1: pad.hold - buttons held for long without a release (2026-12-12)
 

@@ -1982,6 +1982,190 @@ def check_padhold():
     return good
 
 
+# ---- 0.23.74 (PD5) module Pda: the unify words of g_pda 3347 (workspace docs/Befund-PD5-1212.md) ----
+PD5_WANT = {   # PD1 3.3 / PD5: offset -> (game, ours); layout checks offset -> value; f1 word
+    'journal': [(0x4850, 0x31636c64, 0x32636c64), (0x46d8, 0x0f0004c4, 0x0f00051c), (0x5a88, 0x10000498, 0x1000052c),
+                (0x4744, 0x0f0004cc, 0x0f00051c)],
+    'controls': [(0x59f4, 0x6400000a, 0x64000000), (0x4564, 0x0f000564, 0x0f00055c)],
+    'f1': (0x22b4, 0x04000001, 0x04000000),
+}
+
+
+def pda_source():
+    """the tables of TruMenu_Pda.cpp (core + modules): journal / controls words, layout checks, f1 word; None = missing"""
+    import re
+    src = trumenu_core_and_modules()
+
+    def table(name, pat):
+        m = re.search(r'const \w+ %s\[\] = \{(.*?)\n\};' % name, src, re.S)
+        return [tuple(int(x, 16) for x in w) for w in re.findall(pat, m.group(1))] if m else []
+    word = r'\{(0x[0-9a-f]+), (0x[0-9a-f]+), (0x[0-9a-f]+), "'
+    journal, controls = table('kPdJournalWords', word), table('kPdControlWords', word)
+    layout = table('kPdLayout', r'\{(0x[0-9a-f]+), (0x[0-9a-f]+), "')
+    f1 = re.search(r'const DWORD kPdF1Word = (0x[0-9a-f]+);', src)
+    fv = re.search(r'const DWORD kPdF1Game = (0x[0-9a-f]+), kPdF1Base = (0x[0-9a-f]+);', src)
+    if not (journal and controls and layout and f1 and fv): return None
+    return journal, controls, layout, (int(f1.group(1), 16), int(fv.group(1), 16), int(fv.group(2), 16))
+
+
+class PdaModel:
+    """PdTick / PdSetTick / PdWrite / PdShutdown of TruMenu_Pda.cpp on a modelled memory (one dict per section address).
+    load() puts a g_pda 3347 at an address with the B+ words (layout_ok False = another g_pda, ours = a rebuilt file that
+    carries our words); tick() is one look of the game thread."""
+
+    def __init__(self, src):
+        journal, controls, self.layout, (self.f1off, self.f1game, self.f1base) = src
+        self.sets = [{'name': 'unify', 'words': journal}, {'name': 'controls', 'words': controls}]
+        for s in self.sets: s.update(on=0, ours_data=0, refused_data=0, writes=0)
+        self.mem, self.resident, self.data, self.layout_state, self.log = {}, 0, 0, 'none', []
+
+    def load(self, at, layout_ok=True, ours=False, base=False):
+        m = {off: v if layout_ok else v ^ 0x100 for off, v in self.layout}
+        for s in self.sets:
+            for off, game, our in s['words']: m[off] = our if ours else game
+        m[self.f1off] = self.f1base if base else self.f1game
+        self.mem[at] = m
+        self.resident = at
+
+    def layout_ok(self, data):
+        m = self.mem[data]
+        return all(m.get(off) == v for off, v in self.layout) and m.get(self.f1off) in (self.f1game, self.f1base)
+
+    def write(self, data, s, want, reason):
+        n = 0
+        for off, game, our in s['words']:
+            frm, to = (game, our) if want else (our, game)
+            if self.mem[data].get(off) != frm: continue
+            self.mem[data][off] = to
+            n += 1
+            self.log.append(('written' if want else 'restored', s['name'], off, reason))
+        return n
+
+    def set_tick(self, s, data, dlc2, base, safe):
+        off = 'switch off' if not s['on'] else 'not DLC 2' if not dlc2 else 'base PDA not active' if not base else ''
+        want, mine = not off, s['ours_data'] == data
+        vals = [self.mem[data].get(o) for o, _, _ in s['words']]
+        if any(v not in (g, u) for v, (_, g, u) in zip(vals, s['words'])):
+            if not want and not mine: return
+            if s['refused_data'] != data:
+                s['refused_data'] = data
+                self.log.append(('refused', s['name'], None, 'unknown word'))
+            return
+        ours = sum(1 for v, (_, _, u) in zip(vals, s['words']) if v == u)
+        done = ours == len(s['words']) if want else ours == 0
+        if done or (not want and not mine):
+            if not want and ours == 0: s['ours_data'] = 0
+            return
+        if not safe: return
+        s['writes'] += self.write(data, s, want, 'on' if want else off)
+        s['ours_data'] = data if want else 0
+
+    def tick(self, part=2, safe=True):
+        data = self.resident
+        if not data:
+            self.layout_state, self.data = 'noscript', 0
+            for s in self.sets: s['ours_data'] = 0
+            return
+        if data != self.data:
+            self.data = data
+            for s in self.sets: s.update(ours_data=0, refused_data=0)
+            self.layout_state = 'ready' if self.layout_ok(data) else 'other'
+        if self.layout_state != 'ready' or not self.layout_ok(data): return
+        base = self.mem[data][self.f1off] == self.f1base
+        for s in self.sets: self.set_tick(s, data, part == 2, base, safe)
+
+    def shutdown(self):
+        if self.data and self.resident == self.data:
+            for s in self.sets:
+                if s['ours_data'] == self.data: self.write(self.data, s, False, 'unload')
+
+    def words(self, name, data=None):
+        s = [x for x in self.sets if x['name'] == name][0]
+        m = self.mem[data or self.resident]
+        return sum(1 for o, _, u in s['words'] if m[o] == u)
+
+
+def check_pdaunify():
+    src = pda_source()
+    if not src:
+        print('pdaunify: %-110s FAIL' % 'source: kPdJournalWords / kPdControlWords / kPdLayout / kPdF1* in TruMenu_Pda.cpp')
+        return False
+    journal, controls, layout, f1 = src
+    cases = [('source: the 4 J words and 2 S words with the game / our values of PD1 3.3, f1 word +0x22b4 04000001 / '
+              '04000000', journal == PD5_WANT['journal'] and controls == PD5_WANT['controls'] and f1 == PD5_WANT['f1']),
+             ('source: 18 layout check words, none on a word that is written (%d)' % len(layout),
+              len(layout) == 18 and not {o for o, _ in layout} & {o for o, _, _ in journal + controls})]
+    m = PdaModel(src)                                    # base PDA off: nothing
+    m.load(0x1000)
+    m.sets[0]['on'] = 1
+    m.tick(part=2)
+    cases.append(('pda.unify 1 in DLC 2, base PDA off (f1 word the game\'s): nothing written', m.words('unify') == 0 and
+                  not m.log))
+    m.mem[0x1000][m.f1off] = m.f1base                    # pda.basepda 1 wrote its word
+    m.tick(part=2, safe=False)
+    nothing_open = m.words('unify') == 0
+    m.tick(part=2)
+    cases.append(('base PDA on: nothing while the PDA is open, then the 4 J words in one look; controls untouched',
+                  nothing_open and m.words('unify') == 4 and m.words('controls') == 0 and len(m.log) == 4))
+    m.sets[1]['on'] = 1
+    m.tick(part=2)
+    cases.append(('pda.unifyctl 1: the 2 S words', m.words('controls') == 2))
+    m.sets[0]['on'] = 0
+    m.tick(part=2, safe=False)
+    waits = m.words('unify') == 4
+    m.tick(part=2)
+    cases.append(('pda.unify 0: waits while the PDA is open, then 4 restored (switch off), controls stay',
+                  waits and m.words('unify') == 0 and m.words('controls') == 2 and
+                  [x[3] for x in m.log[-4:]] == ['switch off'] * 4))
+    m.sets[0]['on'] = 1
+    m.tick(part=1)
+    cases.append(('DLC 1 with both on: nothing of unify written, the controls words restored (not DLC 2)',
+                  m.words('unify') == 0 and m.words('controls') == 0 and m.log[-1][3] == 'not DLC 2'))
+    m.tick(part=0)
+    n_log = len(m.log)
+    m.tick(part=2)
+    cases.append(('main game: nothing; back in DLC 2: all 6 written again', n_log == len(m.log) - 6 and
+                  m.words('unify') == 4 and m.words('controls') == 2))
+    m.mem[0x1000][m.f1off] = m.f1game                    # pda.basepda 0 restored its word
+    m.tick(part=2)
+    cases.append(('base PDA off again: all 6 restored (base PDA not active)', m.words('unify') == 0 and
+                  m.words('controls') == 0 and m.log[-1][3] == 'base PDA not active'))
+    f = PdaModel(src)                                    # a foreign word
+    f.load(0x2000, base=True)
+    f.mem[0x2000][0x46d8] = 0x0f0004d0
+    f.sets[0]['on'] = 1
+    for _ in range(3): f.tick(part=2)
+    cases.append(('a J word neither the game\'s nor ours: set refused, nothing written, one refusal line in 3 looks',
+                  f.words('unify') == 0 and f.mem[0x2000][0x4850] == 0x31636c64 and
+                  [x[0] for x in f.log] == ['refused']))
+    r = PdaModel(src)                                    # a rebuilt g_pda that carries the words, switch off
+    r.load(0x3000, ours=True, base=True)
+    r.tick(part=2)
+    cases.append(('rebuilt g_pda with our words, switch off: left alone (only own writes go back)',
+                  r.words('unify') == 4 and r.words('controls') == 2 and not r.log))
+    o = PdaModel(src)                                    # another g_pda (the PC's own: other layout)
+    o.load(0x4000, layout_ok=False, base=True)
+    o.sets[0]['on'] = o.sets[1]['on'] = 1
+    o.tick(part=2)
+    cases.append(('another g_pda (check words differ): nothing written', o.words('unify') == 0 and not o.log and
+                  o.layout_state == 'other'))
+    n = PdaModel(src)                                    # a new load of g_pda at another address
+    n.load(0x5000, base=True)
+    n.sets[0]['on'] = 1
+    n.tick(part=2)
+    n.load(0x6000, base=True)
+    n.tick(part=2)
+    cases.append(('new g_pda at another address: written there, own flag moved', n.words('unify', 0x6000) == 4 and
+                  n.sets[0]['ours_data'] == 0x6000))
+    n.shutdown()
+    cases.append(('unload: our words back', n.words('unify', 0x6000) == 0))
+    good = True
+    for name, ok in cases:
+        print('pdaunify: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -4973,6 +5157,7 @@ def main():
                check_padchain(), check_padblock(),                                    # 0.21.2 / TruShadowPower 0.19
                check_padsim(),                                                        # 0.23.72 / TruShadowPower 0.27.9
                check_padhold(),                                                       # 0.23.73 (PADH1)
+               check_pdaunify(),                                                      # 0.23.74 (PD5)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

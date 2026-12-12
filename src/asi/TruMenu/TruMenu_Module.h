@@ -213,6 +213,7 @@ extern int g_experimental;                    // [Cheat] Experimental (the game-
 bool CinematicNow();                          // an in-game cinematic plays (tru+0x53f00; false when its check failed)
 void CurrentUnit(char *out, size_t size);     // the current unit name ("" = none)
 const char *UnitGroupOf(const char *unit);    // its unit-list group ("DLC 1", "DLC 2", "Base game l7", ...), nullptr = none
+int AsPartOf(const char *unit);               // 0.23.74 (PD5, module Pda): 0 main game, 1 DLC 1, 2 DLC 2 (group, else prefix)
 // 0.23.3 (UX2): the unlock message styles (module Golden, sub-module UnlockStyle)
 bool ReadString(DWORD address, char *out, size_t size);                  // a zero-ended string, guarded
 bool As3GameText(DWORD id, char *o, size_t n, DWORD *slot, DWORD *table);   // a game text by id (as 0x49a7a0)

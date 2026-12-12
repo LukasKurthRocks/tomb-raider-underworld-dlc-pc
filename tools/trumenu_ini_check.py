@@ -5445,6 +5445,7 @@ KOPTS_CHANGES = (
     ('0.23.67', ('Log:Broadcast', 'Story:EnterLog', 'Puzzle:StateLog', 'Perf:Warn', 'Perf:WarnFrameMs', 'Perf:WarnPadMs',
                  'Perf:WarnVqMs', 'Perf:WarnSeconds'), ()),   # (BCS1) broadcast switch, story entry, puzzle log, PerfWarn
     ('0.23.68', ('CamPath:Log', 'CamPath:EaseMs'), ()),   # (CAM5) module Camera sub-module Path (own camera paths)
+    ('0.23.74', ('PDA:Unify', 'PDA:UnifyControls'), ()),   # (PD5) module Pda: DLC 2 journal row = objectives / tips, row 3
 )
 
 
@@ -15544,6 +15545,82 @@ def check_padh1():
                      'H1 - H3)'
 
 
+PD5_WORDS = (   # (offset, game word, our word) in g_pda 3347 B+ (workspace docs/Befund-PD1-1012.md 3.3, PD5 re-read)
+    ('0x4850', '0x31636c64', '0x32636c64'), ('0x46d8', '0x0f0004c4', '0x0f00051c'),
+    ('0x5a88', '0x10000498', '0x1000052c'), ('0x4744', '0x0f0004cc', '0x0f00051c'),
+    ('0x59f4', '0x6400000a', '0x64000000'), ('0x4564', '0x0f000564', '0x0f00055c'),
+)
+
+
+def check_pd5():
+    """0.23.74 (PD5, workspace docs/Befund-PD5-1212.md): module Pda - DLC 2 with the base PDA gets the same 7 rows, the
+    journal row opens the objectives / tips 26427 (J1 - J4), row 3 = controls 26428 (S1 / S2), default off.
+    1 kVersion starts with 0.23.74 PD5 (or keeps its part) and keeps the 0.23.73 PADH1 part.
+    2 TruMenu_Pda.cpp: the six words with their game / our values (PD5_WORDS), keys [PDA] Unify / UnifyControls default
+      0, items pda.unify / pda.unifyctl (bool, game thread, kTmSet) and pda.unifystate (info, kTmReading), module "Pda"
+      registered; core: kTmKnown row and the four marker rows; TruMenu_Module.h declares AsPartOf.
+    3 Code: PdTick checks the layout before the sets; the f1 word decides "base PDA" and AsPartOf(...) == 2 "DLC 2";
+      PdSetTick refuses unknown words (PdWordsKnown) before the write, leaves words it did not write (!want && !mine),
+      asks S5PdaSafe before PdWrite; PdWrite reads back; PdShutdown restores; the log line shapes.
+    4 README section 0.23.74 with TO TEST PD5 P1 - P3."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.74 (build PD5' not in ver and '0.23.74 PD5 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.74 (build PD5" or keep its part')
+    if '0.23.73 PADH1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.73 PADH1 part')
+    folder = os.path.dirname(CPP)
+    pda = open(os.path.join(folder, 'TruMenu_Pda.cpp'), encoding='utf-8').read()
+    hdr = open(os.path.join(folder, 'TruMenu_Module.h'), encoding='utf-8').read()
+    # 2 tables
+    for off, game, ours in PD5_WORDS:
+        if '{%s, %s, %s, "' % (off, game, ours) not in pda:
+            problems.append('TruMenu_Pda.cpp: word %s %s -> %s missing' % (off, game, ours))
+    for need in ('{"PDA", "Unify", "0", ', '{"PDA", "UnifyControls", "0", ',
+                 'true, ValPdUnify, RunPdUnify, kTmSet},', 'RunPdControls, kTmSet},',
+                 'false, ValPdState, nullptr, kTmReading},', '{"pda.unify", "bool", ', '{"pda.unifyctl", "bool", ',
+                 '{"pda.unifystate", "info", ', 'TmRegistrar g_pdaRegistrar(kPdaModule);', '"Pda", "PDA angleichen", '):
+        if need not in pda: problems.append('TruMenu_Pda.cpp: %r missing' % need)
+    core = open(CPP, encoding='utf-8').read()   # the core as written (read_cpp splices the module tables in)
+    for need in ('{"Pda", "pda.unify", "TruMenu_Pda.cpp"},', 'TRUMENU_MODULE_OPTS("Pda"),', 'TRUMENU_MODULE_ITEMS("Pda"),',
+                 'TRUMENU_MODULE_ROWS("Pda"),', 'TRUMENU_MODULE_HELP("Pda"),'):
+        if need not in core: problems.append('TruMenu.cpp: %r missing' % need)
+    if 'int AsPartOf(const char *unit);' not in hdr:
+        problems.append('TruMenu_Module.h: AsPartOf must be declared for module Pda')
+    # 3 code
+    tick = fn_body(pda, 'void PdTick(')
+    i_lay, i_sets = tick.find('PdLayoutOk(data, why, sizeof(why))'), tick.find('PdSetTick(s, data)')
+    if not (0 <= i_lay < i_sets) or 'f1 == kPdF1Base' not in tick or 'AsPartOf(g_pdUnit) == 2' not in tick:
+        problems.append('TruMenu_Pda.cpp: PdTick must check the layout, the f1 word and AsPartOf == 2 before the sets')
+    st = fn_body(pda, 'void PdSetTick(')
+    i_known, i_mine = st.find('PdWordsKnown(data, s, &ours, why, sizeof(why))'), st.find('(!want && !mine)')
+    i_safe, i_write = st.find('S5PdaSafe(safe, sizeof(safe))'), st.find('PdWrite(data, s, want, ')
+    if not (0 <= i_known < i_mine < i_safe < i_write):
+        problems.append('TruMenu_Pda.cpp: PdSetTick must refuse unknown words, leave foreign words and ask S5PdaSafe '
+                        'before PdWrite')
+    wr = fn_body(pda, 'int PdWrite(')
+    if 'v != from) continue;' not in wr or 'check != to' not in wr:
+        problems.append('TruMenu_Pda.cpp: PdWrite must write only over the expected word and read it back')
+    if 'PdWrite(data, s, false, "TruMenu unload")' not in fn_body(pda, 'void PdShutdown('):
+        problems.append('TruMenu_Pda.cpp: PdShutdown must put the words back')
+    for need in ('"[PDA] %s (PD5): 3347 +0x%lx (0x%08lx) 0x%08lx -> 0x%08lx %s - %s (%s)"',
+                 '"[PDA] %s (PD5): refused - %s - nothing written"', '"[PDA] %s (PD5): %s %d (was %ld), [PDA] %s=%d - %s"',
+                 'is not the B+ layout - %s - nothing written (this line once per "'):
+        if need not in pda: problems.append('TruMenu_Pda.cpp: log line %r missing' % need)
+    # 4 README
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.74 - PD5' not in readme or '\n### TO TEST 0.23.74' not in readme:
+        problems.append('README.md: section "## 0.23.74 - PD5 ..." with "### TO TEST 0.23.74" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.74', '\n## ')
+        for k in range(1, 4):
+            if 'PD5 P%d' % k not in test: problems.append('README.md: TO TEST 0.23.74 must name PD5 P%d' % k)
+    return problems, 'PD5 (module Pda: 6 words with game / our values, layout + f1 + DLC 2 before any write, unknown ' \
+                     'words refused, only own writes undone, PDA closed, read back, unload restores; keys, items, ' \
+                     'marker rows, README P1 - P3)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -17659,6 +17736,10 @@ def main(argv):
     for p in cproblemspadh1: print('QPADH1 %s' % p)
     if not cproblemspadh1: print('ok: 0.23.73 %s' % csummarypadh1)
     problems += cproblemspadh1
+    cproblemspd5, csummarypd5 = check_pd5()   # 0.23.74 (PD5)
+    for p in cproblemspd5: print('QPD5 %s' % p)
+    if not cproblemspd5: print('ok: 0.23.74 %s' % csummarypd5)
+    problems += cproblemspd5
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
