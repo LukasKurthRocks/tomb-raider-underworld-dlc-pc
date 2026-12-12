@@ -10,6 +10,39 @@ Version 0.3 - built and checked with `dumpbin` only, not yet tried in the game (
 `diff`) to find unknown values (health, ammo, walking speed) live without a debugger - see
 [Memory search](#memory-search-03).
 
+## 0.5.8: wait.events - every broadcast line from a sequence number on (2026-12-11)
+
+Built 2026-12-11 into the workspace (`local_results/bcs1_1112/build`), **not installed, not tried in the game**.
+`wait.event` answers one line per call; a reader that loops over it loses every line that comes between two calls
+(live 2026-12-11 21:46: TruMenu.log 60 `[PanelAnim] start` + 60 `end`, the broadcast bridge 2 `start` / 231 `end`).
+`wait.events` returns the ring itself:
+
+| Command | Answer |
+|---|---|
+| `wait.events <seq\|now> <s> [max]` | block `ok+ events <n> from <a> next <b> lost <l> more <m> ring <r>[ reset]`, rows `<seq> <line>`, `.` |
+
+* `<seq>` = the first line the caller has not seen (the `next` of the previous answer; `now` = only lines from now on).
+  Lines newer than `<seq>` are answered at once; none newer and `<s>` > 0 = the connection waits up to `<s>` seconds
+  (a waiter, `[TruLink] MaxWaiters`) and answers with the first lines that come, or with an empty block at the end
+  (heartbeat); `<s>` 0 never waits.
+* `lost` = lines that fell out of the 512-line ring before the call; `more` = lines still waiting (at most `max`, 1 ..
+  480, per block - always fits the 256 KB answer); `reset` = `<seq>` is beyond the ring's count (TruLink started again
+  with a new game): the block starts at the oldest line of the ring.
+* CR / LF inside a line become blanks (a `.` row would end the block). The wait's own log lines are LogLevel 2 (the
+  bridge asks all the time). `wait.event` is unchanged (fallback for readers of TruLink < 0.5.8).
+* TruMenu 0.23.67's `log.broadcast 0` stops the lines at the source (live); `[TruLink] Broadcast=1` in TruLink.ini stays
+  the permission. The code default of `Broadcast` stays 0 (the shipped TruLink.ini names the key; the INI decides).
+
+### TO TEST 0.5.8
+
+| # | Do | Expected |
+|---|---|---|
+| 1 | `ping`, `help` | `pong TruLink 0.5.8`; the help names wait.events |
+| 2 | `wait.events 0 0` | the ring so far as a block; `next` = `ring` |
+| 3 | `wait.events <next> 10` while TruMenu writes (e.g. `perf.watch 5` in another connection) | block with the new lines at once; a second call with the new `next` continues without a gap |
+| 4 | `wait.events now 3` with nothing happening | after 3 s `ok+ events 0 ...` + `.` |
+| 5 | `wait.events 99999999 0` | block with `reset` from the oldest ring line |
+
 ## 0.5.7: perf.snap, perf.watch, perf.purge (2026-12-11)
 
 Built 2026-12-11 into the workspace (`local_results/perf1_1112/build`), **not installed, not tried in the game**. Three

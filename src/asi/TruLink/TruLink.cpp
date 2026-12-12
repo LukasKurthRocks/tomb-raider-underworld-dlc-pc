@@ -33,6 +33,10 @@
 // with wait.event <pattern> <seconds>, and 1 + [TruLink] MaxWaiters connections at a time (a waiting connection holds
 // its answer, the others go on). Without TruMenu these answer "err TruMenu not loaded".
 //
+// 0.5.8 (BCS1) adds wait.events <seq|now> <s> [max]: every broadcast line from a sequence number on as one block answer
+// (with the next seq, lines lost from the 512-line ring and lines still waiting), so a reader loses no line between two
+// calls; wait.event stays as before.
+//
 // Every game address is checked against the expected bytes at load; on a mismatch the affected command answers
 // "err" and the reason is logged. Loaded by the Ultimate ASI Loader (binkw32.dll of the installed game).
 
@@ -56,7 +60,9 @@
 
 namespace {
 
-const char kVersion[] = "0.5.7";           // 0.5.7 (PERF1): perf.snap / perf.watch / perf.purge = menu perf.* (TruMenu
+const char kVersion[] = "0.5.8";           // 0.5.8 (BCS1): wait.events <seq|now> <s> [max] - every broadcast line from
+                                           // a seq on as one block (no line lost between two calls);
+                                           // 0.5.7 (PERF1): perf.snap / perf.watch / perf.purge = menu perf.* (TruMenu
                                            // 0.23.59 module Perf);
                                            // 0.5.6 (TL1): game.status, wait.state, broadcast of TruMenu's log lines
                                            // ([TruLink] Broadcast) + wait.event, 1 + MaxWaiters clients at a time;
@@ -640,6 +646,9 @@ void CmdHelp() {
               "                              or err timeout + the status; the connection waits, others go on\n"
               "wait.event <pattern> <s>      ([TruLink] Broadcast=1) the first new TruMenu.log line containing <pattern>\n"
               "                              (case ignored) or err timeout; 1 + MaxWaiters connections at a time\n"
+              "wait.events <seq|now> <s> [max]   (0.5.8) every TruMenu.log line from seq on (block 'ok+ events n from a\n"
+              "                              next b lost l more m ring r', rows '<seq> <line>'); waits up to s seconds\n"
+              "                              when none is newer (0 = never; empty block = timeout); ask again with 'next'\n"
               "perf.snap | perf.watch <s> | perf.purge [list|enemies|<name> [apply]]   TruMenu 0.23.59 module Perf (the\n"
               "                              same as menu perf.*): one line now | a [Perf] line a second | object purge\n"
               "scan <type> eq|ne|gt|lt <v> | range <lo> <hi> | unknown [tol x] [align 1|2|4] [at <addr> <len>]\n"
@@ -3593,8 +3602,39 @@ char g_evWhy[160] = "off ([TruLink] Broadcast=0)";
 DWORD g_evTryAt = 0;
 bool g_evLogged = false;                       // the one "not there yet" line
 
+// 0.5.8 (BCS1): wait.events <seq|now> <s> [max] - every ring line from <seq> on as one block answer, so a reader that
+// asks again with the block's "next" loses no line between two calls (wait.event answers one line per call: the
+// broadcast bridge lost every line that came between two calls, live 2026-12-11 21:46). The block holds at most
+// kEvBlockMax lines (each at most kEvLen - 1 characters + its seq), which always fits the 256 KB answer buffer; more
+// waiting lines = "more n", the next call gets them. Lines that fell out of the ring before the call = "lost n".
+const int kEvBlockMax = 480;
+Out g_evOut;                                   // the answer of a wait.events that waited (server thread only)
+
 const char *EvWhy() { return g_evWhy; }
 LONG EvLines() { return g_evSeq; }
+// one block "ok+ events <n> from <a> next <b> lost <l> more <m> ring <seq>[ reset]" + "<seq> <line>" rows + "."; want =
+// the first seq the caller has not seen. want > the ring's count = TruLink started again (a new game): every line of
+// the ring, "reset". Embedded CR / LF become blanks (a "." row would end the block).
+void EvBlock(Out &o, LONG want, int max) {
+    o.Reset();
+    EnterCriticalSection(&g_evLock);
+    const LONG seq = g_evSeq, oldest = seq > kEvMax ? seq - kEvMax : 0;
+    const bool reset = want > seq;
+    LONG from = reset ? oldest : want, lost = 0;
+    if (from < oldest) { lost = oldest - from; from = oldest; }
+    const LONG count = seq - from < max ? seq - from : max;
+    o.Add("ok+ events %ld from %ld next %ld lost %ld more %ld ring %ld%s\n", count, from, from + count, lost,
+          seq - from - count, seq, reset ? " reset" : "");
+    char line[kEvLen];
+    for (LONG s = from; s < from + count; ++s) {
+        strncpy_s(line, sizeof(line), g_evRing[s % kEvMax], _TRUNCATE);
+        for (char *p = line; *p; ++p)
+            if (*p == '\r' || *p == '\n') *p = ' ';
+        o.Add("%ld %s\n", s, line);
+    }
+    LeaveCriticalSection(&g_evLock);
+    o.Add(".\n");
+}
 void __cdecl EvSink(const char *line) {        // any thread (TruMenu's Log): copy and return
     if (!line) return;
     EnterCriticalSection(&g_evLock);
@@ -3634,7 +3674,7 @@ void EvRegisterTick() {
     Log(1, "broadcast: TruMenu passes every TruMenu.log line to TruLink from now on (wait.event)");
 }
 
-enum WaitKind { kWaitNone = 0, kWaitEvent, kWaitState };
+enum WaitKind { kWaitNone = 0, kWaitEvent, kWaitState, kWaitEvents };   // 0.5.8 (BCS1): kWaitEvents
 struct Client {
     SOCKET s;
     int used;
@@ -3642,6 +3682,7 @@ struct Client {
     int wait;                                  // WaitKind
     DWORD waitStart, waitMs, lastPoll;
     LONG evSeq, evSeen, evLost;
+    int evMax;                                 // 0.5.8 (BCS1): wait.events - lines per block
     char what[128];                            // the pattern / the state
 };
 const int kClientMax = 1 + kWaitersMax;
@@ -3657,6 +3698,9 @@ int ClientsNow() {
     int n = 0;
     for (const Client &c : g_cl) n += c.s != INVALID_SOCKET ? 1 : 0;
     return n;
+}
+const char *WaitName(int kind) {
+    return kind == kWaitEvent ? "wait.event" : kind == kWaitEvents ? "wait.events" : "wait.state";
 }
 bool HasNoCase(const char *hay, const char *needle) {
     const size_t n = strlen(needle);
@@ -3691,8 +3735,42 @@ void WaitStart(int kind, const char *what, DWORD ms) {
     c.evSeq = g_evSeq;
     c.evSeen = c.evLost = 0;
     strncpy_s(c.what, sizeof(c.what), what, _TRUNCATE);
-    Log(1, "%s '%s' up to %lu s (%d waiting)", kind == kWaitEvent ? "wait.event" : "wait.state", c.what, ms / 1000,
-        WaitersNow());
+    Log(kind == kWaitEvents ? 2 : 1, "%s '%s' up to %lu s (%d waiting)", WaitName(kind), c.what, ms / 1000,
+        WaitersNow());                         // 0.5.8: wait.events polls all the time - its lines only at LogLevel 2
+}
+// 0.5.8 (BCS1): wait.events <seq|now> <s> [max] - the lines from <seq> at once, or (none newer and s > 0) the first ones
+// that come within s seconds; s = 0 never waits; an empty block after s seconds is the heartbeat
+bool EvSeqArg(const char *s, LONG *want) {
+    if (!_stricmp(s, "now")) { *want = -1; return true; }
+    char *end = nullptr;
+    const long v = strtol(s, &end, 10);
+    if (!s[0] || *end || v < 0) return false;
+    *want = v;
+    return true;
+}
+void CmdWaitEvents(char **tok, int count) {
+    DWORD ms = 0;
+    LONG want = 0;
+    char *end = nullptr;
+    const long secs = count >= 3 ? strtol(tok[2], &end, 10) : -1;
+    const long max = count == 4 ? strtol(tok[3], nullptr, 10) : kEvBlockMax;
+    if (count < 3 || count > 4 || !EvSeqArg(tok[1], &want) || !tok[2][0] || *end || secs < 0 || secs > 3600 || max < 1 ||
+        max > kEvBlockMax) {
+        g_out.Add("err usage: wait.events <seq|now> <seconds 0 .. 3600> [max lines 1 .. %d] - the TruMenu.log lines from "
+                  "seq on (block; 'next' = the seq to ask for next)\n", kEvBlockMax);
+        return;
+    }
+    if (!g_broadcast) { g_out.Add("err wait.events: broadcast off - [TruLink] Broadcast=1 in TruLink.ini (read at the start)\n"); return; }
+    if (g_evSink != 1) { g_out.Add("err wait.events: %s\n", g_evWhy); return; }
+    ms = static_cast<DWORD>(secs) * 1000;
+    if (want < 0) want = g_evSeq;
+    if (want != g_evSeq || !ms) { EvBlock(g_out, want, static_cast<int>(max)); return; }
+    if (WaitRefused("wait.events")) return;
+    char what[32];
+    _snprintf_s(what, sizeof(what), _TRUNCATE, "from %ld", want);
+    WaitStart(kWaitEvents, what, ms);
+    g_cur->evSeq = want;
+    g_cur->evMax = static_cast<int>(max);
 }
 // wait.event <pattern...> <seconds>
 void CmdWaitEvent(char **tok, int count) {
@@ -3738,7 +3816,7 @@ void CmdGameStatus() {
     g_out.Add("%s %s\n", r == 1 ? "ok" : "err", line);
 }
 void WaitAnswer(Client &c, const char *text) {
-    Log(1, "%s '%s' answered after %lu ms: %.200s", c.wait == kWaitEvent ? "wait.event" : "wait.state", c.what,
+    Log(c.wait == kWaitEvents ? 2 : 1, "%s '%s' answered after %lu ms: %.200s", WaitName(c.wait), c.what,
         GetTickCount() - c.waitStart, text);
     c.wait = kWaitNone;
     if (!SendAll(c.s, text, strlen(text))) {
@@ -3769,6 +3847,12 @@ bool WaitEventCheck(Client &c, char *out, size_t n) {
 void WaitTickOne(Client &c, DWORD now) {
     static char out[1200];
     const bool late = now - c.waitStart >= c.waitMs;
+    if (c.wait == kWaitEvents) {               // 0.5.8 (BCS1): new lines or the time is up - the block either way
+        if (g_evSeq == c.evSeq && !late) return;
+        EvBlock(g_evOut, c.evSeq, c.evMax);
+        WaitAnswer(c, g_evOut.buf);
+        return;
+    }
     if (c.wait == kWaitEvent) {
         if (WaitEventCheck(c, out, sizeof(out))) { WaitAnswer(c, out); return; }
         if (!late) return;
@@ -3836,6 +3920,7 @@ bool HandleLine(char *line) {
     else if (!_stricmp(cmd, "modules")) CmdModules();
     else if (!_stricmp(cmd, "menu")) CmdMenu(tok, count);
     else if (!_stricmp(cmd, "wait.event")) CmdWaitEvent(tok, count);   // 0.5.6 (TL1)
+    else if (!_stricmp(cmd, "wait.events")) CmdWaitEvents(tok, count); // 0.5.8 (BCS1)
     else if (!_stricmp(cmd, "wait.state")) CmdWaitState(tok, count);
     else if (!_stricmp(cmd, "game.status")) CmdGameStatus();
     else if (!_stricmp(cmd, "perf.snap") || !_stricmp(cmd, "perf.watch") || !_stricmp(cmd, "perf.purge"))
@@ -4109,5 +4194,5 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so TruLink's own "modules" command and other tools can identify the plugin
 extern "C" __declspec(dllexport) const char *TruLinkVersion() {
-    return "TruLink 0.5.7 (0.5.7: perf.snap / perf.watch / perf.purge = menu perf.* of TruMenu 0.23.59; 127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop; 0.5.6: game.status, wait.state, broadcast + wait.event, 1 + MaxWaiters clients)";
+    return "TruLink 0.5.8 (0.5.8: wait.events <seq|now> <s> - every broadcast line from a seq on as one block; 0.5.7: perf.snap / perf.watch / perf.purge = menu perf.* of TruMenu 0.23.59;127.0.0.1 text channel: read / write / camera / post / objects / modules / menu / scan / watch / snapshot; 0.3.1: dated log lines; 0.4: obj / uber / sticky / joint with journal + undo; 0.5: obj.place / obj.refs / base classes / object checks / hold-until-off; 0.5.5: write.journal / write.undo, hold, pointer chains + addr, patch.load / on / off / list / drop; 0.5.6: game.status, wait.state, broadcast + wait.event, 1 + MaxWaiters clients)";
 }
