@@ -1,6 +1,6 @@
 ﻿<#
 .SYNOPSIS
-    trudlcport converter for players, version 0.2: pre-check of tools, game, DLC files and disk space; with -Apply
+    trudlcport converter for players, version 0.2.1: pre-check of tools, game, DLC files and disk space; with -Apply
     missing tools are installed after a question per tool.
 
 .DESCRIPTION
@@ -24,14 +24,17 @@
       6. Install (with -Apply) or plan (without): per missing tool, in this order of ways: winget (user scope where
          possible) -> GitHub release (asset digest, into the own bin folder of the work folder, no admin) -> homepage
          last (by hand, with a clear hint). Python packages go into a venv in the work folder, never into a system
-         Python.
+         Python: pip download (newest versions that fit requirements.txt, wheels only), the SHA-256 rule per wheel
+         against the digest PyPI publishes, then pip install --require-hashes --no-index from exactly these files.
+         Every tool is checked against a minimum version (older = missing) and the tested version (other = warning);
+         ffmpeg also for the decoders, encoders, formats and ffprobe.exe this project uses.
       7. Summary: one row per item, ready / missing / warning; exit code 0 = ready, 1 = something is missing,
          2 = error.
 
     SHA-256 rule (never a hard stop):
       (a) a sum of this project for the tested version: a different file = warning "not the tested version",
           the run goes on;
-      (b) the source's sum for exactly this file (GitHub asset digest): a different file = warning, default answer
+      (b) the source's sum for exactly this file (GitHub asset digest, PyPI digest): a different file = warning, default answer
           No, the file is used only after an explicit yes (-Yes does not count);
       no source sum: warning, the file is used after a confirmation (unless it matches the tested sum of (a)).
       -VerifyFile / -VerifySha256 run case (b) on a file of your choice.
@@ -119,7 +122,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugPreference = 'Continue' }
 
-$ConverterVersion = '0.2'
+$ConverterVersion = '0.2.1'
 $ScriptDir = $PSScriptRoot
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 $LocalPrograms = [Environment]::GetFolderPath('LocalApplicationData')
@@ -196,10 +199,47 @@ $ToolOrigins = @{
     ModLoader = @{ Item = 'ModLoader'; Winget = ''; UserScope = $false; Repo = 'TombRaiderModding/ModLoader'; Asset = '^ModLoader\.zip$'; Homepage = ''; ExeNames = @('ModLoader.asi') }
     RadVideo  = @{ Item = 'RAD Video Tools (end credits)'; Winget = ''; UserScope = $false; Repo = ''; Asset = ''; Homepage = 'https://www.radgametools.com/bnkdown.htm'; ExeNames = @('radvideo64.exe') }
 }
-$TestedVersions = @{ Python = '3.13'; Packages = 'requirements.txt'; Ffmpeg = '9.0.2'; Steamless = '3.1.0.5'; ModLoader = 'v1.2'; RadVideo = '-' }
-# minimum versions: only where a source exists (Python 3.9: KON1 brief); the others are open (see the KON2 findings)
-$MinVersions = @{ Python = '3.9' }
+$TestedVersions = @{ Python = '3.13'; Packages = 'requirements.txt'; Ffmpeg = '9.0.2'; Steamless = '3.1.0.5'; ModLoader = 'v1.2'; RadVideo = '2026.10' }
+# minimum versions, each from the vendor's own change log / source (KON2b findings); older = missing, newer but not the
+# tested version = warning. Python 3.9: KON1 brief. ffmpeg 3.0: first release with the XMA1 decoder (ffmpeg Changelog
+# "version 3.0: XMA1 & XMA2 decoder"); every other ffmpeg function used here is older. Steamless 3.1.0.0: first release
+# with Steamless.CLI.exe and its --realign option. RAD Video Tools 2020.06: since then the command lines (Binkc,
+# BinkMix) are part of radvideo64.exe (RAD Bink history "Changes from 2.7r/1.300r to 2020.06").
+$MinVersions = @{ Python = '3.9'; Ffmpeg = '3.0'; Steamless = '3.1.0.0'; RadVideo = '2020.06' }
 $MinPythonVersion = [version]$MinVersions.Python
+# what this project asks of ffmpeg (KON2b findings): decoders for the Xbox audio (XMA1 in RIFF from a pipe, tools/
+# audio_parse.py, tools/mul_audio.py), the Xbox credits movie (ASF, WMV3, WMA v2) and the check of the built Bink 1
+# movie (scripts/credits_convert.py); PNG and PCM encoders, the muxers and the pipe protocol of the same calls.
+# The lists come from ffmpeg -decoders / -encoders / -formats / -protocols, so a build without a part is seen.
+$FfmpegNeeds = @(
+    @{ List = 'decoders'; Name = 'xma1'; For = 'Xbox audio' },
+    @{ List = 'decoders'; Name = 'wmv3'; For = 'credits movie video' },
+    @{ List = 'decoders'; Name = 'wmav2'; For = 'credits movie audio' },
+    @{ List = 'decoders'; Name = 'binkvideo'; For = 'check of the built .bik' },
+    @{ List = 'decoders'; Name = 'binkaudio_dct'; For = 'check of the built .bik' },
+    @{ List = 'encoders'; Name = 'png'; For = 'credits frames' },
+    @{ List = 'encoders'; Name = 'pcm_s16le'; For = 'credits / audio WAV' },
+    @{ List = 'demuxers'; Name = 'asf'; For = 'credits movie' },
+    @{ List = 'demuxers'; Name = 'wav'; For = 'Xbox audio (RIFF)' },
+    @{ List = 'demuxers'; Name = 'bink'; For = 'check of the built .bik' },
+    @{ List = 'muxers'; Name = 'image2'; For = 'credits frames' },
+    @{ List = 'muxers'; Name = 'wav'; For = 'audio WAV' },
+    @{ List = 'muxers'; Name = 's16le'; For = 'multi-channel audio' },
+    @{ List = 'muxers'; Name = 'null'; For = 'check of the built .bik' },
+    @{ List = 'protocols'; Name = 'pipe'; For = 'Xbox audio' }
+)
+# SHA-256 of the Python wheels this project tested with (case a of the SHA-256 rule): pip download of the upstream
+# requirements.txt with Python 3.13 64-bit on 2026-12-12 (KON2b). Not a pin: pip takes the newest versions that fit
+# requirements.txt; another file only gives the warning "not the tested version". The source sum is the digest PyPI
+# publishes for exactly that file (https://pypi.org/pypi/<name>/<version>/json).
+$TestedWheelSums = @{
+    'bsdiff4-1.4.4-cp313-cp313-win_amd64.whl' = '03e817b0e9c37f8f6f98aebd0ea8343d70d0d9e040a8fdf28935d621099c4e91'
+    'capstone-5.0.9-py3-none-win_amd64.whl'   = '732cedbbb56d42e723f14d7af6387f1454194a820b4b96b56d1e53f865ef85d0'
+    'minidump-0.0.24-py3-none-any.whl'        = '9c016e35c8fe37c82a01b0a266f5416a0b0138934d92affb436ac2e72372bec6'
+    'numpy-2.5.5-cp313-cp313-win_amd64.whl'   = 'e0608d1585557b68dcb6a70a41654f7536567960afad79d91752d2863b242b68'
+    'pefile-2024.8.26-py3-none-any.whl'       = '76f8b485dcd3b1bb8166f1128d395fa3d87af26360c2358fb75b80019b957c6f'
+    'pillow-13.0.0-cp313-cp313-win_amd64.whl' = '9dda0788a9932776a75d8bcc020076edc308ce2508b51f6739a45e3158b3fc42'
+}
 # winget exit codes (APPINSTALLER_CLI_ERROR_*): no installer for the scope, package already installed
 $WingetNoApplicableInstaller = -1978335216
 $WingetAlreadyInstalled = -1978335189
@@ -825,9 +865,39 @@ function Add-TruToolRow {
         Add-TruNeed -Key $Key -Item $Item
         return
     }
+    $Unfit = Get-TruUnfitReason -Key $Key -Path $Hit.Path -Version $Version
+    if ($Unfit) {
+        Add-TruRow $Item 'missing' ('{0} ({1}): {2}; {3}' -f $Hit.Path, $Hit.FoundBy, $Unfit, (Format-TruOrigin $ToolOrigins[$Key]))
+        Add-TruNeed -Key $Key -Item $Item
+        return
+    }
     $Check = Test-TruTestedSum -Path $Hit.Path
-    $State = if ($Check.Verdict -eq 'not-tested') { 'warning' } else { 'ready' }
-    Add-TruRow $Item $State ('{0} ({1}), version {2}, tested {3}; {4}' -f $Hit.Path, $Hit.FoundBy, $Version, $TestedVersions[$Key], $Check.Message)
+    $State = Get-TruTestedState -Key $Key -Version $Version -Check $Check
+    Add-TruRow $Item $State ('{0} ({1}), version {2}, minimum {3}, tested {4}; {5}' -f $Hit.Path, $Hit.FoundBy, $Version, (Get-TruMinText $Key), $TestedVersions[$Key], $Check.Message)
+}
+
+function Get-TruUnfitReason {
+    # older than the minimum version or a needed function missing = the tool cannot be used; '' = usable
+    param([string]$Key, [string]$Path, [string]$Version)
+    if (!(Test-TruMinVersion -Key $Key -Version $Version)) { return ('version {0} is older than the minimum {1}' -f $Version, $MinVersions[$Key]) }
+    return (Test-TruToolFit -Key $Key -Path $Path)
+}
+
+function Get-TruTestedState {
+    # ready = the tested version (and, where the project has one, the tested SHA-256); warning = another version / file
+    param([string]$Key, [string]$Version, [pscustomobject]$Check)
+    if ($Check.Verdict -eq 'not-tested') { return 'warning' }
+    if (!(Test-TruTestedVersion -Key $Key -Version $Version)) {
+        Write-TruLog ('{0}: version {1} is not the tested version {2} (newer than the minimum: works as far as known, warning only)' -f $Key, $Version, $TestedVersions[$Key]) -Level WARN
+        return 'warning'
+    }
+    return 'ready'
+}
+
+function Get-TruMinText {
+    param([string]$Key)
+    if ($MinVersions.ContainsKey($Key)) { return $MinVersions[$Key] }
+    return 'not set'
 }
 
 # ---- Python ---------------------------------------------------------------------------------------------------------
@@ -1015,6 +1085,85 @@ function Get-TruFfmpegVersion {
     return $Run.Output[0]
 }
 
+function Get-TruFfmpegList {
+    # names of one ffmpeg list (-decoders / -encoders / -formats / -protocols); -formats gives demuxers (D) and muxers (E)
+    param([string]$Path, [string]$Option)
+    $Run = Invoke-TruProcess -FilePath $Path -ArgumentList @('-hide_banner', $Option)
+    $Names = @{ items = @{}; demuxers = @{}; muxers = @{} }
+    if ($Run.ExitCode -ne 0) { return $Names }
+    foreach ($Line in $Run.Output) { Add-TruFfmpegListLine -Names $Names -Option $Option -Line $Line }
+    return $Names
+}
+
+function Add-TruFfmpegListLine {
+    param([hashtable]$Names, [string]$Option, [string]$Line)
+    if ($Option -eq '-protocols') {
+        $Names.items[$Line.Trim()] = $true
+        return
+    }
+    if ($Option -ne '-formats') {
+        if ($Line -match '^\s*[VAS][A-Z.]{5}\s+(\S+)\s') { $Names.items[$Matches[1]] = $true }
+        return
+    }
+    # ffmpeg 3.x: " DE name", newer: " DE  name" with a third column (d = device)
+    if ($Line -notmatch '^ ([D. ])([E. ])[d. ]?\s+(\S+)') { return }
+    $Demux = $Matches[1] -eq 'D'
+    $Mux = $Matches[2] -eq 'E'
+    foreach ($Name in ($Matches[3] -split ',')) {
+        if ($Demux) { $Names.demuxers[$Name] = $true }
+        if ($Mux) { $Names.muxers[$Name] = $true }
+    }
+}
+
+function Test-TruFfmpegFit {
+    # the ffmpeg functions this project uses ($FfmpegNeeds) and ffprobe.exe next to ffmpeg.exe (credits_convert.py);
+    # returns '' when everything is there, else the reason
+    param([string]$Path)
+    $Lists = @{
+        decoders = (Get-TruFfmpegList -Path $Path -Option '-decoders').items
+        encoders = (Get-TruFfmpegList -Path $Path -Option '-encoders').items
+        protocols = (Get-TruFfmpegList -Path $Path -Option '-protocols').items
+    }
+    $Formats = Get-TruFfmpegList -Path $Path -Option '-formats'
+    $Lists.demuxers = $Formats.demuxers
+    $Lists.muxers = $Formats.muxers
+    $Missing = @($FfmpegNeeds | Where-Object { !$Lists[$_.List].ContainsKey($_.Name) } | ForEach-Object { '{0} {1} ({2})' -f ($_.List -replace 's$', ''), $_.Name, $_.For })
+    Write-TruLog ('ffmpeg functions: {0} of {1} found ({2} decoders, {3} encoders, {4} demuxers, {5} muxers, {6} protocols listed)' -f ($FfmpegNeeds.Count - $Missing.Count), $FfmpegNeeds.Count, $Lists.decoders.Count, $Lists.encoders.Count, $Lists.demuxers.Count, $Lists.muxers.Count, $Lists.protocols.Count) -Level VERBOSE
+    $Reasons = New-Object System.Collections.Generic.List[string]
+    if ($Missing.Count) { $Reasons.Add(('this ffmpeg build lacks: {0}' -f ($Missing -join ', '))) }
+    $Probe = Join-Path (Split-Path -Parent $Path) 'ffprobe.exe'
+    if (!(Test-Path -LiteralPath $Probe -PathType Leaf)) { $Reasons.Add('no ffprobe.exe next to ffmpeg.exe (credits_convert.py needs it)') }
+    return ($Reasons -join '; ')
+}
+
+function Get-TruSteamlessVersion {
+    # Steamless.CLI.exe keeps the file version 3.1.0.0 in every 3.1 release (Steamless.CLI/Properties/AssemblyInfo.cs);
+    # the release version is the one of Steamless.exe in the same release folder
+    param([string]$Path)
+    $Gui = Join-Path (Split-Path -Parent $Path) 'Steamless.exe'
+    if (Test-Path -LiteralPath $Gui -PathType Leaf) { return (Get-TruFileVersion $Gui) }
+    Write-TruLog ('Steamless: no Steamless.exe next to {0}; the version shown is the one of the CLI file (3.1.0.0 in every 3.1 release)' -f $Path) -Level WARN
+    return (Get-TruFileVersion $Path)
+}
+
+function Test-TruToolFit {
+    # functions a found tool must have besides its version; '' = fine
+    param([string]$Key, [string]$Path)
+    if ($Key -eq 'Ffmpeg') { return (Test-TruFfmpegFit -Path $Path) }
+    return ''
+}
+
+function Test-TruTestedVersion {
+    # $true when the found version is the tested one (ffmpeg "9.0.2-essentials_build-..." counts as 9.0.2, Python
+    # 3.13.17 as 3.13); entries that are no version number (requirements.txt, ModLoader v1.2 = checked by SHA-256)
+    # are not compared here
+    param([string]$Key, [string]$Version)
+    $Tested = [string]$TestedVersions[$Key]
+    if ($Tested -notmatch '^[0-9]') { return $true }
+    $Plain = ($Version -replace '^[^0-9]*', '') -replace '[^0-9.].*$', ''
+    return ($Plain -eq $Tested -or $Plain.StartsWith($Tested + '.'))
+}
+
 function Find-TruSteamless {
     param([string]$ParamPath)
     $WingetPackages = Join-Path $LocalPrograms 'Microsoft\WinGet\Packages'
@@ -1052,7 +1201,15 @@ function Test-TruTools {
     $Rad = Find-TruRadVideo -ParamPath $RadVideoPath
     $RadVersion = if ($Rad.Path) { Get-TruFileVersion $Rad.Path } else { '' }
     Add-TruToolRow -Item $ToolOrigins.RadVideo.Item -Key 'RadVideo' -Hit $Rad -Version $RadVersion
-    return ('{0}; ffmpeg {1}; Steamless {2}; RAD {3}' -f $PythonResult, $(if ($Ffmpeg.Path) { 'found' } else { 'missing' }), $(if ($Script:Steamless.Path) { 'found' } else { 'missing' }), $(if ($Rad.Path) { 'found' } else { 'missing' }))
+    return ('{0}; ffmpeg {1}; Steamless {2}; RAD {3}' -f $PythonResult, (Get-TruToolStateWord -Key 'Ffmpeg' -Path $Ffmpeg.Path), $(if ($Script:Steamless.Path) { 'found' } else { 'missing' }), (Get-TruToolStateWord -Key 'RadVideo' -Path $Rad.Path))
+}
+
+function Get-TruToolStateWord {
+    # found / not usable (found, but too old or lacking a function) / missing, for the state.json line
+    param([string]$Key, [string]$Path)
+    if (!$Path) { return 'missing' }
+    if (Get-TruNeed $Key) { return 'not usable' }
+    return 'found'
 }
 
 # ---- game -----------------------------------------------------------------------------------------------------------
@@ -1265,7 +1422,7 @@ function Add-TruSteamlessRow {
         return
     }
     $Hit = $Script:Steamless
-    $Version = if ($Hit.Path) { Get-TruFileVersion $Hit.Path } else { '' }
+    $Version = if ($Hit.Path) { Get-TruSteamlessVersion $Hit.Path } else { '' }
     Write-TruLog ('Steamless needed: {0} is the Steam original' -f $Source.Name) -Level VERBOSE
     Add-TruToolRow -Item ('Steamless (for {0})' -f $Source.Name) -Key 'Steamless' -Hit $Hit -Version $Version
 }
@@ -1783,23 +1940,127 @@ function New-TruVenv {
     return $VenvPython
 }
 
+function New-TruPipFail {
+    param([string]$Why, [bool]$Hung = $false)
+    return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = $Why; Hung = $Hung; Warning = '' }
+}
+
+function Save-TruWheels {
+    # pip download of requirements.txt (with dependencies, binary wheels only) into a new folder of this run, without
+    # pip's own cache (nothing is written outside the work folder); returns the folder and the wheel files, or Why
+    param([string]$VenvPython, [string]$Requirements)
+    $WheelDir = Join-Path $WorkDir ('bin\_wheels\{0}' -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
+    New-Item -ItemType Directory -Force -Path $WheelDir | Out-Null
+    $Arguments = @('-E', '-m', 'pip', 'download', '--disable-pip-version-check', '--no-input', '--no-cache-dir', '--progress-bar', 'off', '--only-binary', ':all:', '--dest', $WheelDir, '-r', $Requirements)
+    $Run = Invoke-TruStreamProcess -FilePath $VenvPython -ArgumentList $Arguments -What 'pip download -r requirements.txt'
+    $Result = [pscustomobject]@{ Folder = $WheelDir; Files = @(); Why = ''; Hung = $Run.Hung }
+    if ($Run.Hung) { $Result.Why = $Run.Why; return $Result }
+    if ($Run.ExitCode -ne 0) { $Result.Why = 'pip download exit {0}: {1}' -f $Run.ExitCode, $Run.Why; return $Result }
+    $Result.Files = @(Get-ChildItem -LiteralPath $WheelDir -File | Where-Object { $_.Extension -eq '.whl' } | Sort-Object Name)
+    if (!$Result.Files.Count) { $Result.Why = 'pip download wrote no wheel into ' + $WheelDir }
+    return $Result
+}
+
+function Get-TruPypiDigest {
+    # the SHA-256 PyPI publishes for exactly this file (https://pypi.org/pypi/<name>/<version>/json, urls[].digests);
+    # '' when PyPI cannot be asked or lists no digest. Test mock: "pypi" -> <file name> -> digest or "none".
+    param([string]$Name, [string]$Version, [string]$FileName)
+    $MockDigest = Get-TruMockValue 'pypi' $FileName
+    if ($MockDigest) {
+        Write-TruLog ('MOCK PyPI digest {0}: {1}' -f $FileName, $MockDigest) -Level WARN
+        if ($MockDigest -eq 'none') { return '' }
+        return ([string]$MockDigest).ToLowerInvariant()
+    }
+    $Uri = 'https://pypi.org/pypi/{0}/{1}/json' -f $Name, $Version
+    Write-TruLog ('GET {0}' -f $Uri) -Level VERBOSE
+    $ProgressPreference = 'SilentlyContinue'
+    try { $Release = Invoke-RestMethod -Uri $Uri -Headers @{ 'User-Agent' = $UserAgent } -TimeoutSec $WatchdogSeconds }
+    catch {
+        Write-TruLog ('{0}: PyPI not reachable ({1})' -f $FileName, $_.Exception.Message) -Level WARN
+        return ''
+    }
+    $Match = @($Release.urls | Where-Object { $_.filename -eq $FileName })
+    if ($Match.Count -ne 1 -or !$Match[0].digests.sha256) { return '' }
+    return ([string]$Match[0].digests.sha256).ToLowerInvariant()
+}
+
+function Test-TruWheel {
+    # the SHA-256 rule for one wheel: (a) the tested sum of this project, (b) the PyPI digest; returns Name, Version,
+    # Sha256, Use (may be used), Tested (= the tested file)
+    param([System.IO.FileInfo]$File)
+    $Parts = $File.Name.Split('-')
+    $Wheel = [pscustomobject]@{ Name = $Parts[0]; Version = $Parts[1]; File = $File.Name; Sha256 = (Get-TruFileHash -Path $File.FullName -Algorithm SHA256); Use = $true; Tested = $false; Unchecked = $false }
+    Write-TruLog ('  wheel {0}: SHA-256 {1} (tested-wheel line: ''{0}'' = ''{1}'')' -f $File.Name, $Wheel.Sha256) -Level VERBOSE
+    if ($TestedWheelSums.ContainsKey($File.Name)) {
+        $Tested = Test-TruSha256 -Path $File.FullName -Expected $TestedWheelSums[$File.Name] -Kind Tested -What ('tested ' + $File.Name) -Actual $Wheel.Sha256
+        $Wheel.Tested = $Tested.Verdict -eq 'match'
+        Write-TruLog ('  {0}: {1}' -f $File.Name, $Tested.Message) -Level $(if ($Wheel.Tested) { 'INFO' } else { 'WARN' })
+    }
+    else { Write-TruLog ('  {0}: not the tested version (no tested SHA-256 of this project for this file)' -f $File.Name) -Level WARN }
+    $Digest = Get-TruPypiDigest -Name $Wheel.Name -Version $Wheel.Version -FileName $File.Name
+    if ($Digest) {
+        $Source = Test-TruSha256 -Path $File.FullName -Expected $Digest -Kind Source -What 'PyPI digest' -Actual $Wheel.Sha256
+        Write-TruLog ('  {0}: {1}' -f $File.Name, $Source.Message) -Level $(if ($Source.Verdict -eq 'match') { 'INFO' } else { 'WARN' })
+        $Wheel.Use = $Source.Continue
+        $Wheel.Unchecked = $Source.Verdict -eq 'source-mismatch-accepted'
+        return $Wheel
+    }
+    if ($Wheel.Tested) {
+        Write-TruLog ('  {0}: no PyPI digest; the file matches this project''s tested sum' -f $File.Name)
+        return $Wheel
+    }
+    Write-TruLog ('{0}: no PyPI digest and no matching tested sum. The file cannot be checked.' -f $File.Name) -Level WARN
+    $Wheel.Use = Confirm-TruChoice -Question ('Use {0} without a source sum?' -f $File.Name) -DefaultYes $false -AllowAutoYes $true -MockKey $File.Name
+    $Wheel.Unchecked = $Wheel.Use
+    return $Wheel
+}
+
+function Get-TruWheelWarning {
+    # warning text for the summary row: wheels used against / without the PyPI digest, wheels that are not the tested ones
+    param([object[]]$Wheels)
+    $Parts = New-Object System.Collections.Generic.List[string]
+    $Unchecked = @($Wheels | Where-Object { $_.Unchecked } | ForEach-Object { $_.File })
+    if ($Unchecked.Count) { $Parts.Add('used after a yes although the PyPI digest differs or is missing: ' + ($Unchecked -join ', ')) }
+    $NotTested = @($Wheels | Where-Object { !$_.Tested } | ForEach-Object { $_.File })
+    if ($NotTested.Count) { $Parts.Add('not the tested wheels: ' + ($NotTested -join ', ')) }
+    return ($Parts -join '; ')
+}
+
+function Write-TruHashedRequirements {
+    # one line per checked wheel: name==version --hash=sha256:<sum>, for pip install --require-hashes
+    param([object[]]$Wheels, [string]$Path)
+    $Lines = @($Wheels | ForEach-Object { '{0}=={1} --hash=sha256:{2}' -f $_.Name, $_.Version, $_.Sha256 })
+    [IO.File]::WriteAllLines($Path, [string[]]$Lines, (New-Object System.Text.UTF8Encoding($false)))
+    Write-TruLog ('hashed requirements: {0} ({1} lines)' -f $Path, $Lines.Count)
+}
+
 function Install-TruPackages {
-    # pip install -r requirements.txt into the venv of the work folder, never into a system Python
+    # Python packages into the venv of the work folder, never into a system Python: pip download (newest versions that
+    # fit requirements.txt, wheels only) -> SHA-256 rule per wheel (tested sum, PyPI digest; a mismatch is a warning
+    # with default No) -> pip install --require-hashes --no-index from exactly these files
     $Requirements = Resolve-TruRequirements
-    if (!$Requirements) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = 'requirements.txt not found'; Hung = $false } }
+    if (!$Requirements) { return (New-TruPipFail 'requirements.txt not found') }
     $VenvDir = Join-Path $WorkDir 'venv'
     $Started = Get-Date
     $VenvPython = New-TruVenv -VenvDir $VenvDir
-    if (!$VenvPython) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = 'venv not created'; Hung = $false } }
-    $Arguments = @('-E', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--progress-bar', 'off', '-r', $Requirements)
-    $Run = Invoke-TruStreamProcess -FilePath $VenvPython -ArgumentList $Arguments -What 'pip install -r requirements.txt'
+    if (!$VenvPython) { return (New-TruPipFail 'venv not created') }
+    $Download = Save-TruWheels -VenvPython $VenvPython -Requirements $Requirements
+    if ($Download.Why) { return (New-TruPipFail $Download.Why $Download.Hung) }
+    $Wheels = @($Download.Files | ForEach-Object { Test-TruWheel -File $_ })
+    $Declined = @($Wheels | Where-Object { !$_.Use } | ForEach-Object { $_.File })
+    if ($Declined.Count) { return (New-TruPipFail ('SHA-256 check not passed for {0} (nothing was installed, files left in {1})' -f ($Declined -join ', '), $Download.Folder)) }
+    $Hashed = Join-Path $Download.Folder 'requirements.hashed.txt'
+    Write-TruHashedRequirements -Wheels $Wheels -Path $Hashed
+    $Arguments = @('-E', '-m', 'pip', 'install', '--disable-pip-version-check', '--no-input', '--no-cache-dir', '--progress-bar', 'off', '--require-hashes', '--no-index', '--no-deps', '--find-links', $Download.Folder, '-r', $Hashed)
+    $Run = Invoke-TruStreamProcess -FilePath $VenvPython -ArgumentList $Arguments -What 'pip install --require-hashes'
     $Seconds = ((Get-Date) - $Started).TotalSeconds
     $SizeMB = (Get-TruFolderSize $VenvDir) / 1MB
-    Write-TruLog ('venv {0}: {1:N1} MB, venv + pip {2:N1} s' -f $VenvDir, $SizeMB, $Seconds)
-    if ($Run.Hung) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = $Run.Why; Hung = $true } }
-    if ($Run.ExitCode -ne 0) { return [pscustomobject]@{ Path = $null; Way = 'pip'; Why = ('pip exit {0}: {1}' -f $Run.ExitCode, $Run.Why); Hung = $false } }
-    $Script:Changes.Add(('pip install -r {0} into {1} ({2:N1} MB, {3:N0} s)' -f $Requirements, $VenvDir, $SizeMB, $Seconds))
-    return [pscustomobject]@{ Path = $VenvPython; FoundBy = ('work folder venv, {0:N1} MB, {1:N0} s' -f $SizeMB, $Seconds); Way = 'pip'; Why = ''; Hung = $false }
+    Write-TruLog ('venv {0}: {1:N1} MB, venv + download + check + install {2:N1} s' -f $VenvDir, $SizeMB, $Seconds)
+    if ($Run.Hung) { return (New-TruPipFail $Run.Why $true) }
+    if ($Run.ExitCode -ne 0) { return (New-TruPipFail ('pip exit {0}: {1}' -f $Run.ExitCode, $Run.Why)) }
+    $Warning = Get-TruWheelWarning -Wheels $Wheels
+    $Script:Changes.Add(('pip install --require-hashes ({0} wheels checked) into {1} ({2:N1} MB, {3:N0} s)' -f $Wheels.Count, $VenvDir, $SizeMB, $Seconds))
+    return [pscustomobject]@{ Path = $VenvPython; FoundBy = ('work folder venv, {0} wheels SHA-256 checked, {1:N1} MB, {2:N0} s' -f $Wheels.Count, $SizeMB, $Seconds); Way = 'pip'; Why = ''; Hung = $false; Warning = $Warning }
 }
 
 # ---- install: one tool ----------------------------------------------------------------------------------------------
@@ -1818,6 +2079,7 @@ function Get-TruToolVersion {
             return ('Python {0}: {1}' -f $Report.python, (Get-TruPackageText $Report))
         }
         'Ffmpeg' { return (Get-TruFfmpegVersion $Path) }
+        'Steamless' { return (Get-TruSteamlessVersion $Path) }
         'ModLoader' { return ('SHA-256 ' + (Get-TruFileHash -Path $Path -Algorithm SHA256)) }
     }
     return (Get-TruFileVersion $Path)
@@ -1858,14 +2120,20 @@ function Complete-TruInstall {
         Set-TruStepState -Step $StepName -Status 'failed' -Result ('not usable: ' + $Hit.Path)
         return
     }
-    if (!(Test-TruMinVersion -Key $Key -Version $Version)) {
-        Update-TruRow $Item 'missing' ('{0}: version {1} is older than the minimum {2}' -f $Hit.Path, $Version, $MinVersions[$Key])
-        Set-TruStepState -Step $StepName -Status 'failed' -Result ('too old: {0} {1}' -f $Hit.Path, $Version)
+    $Unfit = Get-TruUnfitReason -Key $Key -Path $Hit.Path -Version $Version
+    if ($Unfit) {
+        Update-TruRow $Item 'missing' ('{0}: {1}' -f $Hit.Path, $Unfit)
+        Set-TruStepState -Step $StepName -Status 'failed' -Result ('not usable: {0}: {1}' -f $Hit.Path, $Unfit)
         return
     }
     $Check = Test-TruTestedSum -Path $Hit.Path
-    $State = if ($Check.Verdict -eq 'not-tested') { 'warning' } else { 'ready' }
+    $State = Get-TruTestedState -Key $Key -Version $Version -Check $Check
     $Note = if ($Key -eq 'ModLoader') { '; staged in the work folder - the install step copies it into the game folder (not part of 0.2)' } else { '' }
+    $HitWarning = if ($Hit.PSObject.Properties['Warning']) { [string]$Hit.Warning } else { '' }
+    if ($HitWarning) {
+        $State = 'warning'
+        $Note += '; ' + $HitWarning
+    }
     Update-TruRow $Item $State ('{0} ({1}), version {2}, tested {3}; {4}{5}' -f $Hit.Path, $Hit.FoundBy, $Version, $TestedVersions[$Key], $Check.Message, $Note)
     $Data = [ordered]@{ path = $Hit.Path; version = $Version; way = $Hit.Way; found_by = $Hit.FoundBy }
     Set-TruStepState -Step $StepName -Status 'done' -Result ('{0}: {1}' -f $Hit.Way, $Hit.Path) -Data $Data
@@ -1936,7 +2204,7 @@ function Get-TruPlanText {
     if ($Key -eq 'Packages') {
         $Base = Select-TruVenvBase
         $BaseText = if ($Base) { 'Python {0} at {1}' -f $Base.Report.python, $Base.Path } else { 'a Python 3.9+ (none found yet)' }
-        return ('python -m venv {0} (base {1}), then pip install -r {2} into it' -f (Join-Path $WorkDir 'venv'), $BaseText, (Resolve-TruRequirements))
+        return ('python -m venv {0} (base {1}), pip download -r {2} (wheels only), SHA-256 of every wheel against the PyPI digest, then pip install --require-hashes --no-index from these files' -f (Join-Path $WorkDir 'venv'), $BaseText, (Resolve-TruRequirements))
     }
     $Ways = New-Object System.Collections.Generic.List[string]
     if ($Origin.Winget) { $Ways.Add(('winget {0}' -f (ConvertTo-TruArgumentLine (Get-TruWingetArguments -Id $Origin.Winget -UserScope $Origin.UserScope)))) }
