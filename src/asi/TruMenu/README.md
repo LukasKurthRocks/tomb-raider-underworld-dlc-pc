@@ -2974,6 +2974,54 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.67 - BCS1: broadcast switch, story trigger entry, puzzle state lines, log noise off, [PerfWarn] (2026-12-11)
+
+Built on 0.23.66 into the workspace folder `local_results/bcs1_1112/build` (not installed, not played), together with
+TruLink 0.5.8 (`wait.events`, src/asi/TruLink/README.md). Workspace `docs\Befund-BCS1-1112.md`.
+
+* **log.broadcast 1|0** (`[Log] Broadcast`, default 1; the owner 2026-12-11: "Den Schalter für das Menu brauchen wir"):
+  0 = `Log` keeps its lines from TruLink's receiver (`g_lineSink`), live, no restart; the receiver stays registered, 1
+  passes them on again at once. `[TruLink] Broadcast=1` in TruLink.ini stays the permission (without it there is no
+  receiver). Row TruMenu -> Menu -> "Broadcast to TruLink"; the row note says "TruLink listens" / "TruLink not
+  listening" (a core row note, `QbCoreRowNote`, before the module notes). Written through `IniKeepInt` (TmIniWrite).
+* **[PanelAnim] loop timelines**: a loop timeline moves its start by its duration every round (live 22:48:51: tl
+  0x185cf410, 1.00 s, starts 3946.379, 3947.379, ...) - a start moved by a whole multiple of the duration (+-0.01 s) is
+  the same run (`SkLoopRound`): no "end ... started again" / "start" pair per round.
+* **[Story] entry line** (module Story, `[Story] EnterLog` default 1, `story.enterlog`, row Story -> Triggers ->
+  "Trigger entry to log ([Story])"): when Lara's trigger test point (player +0x20 + 200 z) goes from outside to inside a
+  trigger with a story role or a story point: `[Story] Lara entered trigger 10026 (D2 19, scene 9611 ...) in
+  dlc_yggdrasil_end - gate: already done in this save: scene 9611 already played in this save (sticky int 9611:5968 =
+  1) - ...`. The trigger list is read once a second (TmTriggers), the inside test every 100 ms on the copied geometry;
+  no line for a trigger that appears with Lara inside; at most 200 lines per start.
+* **[Puzzle] state lines** (`[Puzzle] StateLog` default 1, `puzzle.statelog`, row Debug / display -> Logs (0.23.17) ->
+  "Puzzle states to log ([Puzzle])"): the tag is `[Puzzle]` (was `puzzle:`), the line names the kind; only a switch,
+  a plate, a multibody part (anchor or link), a portable, or an object a switch / plate script names in an instanceref
+  member gets lines - others one `[Puzzle] left out of the state log: <name> <id> ...` line per object and level (at
+  most 32). The switch learning is not gated. Moving it into a module is not part of this build.
+* **Defaults off (log noise)**: `[CamScene] Log` 0, `[Frame] SpikeLog` 0 (`[Menu] PanelAnimLog` was already 0); rows
+  and keys stay. An installed TruMenu.ini keeps its written values - set them there.
+* **[PerfWarn]** (module Perf, `[Perf] Warn` default 1, `perf.warn`, row Debug / display -> Performance (perf) -> "Warn
+  when slow ([PerfWarn])"): the window module Perf computes every second anyway (also while the meter is idle) -
+  frame mean, TruMenu's PadHook time per frame, the sound tick's VirtualQuery calls / ms (`TmSndPerfLast`, the numbers
+  of TmSndPerfText) - is compared with `[Perf] WarnFrameMs` 50 / `WarnPadMs` 10 / `WarnVqMs` 100; over one of them for
+  `WarnSeconds` 5 in a level: one `[PerfWarn]` line (fps, frame, PadHook, top pad part if timed, VirtualQuery, SnTick,
+  voices, refused links, duration, unit, which threshold), then at most one per 10 s, and `[PerfWarn] back to normal
+  after ...` with the worst values when all are below for 3 s. Cost: three compares a second.
+* Checker `check_bcs1` (`check_02322` / `check_02347` follow the new defaults).
+
+### TO TEST 0.23.67
+
+| # | Test (our exe; workspace `docs\Testliste-BCS1-1112.md`) | expected |
+|---|---|---|
+| BCS1 T1 | TruLink `menu log.broadcast` with `[TruLink] Broadcast=1` | value `1 (TruLink listens - ...)`; row TruMenu -> Menu -> "Broadcast to TruLink" shows "on (TruLink listens)" |
+| BCS1 T2 | `menu log.broadcast 0`, then `wait.events now 5`; `menu log.broadcast 1` | the empty block (no lines while off, the off line itself is the last one passed); lines again after 1 |
+| BCS1 T3 | TruLink `wait.events 0 0` and again with the answer's `next` | block `ok+ events n from a next b lost l more m ring r`, rows `<seq> <line>`; no gap between two blocks |
+| BCS1 T4 | main menu with `menu.panelanimlog 1` for 10 s | one `[PanelAnim] start` for the 1.00 s loop timeline, no `end ... started again` per round |
+| BCS1 T5 | DLC 2: walk into trigger 10026 (or `trigger.go 10026`) | `[Story] Lara entered trigger 10026 (D2 19, ...) ... gate: ...` once per entry |
+| BCS1 T6 | goo room: wait near the goo drips; pull a switch | `[Puzzle] left out of the state log: dlc2_uo_goo_drips ...` once, no goo state lines; the switch gives `[Puzzle] ... (switch)` |
+| BCS1 T7 | fresh TruMenu.ini: a cutscene end and a slow frame | no `[CamScene]` and no `[Frame]` slow-frame lines |
+| BCS1 T8 | `[Perf] WarnFrameMs=20` (or a slow spot), 10 s in a level | `[PerfWarn] ... for 5 s (unit ...)`, later `[PerfWarn] back to normal after ...` |
+
 ## 0.23.66 - TMB1: game pointer follows the input device, view.clean for videos, INI write rule (2026-12-11)
 
 Built on 0.23.65 into the workspace folder `local_results/tmb1_1112/build` (not installed, not played). One build for

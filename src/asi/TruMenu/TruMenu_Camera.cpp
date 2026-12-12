@@ -1,7 +1,7 @@
 // TruMenu module "Camera" - the game camera (CAM2b, TruMenu 0.23.47); interface: TruMenu_Module.h, README "Modules" and
 // "0.23.47". First sub-module:
 //   SceneEnd - the camera after a cutscene / an intro (the owner: "camera above Lara" after the DLC 1 intro and after the
-//              DLC 2 ceremony flashback, pitch about -60 deg until Lara moves). cam.scene.log / [CamScene] Log (default 1):
+//              DLC 2 ceremony flashback, pitch about -60 deg until Lara moves). cam.scene.log / [CamScene] Log (default 0 since 0.23.67):
 //              one [CamScene] line per gamebase f54 call and one 30 frames later; cam.scene.repair / [CamScene] Repair
 //              (default 0): f54 gets a repaired copy of its record; cam.scene.state.
 // Facts (static, tru.exe 6905b046 and the Xbox TU image; workspace docs\Befund-CAM2-1012.md):
@@ -84,7 +84,7 @@ typedef DWORD(__cdecl *CeF54Fn)(DWORD instance, DWORD numArgs, DWORD *args);
 CeF54Fn g_ceOrig = nullptr;
 BYTE g_ceJmp[5] = {};                         // our 5 bytes at 0x7980a0 (the unload compares them)
 bool g_ceOk = false, g_ceHooked = false, g_ceFailed = false, g_ceTried = false;
-volatile LONG g_ceLog = 1, g_ceRepair = 0;
+volatile LONG g_ceLog = 0, g_ceRepair = 0;   // 0.23.67 (BCS1): [CamScene] Log default 0
 volatile LONG g_ceCalls = 0, g_ceSwapped = 0, g_ceRepaired = 0, g_ceDropped = 0;
 char g_ceWhy[96] = "not started";
 char g_ceLast[160] = "none yet";              // the last record (cam.scene.state)
@@ -335,9 +335,10 @@ void ValCeState(char *o, size_t n) { CeModuleState(o, n); }
 
 // ---- the tables (spliced into the core's tables at the marker rows; tools/trumenu_sources.py) ----
 const OptDef kCameraOpts[] = {   TRUMENU_MODULE_TABLE(Camera, OPTS)
-    {"CamScene", "Log", "1", "0.23.47 (CAM2b, cam.scene.log): 1 = a [CamScene] line per gamebase f54 call (camera "
+    {"CamScene", "Log", "0", "0.23.47 (CAM2b, cam.scene.log): 1 = a [CamScene] line per gamebase f54 call (camera "
                              "orientation after a scene: record, flag bytes,\ngameplay camera current, camera and trackers "
-                             "before / after) and one 30 frames later; 0 = no lines"},
+                             "before / after) and one 30 frames later; 0 = no lines; 0.23.67 (BCS1): default 0\n(log noise; "
+                             "owner 2026-12-11)"},
     {"CamScene", "Repair", "0", "0.23.47 (CAM2b, cam.scene.repair): 1 = gamebase f54 gets a copy of a record in converter "
                                 "order (flag word +0x18 swapped as an s32,\nthree yaw words through the symbol map) in Xbox "
                                 "order - the camera turns behind Lara after a scene as on the Xbox;\n0 = the record as "

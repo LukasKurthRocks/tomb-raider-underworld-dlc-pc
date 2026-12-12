@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.66 (build TMB1 2026-12-11, the game's blue pointer follows the input device "
+const char *const kVersion = "TruMenu 0.23.67 (build BCS1 2026-12-11, broadcast and log noise: log.broadcast 1|0 ([Log] "
+    "Broadcast, default 1, live) gates the lines to TruLink, the row tells whether TruLink listens; [PanelAnim] loop "
+    "timelines without a line per round; [Story] line when Lara enters a story trigger (id, story point, role, gate; "
+    "story.enterlog); [Puzzle] state lines only for puzzle objects ([Puzzle] StateLog, puzzle.statelog); [CamScene] Log and "
+    "[Frame] SpikeLog default 0; module Perf: [PerfWarn] always on ([Perf] Warn / WarnFrameMs / WarnPadMs / WarnVqMs / "
+    "WarnSeconds, perf.warn); before: "
+    "0.23.66 TMB1 2026-12-11, the game's blue pointer follows the input device "
     "([Menu] HideGameCursor 2, the new default, row menu.gamecursordevice: hidden on pad and before any input, drawn at "
     "once when the mouse moves or a key is pressed), view.clean 1|0 = nothing of TruMenu in the picture for a video "
     "(closed bar line, flight hint, labels, boxes, lines, toasts, blue pointer, Windows cursor; menu / ring / open bar "
@@ -699,6 +705,9 @@ const OptDef kOpts[] = {
     {"Puzzle", "ThorMap", "0", "0.23.13 (puzzle.thormap): 1 = the Thor pillar height map on again in the first level"},
     {"Puzzle", "ThorLoose", "0", "0.23.13 (puzzle.thorloose): 1 = the outline of all reachable cells on again in the first "
                                  "level"},
+    {"Puzzle", "StateLog", "1", "0.23.67 (BCS1, puzzle.statelog): 1 = a [Puzzle] line when a puzzle object near Lara changes "
+                                "its state (switch, plate,\nmultibody part, portable, or named by a switch / plate; others "
+                                "one 'left out' line); 0 = none (the switch learning stays)"},
     {"Cheats", "Enabled", "1", "0.8: 1 = the Cheats page (god mode, one-hit kill, enemy health, infinite ammo, fill 'er up, "
                                "cheat codes) can switch;\n0 = the page only lists them (also needs [Cheat] "
                                "Experimental=1)"},
@@ -761,13 +770,17 @@ const OptDef kOpts[] = {
                          "load): caller, block counts,\nmoved blocks, dead bits, buffered / waiting, the inventory ids "
                          "with their blocks (the two memcpy calls 0x557127 /\n0x5571a3 point at TruMenu while 1). Live "
                          "(read about once a second); 0 = the game's calls untouched"},
+    {"Log", "Broadcast", "1", "0.23.67 (BCS1, log.broadcast): 1 = every TruMenu.log line also goes to TruLink's broadcast "
+                              "ring (only while TruLink\nlistens: [TruLink] Broadcast=1 in TruLink.ini, TruLink 0.5.6 or "
+                              "newer); 0 = the lines stay in TruMenu.log only;\nlive, no restart"},
     // 0.23.22 (FRM1): frame time between two Present calls (section "0.22.96 frame time")
     {"Frame", "SlowMs", "50", "0.23.22: a frame longer than this many ms is slow (20 .. 1000; before: the fixed 33.4 ms = "
                               "the 30 fps step itself,\nwhich counted 42 - 46 % of a steady 30 fps minute) - the [Frame] "
                               "minute line, frame.now and the slow-frame lines (item frame.slowms)"},
-    {"Frame", "SpikeLog", "1", "0.23.22: 1 = one [Frame] slow frame line per frame over SlowMs (time, ms, unit, main state, "
+    {"Frame", "SpikeLog", "0", "0.23.22: 1 = one [Frame] slow frame line per frame over SlowMs (time, ms, unit, main state, "
                                "cinematic, the game.status word\nand loading screen of module Pad) and a [Frame] 10 s "
-                               "summary when that window had slow frames; 0 = none (item frame.spikes)"},
+                               "summary when that window had slow frames; 0 = none (item frame.spikes);\n0.23.67 (BCS1): "
+                               "default 0 (log noise; owner 2026-12-11)"},
     {"Frame", "SpikeMaxPerSecond", "2", "0.23.22: at most this many slow frame lines per second (1 .. 30); the others are "
                                         "only counted in the 10 s summary (item frame.spikerate)"},
     {"Favorites", "Ids", "", "item ids on the \"Quick access / Favourites\" page (comma list); empty = default list. Y on an "
@@ -2091,6 +2104,10 @@ const char *const kFavDefault = "player.invincible,player.health,time.scale,time
 typedef void(__cdecl *TmLineSink)(const char *line);
 TmLineSink volatile g_lineSink = nullptr;
 volatile LONG g_lineSinkFaults = 0;
+// 0.23.67 (BCS1, owner 2026-12-11 ~21:45 "Den Schalter fuer das Menu brauchen wir"): [Log] Broadcast (log.broadcast,
+// default 1) - 0 = Log keeps its lines from TruLink's receiver, live; the receiver stays registered, so 1 passes them
+// on again at once. [TruLink] Broadcast=1 in TruLink.ini stays the permission (without it there is no receiver).
+volatile LONG g_logBroadcast = 1;
 void LineSinkPass(TmLineSink sink, const char *line) {
     __try {
         sink(line);
@@ -2117,7 +2134,31 @@ void Log(int level, _Printf_format_string_ const char *fmt, ...) {
     }
     LeaveCriticalSection(&g_logLock);
     const TmLineSink sink = g_lineSink;      // 0.23.20 (TL1): broadcast to TruLink (wait.event)
-    if (sink) LineSinkPass(sink, line);
+    if (sink && g_logBroadcast) LineSinkPass(sink, line);   // 0.23.67 (BCS1): [Log] Broadcast, live
+}
+// 0.23.67 (BCS1): log.broadcast - the switch, its value / row note (TruLink listens = a receiver is registered)
+const char *ShotSource(const char *item);    // 0.10.5, below
+void ValLogBroadcast(char *o, size_t n) {
+    Out(o, n, "%ld (%s; receiver faults %ld)", static_cast<LONG>(g_logBroadcast),
+        g_lineSink ? "TruLink listens - TruLink.ini [TruLink] Broadcast=1" :
+                     "TruLink does not listen - [TruLink] Broadcast=0 in TruLink.ini, TruLink older than 0.5.6 or not loaded",
+        static_cast<LONG>(g_lineSinkFaults));
+}
+bool RunLogBroadcast(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_logBroadcast != 0);
+    if (on) InterlockedExchange(&g_logBroadcast, 1);   // on: this line already goes out; off: it goes out last
+    IniKeepInt("Log", "Broadcast", on ? 1 : 0);
+    Log(1, "log.broadcast %d (src=%s): [Log] Broadcast written - TruMenu.log lines %s TruLink (%s)", on ? 1 : 0,
+        ShotSource("log.broadcast"), on ? "go to" : "no longer go to",
+        g_lineSink ? "TruLink listens" : "TruLink does not listen now");
+    if (!on) InterlockedExchange(&g_logBroadcast, 0);
+    Out(o, n, "log.broadcast %d (%s)", on ? 1 : 0, g_lineSink ? "TruLink listens" : "TruLink does not listen");
+    return true;
+}
+bool LogBroadcastNote(bool de, char *o, size_t n) {   // the bar row: whether TruLink listens
+    Out(o, n, "%s", g_lineSink ? (de ? "TruLink h\303\266rt zu" : "TruLink listens")
+                               : (de ? "TruLink h\303\266rt nicht zu" : "TruLink not listening"));
+    return true;
 }
 
 bool HexBytesAt(DWORD address, const char *hex) {
@@ -27662,6 +27703,9 @@ void W7SnapTick() {                          // SnTick's refresh for the monitor
     SnBuild(&audible);
     PF_PART("SnTick: W7SnapTick (SnBuild)"); // 0.23.61 (PERF3): a PadHook mark (SnTick's part)
 }
+// 0.23.67 (BCS1): the numbers of the last TmSndPerfText window, for module Perf's [PerfWarn] (render thread)
+TmSndPerf g_snPerfLast = {};
+void TmSndPerfLast(TmSndPerf *out) { *out = g_snPerfLast; }
 // 0.23.61 (PERF3): the sound tick's counters since the last call (module Perf, render thread, once a second)
 void TmSndPerfText(char *o, size_t n) {
     static SnPerf prev = {};
@@ -27696,6 +27740,11 @@ void TmSndPerfText(char *o, size_t n) {
         static_cast<double>(now.vqQpc - prev.vqQpc) * ms, now.vqOld - prev.vqOld, now.rdHits - prev.rdHits, bad - prevBad,
         now.histAdds - prev.histAdds, static_cast<double>(now.histQpc - prev.histQpc) * ms, now.seenFull - prev.seenFull,
         now.snBuilds - prev.snBuilds, map - prevMap, own - prevOwn, static_cast<LONG>(g_w7RdCache));
+    g_snPerfLast.ticks = now.ticks - prev.ticks;   // 0.23.67 (BCS1): the same window as numbers
+    g_snPerfLast.vq = now.vq - prev.vq;
+    g_snPerfLast.refused = bad - prevBad;
+    g_snPerfLast.vqMs = static_cast<double>(now.vqQpc - prev.vqQpc) * ms;
+    g_snPerfLast.voicesPerWalk = walks > 0 ? static_cast<double>(now.voices - prev.voices) / walks : 0.0;
     prev = now;
     prevMap = map;
     prevOwn = own;
@@ -43955,6 +44004,8 @@ void ValPzTo(char *o, size_t n);                         // 0.22.62 (S1 g), sect
 bool RunPzTo(const char *arg, char *o, size_t n);
 void ValPzHints(char *o, size_t n);                      // 0.22.62 (S1 b), same section
 bool RunPzHints(const char *arg, char *o, size_t n);
+void ValPzStateLog(char *o, size_t n);                   // 0.23.67 (BCS1), section "state log + switch learning"
+bool RunPzStateLog(const char *arg, char *o, size_t n);
 void ValPzActions(char *o, size_t n);
 bool RunPzActions(const char *arg, char *o, size_t n);
 void ValPzBring(char *o, size_t n);
@@ -45581,6 +45632,16 @@ const char *SkEndWhy(const SkTl &t, float now) {
     if (t.start > now) return "start after now";
     return "finished (now - start > duration)";
 }
+// 0.23.67 (BCS1, owner 2026-12-11 ~21:45): a loop timeline moves its start by its duration every round (live 22:48:51 -
+// 22:48:57: tl 0x185cf410, 1.00 s, starts 3946.379, 3947.379, 3948.379 ...) - a start moved by a whole multiple of the
+// duration (+-0.01 s) is the same run: no "end ... started again" / "start" pair per round
+bool SkLoopRound(const SkTrack &k, const SkTl &t) {
+    if (!k.loop || !t.loop || !(t.dur > 0.001f) || t.start == k.seenStart) return false;
+    const float rounds = (t.start - k.seenStart) / t.dur;
+    if (!(rounds >= 0.5f) || rounds > 1.0e6f) return false;
+    const float whole = floorf(rounds + 0.5f);
+    return fabsf((t.start - k.seenStart) - whole * t.dur) <= 0.01f;
+}
 void SkLogPass(float now) {                      // PanelAnimLog: start / running / end lines
     for (int i = 0; i < g_skTrackN; ++i) g_skTrack[i].seen = false;
     const DWORD tick = GetTickCount();
@@ -45591,6 +45652,7 @@ void SkLogPass(float now) {                      // PanelAnimLog: start / runnin
         int i = SkFind(at);
         const bool running = SkRunning(t, now);
         runningN += running ? 1 : 0;
+        if (i >= 0 && running && SkLoopRound(g_skTrack[i], t)) g_skTrack[i].seenStart = t.start;   // 0.23.67 (BCS1)
         if (i >= 0 && (!running || t.start != g_skTrack[i].seenStart)) {
             SkTrackEnd(i, now, running ? "started again" : SkEndWhy(t, now));
             i = -1;
@@ -52688,6 +52750,8 @@ const Item kItems[] = {
                              "weights needed, time left, next checkpoint; default on)", false, ValPzHints, RunPzHints},
     {"puzzle.actions", "bool", "0.22.62: [Puzzle] Actions - the action rows (cheats) in 'Raetsel in der Naehe' (default on)",
      false, ValPzActions, RunPzActions},
+    {"puzzle.statelog", "bool", "0.23.67 (BCS1) 1|0: [Puzzle] StateLog - a [Puzzle] line per state change of a puzzle object "
+                                "near Lara (other objects: one 'left out' line each)", false, ValPzStateLog, RunPzStateLog},
     // 0.21.7 shader labels (section "0.21.7 shader labels"; read only, data file [Shader] File)
     {"shader.labels", "bool", "0.21.7: shader labels - terrain batches near Lara: material id, file status / slots / libs "
                               "and the live shader libs of the material (red SURR, orange PART, green TU; [Shader] Labels)",
@@ -53004,6 +53068,9 @@ const Item kItems[] = {
      RunEtOn},
     {"log.unitmove", "bool", "0.22.83 [0|1]: [UnitMove] lines at every change of Lara's stream unit and for jumps > 400 "
                              "units within 10 s ([Log] UnitMoveLines)", false, ValUmOn, RunUmOn},
+    {"log.broadcast", "bool", "0.23.67 (BCS1) 1|0: every TruMenu.log line also to TruLink's broadcast ring ([Log] Broadcast, "
+                              "live; TruLink listens only with [TruLink] Broadcast=1 in TruLink.ini)", false, ValLogBroadcast,
+     RunLogBroadcast},
     {"save.parts", "info","0.22.79: Autosave / Autosave_DLC1 / Autosave_DLC2 (time, size), the name of the last autosave "
                            "write, the gate states, writes / skips", false, ValAsParts, nullptr},
     // 0.22.27 save probe (Q79, TruSaveProbe.h; section "0.22.27 save probe"): read only, TruLink thread
@@ -58438,6 +58505,8 @@ const QbRow kQbDebug[] = {                   // 0.17 Debug + Darstellung
      kQbWhite, 0},
     {"Lara in Zwischensequenzen ins Log ([CineLara])", "Lara in cutscenes to log ([CineLara])", "log.cinelara", "", kQbBool,
      -1, kQcNone, 0, kQbWhite, 0},
+    {"R\303\244tsel-Zust\303\244nde ins Log ([Puzzle])", "Puzzle states to log ([Puzzle])", "puzzle.statelog", "", kQbBool, -1,
+     kQcNone, 0, kQbWhite, 0},               // 0.23.67 (BCS1)
 };
 // 0.22.16 page "Gegner (KI) / Enemies (AI)" (plan section 2): the enemy rows of Render / KI and the enemy diagnosis of
 // Tests in one place
@@ -59606,6 +59675,8 @@ const QbRow kQbTm[] = {
      kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Leiste: letzte Seite merken", "Bar: remember the last page", "quick.rememberpage", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
+    // 0.23.67 (BCS1, owner 2026-12-11 ~21:45 "Den Schalter fuer das Menu brauchen wir"): the note says whether TruLink listens
+    {"Broadcast an TruLink", "Broadcast to TruLink", "log.broadcast", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Module", "Modules", "menu.modules", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
     {"Nur beim Start (wirkt nach Neustart)", "Start only (after a restart)", "menu.restartkeys", "", kQbInfo, -1, kQcNone, 0,
      kQbGrey, 0},
@@ -59891,6 +59962,8 @@ const QbHelp kQbHelp[] = {
                            "and the camera"},                                                            // 0.22.83
     {"log.unitmove", "", "Log bei jedem Unit-Wechsel: Position vorher / nachher|Log at every unit change: position before "
                          "/ after"},                                                                     // 0.22.83
+    {"log.broadcast", "", "Jede TruMenu.log-Zeile auch an TruLink (Live-Seite)|Every TruMenu.log line also to TruLink (live "
+                          "page)"},                                                                      // 0.23.67 (BCS1)
     {"player.unstuck", "mark", "Zur zuletzt gemerkten Marke statt zu sicherem Boden|To the last mark instead of safe "
                                "ground"},
     {"player.safeground", "", "Stand von 'Befreien': sichere Stellen und Gr\303\274nde|State of 'Unstuck': safe spots and reasons"},
@@ -61885,9 +61958,17 @@ bool ChapInDlc();                            // 0.22.58 (S7), section "0.21.7 ch
 bool (*g_qbRowNote)(const char *id, bool de, char *o, size_t n) = nullptr;
 // a bool row: "on (<state>)" - the switch and the state of the work behind it apart (owner 2026-12-07 20:53: PDA entry 6
 // showed "off" while it waited for the unlock); an info row: "<label>: <text>" in the name column, live
+bool LogBroadcastNote(bool de, char *o, size_t n);   // 0.23.67 (BCS1), next to Log
+// 0.23.67 (BCS1): the core's own row notes first (log.broadcast: whether TruLink listens), then the module's
+bool QbCoreRowNote(const char *id, bool de, char *o, size_t n) {
+    if (!_stricmp(id, "log.broadcast")) return LogBroadcastNote(de, o, n);
+    return false;
+}
 void QbRowNoteApply(const QbRow &r, QbView &v, bool de, bool grey) {
     char note[96];
-    if (grey || !g_qbRowNote || !g_qbRowNote(r.id, de, note, sizeof(note)) || !note[0]) return;
+    if (grey) return;
+    if (!QbCoreRowNote(r.id, de, note, sizeof(note)) && (!g_qbRowNote || !g_qbRowNote(r.id, de, note, sizeof(note)))) return;
+    if (!note[0]) return;
     char base[sizeof(v.name)];
     if (r.kind == kQbInfo) {
         strncpy_s(base, sizeof(base), v.name, _TRUNCATE);
@@ -80008,6 +80089,91 @@ struct PzWatch { DWORD b, stamp; LONG intro, node; DWORD trans; };
 PzWatch g_pzWatch[128];
 int g_pzWatchN = 0, g_pzLogged = 0;
 DWORD g_pzWatchAt = 0;
+// 0.23.67 (BCS1, owner 2026-12-11 ~22:00): [Puzzle] StateLog (puzzle.statelog, default 1) - the state lines carry the tag
+// [Puzzle] (was "puzzle:"), and only objects of a puzzle get one: a switch (the P5 switch base), a plate, a multibody
+// part (anchor or link: doors, gates, pillars), a portable (weight, pole), or an object an instanceref member of a
+// switch / plate script names (the "Puzzles nearby" rules). Others (e.g. dlc2_uo_goo_drips 'spawn_one' -> 'goo_off',
+// which filled the 400-line budget) get one "[Puzzle] left out" line per object and level, at most kPzLeftMax. The
+// decision is kept per instance (graph + stamp) until the level load. The switch learning below is not gated.
+volatile LONG g_pzStateLog = 1;                  // [Puzzle] StateLog
+struct PzWClass { DWORD b, stamp; const char *why; };   // why = nullptr: no puzzle
+PzWClass g_pzWClass[128];
+int g_pzWClassN = 0, g_pzLeftOut = 0;
+const int kPzLeftMax = 32;
+bool PzNamedBySwitch(LONG intro) {               // a switch / plate script holds an instanceref to intro
+    bool named = false;
+    tlobj::ForInstances([&](DWORD inst, int) {
+        PzSw sw;
+        char name[48];
+        tlobj::InstName(inst, name, sizeof(name));
+        const bool plate = PzNameHas(name, "plate") && strncmp(name, "fx_", 3);
+        if (!plate && !PzSwitchOf(inst, &sw)) return true;
+        const DWORD so = tlobj::ScriptObj(inst), data = tlobj::D(so + 0xc);
+        DWORD roots[16];
+        const int depth = tlobj::ClassChain(so, roots, 16);
+        for (int d = 0; d < depth && !named; ++d)
+            for (int k = 0; k < tlobj::MemberCount(roots[d]) && !named; ++k) {
+                tlobj::Member m;
+                named = tlobj::MemberAt(roots[d], k, &m) && !strcmp(m.type, "instanceref") &&
+                        static_cast<LONG>(tlobj::D(data + m.offset)) == intro;
+            }
+        return !named;
+    });
+    return named;
+}
+const char *PzWatchKind(DWORD inst, DWORD b, const char *name, LONG intro) {
+    PzSw sw;
+    if (PzSwitchOf(inst, &sw)) return "switch";
+    if (PzNameHas(name, "plate") && strncmp(name, "fx_", 3)) return "plate";
+    if (tlobj::Multi(inst) || tlobj::IsMulti(tlobj::D(b + 0x7c))) return "multibody part";
+    if (tlobj::BodyOf(inst) && PzIsPortable(inst)) return "portable";
+    if (PzNamedBySwitch(intro)) return "named by a switch / plate";
+    return nullptr;
+}
+// the kind of a changed object (kept until the level load); nullptr = no puzzle (one "left out" line)
+const char *PzWatchClass(DWORD inst, const PzWatch &w, const char *name) {
+    for (int i = 0; i < g_pzWClassN; ++i)
+        if (g_pzWClass[i].b == w.b && g_pzWClass[i].stamp == w.stamp) return g_pzWClass[i].why;
+    const char *why = PzWatchKind(inst, w.b, name, w.intro);
+    if (g_pzWClassN < 128) g_pzWClass[g_pzWClassN++] = {w.b, w.stamp, why};
+    if (!why && g_pzLeftOut < kPzLeftMax)
+        Log(1, "[Puzzle] left out of the state log: %s %ld (no switch, plate, multibody part or portable, no switch / plate "
+            "names it)%s", name, w.intro, ++g_pzLeftOut == kPzLeftMax ? " - further ones in this level without a line" : "");
+    return why;
+}
+void ValPzStateLog(char *o, size_t n) {
+    Out(o, n, "%ld (%d state line(s), %d object(s) left out in this level)", static_cast<LONG>(g_pzStateLog), g_pzLogged,
+        g_pzLeftOut);
+}
+bool RunPzStateLog(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_pzStateLog != 0);
+    InterlockedExchange(&g_pzStateLog, on ? 1 : 0);
+    IniKeepInt("Puzzle", "StateLog", on ? 1 : 0);
+    Log(1, "puzzle.statelog %d (src=%s): [Puzzle] StateLog written", on ? 1 : 0, ShotSource("puzzle.statelog"));
+    Out(o, n, "puzzle.statelog %d", on ? 1 : 0);
+    return true;
+}
+void PzStateLine(DWORD inst, const PzWatch &o, const PzWatch &w) {
+    if (!g_pzStateLog || g_pzLogged > 400) return;
+    char name[48], a[48], z[48];
+    tlobj::InstName(inst, name, sizeof(name));
+    const char *kind = PzWatchClass(inst, w, name);
+    if (!kind) return;
+    if (g_pzLogged == 400) {
+        Log(1, "[Puzzle] more state changes in this level not logged (400)");
+        ++g_pzLogged;
+        return;
+    }
+    tlobj::NodeName(w.b, o.node, a, sizeof(a));
+    if (w.trans) {
+        tlobj::NodeName(w.b, static_cast<LONG>(tlobj::D(w.trans + 4)), z, sizeof(z));
+        strncat_s(z, sizeof(z), " (transition)", _TRUNCATE);
+    } else {
+        tlobj::NodeName(w.b, w.node, z, sizeof(z));
+    }
+    Log(1, "[Puzzle] %s %ld '%s' -> '%s' (%s)", name, w.intro, a, z, kind);
+    ++g_pzLogged;
+}
 void PzWatchTick() {
     const DWORD now = GetTickCount();
     if (now - g_pzWatchAt < 250) return;
@@ -80034,18 +80200,7 @@ void PzWatchTick() {
         for (int i = 0; i < g_pzWatchN; ++i) {
             const PzWatch &o = g_pzWatch[i];
             if (o.b != b || o.stamp != w.stamp || (o.node == w.node && (o.trans != 0) == (w.trans != 0))) continue;
-            char name[48], a[48], z[48];
-            tlobj::InstName(inst, name, sizeof(name));
-            tlobj::NodeName(b, o.node, a, sizeof(a));
-            if (w.trans) {
-                tlobj::NodeName(b, static_cast<LONG>(tlobj::D(w.trans + 4)), z, sizeof(z));
-                strncat_s(z, sizeof(z), " (transition)", _TRUNCATE);
-            } else {
-                tlobj::NodeName(b, w.node, z, sizeof(z));
-            }
-            if (g_pzLogged < 400) Log(1, "puzzle: %s %ld '%s' -> '%s'", name, w.intro, a, z);
-            else if (g_pzLogged == 400) Log(1, "puzzle: more state changes in this level not logged (400)");
-            ++g_pzLogged;
+            PzStateLine(inst, o, w);         // 0.23.67 (BCS1): [Puzzle] tag, StateLog, puzzle objects only
             const DWORD x = tlobj::D(b + 0x7c);
             if (tlobj::IsMulti(x) && mn < 16) {
                 for (int l = 0; l < tlobj::Links(x); ++l)
@@ -80085,7 +80240,7 @@ void PzWatchTick() {
         });
         if (!best || g_pzLearnN >= 16) continue;
         g_pzLearn[g_pzLearnN++] = {ai, best, moved[i].link};
-        Log(1, "puzzle: learned - switch %ld steps link %d of %ld (Lara stood at it when the link moved)", best,
+        Log(1, "[Puzzle] learned - switch %ld steps link %d of %ld (Lara stood at it when the link moved)", best,
             moved[i].link, ai);
     }
     memcpy(g_pzWatch, next, sizeof(PzWatch) * static_cast<size_t>(nn));
@@ -80096,6 +80251,8 @@ void PzLevelLoad() {
     g_pzLearnN = 0;
     g_pzWatchN = 0;
     g_pzLogged = 0;
+    g_pzWClassN = 0;                         // 0.23.67 (BCS1): the puzzle / left-out decisions are made again
+    g_pzLeftOut = 0;
     g_pzPlacedN = 0;
     g_pzSwCmdN = 0;                          // 0.22.57: switch -> command entries are read again
     PzKeepStop("level load");                // 0.22.57: timer / counter hold
@@ -86718,7 +86875,7 @@ DWORD g_ftWinTick = 0;
 char g_ftLastUnit[64] = "", g_ftLastAt[16] = "";
 SRWLOCK g_ftLock = SRWLOCK_INIT;
 volatile LONG g_ftSlowMs = 50;               // [Frame] SlowMs (20 .. 1000)
-volatile LONG g_ftSpikeLog = 1;              // [Frame] SpikeLog
+volatile LONG g_ftSpikeLog = 0;              // [Frame] SpikeLog (0.23.67 BCS1: default 0)
 volatile LONG g_ftSpikeMax = 2;              // [Frame] SpikeMaxPerSecond (1 .. 30)
 volatile LONG g_ftSpikeLines = 0;            // slow frame lines written this session (frame.spikes)
 void (*g_frameStatus)(char *o, size_t n) = nullptr;   // TruMenu_Module.h; set by module Pad (nullptr = no module)
@@ -87487,6 +87644,7 @@ void ReadOptions(const char *dir) {
         if (old) Log(1, "[Puzzle] Help=%d (0.22.59 level) read as Hints=%ld Actions=%ld", help, static_cast<LONG>(g_pzHints),
                      static_cast<LONG>(g_pzActions));
         OptString(ini, "Puzzle", "HintFile", g_phFile, sizeof(g_phFile));
+        InterlockedExchange(&g_pzStateLog, OptInt(ini, "Puzzle", "StateLog") != 0 ? 1 : 0);   // 0.23.67 (BCS1)
         if (!g_phFile[0] || strpbrk(g_phFile, "\\/:<>\"|?*")) strcpy_s(g_phFile, sizeof(g_phFile), "TruMenu.puzzlehints.txt");
         const int gap = OptInt(ini, "Puzzle", "ThorGap");   // 0.22.61 (R1c 1)
         g_thGap = gap < 100 ? 100 : gap > 3000 ? 3000 : gap;
@@ -87514,6 +87672,7 @@ void ReadOptions(const char *dir) {
     InterlockedExchange(&g_esOn, OptInt(ini, "Rescue", "EndSceneRescue") != 0 ? 1 : 0);   // 0.22.81 (AB4): default 1
     InterlockedExchange(&g_etOn, OptInt(ini, "Rescue", "EndSceneTarget") != 0 ? 1 : 0);   // 0.22.83 (M44e-3 5): default 1
     InterlockedExchange(&g_umOn, OptInt(ini, "Log", "UnitMoveLines") != 0 ? 1 : 0);       // 0.22.83 (M44e-3 2): default 1
+    InterlockedExchange(&g_logBroadcast, OptInt(ini, "Log", "Broadcast") != 0 ? 1 : 0);   // 0.23.67 (BCS1): default 1
     InterlockedExchange(&g_ovFacing, OptInt(ini, "Menu", "OverlayFacing") != 0 ? 1 : 0);  // 0.22.83 (M44e-3 6): default 1
     {                                        // 0.22.21 [Menu] AttractTimerPosition: tl / tr / bl / br, else tr
         char v[16];

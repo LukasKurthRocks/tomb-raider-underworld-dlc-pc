@@ -401,5 +401,9 @@ LONG TmFaultsAll();                           // access violations of the proces
 // group search, VirtualQuery calls / ms and what the 0.22.92 single range would ask, read-cache hits, refused links,
 // new starts, SnBuild, wave map builds, owner walks, [Sound] ReadCache); render thread, once a second (module Perf)
 void TmSndPerfText(char *o, size_t n);
+// 0.23.67 (BCS1): the numbers of the last TmSndPerfText window (per second: SnTick calls, VirtualQuery calls and ms,
+// refused links, voices per W6 walk) - module Perf's [PerfWarn]; render thread, after TmSndPerfText
+struct TmSndPerf { LONG ticks, vq, refused; double vqMs, voicesPerWalk; };
+void TmSndPerfLast(TmSndPerf *out);
 
 }  // namespace trumenu

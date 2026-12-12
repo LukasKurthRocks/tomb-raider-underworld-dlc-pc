@@ -315,6 +315,74 @@ void PfText(const PfWin &w, char *o, size_t n) {
         w.restMs, w.sameThread ? "" : " (pad and Present on two threads)", w.parts, w.snd, faults, draws, w.texMb, live,
         phys, queue, heap, w.unit, lara, w.cam);
 }
+// ---- 0.23.67 (BCS1): [PerfWarn] - always on, from the numbers this window computes every second anyway ----
+// Owner 2026-12-11 ~23:00 ("4511 logs a minute nobody can read, but something like that should show up in some form"):
+// 22:45 - 22:48 a steady 10 fps in dlc2_ceremony_room after ~90 death reloads (TruMenu 0.23.58, no module Perf), the only
+// trace the minute line "[SndUp] total ... +2000 - 3500". PfSecond runs every second also while the meter is idle and has
+// the frame mean, TruMenu's own PadHook time per frame and the sound counters (TmSndPerfLast) at hand; the check adds
+// three compares a second and a line only while something stays over its [Perf] Warn* threshold for WarnSeconds in a
+// level: one [PerfWarn] line, then at most one every 10 s while it lasts, and "back to normal after ..." when every value
+// is below for 3 s. SnTick's own time is a pad part, timed only while the meter is in use - the PadHook time bounds it.
+volatile LONG g_pwOn = 1;                      // [Perf] Warn
+LONG g_pwFrameMs = 50, g_pwPadMs = 10, g_pwVqMs = 100, g_pwSecs = 5;   // [Perf] WarnFrameMs / WarnPadMs / WarnVqMs / WarnSeconds
+const int kPwGoodSecs = 3;
+const DWORD kPwEveryMs = 10000;
+int g_pwBad = 0, g_pwGood = 0;                 // render thread only
+bool g_pwActive = false;
+DWORD g_pwSince = 0, g_pwLineAt = 0;
+double g_pwWorstFrame = 0.0, g_pwWorstPad = 0.0, g_pwWorstVq = 0.0;
+volatile LONG g_pwLines = 0;
+void PfDurText(DWORD ms, char *o, size_t n) {
+    const DWORD s = ms / 1000;
+    if (s < 60) Out(o, n, "%lu s", s);
+    else Out(o, n, "%lu min %lu s", s / 60, s % 60);
+}
+void PfWarnLine(const PfWin &w, const TmSndPerf &s, DWORD now, const char *over) {
+    char unit[48] = "", dur[32], parts[120];
+    CurrentUnit(unit, sizeof(unit));
+    PfDurText(now - g_pwSince, dur, sizeof(dur));
+    if (g_perfParts && w.topPart[0]) Out(parts, sizeof(parts), "top pad part %s %.2f ms", w.topPart, w.topMs);
+    else Out(parts, sizeof(parts), "pad parts not timed (meter idle) - perf.watch 10 names them");
+    g_pwLineAt = now;
+    InterlockedIncrement(&g_pwLines);
+    Log(1, "[PerfWarn] %.1f fps, frame %.1f ms, TruMenu PadHook %.2f ms/frame (%s) - VirtualQuery %ld/s (%.0f ms/s), SnTick "
+        "%ld/s, voices %.0f per walk, refused links %ld/s, for %s (unit %s); over: %s", w.fps, w.frameMs, w.padMs, parts,
+        s.vq, s.vqMs, s.ticks, s.voicesPerWalk, s.refused, dur, unit[0] ? unit : "-", over);
+}
+void PfWarnSecond(const PfWin &w, DWORD now) {
+    if (!g_pwOn) { g_pwBad = g_pwGood = 0; g_pwActive = false; return; }
+    TmSndPerf s = {};
+    TmSndPerfLast(&s);
+    const bool frameBad = w.frames > 0 && w.frameMs > g_pwFrameMs, padBad = w.padMs > g_pwPadMs, vqBad = s.vqMs > g_pwVqMs;
+    const bool bad = InLevel() && (frameBad || padBad || vqBad);
+    if (bad) { ++g_pwBad; g_pwGood = 0; } else { ++g_pwGood; g_pwBad = 0; }
+    if (bad) {
+        if (w.frameMs > g_pwWorstFrame) g_pwWorstFrame = w.frameMs;
+        if (w.padMs > g_pwWorstPad) g_pwWorstPad = w.padMs;
+        if (s.vqMs > g_pwWorstVq) g_pwWorstVq = s.vqMs;
+    }
+    char over[160];
+    Out(over, sizeof(over), "%s%s%s", frameBad ? "frame > [Perf] WarnFrameMs; " : "", padBad ? "PadHook > WarnPadMs; " : "",
+        vqBad ? "VirtualQuery > WarnVqMs" : "");
+    if (!g_pwActive) {
+        if (g_pwBad < g_pwSecs) return;
+        g_pwActive = true;
+        g_pwSince = now - static_cast<DWORD>(g_pwBad) * 1000;
+        PfWarnLine(w, s, now, over);
+        return;
+    }
+    if (bad) {
+        if (now - g_pwLineAt >= kPwEveryMs) PfWarnLine(w, s, now, over);
+        return;
+    }
+    if (g_pwGood < kPwGoodSecs) return;
+    char dur[32];
+    PfDurText(now - g_pwSince - kPwGoodSecs * 1000, dur, sizeof(dur));
+    Log(1, "[PerfWarn] back to normal after %s (now frame %.1f ms, PadHook %.2f ms, VirtualQuery %.0f ms/s; worst frame %.1f ms, "
+        "PadHook %.2f ms, VirtualQuery %.0f ms/s)", dur, w.frameMs, w.padMs, s.vqMs, g_pwWorstFrame, g_pwWorstPad, g_pwWorstVq);
+    g_pwActive = false;
+    g_pwWorstFrame = g_pwWorstPad = g_pwWorstVq = 0.0;
+}
 // render thread, once a second: the window, the fields while in use, the [Perf] line while watched
 void PfSecond(void *device, DWORD now) {
     TmPerfCounters c;
@@ -326,6 +394,7 @@ void PfSecond(void *device, DWORD now) {
     PfPartsWindow(&w, c);                    // 0.23.60 (PERF2): every second, so a window is one second
     g_pfPrev = c;
     g_pfWinTick = now;
+    PfWarnSecond(w, now);                    // 0.23.67 (BCS1): [PerfWarn], also while the meter is idle
     if (!active) {
         g_pfWatchSecs = 0;
         return;
@@ -590,6 +659,14 @@ void ValPfDraws(char *o, size_t n) { Out(o, n, "%d", g_pfDrawsOn ? 1 : 0); }
 bool RunPfDraws(const char *arg, char *o, size_t n) {
     return PfBoolKey(arg, &g_pfDrawsOn, "Draws", "perf.draws", "device draws counted while the meter is in use", o, n);
 }
+void ValPfWarn(char *o, size_t n) {           // 0.23.67 (BCS1)
+    Out(o, n, "%ld (frame > %ld ms, PadHook > %ld ms, VirtualQuery > %ld ms/s for %ld s; %s; %ld line(s))",
+        static_cast<LONG>(g_pwOn), g_pwFrameMs, g_pwPadMs, g_pwVqMs, g_pwSecs, g_pwActive ? "warning now" : "quiet",
+        static_cast<LONG>(g_pwLines));
+}
+bool RunPfWarn(const char *arg, char *o, size_t n) {
+    return PfBoolKey(arg, &g_pwOn, "Warn", "perf.warn", "a [PerfWarn] line when the game stays slow", o, n);
+}
 const char *const kPfPosNames[] = {"bottom left", "top left", "top right", "bottom right", "top centre"};
 void ValPfPos(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_pfPos)); }
 bool RunPfPos(const char *arg, char *o, size_t n) {
@@ -636,6 +713,13 @@ void PfReadOptions(const char *ini) {
     const LONG pos = OptInt(ini, "Perf", "OverlayPosition");
     InterlockedExchange(&g_pfPos, pos < 0 || pos > 4 ? 4 : pos);
     InterlockedExchange(&g_pfDrawsOn, OptInt(ini, "Perf", "Draws") ? 1 : 0);
+    InterlockedExchange(&g_pwOn, OptInt(ini, "Perf", "Warn") ? 1 : 0);   // 0.23.67 (BCS1): [PerfWarn]
+    const LONG frameMs = OptInt(ini, "Perf", "WarnFrameMs"), padMs = OptInt(ini, "Perf", "WarnPadMs");
+    const LONG vqMs = OptInt(ini, "Perf", "WarnVqMs"), secs = OptInt(ini, "Perf", "WarnSeconds");
+    g_pwFrameMs = frameMs < 20 ? 20 : frameMs > 1000 ? 1000 : frameMs;
+    g_pwPadMs = padMs < 1 ? 1 : padMs > 1000 ? 1000 : padMs;
+    g_pwVqMs = vqMs < 10 ? 10 : vqMs > 1000 ? 1000 : vqMs;
+    g_pwSecs = secs < 2 ? 2 : secs > 60 ? 60 : secs;
 }
 void PfStart() {
     PfChecks();
@@ -652,6 +736,9 @@ void PfStart() {
     TmSndPerfText(snd, sizeof(snd));
     Log(1, "0.23.61 module Perf: SnTick's parts as pad parts, the sound counters after them (\"sound:\" in the [Perf] "
         "line); so far: %s", snd);
+    Log(1, "0.23.67 module Perf: [PerfWarn] %s ([Perf] Warn %ld: frame > %ld ms, PadHook > %ld ms or VirtualQuery > %ld ms/s "
+        "for %ld s in a level - checked every second also while the meter is idle)", g_pwOn ? "on" : "off",
+        static_cast<LONG>(g_pwOn), g_pwFrameMs, g_pwPadMs, g_pwVqMs, g_pwSecs);
 }
 void PfShutdown() {
     g_perfPresent = nullptr;
@@ -689,6 +776,18 @@ const OptDef kPerfOpts[] = {   TRUMENU_MODULE_TABLE(Perf, OPTS)
     {"Perf", "Draws", "1", "0.23.59 (PERF1, perf.draws): 1 = while the meter is in use (watch, broadcast, overlay, 5 s "
                            "after perf.snap) a pass-through in the device slots\n82 / 81 counts draw calls and primitives "
                            "(in a level); 0 = no draw count"},
+    {"Perf", "Warn", "1", "0.23.67 (BCS1, perf.warn): 1 = a [PerfWarn] line when in a level the frame, TruMenu's PadHook time "
+                          "or the VirtualQuery time\nstays over its Warn* threshold for WarnSeconds (checked every second, "
+                          "also while the meter is idle; then at most one\nline per 10 s and one 'back to normal' line); "
+                          "0 = none"},
+    {"Perf", "WarnFrameMs", "50", "0.23.67 (BCS1): [PerfWarn] when the mean frame is longer (20 .. 1000 ms; 50 = below 20 fps, "
+                                  "as [Frame] SlowMs; the game runs 33 ms)"},
+    {"Perf", "WarnPadMs", "10", "0.23.67 (BCS1): [PerfWarn] when TruMenu's own PadHook work per frame is longer (1 .. 1000 "
+                                "ms; normal about 1 ms,\n39 ms in the PERF3 death case)"},
+    {"Perf", "WarnVqMs", "100", "0.23.67 (BCS1): [PerfWarn] when the sound tick's VirtualQuery calls take longer per second "
+                                "(10 .. 1000 ms; normal about 7 ms,\n680 ms in the PERF3 death case)"},
+    {"Perf", "WarnSeconds", "5", "0.23.67 (BCS1): seconds a value must stay over its threshold before the first [PerfWarn] "
+                                 "line (2 .. 60)"},
 };
 const Item kPerfItems[] = {   TRUMENU_MODULE_TABLE(Perf, ITEMS)
     {"perf.snap", "action", "0.23.59: one line - fps, frame ms (Present call / TruMenu / rest), draws, texture memory, "
@@ -710,6 +809,8 @@ const Item kPerfItems[] = {   TRUMENU_MODULE_TABLE(Perf, ITEMS)
      RunPfPurge, kTmSession},
     {"perf.state", "info", "0.23.59: the meter - in use / idle, watch, broadcast, overlay, draws, threads, byte checks", false,
      ValPfState, nullptr, kTmReading},
+    {"perf.warn", "bool", "0.23.67 (BCS1): [Perf] Warn - a [PerfWarn] line when the game stays slow in a level (frame / "
+                          "PadHook / VirtualQuery over the [Perf] Warn* thresholds)", false, ValPfWarn, RunPfWarn},
 };
 const QbRow kPerfRows[] = {   TRUMENU_MODULE_TABLE(Perf, ROWS)
     {"Leistung (perf)", "Performance (perf)", "-", "perf_meter", kQbGroup, -1, kQcNone, 0, 0, 0},
@@ -719,6 +820,8 @@ const QbRow kPerfRows[] = {   TRUMENU_MODULE_TABLE(Perf, ROWS)
     {"60 s beobachten", "Watch 60 s", "perf.watch", "60", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Zeilen-Ecke (n\303\244chste)", "Row corner (next)", "perf.overlaypos", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Zeichenaufrufe z\303\244hlen", "Count draw calls", "perf.draws", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Warnung bei Ruckeln ([PerfWarn])", "Warn when slow ([PerfWarn])", "perf.warn", "", kQbBool, -1, kQcNone, 0, kQbWhite,
+     0},                                      // 0.23.67 (BCS1)
     {"Objekte: Liste (Purge)", "Objects: list (purge)", "perf.purge", "list", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Objekte entfernen ... (Name [apply])", "Purge objects ... (name [apply])", "perf.purge", "", kQbAction, -1, kQcNone,
      0, kQbCheat, kQfLine},
@@ -732,6 +835,7 @@ const QbHelp kPerfHelp[] = {   TRUMENU_MODULE_TABLE(Perf, HELP)
     {"perf.watch", "*", "[Perf]-Zeilen f\303\274r n Sekunden|[Perf] lines for n seconds"},
     {"perf.overlaypos", "", "Ecke der Zeile (0 - 4)|Corner of the row (0 - 4)"},
     {"perf.draws", "", "Zeichenaufrufe je Bild z\303\244hlen|Count draw calls per frame"},
+    {"perf.warn", "", "Zeile, wenn das Spiel dauerhaft ruckelt|A line when the game stays slow"},
     {"perf.purge", "list", "Objekte nach Art z\303\244hlen (Log)|Count objects by kind (log)"},
     {"perf.purge", "*", "Name [apply]: Objekte entfernen (Test)|Name [apply]: remove objects (test)"},
 };

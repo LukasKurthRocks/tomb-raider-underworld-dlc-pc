@@ -1049,6 +1049,103 @@ void StGateTrigNote(long id, char *note, size_t nn) {
         return;
     }
 }
+
+// ---- 0.23.67 (BCS1): a [Story] line when Lara enters a story trigger ----
+// Owner 2026-12-11 ~22:00 after 21:52:58 (the Natla scene did not play; the game's log said only "Cine already played",
+// without trigger or scene): when Lara's trigger test point (player +0x20 + 200 z, the engine's point) goes from outside
+// to inside a trigger with a story role (kStRoles) or a story point (kStPoints 't'), one line with the trigger id, the
+// story point, the role, the unit and the gate state (StGateCheck: the sticky values the scripts test, read only). The
+// trigger list is read once a second (TmTriggers = the debug view's reader); the inside test runs every 100 ms on the
+// copied geometry, no game read per test. A trigger that appears while Lara is already inside gives no line (no edge
+// seen); a pass through a volume between two tests (< 100 ms) is not seen. [Story] EnterLog 0 = off.
+const int kStWatchMax = 32, kStEnterMax = 200;
+const DWORD kStWatchListMs = 1000, kStWatchTestMs = 100;
+struct StWatch { TmTrig t; bool in; };
+StWatch g_stWatch[kStWatchMax];              // game thread only
+int g_stWatchN = 0;
+DWORD g_stWatchListAt = 0, g_stWatchTestAt = 0;
+volatile LONG g_stEnterLog = 1;              // [Story] EnterLog
+LONG g_stEnterLines = 0;
+const StPoint *StTrigPoint(LONG intro) {
+    for (int i = 0; i < kStPointN; ++i)
+        if (kStPoints[i].kind == 't' && kStPoints[i].id == intro) return &kStPoints[i];
+    return nullptr;
+}
+bool StWatched(LONG intro) { return StRoleOf(intro) || StTrigPoint(intro); }
+void StWatchList(const float *tp) {
+    char why[160];
+    const int k = TmTriggers(g_stTrig, kStTrigMax, why, sizeof(why));
+    static StWatch next[kStWatchMax];
+    int nn = 0;
+    for (int i = 0; i < k && nn < kStWatchMax; ++i) {
+        const TmTrig &t = g_stTrig[i];
+        if (!t.known || !StWatched(t.intro)) continue;
+        bool in = StInside(t, tp) != 0;      // new in the list with Lara inside: no edge seen, no line
+        for (int j = 0; j < g_stWatchN; ++j)
+            if (g_stWatch[j].t.inst == t.inst && g_stWatch[j].t.intro == t.intro) in = g_stWatch[j].in;
+        next[nn].t = t;
+        next[nn].in = in;
+        ++nn;
+    }
+    memcpy(g_stWatch, next, sizeof(StWatch) * static_cast<size_t>(nn));
+    g_stWatchN = nn;
+}
+void StEnterGate(const StPoint *p, char *o, size_t n) {
+    o[0] = 0;
+    if (!p) return;
+    char why[400];
+    const int gate = StGateCheck(*p, why, sizeof(why));
+    if (gate == kGateDone) Out(o, n, " - gate: already done in this save: %.300s", why);
+    else if (gate == kGateNoVisit) Out(o, n, " - gate: %.300s", why);
+    else if (p->dlc == 2 && (p->id == 10026 || p->id == 10516))
+        Out(o, n, " - gate open (the sticky values allow its script)");
+}
+void StEnterLine(const TmTrig &t) {
+    if (++g_stEnterLines > kStEnterMax) {
+        if (g_stEnterLines == kStEnterMax + 1) Log(1, "[Story] more trigger entries not logged (%d)", kStEnterMax);
+        return;
+    }
+    const StPoint *p = StTrigPoint(t.intro);
+    char point[24] = "", unit[48] = "", gate[400];
+    if (p) Out(point, sizeof(point), "D%d %d, ", p->dlc, p->nr);
+    TmInstUnit(t.inst, unit, sizeof(unit));
+    StEnterGate(p, gate, sizeof(gate));
+    const char *role = StRoleOf(t.intro);
+    Log(1, "[Story] Lara %s trigger %ld (%s%s) in %s%s%s%s", t.plane ? "reached the plane of" : "entered", t.intro, point,
+        role ? role : p ? p->note : "story trigger", unit[0] ? unit : "?",
+        t.enabled ? "" : " - NOTE: the trigger is disabled (+0x24 bit 31)",
+        t.player ? "" : " - NOTE: not tested against the player (+0x24 bit 30)", gate);
+}
+void StWatchTick(const DWORD now) {
+    if (!g_stEnterLog || !InLevel()) { g_stWatchN = 0; return; }
+    if (now - g_stWatchTestAt < kStWatchTestMs) return;
+    g_stWatchTestAt = now;
+    float lara[3];
+    if (!TmLaraPos(lara)) return;
+    const float tp[3] = {lara[0], lara[1], lara[2] + kStLift};
+    if (!g_stWatchListAt || now - g_stWatchListAt >= kStWatchListMs) {
+        g_stWatchListAt = now | 1;
+        StWatchList(tp);
+    }
+    for (int i = 0; i < g_stWatchN; ++i) {
+        StWatch &w = g_stWatch[i];
+        const bool in = StInside(w.t, tp) != 0;
+        if (in && !w.in) StEnterLine(w.t);
+        w.in = in;
+    }
+}
+void ValStEnterLog(char *o, size_t n) {
+    Out(o, n, "%ld (%d story trigger(s) watched, %ld line(s))", static_cast<LONG>(g_stEnterLog), g_stWatchN, g_stEnterLines);
+}
+bool RunStEnterLog(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_stEnterLog != 0);
+    InterlockedExchange(&g_stEnterLog, on ? 1 : 0);
+    IniKeepInt("Story", "EnterLog", on ? 1 : 0);
+    Log(1, "story.enterlog %d: [Story] EnterLog written", on ? 1 : 0);
+    Out(o, n, "story.enterlog %d", on ? 1 : 0);
+    return true;
+}
+
 void StChainTick(const DWORD now) {
     if (!g_ch.active) return;
     const StPoint &p = kStPoints[g_ch.idx];
@@ -1632,6 +1729,7 @@ void StReadOptions(const char *ini) {
     if (gates < 0) gates = 0;
     if (gates > 2) gates = 2;
     InterlockedExchange(&g_stGates, gates);
+    InterlockedExchange(&g_stEnterLog, OptInt(ini, "Story", "EnterLog") ? 1 : 0);   // 0.23.67 (BCS1)
 }
 void StStart() {
     g_stPrevLine = g_scriptLine;             // module Pad's reader (if any) stays: chained
@@ -1649,9 +1747,12 @@ void StStart() {
         g_loadState ? "by module Loading" : "by frames (module Loading not started yet or off)");
     Log(1, "[Story] 0.23.45: [Story] Gates %ld (story gates D2 19 / 30 / 37 / 53 from the sticky values; story.gates)",
         static_cast<LONG>(g_stGates));
+    Log(1, "[Story] 0.23.67: [Story] EnterLog %ld (a line when Lara enters a story trigger; story.enterlog)",
+        static_cast<LONG>(g_stEnterLog));
 }
 void StoryTick() {
     const DWORD now = GetTickCount();
+    StWatchTick(now);                        // 0.23.67 (BCS1): [Story] Lara entered trigger ...
     StChainTick(now);
     if (g_run.job == kStTrigger) StTrigTick(now);
     else if (g_run.job == kStPortal) StPortalTick(now);
@@ -1710,6 +1811,9 @@ const OptDef kStoryOpts[] = {   TRUMENU_MODULE_TABLE(Story, OPTS)
     {"Story", "Gates", "1", "0.23.45 (TRV1e, story.gates): story gates from the sticky values - 1 = skip a trigger point whose "
                             "effect is already in the save (scene 9611 played, trigger 10516 entered) and warn before a "
                             "portal into the ceremony room whose 'prep visit' cannot come; 2 = also stop there; 0 = off"},
+    {"Story", "EnterLog", "1", "0.23.67 (BCS1, story.enterlog): 1 = a [Story] line when Lara enters a story trigger (trigger "
+                               "id, story point, role, unit,\ngate state from the sticky values; list once a second, test "
+                               "every 100 ms); 0 = no line"},
 };
 const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"trigger.list", "action", "0.23.35 [n] [all]: the trigger planes / volumes of the loaded units, nearest first - intro "
@@ -1749,6 +1853,8 @@ const Item kStoryItems[] = {   TRUMENU_MODULE_TABLE(Story, ITEMS)
     {"story.gates", "action", "0.23.45 [0|1|2]: the DLC 2 story stickies now (scene 9611 played, triggers 10026 / 10516 "
                               "entered, machine power on / turned off, ceremony visits, objective count) and the gate of D2 "
                               "19 / 30 / 37 / 53 (read only); 0|1|2 sets [Story] Gates", true, ValStGates, RunStGates},
+    {"story.enterlog", "bool", "0.23.67 (BCS1) 1|0: [Story] EnterLog - a [Story] line when Lara enters a story trigger "
+                               "(id, story point, role, gate state)", false, ValStEnterLog, RunStEnterLog},
 };
 const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"Story-Kette", "Story chain", "-", "story_chain", kQbGroup, -1, kQcNone, 0, 0, 0},
@@ -1766,6 +1872,8 @@ const QbRow kStoryRows[] = {   TRUMENU_MODULE_TABLE(Story, ROWS)
     {"Trigger", "Triggers", "-", "story_trig", kQbGroup, -1, kQcNone, 0, 0, kQfSub},
     {"Trigger in der N\303\244he (8)", "Triggers nearby (8)", "trigger.list", "8", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Trigger-Sprung ...", "Trigger jump ...", "trigger.go", "", kQbAction, -1, kQcNone, 0, kQbCheat, kQfLine},
+    {"Trigger-Eintritt ins Log ([Story])", "Trigger entry to log ([Story])", "story.enterlog", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},                            // 0.23.67 (BCS1)
     {"\303\234berg\303\244nge", "Portals", "-", "story_portal", kQbGroup, -1, kQcNone, 0, 0, kQfSub},
     {"Portale (Liste)", "Portals (list)", "portal.list", "", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
     {"Durch Portal ...", "Through portal ...", "portal.go", "", kQbAction, -1, kQcNone, 0, kQbCheat, kQfLine},
@@ -1865,6 +1973,7 @@ const QbHelp kStoryHelp[] = {   TRUMENU_MODULE_TABLE(Story, HELP)
     {"story.go", "*", "Sicherung, dann Lara zu diesem Story-Punkt|Backup, then Lara to this story point"},
     {"trigger.list", "*", "N\303\244chste Trigger, alle im TruMenu.log|Nearest triggers, all in TruMenu.log"},
     {"trigger.go", "", "Befehlszeile: Trigger-Id; au\303\237en absetzen, hinein|Command line: trigger id; outside, then in"},
+    {"story.enterlog", "", "Zeile, wenn Lara einen Story-Trigger betritt|A line when Lara enters a story trigger"},
     {"portal.list", "", "Portale der geladenen Bereiche (Log)|Portals of the loaded units (log)"},
     {"portal.go", "", "Befehlszeile: Ziel-Unit; durch bis zum Wechsel|Command line: target unit; through to the change"},
 };

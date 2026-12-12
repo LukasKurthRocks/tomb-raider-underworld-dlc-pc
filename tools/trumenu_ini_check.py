@@ -5442,6 +5442,8 @@ KOPTS_CHANGES = (
     ('0.23.61', ('Sound:ReadCache',), ()),   # (PERF3) W7Readable: 8 readable ranges (1) or the 0.22.92 one (0)
     ('0.23.63', ('Levels:StartNoIntro',), ()),   # (LVS1) level.start: the DLC 2 intro as already played
     ('0.23.65', ('Graphics:Folder', 'Graphics:Bloom', 'Graphics:Doppel', 'Graphics:Thralls'), ()),   # (GFX2) module Graphics
+    ('0.23.67', ('Log:Broadcast', 'Story:EnterLog', 'Puzzle:StateLog', 'Perf:Warn', 'Perf:WarnFrameMs', 'Perf:WarnPadMs',
+                 'Perf:WarnVqMs', 'Perf:WarnSeconds'), ()),   # (BCS1) broadcast switch, story entry, puzzle log, PerfWarn
 )
 
 
@@ -12054,7 +12056,8 @@ def check_02322():
     ver = version_text(src)
     if 'TruMenu 0.23.22 (build FRM1' not in ver and '0.23.22 FRM1 ' not in ver or '0.23.21 TRB1b ' not in ver:
         problems.append('TruMenu.cpp: kVersion must start with the 0.23.22 FRM1 part and keep the 0.23.21 TRB1b part')
-    for need in ('{"Frame", "SlowMs", "50", ', '{"Frame", "SpikeLog", "1", ', '{"Frame", "SpikeMaxPerSecond", "2", '):
+    # 0.23.67 (BCS1): SpikeLog default 0 (log noise, check_bcs1); the key and its read stay
+    for need in ('{"Frame", "SlowMs", "50", ', '{"Frame", "SpikeLog", "0", ', '{"Frame", "SpikeMaxPerSecond", "2", '):
         if need not in src: problems.append('TruMenu.cpp: kOpts must hold %r' % need)
     rd = fn_body(src, 'void FtReadOptions(')
     for need in ('FtOpt(ini, "SlowMs", 20, 1000)', 'OptInt(ini, "Frame", "SpikeLog")', 'FtOpt(ini, "SpikeMaxPerSecond", 1, 30)'):
@@ -13941,7 +13944,8 @@ def check_02347():
     for key in ('Log', 'Repair'):
         if 'OptInt(ini, "CamScene", "%s")' % key not in opts:
             problems.append('TruMenu_Camera.cpp: CeReadOptions must read [CamScene] %s' % key)
-    for need in ('{"CamScene", "Log", "1", ', '{"CamScene", "Repair", "0", ', '{"cam.scene.log", "bool"',
+    # 0.23.67 (BCS1): [CamScene] Log default 0 (log noise, check_bcs1)
+    for need in ('{"CamScene", "Log", "0", ', '{"CamScene", "Repair", "0", ', '{"cam.scene.log", "bool"',
                  '{"cam.scene.repair", "bool"', '{"cam.scene.state", "info"', '"cam_scene", kQbGroup',
                  '"cam.scene.log", "", kQbBool', '"cam.scene.repair", "", kQbBool', '"cam.scene.state", "", kQbInfo',
                  '{"cam.scene.log", "", ', '{"cam.scene.repair", "", ', '{"cam.scene.state", "", ',
@@ -15170,6 +15174,97 @@ def check_tmb1():
     return problems, 'TMB1 (CUR3 game pointer follows the device, HideGameCursor 2 default; TMS2 rest: no INI write ' \
                      'API in the modules, whole-file write only in settings.reset; view.clean session only, Render ' \
                      'draws only menu / ring / open bar while on; README T1 - T8)'
+
+
+BCS1_KEYS = ('Log:Broadcast', 'Story:EnterLog', 'Puzzle:StateLog', 'Perf:Warn', 'Perf:WarnFrameMs', 'Perf:WarnPadMs',
+             'Perf:WarnVqMs', 'Perf:WarnSeconds')
+
+
+def check_bcs1():
+    """0.23.67 (BCS1, workspace docs/Befund-BCS1-1112.md): broadcast switch and log noise.
+    1 kVersion starts with 0.23.67 BCS1 and keeps the 0.23.66 TMB1 part.
+    2 log.broadcast: [Log] Broadcast default 1, read in ReadOptions; Log passes a line to g_lineSink only while
+      g_logBroadcast; the runner writes the key through IniKeepInt (TmIniWrite); item, bar row and the core row note.
+    3 [PanelAnim]: SkLoopRound (start moved by whole multiples of the duration = the same run) before the end test.
+    4 module Story: [Story] EnterLog default 1, StWatchTick in StoryTick, the entry line, item / row story.enterlog.
+    5 defaults off: [CamScene] Log 0, [Frame] SpikeLog 0 (and their globals), [Menu] PanelAnimLog 0.
+    6 [Puzzle] state lines: tag [Puzzle] (no "puzzle: " Log format left in PzWatchTick / PzStateLine), [Puzzle] StateLog
+      default 1, the class decision PzWatchClass, item / row puzzle.statelog.
+    8 module Perf: [Perf] Warn / WarnFrameMs / WarnPadMs / WarnVqMs / WarnSeconds, PfWarnSecond in PfSecond before the
+      idle return, TmSndPerfLast filled by TmSndPerfText, item / row perf.warn.
+    9 KOPTS_CHANGES row 0.23.67 = BCS1_KEYS; README section 0.23.67 with TO TEST BCS1 T1 - T8."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.67 (build BCS1' not in ver and '0.23.67 BCS1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.67 (build BCS1" or keep its part')
+    if '0.23.66 TMB1 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.66 TMB1 part')
+    # 2 log.broadcast
+    needs = ('{"Log", "Broadcast", "1", ', 'volatile LONG g_logBroadcast = 1;',
+             'if (sink && g_logBroadcast) LineSinkPass(sink, line);',
+             'InterlockedExchange(&g_logBroadcast, OptInt(ini, "Log", "Broadcast") != 0 ? 1 : 0);',
+             '{"log.broadcast", "bool", ', '"log.broadcast", "", kQbBool',
+             'if (!_stricmp(id, "log.broadcast")) return LogBroadcastNote(de, o, n);')
+    for need in needs:
+        if need not in src: problems.append('TruMenu.cpp: %r missing (log.broadcast)' % need)
+    if 'IniKeepInt("Log", "Broadcast", on ? 1 : 0);' not in fn_body(src, 'bool RunLogBroadcast('):
+        problems.append('TruMenu.cpp: RunLogBroadcast must write [Log] Broadcast through IniKeepInt')
+    if 'QbCoreRowNote(r.id, de, note, sizeof(note))' not in fn_body(src, 'void QbRowNoteApply('):
+        problems.append('TruMenu.cpp: QbRowNoteApply must ask the core row notes first')
+    # 3 PanelAnim loops
+    lp = fn_body(src, 'void SkLogPass(')
+    a, b = lp.find('SkLoopRound(g_skTrack[i], t)'), lp.find('t.start != g_skTrack[i].seenStart')
+    if a < 0 or b < a:
+        problems.append('TruMenu.cpp: SkLogPass must take a loop round (SkLoopRound) before the "started again" test')
+    if 'floorf(rounds + 0.5f)' not in fn_body(src, 'bool SkLoopRound('):
+        problems.append('TruMenu.cpp: SkLoopRound must accept whole multiples of the duration only')
+    # 4 Story entry
+    for need in ('{"Story", "EnterLog", "1", ', '{"story.enterlog", "bool", ', '"story.enterlog", "", kQbBool',
+                 '"[Story] Lara %s trigger %ld (%s%s) in %s%s%s%s"'):
+        if need not in src: problems.append('TruMenu_Story.cpp: %r missing (story entry line)' % need)
+    if 'StWatchTick(now);' not in fn_body(src, 'void StoryTick('):
+        problems.append('TruMenu_Story.cpp: StoryTick must run StWatchTick')
+    # 5 defaults
+    for need in ('{"CamScene", "Log", "0", ', '{"Frame", "SpikeLog", "0", ', '{"Menu", "PanelAnimLog", "0", ',
+                 'volatile LONG g_ceLog = 0', 'volatile LONG g_ftSpikeLog = 0;'):
+        if need not in src: problems.append('TruMenu: %r missing (BCS1 defaults off)' % need)
+    # 6 Puzzle
+    for need in ('{"Puzzle", "StateLog", "1", ', '{"puzzle.statelog", "bool", ', '"puzzle.statelog", "", kQbBool',
+                 'InterlockedExchange(&g_pzStateLog, OptInt(ini, "Puzzle", "StateLog") != 0 ? 1 : 0);'):
+        if need not in src: problems.append('TruMenu.cpp: %r missing (puzzle state log)' % need)
+    for fn in ('void PzWatchTick(', 'void PzStateLine('):
+        if '"puzzle: ' in fn_body(src, fn): problems.append('TruMenu.cpp: %s still writes "puzzle: " lines' % fn)
+    line = fn_body(src, 'void PzStateLine(')
+    if 'if (!g_pzStateLog' not in line or 'PzWatchClass(inst, w, name)' not in line:
+        problems.append('TruMenu.cpp: PzStateLine must ask [Puzzle] StateLog and the puzzle class')
+    if 'PzStateLine(inst, o, w);' not in fn_body(src, 'void PzWatchTick('):
+        problems.append('TruMenu.cpp: PzWatchTick must write its state lines through PzStateLine')
+    # 8 PerfWarn
+    for need in ('{"Perf", "Warn", "1", ', '{"Perf", "WarnFrameMs", "50", ', '{"Perf", "WarnPadMs", "10", ',
+                 '{"Perf", "WarnVqMs", "100", ', '{"Perf", "WarnSeconds", "5", ', '{"perf.warn", "bool", ',
+                 '"perf.warn", "", kQbBool', 'void TmSndPerfLast(TmSndPerf *out);'):
+        if need not in src: problems.append('TruMenu: %r missing (PerfWarn)' % need)
+    sec = fn_body(src, 'void PfSecond(')
+    a, b = sec.find('PfWarnSecond(w, now);'), sec.find('if (!active)')
+    if a < 0 or b < a:
+        problems.append('TruMenu_Perf.cpp: PfSecond must run PfWarnSecond before the idle return')
+    if 'g_snPerfLast.vqMs = ' not in fn_body(src, 'void TmSndPerfText('):
+        problems.append('TruMenu.cpp: TmSndPerfText must fill g_snPerfLast')
+    # 9 keys, README
+    rows = [r for v, r, _ in KOPTS_CHANGES if v == '0.23.67']
+    if len(rows) != 1 or set(rows[0]) != set(BCS1_KEYS):
+        problems.append('KOPTS_CHANGES: row 0.23.67 must add %s' % ', '.join(BCS1_KEYS))
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.67 - BCS1' not in readme or '\n### TO TEST 0.23.67' not in readme:
+        problems.append('README.md: section "## 0.23.67 - BCS1 ..." with "### TO TEST 0.23.67" missing')
+    else:
+        test = section(readme, '\n### TO TEST 0.23.67', '\n## ')
+        for k in range(1, 9):
+            if 'BCS1 T%d' % k not in test: problems.append('README.md: TO TEST 0.23.67 must name BCS1 T%d' % k)
+    return problems, 'BCS1 (log.broadcast live with the TruLink note, PanelAnim loop rounds, [Story] entry line, ' \
+                     '[Puzzle] state lines for puzzle objects only, CamScene / Frame logs default 0, [PerfWarn]; ' \
+                     'README T1 - T8)'
 
 
 def section(src, start, end):
@@ -17271,6 +17366,10 @@ def main(argv):
     for p in cproblemstmb1: print('QTMB1 %s' % p)
     if not cproblemstmb1: print('ok: 0.23.66 %s' % csummarytmb1)
     problems += cproblemstmb1
+    cproblemsbcs1, csummarybcs1 = check_bcs1()   # 0.23.67 (BCS1)
+    for p in cproblemsbcs1: print('QBCS1 %s' % p)
+    if not cproblemsbcs1: print('ok: 0.23.67 %s' % csummarybcs1)
+    problems += cproblemsbcs1
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)
