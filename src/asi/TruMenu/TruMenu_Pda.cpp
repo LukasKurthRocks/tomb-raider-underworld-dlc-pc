@@ -23,6 +23,9 @@
 // before its write and must hold the game's or our value, else the set is refused with a log line. Switch off, another
 // part, the base PDA off: the words back - only where our own write stands (a rebuilt g_pda that carries the words is
 // left alone); DLL unload: back. Help in DLC 2 like DLC 1 (PD1 H1, 4 words) is NOT built: owner question PD1 F2 is open.
+// 0.23.75 (PD5b): the live test of 0.23.74 crashed right after the four writes - PdSetState's format had one "%s" less
+// than its arguments (address 4 read in the CRT); fixed, and every state text goes through PdSetStateSafe (SEH: a fault
+// = a short text + one log line). tools/trumenu_quick_check.py "pdaformat" counts placeholders against arguments.
 #include "TruMenu_Module.h"
 #include <stdlib.h>
 #include <string.h>
@@ -273,16 +276,36 @@ void PdSetState(const PdSet &s, char *o, size_t n) {
     char why[200] = "";
     const bool known = g_pdData && PdWordsKnown(g_pdData, s, &ours, why, sizeof(why));
     const char *off = PdOffReason(s);
-    Out(o, n, "%s; words ours %d of %d%s%s; %s%s%s; writes %ld%s%s", sw, known ? ours : -1, s.count, known ? "" : " - ",
-        why, off[0] ? "game's wanted: " : "ours wanted (DLC 2 with the base PDA)", off, s.wait[0] ? "; " : "", s.wait,
-        static_cast<LONG>(s.writes), s.last[0] ? "; last: " : "", s.last);
+    // 0.23.75 (PD5b): 12 placeholders for the 12 arguments - 0.23.74 had 11 (the "%s" of s.wait was missing), so "%s"
+    // took s.writes as a pointer and read address 4 right after the first writes (live crash 2026-12-12)
+    Out(o, n, "%s; words ours %d of %d%s%s; %s%s%s%s; writes %ld%s%s", sw, known ? ours : -1, s.count,
+        known ? "" : " - ", why, off[0] ? "game's wanted: " : "ours wanted (DLC 2 with the base PDA)", off,
+        s.wait[0] ? "; " : "", s.wait, static_cast<LONG>(s.writes), s.last[0] ? "; last: " : "", s.last);
+}
+// 0.23.75 (PD5b): the state text on any thread (bar row, TruLink, the switch's answer) cannot end the game: a fault
+// inside the formatting gives a short text and one log line per start instead of an access violation
+volatile LONG g_pdStateFaults = 0;
+bool PdSetStateTry(const PdSet &s, char *o, size_t n) {
+    __try {
+        PdSetState(s, o, n);
+        return true;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return false;
+    }
+}
+void PdSetStateSafe(const PdSet &s, char *o, size_t n) {
+    if (PdSetStateTry(s, o, n)) return;
+    Out(o, n, "%s; state text failed (exception caught, see TruMenu.log)", s.on ? "on" : "off");
+    if (InterlockedIncrement(&g_pdStateFaults) == 1)
+        Log(0, "[PDA] %s (PD5b): the state text of %s faulted and was caught - nothing else changed (once per start)",
+            s.name, s.item);
 }
 void ValPdUnify(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_pdSets[0].on)); }
 void ValPdControls(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_pdSets[1].on)); }
 void ValPdState(char *o, size_t n) {
     char a[400], b[400];
-    PdSetState(g_pdSets[0], a, sizeof(a));
-    PdSetState(g_pdSets[1], b, sizeof(b));
+    PdSetStateSafe(g_pdSets[0], a, sizeof(a));
+    PdSetStateSafe(g_pdSets[1], b, sizeof(b));
     Out(o, n, "unit %s (%s), base PDA %s; Unify: %s | Controls: %s | help in DLC 2 like DLC 1: not built (PD1 F2 open)",
         g_pdUnit[0] ? g_pdUnit : "-", g_pdDlc2 ? "DLC 2" : "not DLC 2", g_pdBase ? "active" : "not active", a, b);
 }
@@ -292,7 +315,7 @@ bool PdRun(PdSet &s, const char *arg, char *o, size_t n) {
     IniKeepInt("PDA", s.key, on ? 1 : 0);
     PdTick(true);
     char state[400];
-    PdSetState(s, state, sizeof(state));
+    PdSetStateSafe(s, state, sizeof(state));
     Log(1, "[PDA] %s (PD5): %s %d (was %ld), [PDA] %s=%d - %s", s.name, s.item, on ? 1 : 0, was, s.key, on ? 1 : 0, state);
     Out(o, n, "%s %d: %s", s.item, on ? 1 : 0, state);
     return true;

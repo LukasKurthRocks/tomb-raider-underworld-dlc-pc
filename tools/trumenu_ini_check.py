@@ -15621,6 +15621,44 @@ def check_pd5():
                      'marker rows, README P1 - P3)'
 
 
+def check_pd5b():
+    """0.23.75 (PD5b, workspace docs/Befund-PD5-1212.md section PD5b): the live crash after pda.unify 1 (access violation
+    reading address 4: PdSetState's Out format had 11 placeholders for 12 arguments).
+    1 kVersion starts with 0.23.75 PD5b (or keeps its part) and keeps the 0.23.74 PD5 part; no '%' in the new part (it is
+      printed through "%s" only - TruLogHeader, ValVersion, the loaded line - but a format character there is one more
+      trap; older parts hold some).
+    2 PdSetState's format has the 12 placeholders; PdSetStateSafe wraps it in __try and logs once; PdRun and ValPdState
+      call PdSetStateSafe, nothing else calls PdSetState directly.
+    3 README section 0.23.75 with TO TEST PD5b P1."""
+    problems = []
+    src = read_cpp()
+    ver = version_text(src)
+    if 'TruMenu 0.23.75 (build PD5b' not in ver and '0.23.75 PD5b ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must start with "TruMenu 0.23.75 (build PD5b" or keep its part')
+    if '0.23.74 PD5 ' not in ver:
+        problems.append('TruMenu.cpp: kVersion must keep the 0.23.74 PD5 part')
+    if '%' in ver[:ver.find('0.23.74 PD5 ')]:   # the new part only (older parts hold '%'; kVersion goes through "%s")
+        problems.append('TruMenu.cpp: the 0.23.75 part of kVersion holds a %% character')
+    pda = open(os.path.join(os.path.dirname(CPP), 'TruMenu_Pda.cpp'), encoding='utf-8').read()
+    st = fn_body(pda, 'void PdSetState(')
+    if '"%s; words ours %d of %d%s%s; %s%s%s%s; writes %ld%s%s"' not in st:
+        problems.append('TruMenu_Pda.cpp: PdSetState must use the 12-placeholder format')
+    safe = fn_body(pda, 'bool PdSetStateTry(')
+    if '__try {' not in safe or 'PdSetState(s, o, n);' not in safe or '__except (EXCEPTION_EXECUTE_HANDLER)' not in safe:
+        problems.append('TruMenu_Pda.cpp: PdSetStateTry must call PdSetState inside __try / __except')
+    if 'InterlockedIncrement(&g_pdStateFaults) == 1' not in fn_body(pda, 'void PdSetStateSafe('):
+        problems.append('TruMenu_Pda.cpp: PdSetStateSafe must log a caught fault once per start')
+    if 'PdSetStateSafe(s, state, sizeof(state));' not in fn_body(pda, 'bool PdRun(') or \
+            fn_body(pda, 'void ValPdState(').count('PdSetStateSafe(g_pdSets[') != 2:
+        problems.append('TruMenu_Pda.cpp: PdRun and ValPdState must use PdSetStateSafe')
+    if pda.count('PdSetState(') != 2:                 # its definition + the one call inside PdSetStateTry
+        problems.append('TruMenu_Pda.cpp: PdSetState must be called only from PdSetStateTry')
+    readme = open(os.path.join(ROOT, 'src', 'asi', 'TruMenu', 'README.md'), encoding='utf-8').read()
+    if '\n## 0.23.75 - PD5b' not in readme or 'PD5b P1' not in section(readme, '\n### TO TEST 0.23.75', '\n## '):
+        problems.append('README.md: section "## 0.23.75 - PD5b ..." with "### TO TEST 0.23.75" naming PD5b P1 missing')
+    return problems, 'PD5b (PdSetState 12 placeholders, the state text guarded by __try with one log line, README P1)'
+
+
 def section(src, start, end):
     a = src.find(start)
     b = src.find(end, a + 1) if a >= 0 else -1
@@ -17740,6 +17778,10 @@ def main(argv):
     for p in cproblemspd5: print('QPD5 %s' % p)
     if not cproblemspd5: print('ok: 0.23.74 %s' % csummarypd5)
     problems += cproblemspd5
+    cproblemspd5b, csummarypd5b = check_pd5b()   # 0.23.75 (PD5b)
+    for p in cproblemspd5b: print('QPD5B %s' % p)
+    if not cproblemspd5b: print('ok: 0.23.75 %s' % csummarypd5b)
+    problems += cproblemspd5b
     cproblems27, csummary27 = check_02227(ini_path, opt.get('--switches', SWITCHES))   # 0.22.27
     for p in cproblems27: print('Q02227 %s' % p)
     if not cproblems27: print('ok: 0.22.27 %s' % csummary27)

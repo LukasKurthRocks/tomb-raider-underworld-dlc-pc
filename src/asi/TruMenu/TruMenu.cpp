@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.74 (build PD5 2026-12-12, module Pda: pda.unify - DLC 2 with the base PDA gets "
+const char *const kVersion = "TruMenu 0.23.75 (build PD5b 2026-12-12, module Pda: the state text of pda.unify / "
+    "pda.unifyctl / pda.unifystate had 11 placeholders for 12 arguments - a string placeholder read s.writes (4) as a "
+    "pointer, the game "
+    "crashed right after the first writes (live test 2026-12-12); format fixed, the state text guarded (a fault = one log line); "
+    "before: 0.23.74 PD5 2026-12-12, module Pda: pda.unify - DLC 2 with the base PDA gets "
     "the same 7 rows and the journal row opens the objectives / tips 26427 (4 words of g_pda 3347 in memory, PDA closed, "
     "back at 0 / another part / unload), pda.unifyctl row 3 = controls 26428, pda.unifystate; default off; before: "
     "0.23.73 PADH1 2026-12-12, pad.hold <buttons> <1 .. 60 s>: one hold without "

@@ -2166,6 +2166,112 @@ def check_pdaunify():
     return good
 
 
+# ---- 0.23.75 (PD5b) printf placeholders against arguments of Out / Log calls (live crash 2026-12-12) ----
+# TruMenu 0.23.74 PdSetState passed 12 arguments to an Out format with 11 placeholders: "%s" took s.writes (4) as a
+# pointer and the game read address 4. MSVC does not check _Printf_format_string_ without /analyze, so this case does.
+PF_SPEC = r'%(?:%|[-+ #0]*(\*|\d+)?(?:\.(\*|\d+))?(?:hh|h|ll|l|I64|I32|z|j|t|L)?[diouxXeEfgGcspn])'
+PF_FMT_INDEX = {'Out': 2, 'Log': 1}               # Out(out, size, fmt, ...), Log(level, fmt, ...)
+
+
+def c_call_args(src, start):
+    """the arguments of the call whose '(' is at start (strings, chars, comments and nesting aware); None = cut"""
+    args, cur, depth, i = [], [], 0, start + 1
+    while i < len(src):
+        c = src[i]
+        if c in '"\'':
+            j = i + 1
+            while j < len(src) and src[j] != c:
+                j += 2 if src[j] == '\\' else 1
+            cur.append(src[i:j + 1])
+            i = j + 1
+            continue
+        if src.startswith('//', i):
+            j = src.find('\n', i)
+            i = len(src) if j < 0 else j
+            continue
+        if c in '([{':
+            depth += 1
+        elif c in ')]}':
+            if depth == 0:
+                args.append(''.join(cur).strip())
+                return args
+            depth -= 1
+        elif c == ',' and depth == 0:
+            args.append(''.join(cur).strip())
+            cur = []
+            i += 1
+            continue
+        cur.append(c)
+        i += 1
+    return None
+
+
+def c_literal(text):
+    """the text of an argument made only of adjacent string literals, None = not a literal (a ?: or a variable)"""
+    import re
+    lit = r'"((?:[^"\\]|\\.)*)"'
+    parts = re.findall(lit, text)
+    return ''.join(parts) if parts and not re.sub(lit, '', text).strip() else None
+
+
+def pf_needed(fmt):
+    """arguments a printf format takes ('*' width / precision take one more each)"""
+    import re
+    n = 0
+    for m in re.finditer(PF_SPEC, fmt):
+        if m.group(0) == '%%': continue
+        n += 1 + (m.group(1) == '*') + (m.group(2) == '*')
+    return n
+
+
+def pf_calls(src):
+    """[(line, function, needed, given, format)] of every Out / Log call with a literal format; definitions skipped"""
+    import re
+    out = []
+    for m in re.finditer(r'(?<![\w.>])(Out|Log)\(', src):
+        before = src[max(0, m.start() - 12):m.start()]
+        if re.search(r'(void|bool|int)\s+$', before): continue        # a declaration / definition
+        args = c_call_args(src, m.end() - 1)
+        k = PF_FMT_INDEX[m.group(1)]
+        if not args or len(args) <= k: continue
+        fmt = c_literal(args[k])
+        if fmt is None: continue
+        out.append((src.count('\n', 0, m.start()) + 1, m.group(1), pf_needed(fmt), len(args) - k - 1, fmt))
+    return out
+
+
+def check_pdaformat():
+    import os
+    folder = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'src', 'asi', 'TruMenu')
+    pda = open(os.path.join(folder, 'TruMenu_Pda.cpp'), encoding='utf-8').read()
+    calls = pf_calls(pda)
+    bad = [c for c in calls if c[2] != c[3]]
+    old = ('Out(o, n, "%s; words ours %d of %d%s%s; %s%s%s; writes %ld%s%s", sw, known ? ours : -1, s.count, '
+           'known ? "" : " - ", why, off[0] ? "a" : "b", off, s.wait[0] ? "; " : "", s.wait, static_cast<LONG>(s.writes), '
+           's.last[0] ? "; last: " : "", s.last);')
+    old_calls = pf_calls('\n' + old)
+    cases = [('the 0.23.74 PdSetState call (11 placeholders, 12 arguments) is found as a mismatch',
+              len(old_calls) == 1 and old_calls[0][2] == 11 and old_calls[0][3] == 12),
+             ('helpers: "%%" takes none, "%*d" two, "%08lx %s" two, "%.*s" two',
+              (pf_needed('100%%'), pf_needed('%*d'), pf_needed('%08lx %s'), pf_needed('%.*s')) == (0, 2, 2, 2)),
+             ('TruMenu_Pda.cpp: every Out / Log with a literal format has as many arguments as placeholders (%d calls, '
+              '%d differ%s)' % (len(calls), len(bad), ''.join('; line %d %s %d / %d' % b[:4] for b in bad[:4])),
+              len(calls) >= 25 and not bad)]
+    good = True
+    for name, ok in cases:
+        print('pdaformat: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    others = [f for f in sorted(os.listdir(folder)) if f.startswith('TruMenu') and f.endswith('.cpp') and
+              f != 'TruMenu_Pda.cpp']
+    for f in others:                                  # the other files: information only (their owners decide)
+        src = open(os.path.join(folder, f), encoding='utf-8', errors='replace').read()
+        fc = pf_calls(src)
+        fb = [c for c in fc if c[2] != c[3]]
+        print('pdaformat: info %-24s %5d calls, %d differ%s' % (f, len(fc), len(fb),
+              ''.join('; line %d %s %d / %d' % b[:4] for b in fb[:6])))
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5158,6 +5264,7 @@ def main():
                check_padsim(),                                                        # 0.23.72 / TruShadowPower 0.27.9
                check_padhold(),                                                       # 0.23.73 (PADH1)
                check_pdaunify(),                                                      # 0.23.74 (PD5)
+               check_pdaformat(),                                                     # 0.23.75 (PD5b)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

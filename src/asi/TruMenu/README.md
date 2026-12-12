@@ -2977,6 +2977,29 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.75 - PD5b: module Pda - the crash after `pda.unify 1` fixed (2026-12-12)
+
+Built on 0.23.74 (workspace `docs\Befund-PD5-1212.md` section PD5b). Live 2026-12-12 (DLC 2 goo room, `pda.basepda 1`,
+`pda.unify 1`): the four words were written and logged, then the game ended with an access violation reading address 4
+inside TruMenu (CRT string length of a `%s`, read from the crash dump with cdb). Cause: the state text of the switch
+(`PdSetState`, used by the switch's answer, `pda.unifystate` and the bar row) had **11 placeholders for 12 arguments** -
+the `%s` of the waiting reason was missing, so `%ld` took that text's address and the next `%s` took the write count (4
+after the four writes) as a pointer.
+
+* The format has its 12th placeholder again; nothing else of the module changed (words, checks, writes, log lines).
+* Guard: every state text goes through `PdSetStateSafe` (structured exception handling) - a fault inside the formatting
+  gives `state text failed (exception caught, see TruMenu.log)` and one log line per start
+  (`[PDA] unify (PD5b): the state text of pda.unify faulted and was caught ...`) instead of ending the game.
+* Model check `pdaformat` in `tools/trumenu_quick_check.py`: counts the printf placeholders against the arguments of
+  every `Out` / `Log` call with a literal format in `TruMenu_Pda.cpp` (26 calls, 0 differ; it reports the 0.23.74 call as
+  11 / 12) and lists the other files for information.
+
+### TO TEST 0.23.75
+
+| # | Test (workspace `docs\Testliste-PD5-1212.md`) | expected |
+|---|---|---|
+| PD5b P1 | as PD5 P1: `dlc2_goo_room`, `menu pda.basepda 1`, `menu pda.unify 1` | the 4 `written` lines, then `[PDA] unify (PD5): pda.unify 1 (was 0), [PDA] Unify=1 - on; words ours 4 of 4; ours wanted (DLC 2 with the base PDA); writes 4; last: wrote 4 of 4 words ...`, the game runs on; then PD5 P1 - P3 |
+
 ## 0.23.74 - PD5: module Pda - one PDA menu, DLC 2's journal row opens the objectives / tips (2026-12-12)
 
 Built on 0.23.73 (workspace `docs\Befund-PD5-1212.md`; design `docs\Befund-PD1-1012.md` section 3 "V1", owner
