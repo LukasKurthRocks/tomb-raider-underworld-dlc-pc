@@ -914,11 +914,15 @@ const StSticky kStSticky[] = {
 enum { kSgScene, kSgTrig10026, kSgTrig10516, kSgPower, kSgPowerOff, kSgVisits, kSgCount, kSgScene11868, kSgN };
 enum { kGateRun = 0, kGateDone = 1, kGateNoVisit = 2 };
 // one sticky through the core's sticky.get ("sticky 0:9611 key 5968 = int 1 (index 26)"); false = no entry / no store
-bool StStickyRead(int which, LONG *v) {
+// (0.23.76: why = sticky.get's answer then, e.g. "... no entry ..." or "disabled: pre-check failed (...)")
+bool StStickyRead(int which, LONG *v, char *why = nullptr, size_t wn = 0) {
     const StSticky &s = kStSticky[which];
     char arg[32], o[240];
     Out(arg, sizeof(arg), "%lu %u", s.owner, static_cast<unsigned>(s.key));
-    if (!ItemRunNow("sticky.get", arg, o, sizeof(o))) return false;
+    if (!ItemRunNow("sticky.get", arg, o, sizeof(o))) {
+        if (why && wn) Out(why, wn, "%s", o);
+        return false;
+    }
     const char *eq = strstr(o, " = ");
     const char *val = eq ? strchr(eq + 3, ' ') : nullptr;    // after the type word
     if (!val) return false;
@@ -1071,7 +1075,8 @@ void StGateTrigNote(long id, char *note, size_t nn) {
 // is open (gameTick and pollTick: the menu may pause the world); the render thread only reads those numbers.
 static_assert(kSgN == static_cast<int>(sizeof(kStSticky) / sizeof(kStSticky[0])), "kStSticky and the kSg enum differ");
 const DWORD kStAllowMs = 500;
-struct StAllow { volatile LONG read, have, value; };   // read 0 = not read yet; have 0 = no sticky entry
+// read 0 = not read yet; have 1 = read, 0 = no sticky entry, -1 = sticky.get refused (its byte checks failed)
+struct StAllow { volatile LONG read, have, value; };
 StAllow g_stAllow[kSgN];
 volatile LONG g_stAllowLevel = 0, g_stAllowPart = 0, g_stAllowCine = 0;   // in a level, Lara in DLC 2, a scene plays
 DWORD g_stAllowAt = 0;                       // game thread only
@@ -1106,9 +1111,10 @@ void StAllowRefresh(DWORD now, bool force) {
     for (int k = 0; k < kSgN; ++k) {
         if (kStSticky[k].key != kStSceneKey) continue;
         LONG v = 0;
-        const bool have = level && StStickyRead(k, &v);
+        char w[240] = "";
+        const bool have = level && StStickyRead(k, &v, w, sizeof(w));
         InterlockedExchange(&g_stAllow[k].value, have ? v : 0);
-        InterlockedExchange(&g_stAllow[k].have, have ? 1 : 0);
+        InterlockedExchange(&g_stAllow[k].have, have ? 1 : !level || strstr(w, "no entry") ? 0 : -1);
         InterlockedExchange(&g_stAllow[k].read, 1);
     }
 }
@@ -1120,6 +1126,7 @@ void StAllowWhy(int k, char *why, size_t wn) {
     if (!a.read) return;                     // not read yet: the runner decides
     if (!g_stAllowLevel) { Out(why, wn, "needs a level"); return; }
     if (!g_stAllowPart) { Out(why, wn, "scene %lu is DLC 2 - Lara is not in DLC 2 (not in the loaded part)", id); return; }
+    if (a.have < 0) { Out(why, wn, "sticky.get refused (its byte checks failed - menu get sticky.get)"); return; }
     if (!a.have) {
         Out(why, wn, "sticky %lu:%u has no entry in this save (the scene's script has not used it yet)", id,
             static_cast<unsigned>(kStSceneKey));
@@ -1143,6 +1150,7 @@ bool StRowView(const char *id, const char *arg, bool de, char *label, size_t ln,
     char v[40];
     if (!a.read || !g_stAllowLevel) Out(v, sizeof(v), "%s", de ? "nicht gelesen" : "not read");
     else if (!g_stAllowPart) Out(v, sizeof(v), "%s", de ? "nicht in DLC 2" : "not in DLC 2");
+    else if (a.have < 0) Out(v, sizeof(v), "%s", de ? "sticky.get gesperrt" : "sticky.get off");
     else if (!a.have) Out(v, sizeof(v), "%s", de ? "kein Eintrag" : "no entry");
     else Out(v, sizeof(v), "%s %ld", de ? "gespielt" : "played", static_cast<LONG>(a.value));
     Out(label, ln, de ? "Szene %lu wieder erlauben (%s)" : "Allow scene %lu again (%s)", sid, v);
@@ -1164,7 +1172,13 @@ bool RunStAllow(const char *arg, char *o, size_t n) {
     if (!StLaraInDlc2()) { Out(o, n, "refused: scene %ld is DLC 2 - Lara is not in DLC 2 (not in the loaded part)", id); return false; }
     if (CinematicNow()) { Out(o, n, "refused: a scene plays now - story.allow %ld after it", id); return false; }
     LONG was = 0;
-    if (!StStickyRead(k, &was)) {
+    char w[240] = "";
+    if (!StStickyRead(k, &was, w, sizeof(w))) {
+        if (!strstr(w, "no entry")) {
+            Out(o, n, "refused: sticky.get %ld %u: %.180s", id, static_cast<unsigned>(kStSceneKey),
+                w[0] ? w : "answer not readable");
+            return false;
+        }
         Out(o, n, "refused: sticky %ld:%u has no entry in this save (the scene's script has not used it yet)", id,
             static_cast<unsigned>(kStSceneKey));
         return false;
