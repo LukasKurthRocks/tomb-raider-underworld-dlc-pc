@@ -2810,7 +2810,14 @@ pickup logic and no hint; the missing texture is open 🔶 (gear models are othe
 **PadHook chain** ✅ live: the import slot is rewritten to KERNEL32 ~0.44 s after start, so every plugin hooks the pointer late
 and the order is timing-dependent. TruMenu 0.21.2 runs queued items in PadHook only when the return address is in tru.exe;
 TruShadowPower 0.19 uses TruMenu's export `TruMenuPadBlock(pad)` (low word withheld buttons, bits 16..18 menu / ring / quick
-bar). Quick bar: View + Start within 250 ms. In front-end menus PadHook may not be called (TruMenu falls back to Present
+bar). **Simulated buttons (TruMenu 0.23.72 / TruShadowPower 0.27.9, TMF1 PADSP1)** ✅ live cause: 2026-12-12 05:20:40 /
+05:20:41 TruShadowPower hooked the pointer first (previous = XInputGetState), TruMenu then took it over (`0.19 pad chain:
+pad pointer now 0x62c1b090 (TruMenu.asi) - left in place`) = game -> TruMenu -> TruShadowPower -> XInputGetState; TruMenu's
+`PadHook` calls its mixer `g_padMix` only after `g_padOriginal` returned, so `pad.press LB+RB` reached the game (`polls 62
+(game 62)`) but not TruShadowPower's own meter (box `requests -`). Fix without a re-wrap: export `TruMenuPadSim(pad)` = the
+buttons the simulation added to TruMenu's last poll of that pad (`g_lastMix`), ORed into TruShadowPower's `GameButtons`
+minus `TruMenuPadBlock` (one poll late in this order, the same poll in the other) - model `padsim` in
+`tools/trumenu_quick_check.py` ✅, live ⬜ (Testliste TMF1 T3). Quick bar: View + Start within 250 ms. In front-end menus PadHook may not be called (TruMenu falls back to Present
 and cannot block buttons: X reaches the game in the mission menu, live 07.11.) ⬜.
 Sources: `Befund-Padkette-StartView-0711.md`, `Befund-TruShadowPower-017-0611.md`, [TruMenu README](../src/asi/TruMenu/README.md).
 

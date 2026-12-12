@@ -74,7 +74,9 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.71 (build TMF1 2026-12-12, puzzle.pullout / \"Pull the door out\": a link "
+const char *const kVersion = "TruMenu 0.23.72 (build TMF1 2026-12-12, export TruMenuPadSim: the buttons of pad.press / "
+    "pad.seq for plugins that read the pad themselves (TruShadowPower 0.27.9 meter); before: "
+    "0.23.71 TMF1, puzzle.pullout / \"Pull the door out\": a link "
     "whose object check waits for its own \"joint range left\" node is no lock (4526); before: "
     "0.23.70 TMF1, camera path FOV keys accept TruDataGuard's jump "
     "at the camera data getter 0x54df80 (third form, as TruShadowPower 0.26); before: "

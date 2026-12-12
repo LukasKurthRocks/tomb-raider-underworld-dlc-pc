@@ -148,6 +148,10 @@
 // test, its window procedure handles no activation message). Shift keeps sh_held's own window test. New export
 // TruShadowPowerExeMeter() = 1 while this plugin mirrors the exe's S' (TruShadowCombat 0.6.23: condition 538 on the
 // chain exe reads meter flag 8 only then, else the PC test).
+// 0.27.9 (2026-12-12, project doc Befund-TMF1-1212.md part 3): TruMenu's simulated buttons (pad.press / pad.seq) count
+// for the power: TruMenu's PadHook mixes them in only after the hook below it (this one) returned, so with the live
+// order game -> TruMenu -> this plugin -> XInputGetState they were never seen; TruMenu 0.23.72 exports TruMenuPadSim,
+// GameButtons ORs it in (minus TruMenuPadBlock), one line per simulated press / release. Section "0.27.9" above PadHook.
 //
 // 0.27.4 (2026-12-10, project doc Befund-PLG1-1012.md, KET1 L11): [Camera] DoppelgangerSettings and the camera trace
 // accept an upstream exe's jump at the section lookup tru+0x14df80 (chain B289 and later: bound test id < 0x8000, then
@@ -1061,19 +1065,45 @@ LONG g_withheldBursts = 0, g_withheldPolls = 0;
 DWORD g_withheldTick = 0;
 const LONG kWithheldBurstLog = 64;          // bursts logged at LogLevel 1, later ones at 2
 
+// ---- 0.27.9 (TMF1 PADSP1, project doc Befund-TMF1-1212.md part 3): TruMenu's simulated buttons ----
+// Live 2026-12-12 05:21 (dlc2_goo_room, doppelganger 1, Infinite 1): `pad.press LB+RB 2000` reached the game (TruMenu
+// "polls 62 (game 62)") but the meter showed "requests -". The chain was game -> TruMenu -> this plugin ->
+// XInputGetState ("0.19 pad chain: pad pointer now ... (TruMenu.asi) - left in place"); TruMenu's PadHook mixes its
+// simulation into the state only after the call of the hook below it returns, so this hook never saw the buttons.
+// No re-wrap (0.19 rule): TruMenu 0.23.72 exports TruMenuPadSim(pad) = the buttons its simulation added to its last
+// poll of that pad; they count like real ones (minus what TruMenu keeps from the game, TruMenuPadBlock). One poll late
+// when TruMenu is outside (its last poll), the same poll when it is inside (then they are in `state` already).
+typedef DWORD(__cdecl *PadSimFn)(DWORD pad);
+volatile PadSimFn g_padSim = nullptr;       // TruMenu.asi's TruMenuPadSim (null = not loaded / older than 0.23.72)
+WORD g_simHeld[4] = {0, 0, 0, 0};           // per pad: the simulated buttons that counted in the last poll
+DWORD g_simTick[4] = {0, 0, 0, 0};
+LONG g_simPolls[4] = {0, 0, 0, 0}, g_simPresses = 0;
+const LONG kSimLog = 64;                    // presses logged at LogLevel 1, later ones at 2
+
+WORD SimButtons(DWORD index) {
+    PadSimFn fn = g_padSim;
+    return fn ? static_cast<WORD>(fn(index) & g_buttons) : 0;
+}
+
 // buttons of g_buttons the game got in this poll, minus the withheld ones. `state` is the pad after every hook inside
 // this one (masked if TruMenu is inside, raw if TruMenu is outside); 0.19: TruMenuPadBlock names what TruMenu keeps
 // from the game right now, so the game's view is `state` minus that mask in either order. The pad's own view is a
 // second read of the real XInputGetState, compared only when both carry the same packet number (the same controller
 // state - TruMenu keeps the packet number when it masks or neutralises); it is needed when TruMenu is inside this
-// plugin (a neutral pad hides which buttons are held).
-WORD GameButtons(DWORD index, DWORD result, const PadState *state) {
+// plugin (a neutral pad hides which buttons are held). 0.27.9: plus TruMenu's simulated buttons (`*sim` = those that
+// counted), not subject to the withheld rule (the real pad does not hold them).
+WORD GameButtons(DWORD index, DWORD result, const PadState *state, WORD *sim) {
+    *sim = 0;
     if (result != ERROR_SUCCESS || !state) {
         g_withheld[index] = 0;
         return 0;
     }
     WORD seen = static_cast<WORD>(state->wButtons & g_buttons);
-    if (!g_menuInputOk) return seen;
+    const WORD simulated = SimButtons(index);   // 0.27.9
+    if (!g_menuInputOk) {
+        *sim = simulated;
+        return static_cast<WORD>(seen | simulated);
+    }
     PadBlockFn padBlock = g_padBlock;
     WORD block = padBlock ? static_cast<WORD>(padBlock(index) & g_buttons) : 0;   // 0.19: TruMenu keeps these
     WORD game = static_cast<WORD>(seen & ~block);
@@ -1085,7 +1115,32 @@ WORD GameButtons(DWORD index, DWORD result, const PadState *state) {
     } else {
         g_withheld[index] = static_cast<WORD>(g_withheld[index] | (seen & block));   // other packet: only add
     }
-    return static_cast<WORD>(game & ~g_withheld[index]);
+    *sim = static_cast<WORD>(simulated & ~block);
+    return static_cast<WORD>((game & ~g_withheld[index]) | *sim);
+}
+
+// 0.27.9: one line when simulated buttons start to count on a pad, one when they stop (never per frame)
+void SimLog(DWORD index, WORD sim) {
+    const WORD before = g_simHeld[index];
+    g_simHeld[index] = sim;
+    if (sim && before) ++g_simPolls[index];
+    if (sim == before) return;
+    const LONG n = g_simPresses;
+    if (sim && !before) {
+        g_simTick[index] = GetTickCount();
+        g_simPolls[index] = 1;
+        const LONG press = ++g_simPresses;
+        if (press <= kSimLog || g_logLevel >= 2)
+            Log(press <= kSimLog ? 1 : 2, "0.27.9 pad %lu: buttons 0x%04x held (simulated, TruMenu's TruMenuPadSim) - they "
+                "count for the power (power %s, meter %.1f; press %ld%s)", index, sim, (g_meter.flags & 1) ? "on" : "off",
+                g_meter.value, press, press == kSimLog ? ", later presses at LogLevel 2" : "");
+        return;
+    }
+    if (sim) return;                        // the set changed while held (pad.seq): no line
+    if (n <= kSimLog || g_logLevel >= 2)
+        Log(n <= kSimLog ? 1 : 2, "0.27.9 pad %lu: simulated buttons 0x%04x released after %lu ms (%ld polls; power %s, "
+            "meter %.1f)", index, before, GetTickCount() - g_simTick[index], g_simPolls[index],
+            (g_meter.flags & 1) ? "on" : "off", g_meter.value);
 }
 
 // one line when a suppression burst starts, one when every withheld button is released (never per frame)
@@ -1134,9 +1189,10 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         g_padRy = state->sThumbRY;
         g_padButtons = state->wButtons;
     }
-    WORD before = g_lastButtons[index];
-    g_lastButtons[index] = GameButtons(index, result, state);     // 0.17: as the game gets them (0.16: state only)
+    WORD before = g_lastButtons[index], sim = 0;
+    g_lastButtons[index] = GameButtons(index, result, state, &sim);   // 0.17: as the game gets them (0.16: state only)
     WithheldLog();
+    SimLog(index, sim);                         // 0.27.9: TruMenu's simulated buttons
     if (g_lastButtons[index] != before)
         Log(3, "pad %lu buttons 0x%04x (was 0x%04x)", index, g_lastButtons[index], before);
     DWORD clock = *kGameClock;
@@ -1209,6 +1265,27 @@ void ResolvePadBlock(DWORD hookedTick) {
            "until released, whatever the order of the pad hooks (no re-wrap)", reinterpret_cast<DWORD>(fn));
 }
 
+// 0.27.9: TruMenu.asi's export TruMenuPadSim (independent of [ShadowPower] MenuInput). TruMenu not loaded = nothing (no
+// line); loaded without the export (older than 0.23.72) = one line, simulated buttons then count only when TruMenu sits
+// inside this plugin.
+void ResolvePadSim() {
+    static bool done = false;
+    if (done || g_padSim) return;
+    HMODULE menu = GetModuleHandleA("TruMenu.asi");
+    if (!menu) return;
+    done = true;
+    PadSimFn fn = reinterpret_cast<PadSimFn>(GetProcAddress(menu, "TruMenuPadSim"));
+    if (!fn) {
+        Log(1, "0.27.9 simulated buttons: TruMenu.asi has no TruMenuPadSim export (older than 0.23.72) - pad.press / pad.seq "
+               "reach the power only when TruMenu sits inside this plugin's pad hook");
+        return;
+    }
+    g_padSim = fn;
+    Log(1, "0.27.9 simulated buttons: TruMenu.asi's TruMenuPadSim at 0x%08lx - pad.press / pad.seq buttons count for the "
+           "power whatever the order of the pad hooks (line 'buttons ... held (simulated ...)' per press)",
+        reinterpret_cast<DWORD>(fn));
+}
+
 DWORD WINAPI HookThread(LPVOID) {
     volatile LONG *slot = reinterpret_cast<volatile LONG *>(kPadPointer);
     bool hookedOnce = false;
@@ -1216,6 +1293,7 @@ DWORD WINAPI HookThread(LPVOID) {
     LONG lastForeign = 0;                       // last foreign owner logged
     for (int waited = 0; !g_stop; ++waited) {
         ResolvePadBlock(hookedTick);            // 0.19
+        ResolvePadSim();                        // 0.27.9
         if (!g_realXInput) {                    // resolve the real one for the re-entry guard
             const char *dlls[] = {"xinput1_3.dll", "xinput9_1_0.dll", "xinput1_4.dll"};
             for (int d = 0; d < 3 && !g_realXInput; ++d) {
@@ -5905,7 +5983,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.8 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.9 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
@@ -6064,9 +6142,9 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.8 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.9 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
-           "withheld buttons ignored until released), "
+           "withheld buttons ignored until released; 0.27.9: TruMenu's simulated buttons through TruMenuPadSim), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "
            "conditions 1046 / 1047 / 1048-1056 / 2401, states 243 / 245 / 1018 / 2102, activities 1009 / 1039, shadow look = TU player events of start / stop, "
            "adrenaline look = meter flag 0x40 / camera mode 0x34, look screen effect report / switch, GlobalParams[7], "

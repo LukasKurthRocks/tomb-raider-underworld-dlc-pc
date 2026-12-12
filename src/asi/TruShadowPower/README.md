@@ -43,6 +43,38 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.9: TruMenu's simulated buttons reach the meter (TMF1 PADSP1, 2026-12-12)
+
+Built into the workspace (`local_results\tmf1_1212\build`), not installed, not played; workspace
+`docs\Befund-TMF1-1212.md` part 3. Why (live 2026-12-12 05:21 - 05:22, `dlc2_goo_room`, doppelganger 1, `[Meter]
+Infinite=1`, `Buttons=768`): `menu pad.press LB+RB 600` / `2000` - TruMenu.log `[Pad] simulated LB+RB: ... polls 20 (game
+20)` (the game read it), but TruMenu's power box said `requests -`, power off, no button line here. This log of the same
+run: `pad pointer 0x00a02b8c hooked (previous ..., XInputGetState)` 05:20:40, then `0.19 pad chain: pad pointer now
+0x62c1b090 (TruMenu.asi) - left in place` 05:20:41 - the order was game -> TruMenu -> this plugin -> XInputGetState, and
+TruMenu's `PadHook` calls its mixer `g_padMix` only after the hook below it returned. This plugin's own meter (our exe:
+`0.27.7 exe pad: no exe meter S' - this plugin's own meter reads the buttons`) reads `state` inside its hook, before the
+mix.
+
+Fix (no re-wrap, the 0.19 rule stays): TruMenu 0.23.72 exports `DWORD TruMenuPadSim(DWORD pad)` = the buttons its
+simulation (`pad.press`, `pad.seq`, `pad.stick ... +A`) added to its last poll of that pad (real buttons not counted; 0
+for pad > 3 or module Pad off). The hook thread resolves it (independent of `MenuInput`); `GameButtons` ORs it into the
+game's view minus `TruMenuPadBlock` (the menu / ring / bar keep them from the game, so not from the power either), not
+subject to the withheld rule. TruMenu outside = one poll late, inside = the same poll (then the buttons are in `state`
+already). Why here and not in TruMenu: only this plugin knows where its meter reads; TruMenu cannot put its buttons into
+a state it hands down to a hook it calls without wrapping that hook again (the re-wrap 0.19 removed).
+
+Lines: start `0.27.9 simulated buttons: TruMenu.asi's TruMenuPadSim at 0x... - pad.press / pad.seq buttons count for the
+power whatever the order of the pad hooks`; per press `0.27.9 pad 0: buttons 0x0300 held (simulated, TruMenu's
+TruMenuPadSim) - they count for the power (power off, meter 1000.0; press 1)` and `... simulated buttons 0x0300 released
+after 2016 ms (62 polls; power on, ...)` (64 presses at LogLevel 1, later ones at 2). TruMenu missing: nothing, no line;
+TruMenu older than 0.23.72: one line, behaviour as 0.27.8. Model check `padsim` in `tools/trumenu_quick_check.py`.
+
+| # | TO TEST TMF1 (TruShadowPower 0.27.9 + TruMenu 0.23.72; workspace `docs\Testliste-TMF1-1212.md` T3) | expected log line |
+|---|---|---|
+| T1 | start | `0.27.9 simulated buttons: TruMenu.asi's TruMenuPadSim at 0x...` |
+| T2 | `dlc2_goo_room`, `ai.kill all`, `power.box 1`, `menu pad.press LB+RB 2000` | `0.27.9 pad 0: buttons 0x0300 held (simulated ...)`; power box `requests` set, power on; `... released after ~2000 ms` |
+| T3 | without TruMenu.asi | no 0.27.9 line, real LB / RB as before |
+
 ## 0.27.8: the pad path without the window gate, export TruShadowPowerExeMeter (CHF1, 2026-12-10)
 
 Offline build `local_results\chf1_1012\build` in the workspace, not installed, not played. Why (proof run B3, chain

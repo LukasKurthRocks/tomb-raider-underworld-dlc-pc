@@ -2080,6 +2080,8 @@ Report `docs\Befund-TruMenu-0211-0711.md`; byte checks `work\asi\menu0211\preche
   "Physik-Koerper", "Lebensleiste"; the long menu's page AI has the same three groups as collapsible sections.
 * **Export `TruMenuPadBlock(DWORD pad)`**: the buttons TruMenu keeps from the game right now (0xFFFF = neutral pad; bar
   open: D-pad / LB / RB) plus bits 16 / 17 / 18 = menu / ring / bar open - for plugins that read the pad themselves.
+  0.23.72: **Export `TruMenuPadSim(DWORD pad)`** = the buttons TruMenu's pad simulation added to its last poll of that
+  pad (TruShadowPower 0.27.9 counts them; section "0.23.72").
   The pad import filter: while the pad pointer is still empty a rewritten import slot `0x83e08c` is logged with the
   module that wrote it (`pad: import slot ... was rewritten ...`, diagnosis only).
 
@@ -2973,6 +2975,27 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.72 - TMF1: export TruMenuPadSim - simulated buttons for TruShadowPower's meter (2026-12-12)
+
+Built on 0.23.71 (workspace `docs\Befund-TMF1-1212.md` part 3, live cause `docs\Befund-TRL1-1212.md` M10). Live
+2026-12-12 05:21 `pad.press LB+RB 2000` reached the game (`polls 62 (game 62)`) but TruShadowPower's own meter saw
+nothing (`requests -`): with the order game -> TruMenu -> TruShadowPower -> XInputGetState TruShadowPower reads the
+state inside its hook, and `PadHook` mixes the simulation in only after that call returns (module Pad, `g_padMix`).
+
+* **Export `DWORD TruMenuPadSim(DWORD pad)`** (`TruMenu_Pad.cpp`): the buttons the simulation added to TruMenu's last
+  poll of that pad (`g_lastMix`: pad.press / pad.seq / pad.stick +A / game.mainmenu's B; buttons the real pad holds are
+  not counted). Any thread, no lock; pad > 3 or module Pad off (`g_padMix` null) = 0. TruShadowPower 0.27.9 ORs it into
+  its game view (minus `TruMenuPadBlock`). No change of the pad chain, no re-wrap.
+* Model check `padsim` in `tools/trumenu_quick_check.py` (both orders, with / without the export, menu opening mid-press).
+* `[Modules] Pad=0`: the export answers 0, TruShadowPower counts real buttons only (as before); TruShadowPower missing:
+  nothing reads it.
+
+### TO TEST 0.23.72
+
+| # | Test (workspace `docs\Testliste-TMF1-1212.md` T3) | expected |
+|---|---|---|
+| TMF1 T3 | `dlc2_goo_room`, `ai.kill all`, `power.box 1`, `menu pad.press LB+RB 2000` | TruShadowPower.log `0.27.9 pad 0: buttons 0x0300 held (simulated ...)`, power box `requests` set, `[Power]` power on |
 
 ## 0.23.71 - TMF1: "Pull the door out" takes the pull-out door 4526 (2026-12-12)
 

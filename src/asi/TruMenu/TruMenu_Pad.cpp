@@ -2142,6 +2142,17 @@ TmRegistrar g_padRegistrar(kPadModule);
 
 }  // namespace trumenu
 
+// 0.23.72 (TMF1, PADSP1; live 12.12. 05:21: pad.press LB+RB reached the game, TruShadowPower's meter saw nothing): the
+// buttons TruMenu's simulation (pad.press / pad.seq / pad.stick +A / game.mainmenu's B) added to its last poll of this
+// pad - for plugins that read the pad themselves. PadHook mixes them in after the call of the hook below it, so a plugin
+// TruMenu wraps (game -> TruMenu -> TruShadowPower -> XInputGetState, live order) never sees them in its state; it ORs
+// these in instead (one poll late when TruMenu is outside, the same poll when it is inside). Buttons the real pad holds
+// are not counted (they are in the state anyway). Any thread, no lock, never blocks; pad 0..3, else 0; module Pad off = 0.
+extern "C" __declspec(dllexport) DWORD __cdecl TruMenuPadSim(DWORD pad) {
+    if (pad > 3 || !trumenu::g_padMix) return 0;
+    return trumenu::g_lastMix[pad];
+}
+
 // 0.23.20 (TL1, TruLink 0.5.6): the status for other plugins. Any thread, never blocks (a few guarded reads).
 // TruMenuGameStatus: the game.status line into out; 1 = ok, -2 = module Pad off (out names it), -1 = bad arguments.
 extern "C" __declspec(dllexport) int __cdecl TruMenuGameStatus(char *out, int size) {

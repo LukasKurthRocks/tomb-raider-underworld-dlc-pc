@@ -30,6 +30,8 @@ unitgo (the shortcut step expansion), favrecent (page 0, QbRecentAdd, [Quick] Re
   padblock  TruShadowPower 0.19 GameButtons with TruMenuPadBlock, the plugin inside and outside TruMenu: quick bar
             LB / RB taps, RB held through the bar close, RB pressed in the long menu (neutral pad) and held through
             its close - never counted; plain RB before / after - counted.
+2026-12-12 TruMenu 0.23.72 / TruShadowPower 0.27.9 add padsim (TMF1 PADSP1): pad.press LB+RB with the real pad idle in
+            both hook orders, with and without the export TruMenuPadSim, and with the long menu opening mid-press.
 2026-11-07 TruMenu 0.21.3 extends chord (X / Y owned by the open bar, passed while closed, one held at the close kept until
 released) and adds four (docs/Befund-TruMenu-0213-0711.md):
   xyfav     Y = QbFavPin / FavSet: pin / unpin toggled by item id (two rows of one item, 500 random presses: never twice;
@@ -1824,6 +1826,47 @@ def check_padblock():
     print('padblock: TruShadowPower 0.19 with TruMenuPadBlock inside and outside TruMenu - bar LB / RB, RB through the '
           'bar / menu close never counted, plain RB counted; without the export only the outside order works  %s'
           % ('ok' if good else 'FAIL'))
+    return good
+
+
+def padsim_run(inside, use_sim, polls=20, menu_at=None):
+    """TruMenu 0.23.72 / TruShadowPower 0.27.9 (TMF1 PADSP1): pad.press LB+RB for `polls` polls, the real pad idle.
+    TruMenu's PadMix adds the buttons after the call of the hook below it; TruMenuPadSim = what it added to its last poll
+    (g_lastMix). inside = TruShadowPower inside TruMenu (live order 2026-12-12: game -> TruMenu -> TruShadowPower):
+    TruShadowPower sees the raw pad and TruMenu's previous poll; outside: the mixed state and this poll. menu_at = the
+    poll where the long menu opens (TruMenu ends the press, TruMenuPadBlock = 0xFFFF). Returns the polls the power counted."""
+    last_mix, withheld, counted, menu = 0, 0, 0, False
+    for k in range(polls + 2):
+        if menu_at is not None and k == menu_at: menu = True
+        add = (P_LB | P_RB) if k < polls and not menu else 0
+        block = 0xFFFF if menu else 0
+        if inside:
+            seen, sim = 0, last_mix               # raw pad; the export answers TruMenu's last poll
+            last_mix = add
+        else:
+            last_mix = add
+            seen, sim = add & ~block, last_mix    # TruMenu inside: the state carries its mix already
+        eff, withheld = game_buttons(withheld, seen, block, 0)
+        if use_sim: eff |= sim & (P_LB | P_RB) & ~block
+        counted += 1 if eff else 0
+    return counted
+
+
+def check_padsim():
+    cases = [('live order (TruShadowPower inside TruMenu), no export: the power sees nothing (TRL1 12.12. "requests -")',
+              padsim_run(True, False) == 0),
+             ('live order with TruMenuPadSim: counted for every poll of the press, one poll late (20 of 20)',
+              padsim_run(True, True) == 20),
+             ('TruMenu inside TruShadowPower: counted the same poll with or without the export',
+              padsim_run(False, True) == 20 and padsim_run(False, False) == 20),
+             ('long menu opens at poll 5: nothing counted after TruMenuPadBlock = 0xFFFF (live order)',
+              padsim_run(True, True, menu_at=5) <= 5),
+             ('TruMenu missing (export null): as 0.27.8 in both orders',
+              padsim_run(True, False) == 0 and padsim_run(False, False) == 20)]
+    good = True
+    for name, ok in cases:
+        print('padsim: %-110s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
     return good
 
 
@@ -4816,6 +4859,7 @@ def main():
                check_killpath(), check_sticky(), check_roomcheck(), check_unitgo(), check_favrecent(),   # 0.21.1: + six
                check_groups(),
                check_padchain(), check_padblock(),                                    # 0.21.2 / TruShadowPower 0.19
+               check_padsim(),                                                        # 0.23.72 / TruShadowPower 0.27.9
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5
