@@ -212,3 +212,5 @@ work/q84_tanks_1111/
 # (upstream convention), so that folder is not ignored.
 work/*
 !work/ws/
+# 2026-12-12 KON1: default work folder of scripts/windows/Invoke-TruConverter.ps1 (state.json, logs, later the build)
+scripts/windows/trudlcport-work/
