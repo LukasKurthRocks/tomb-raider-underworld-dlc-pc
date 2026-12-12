@@ -2943,6 +2943,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 | `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it (0.23.6: then B on the player-status screen up to the ring main menu); **Stick** (0.23.6, PAD2) = `pad.stick`, `pad.seq LS=` / `RS=`, the ring's selection in `pad.state` |
 | `TruMenu_Restart.cpp` | module **Restart** (0.23.55, RS3): sub-module **Direct** = `restart.now` (twice: saves copied, tru.exe again suspended with the same command line, this process ends with exit code 0x5253, the new one waits before WinMain), `restart.state`, `restart.backup` |
 | `TruMenu_Pda.cpp` | module **Pda** (0.23.74, PD5): sub-module **Unify** = `pda.unify` (DLC 2 with the base PDA: the main game's 7 rows, the journal row opens the objectives / tips 26427), **Controls** = `pda.unifyctl` (row 3 = controls 26428), `pda.unifystate`; words of g_pda 3347 in memory, default off |
+| `TruMenu_MachineRoom.cpp` | module **MachineRoom** (0.23.78, MRB1; DLC 2 `dlc2_machine_room`): sub-module **Rides** = `mr.noride` / `mr.norideall` (the camera switch of a game ride left out, its end vt 60 posted), **Hold** = `mr.cphold` / `mr.cpdrop` (a checkpoint inside an open puzzle step held through the core's gate K, `g_cpHoldAsk`, and set again after it), **Stages** = `mr.colstages` (unit 25393 f7 at the column's height), **Solve** = `mr.solve` / `mr.reset` / `mr.stop`, carry, camera (module Camera's `campath.spiral ... fade`) |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2979,6 +2980,68 @@ tools/trumenu_sources.py` lists the marker rows and tables. **Build lock**: `scr
 a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a lock older than `-LockStaleMinutes`
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
+
+## 0.23.78 - MRB1: module MachineRoom - rides never shown, checkpoint hold, stages at the column, Solve take (2026-12-13)
+
+Built on 0.23.77 (workspace `docs\Befund-MRB1-1212.md`, plans `docs\Befund-MRA1-1212.md` section 6 and
+`docs\Befund-COL1-1212.md` section 4). New module **MachineRoom** (`TruMenu_MachineRoom.cpp`, `[MachineRoom]`, item
+prefix `mr.`), bar page **Time / flow**, group **Machine room (DLC 2)** with the sub-groups **Solve (take)**, **Carry on
+the plate**, **Camera (Solve)** (page Chapters has no room: it keeps <= 64 rows with its biggest unit group open).
+
+* **`mr.noride 0|1`** (`NeverShowRides`, default 0; `mr.norideall` = every unit, `NeverShowAll`): a camera ride of the
+  game (3586 f7) is never shown. A 6-byte hook at gamebase **f52 / f53** (0x798060 / 0x798080, trampoline, placed on
+  the game thread only when a part needs it) leaves out the call with mode 8 when it comes from a running 3586
+  instance (+41 = 1) without an own vt 61; on the next game frame TruMenu posts **vt 60** (one DataValue 0, 0x575fb0 +
+  0x57b380) -> 3586 f5 -> state 2 -> f8; f8's mode-1 call of the same instance is left out as well, its **vt 64** (the
+  puzzle's end hook), control and HUD run. No +41 = 0 after 2 s: vt 65 (StopRevealForced). Lines `[Camera] ride <intro>
+  ... never shown: camera switch ... left out` and `... vt 60 posted after <ms> ms - end hook vt64 ran`; `mr.warplog`
+  (`WarpLog`, 1): `[Camera] warp after hidden ride ...` when Lara jumps > 300 u within 30 s.
+* **`mr.cphold 0|1`** (`CheckpointHold`, default 1; `mr.cpdrop` / `CheckpointDrop` = drop instead of setting again):
+  a puzzle step of the table (ride 10173 / 10178 / 10179, dispatcher 10175 / 10181 / 10183, column `idle_one` /
+  `idle_two` / `idle_three`, done after 13.0 / 21.5 / 23.0 s) opens when its ride starts hidden or skipped by
+  `cam.skiprides`; while one is open every checkpoint of `dlc2_machine_room` is held: the core's gate K
+  (`AsCheckpointSkip`) asks `g_cpHoldAsk` first and leaves `SAVE_SaveGame(0)` out (also 10487, the proximity
+  checkpoint 1.9 s after ride 10178). Step done (time over **and** all three links at the node) -> once
+  `INSTANCE_Post(checkpoint, 0x196, 1)` while Lara lives, in play, no cinematic (retry each second, 120 tries). A
+  restore (frame counter [0xe7f0ac] falls) drops open steps and the held checkpoint: a death inside the step = the
+  step again, after it = the column up. `g_cpHoldWant` also keeps the gate at 0x6a1e12 in.
+* **`mr.colstages 0|1`** (`ColumnStages`, default 1): the interior stage (unit script 25393 = stream unit entry +0xc8,
+  stickyint +192, its f7 = vt 28) follows the column at rest - `initial` 0, `idle_one` 1, `idle_two` 2, `idle_three` 3;
+  stage 4 (second visit) and other nodes are left alone; three calls that do not take -> one line, left alone.
+* **`mr.solve`** (cheat, `[Cheat] Experimental`; `save.backup mr_solve` first): the column from its rest node to
+  `idle_three` with entries 0 -> 1 -> 2, each only when all three links rest on initial / idle_one / idle_two (never
+  entry 2 at `idle_three` = h4x; at most three entries). **Carry** (`mr.carry`, default 1): Lara is put every game frame
+  on the top plate = the column's live **bone 1** z (`[inst+0x90] + 0x40`, translation z +0x38) + `PlateOffset`
+  (11672.85) + `ColumnCarryOffset` (7), x / y free within `ColumnCarryRadius`, flight on; at the start her height is
+  compared with the plate (fits = verified; off by 60 .. 400 = Lara-relative, loud line); landing when the column rests
+  at `idle_three` for 0.3 s: stage 3, Lara 2 above, flight off, 1 s fall watch (fall -> the column's own floor, bone 1
+  + `FloorOffset`). Abort (`mr.stop`, switch off, cinematic): while moving Lara onto the column's own floor. Then the
+  parts of `SolvePartsList` (`intro:entry`, each waits while its object moves), the h4x guard (`mr.guard`, `uber.hold
+  11688 block 2` while the column is up), checkpoint `SolveCheckpointId` (10204). `mr.placelara` (default 0) puts Lara
+  into the middle first. **Camera** (`mr.cam`, default 1): starts with the column's first movement - module Camera's
+  `campath.spiral lara ... look <z> around 11688 shake <amp> <hz> fade <s> [from <deg>]` + `campath.play 1 0 world`;
+  `mr.camcircle` = circle from above, else spiral up; `mr.camkeep` (1) = one path through the column's short rests,
+  0 = one third per stage; `mr.camback` = `photo.off` after the path. Every value has an item and a key (numbers as
+  rows "... (units)" that put the item into the command line).
+* **`mr.reset`** (Reset for next take): at `idle_three` entry 4 (a jump to `initial`) with Lara in flight over the
+  axis, then Lara onto the bottom plate in the middle, stage 0, flight off; at `initial` only Lara into the middle.
+* **`mr.state`**: steps, held checkpoint, column nodes, bone 1 / plate / Lara, stage, carry, solve / reset phase.
+* **`campath.spiral ... fade <s> [from <deg>]`** (module Camera): the shake fades out linearly over the last s seconds;
+  `from` = a fixed start bearing around the centre.
+* Core: `g_cpHoldAsk` / `g_cpHoldWant` (TruMenu_Module.h) in `AsCheckpointSkip` / `AsCheckpointGateWanted`; `t_value`
+  20480 -> 24576 (settings.show with the 48 new keys).
+* Checks: 15 byte checks `kMrChecks` (ours and stage 48: 0 differ); `tools/trumenu_quick_check.py` case `mrb1`;
+  `tools/trumenu_ini_check.py` KOPTS_CHANGES 0.23.78.
+
+### TO TEST 0.23.78
+
+| # | Test (workspace `docs\Befund-MRB1-1212.md` section 7) | expected |
+|---|---|---|
+| MRB1 T1 | start line | `0.23.78 module MachineRoom: 15 byte checks ok; ...` |
+| MRB1 T2 | machine room, `menu mr.noride 1`, first weight switch and the cobra | no ride in the picture, `[Camera] ride ... never shown`, `[MachineRoom] step 1 open`, `checkpoint 11697 held`, then `step 1 done` and `checkpoint 11697 set again ... taken` |
+| MRB1 T3 | death inside / after the step | inside: the step again (cobra not solved, column initial); after: column up |
+| MRB1 T4 | `menu mr.solve` standing in the middle | 0 -> 1 -> 2, Lara on the plate (`carry` lines dz small), camera, landing, parts, checkpoint 10204 |
+| MRB1 T5 | `menu mr.reset`, then `mr.camcircle 1`, `mr.solve` | column down, Lara in the middle; second take with the circle |
 
 ## 0.23.77 - CAM6: skip the game's camera rides, spiral path around a moving target, shake (2026-12-12)
 

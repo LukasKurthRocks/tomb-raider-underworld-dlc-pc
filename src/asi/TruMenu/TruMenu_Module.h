@@ -425,5 +425,11 @@ bool TmUnitShift(const char *unit, float *shift);   // a loaded unit's current s
 void TmGameFile(const char *file, char *o, size_t n);   // a file next to tru.exe
 DWORD TmIntroInst(LONG intro);                // the first instance with that intro id (0 = none); walks the list
 bool TmLevelChange(char *why, size_t n);      // a level change is pending (LevelChangePending)
+// 0.23.78 (MRB1): module MachineRoom's checkpoint hold. The core's gate K (AsCheckpointSkip: the checkpoint handler,
+// right before its SAVE_SaveGame(0) at 0x6a1e12) asks g_cpHoldAsk(record unit, checkpoint id) first while g_cpHoldWant
+// is 1: true = no snapshot now (the module posts the checkpoint again later, INSTANCE_Post 0x196). g_cpHoldWant also
+// keeps the gate at 0x6a1e12 in (B7GuardTick). Game thread. Set by module MachineRoom (nullptr / 0 = no module).
+extern bool (*g_cpHoldAsk)(const char *unit, DWORD cp);
+extern volatile LONG g_cpHoldWant;
 
 }  // namespace trumenu

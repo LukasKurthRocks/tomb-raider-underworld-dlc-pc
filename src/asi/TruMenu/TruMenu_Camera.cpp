@@ -28,7 +28,8 @@
 //   Path - own camera paths on the photo mode's FreeCamera: campath.key / list / del / clear / save / load / play / stop /
 //          orbit, [CamPath] Log / EaseMs (section "sub-module Path" below). 0.23.77 (CAM6): campath.spiral (a helix
 //          around Lara / an intro / a point, keys relative to a moving target), shake per key (campath.key ... shake,
-//          campath.shake), campath.play ... world (the world runs).
+//          campath.shake), campath.play ... world (the world runs). 0.23.78 (MRB1): campath.spiral ... fade <s> (the
+//          shake fades out over the last s seconds) / from <deg> (fixed start bearing) - module MachineRoom's camera.
 // Third sub-module (CAM6, TruMenu 0.23.77):
 //   Rides - the game's own camera rides (reveal_object 3586 with an autosplinecamera): [CamRides] SkipRides /
 //           cam.skiprides ends a ride at once through the game's own end path, cam.rides lists the loaded rides
@@ -1282,13 +1283,23 @@ bool RunCpOrbit(const char *arg, char *o, size_t n) {
 //   from that instance (the column's axis) while height and look stay on the target. A point = absolute keys.
 // The numbers decide the target: 7 = intro, 11 = x y z (both + fov0 fov1 = 9 / 13 is not possible: 9 = an intro with
 // fov when an instance with that id exists, else x y z). Replaces the keys like campath.orbit.
+// 0.23.78 (MRB1): [fade <s>] = the shake fades out linearly over the last s seconds of the path (per key, 0 at the end);
+// [from <deg>] = the helix starts at this bearing around the centre (0 = +y, 90 = +x) instead of the camera's angle now
+struct CpSpiralMore { float fade, from; bool fromSet; };
 int CpSpiralNumbers(char **tok, int t, float *num, int max, bool *lara, float *lookZ, bool *lookSet, LONG *around,
-                    float *shake, float *shakeHz) {
+                    float *shake, float *shakeHz, CpSpiralMore *more) {
     int nn = 0;
     for (int i = 0; i < t; ++i) {
         float v = 0.0f;
         if (i == 0 && !_stricmp(tok[i], "lara")) {
             *lara = true;
+        } else if (!_stricmp(tok[i], "fade") && i + 1 < t && CpNumber(tok[i + 1], &v) && v >= 0.0f && v <= 600.0f) {
+            more->fade = v;
+            ++i;
+        } else if (!_stricmp(tok[i], "from") && i + 1 < t && CpNumber(tok[i + 1], &v) && fabsf(v) <= 3600.0f) {
+            more->from = v;
+            more->fromSet = true;
+            ++i;
         } else if (!_stricmp(tok[i], "look") && i + 1 < t && CpNumber(tok[i + 1], &v)) {
             *lookZ = v;
             *lookSet = true;
@@ -1317,7 +1328,8 @@ int CpSpiralHead(const float *num, int nn, bool lara) {
 }
 void CpSpiralUsage(char *o, size_t n) {
     Out(o, n, "usage: campath.spiral <lara | intro | x y z> <r0> <r1> <h0> <h1> <turns 0.1 .. 20, - = the other way> "
-        "<seconds 1 .. 600> [fov0 fov1] [look <z>] [around <intro>] [shake <amp> [hz]] (replaces the keys)");
+        "<seconds 1 .. 600> [fov0 fov1] [look <z>] [around <intro>] [shake <amp> [hz]] [fade <s>] [from <deg>] (replaces "
+        "the keys)");
 }
 bool RunCpSpiral(const char *arg, char *o, size_t n) {
     if (!CpNeedOk(o, n)) return false;
@@ -1326,7 +1338,8 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
     float num[11] = {}, lookZ = kCpLookZ, shake = 0.0f, shakeHz = 0.0f;
     bool lara = false, lookSet = false;
     LONG around = 0;
-    const int nn = CpSpiralNumbers(tok, t, num, 11, &lara, &lookZ, &lookSet, &around, &shake, &shakeHz);
+    CpSpiralMore more = {};                  // 0.23.78 (MRB1): fade / from
+    const int nn = CpSpiralNumbers(tok, t, num, 11, &lara, &lookZ, &lookSet, &around, &shake, &shakeHz, &more);
     const int head = nn < 0 ? -1 : CpSpiralHead(num, nn, lara);
     if (head < 0) { CpSpiralUsage(o, n); return false; }
     const float *v = num + head;             // r0 r1 h0 h1 turns seconds [fov0 fov1]
@@ -1362,6 +1375,7 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
     float cam[3], f = 0.0f, p = 0.0f, a0 = 0.0f;
     if (TmCamRead(cam, &f, &p) && (fabsf(cam[0] - c[0]) > 1.0f || fabsf(cam[1] - c[1]) > 1.0f))
         a0 = CpBearing(cam[0] - c[0], cam[1] - c[1]);   // start where the camera is now, seen from the centre
+    if (more.fromSet) a0 = more.from;        // 0.23.78 (MRB1): a fixed start bearing
     const float sweep = v[4] * 360.0f, stepDeg = fmaxf(30.0f, fabsf(sweep) / static_cast<float>(kCpMax - 1));
     const int steps = static_cast<int>(fminf(static_cast<float>(kCpMax - 1), fmaxf(4.0f, ceilf(fabsf(sweep) / stepDeg))));
     if (g_cpRun.on) CpEnd("keys changed (campath.spiral)");
@@ -1378,6 +1392,7 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
             k.p[a] = proto.anchor ? off[a] : wp[a];
         }
         k.sec = v[5] / static_cast<float>(steps);
+        if (more.fade > 0.0f) k.shake = shake * fminf(1.0f, fmaxf(0.0f, (v[5] - v[5] * fr) / more.fade));   // 0.23.78
         if (fovs) k.fov = (v[6] + (v[7] - v[6]) * fr) / kCpDeg;
         CpAnglesTo(wp, target, &k.facing, &k.pitch);
         strncpy_s(k.unit, sizeof(k.unit), unit, _TRUNCATE);
@@ -1390,8 +1405,8 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
     if (head == 3) Out(who, sizeof(who), "point %.0f %.0f %.0f%s", num[0], num[1], num[2], around ? " (around)" : "");
     Out(g_cpName, sizeof(g_cpName), "spiral_%s", lara ? "lara" : head == 1 ? "intro" : "point");
     Log(1, "[CamPath] spiral around %s: centre %.0f %.0f %.0f, radius %.0f -> %.0f, height %+.0f -> %+.0f, %.2f turns from %.0f "
-        "deg in %.1f s, look z %+.0f, fov %s, shake %.0f: %d keys (%s)", who, c[0], c[1], c[2], v[0], v[1], v[2], v[3], v[4],
-        a0, v[5], proto.lookZ, fovs ? "keyed" : "the game's", shake, g_cpN,
+        "deg%s in %.1f s, look z %+.0f, fov %s, shake %.0f (fade %.1f s): %d keys (%s)", who, c[0], c[1], c[2], v[0], v[1], v[2],
+        v[3], v[4], a0, more.fromSet ? " (from)" : "", v[5], proto.lookZ, fovs ? "keyed" : "the game's", shake, more.fade, g_cpN,
         proto.anchor ? "offsets from the target, read every tick while it plays" : "absolute keys");
     Out(o, n, "campath.spiral %s: %d keys, radius %.0f -> %.0f, height %+.0f -> %+.0f, %.2f turns, %.1f s%s%s - campath.play "
         "[speed] [loop] [world]", who, g_cpN, v[0], v[1], v[2], v[3], v[4], v[5], fovs ? ", fov keyed" : "",
@@ -1974,7 +1989,8 @@ const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
      nullptr, kTmReading},
     // 0.23.77 (CAM6): Path - helix keys, shake; sub-module Rides - the game's camera rides
     {"campath.spiral", "action", "0.23.77 <lara|intro|x y z> <r0> <r1> <h0> <h1> <turns> <s> [fov0 fov1] [look z] [around "
-                                 "intro] [shake amp [hz]]: helix keys around a target (replaces the keys)", true, ValCpList,
+                                 "intro] [shake amp [hz]] [fade s] [from deg]: helix keys around a target (replaces the "
+                                 "keys; 0.23.78: fade = shake out over the last s, from = start bearing)", true, ValCpList,
      RunCpSpiral, kTmSession},
     {"campath.shake", "action", "0.23.77 <amp 0 .. 500> [hz]: shake on every key (units; 20 = 1 deg wobble; 0 = off)", true,
      ValCpList, RunCpShake, kTmSession},

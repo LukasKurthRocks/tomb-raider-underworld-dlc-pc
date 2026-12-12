@@ -2565,6 +2565,84 @@ def check_quickfix():
     return good
 
 
+# ---- 0.23.78 (MRB1) module MachineRoom: chain guard, hold hook, fade envelope, step table, part list ----
+def mrb1_chain(stage, sent):
+    """MrSolveTick kSvSend: the column entry sent at a rest stage (0 .. 3 = initial .. idle_three), None = none / guard"""
+    if stage == 3: return None                    # landing, no command
+    if stage < 0 or stage > 2 or sent >= 3: return None
+    return stage
+
+
+def mrb1_fade(shake, seconds, fade, steps):
+    """RunCpSpiral 0.23.78: the shake of key i with [fade s]"""
+    out = []
+    for i in range(steps + 1):
+        fr = i / steps
+        out.append(shake * min(1.0, max(0.0, (seconds - seconds * fr) / fade)) if fade > 0 else shake)
+    return out
+
+
+def check_mrb1():
+    import os, re
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    mr = open(os.path.join(folder, 'TruMenu_MachineRoom.cpp'), encoding='utf-8').read()
+    cam = open(os.path.join(folder, 'TruMenu_Camera.cpp'), encoding='utf-8').read()
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    cases = []
+    need_mr = ('if (c.stage > 2 || g_mrSolve.sent >= 3) { MrSolveAbort("chain guard (never entry 2 at idle_three)"); return; }',
+               'if (c.stage == 3) { g_mrSolve.phase = kSvLand; g_mrSolve.phaseAt = g_mrClock; return; }',
+               'const BYTE kMrModeOrig[6] = {0x8b, 0x44, 0x24, 0x0c, 0x8b, 0x08};',
+               '{0x00798060, "8b44240c 8b08 8b542404 51 8b4a14 e82de7fdff c3"}',
+               '{0x00798080, "8b44240c 8b08 8b542404 51 8b4a14 e82de7fdff c3"}',
+               'if (mode == 8 && MrRideStart(which, self)) return 0;', 'if (mode == 1 && MrRideBack(self)) return 0;',
+               'if (g_mrReposting || !g_mrOk || !g_mrB[kBCpHold]) return false;', 'g_cpHoldAsk = MrHoldAsk;',
+               'if (s < 0 || s > 3 || s == c.stage) {', 'if (memcmp(now, h.jmp, 6) == 0) WriteBytes(h.at, kMrModeOrig, 6);')
+    miss = [n for n in need_mr if n not in mr]
+    cases.append(('TruMenu_MachineRoom.cpp holds the %d modelled lines%s' % (len(need_mr), '' if not miss else ' - missing: ' +
+                  ' | '.join(miss)), not miss))
+    need_core = ('if (g_cpHoldWant && g_cpHoldAsk && AsHoldAsk()) return true;',
+                 'bool (*g_cpHoldAsk)(const char *unit, DWORD cp) = nullptr;',
+                 'return (AsEndGatesWanted() && g_asEndChk > 0) || (g_cpHoldWant && g_asEndChk > 0);',
+                 '{"MachineRoom", "mr.", "TruMenu_MachineRoom.cpp"}')
+    miss = [n for n in need_core if n not in core]
+    cases.append(('TruMenu.cpp: gate K asks the module first, 0x6a1e12 stays in for the hold, kTmKnown row%s' %
+                  ('' if not miss else ' - missing: ' + ' | '.join(miss)), not miss))
+    # the chain never sends entry 2 at idle_three, from any start and any count
+    bad = [(s, n) for s in range(-1, 5) for n in range(0, 5) if mrb1_chain(s, n) == 2 and s != 2]
+    walk, stage, sent = [], 0, 0
+    while True:
+        e = mrb1_chain(stage, sent)
+        if e is None: break
+        walk.append(e)
+        sent += 1
+        stage += 1
+    cases.append(('chain model: entries from initial %s, never 2 outside idle_two (%d bad), none at idle_three' % (walk, len(bad)),
+                  walk == [0, 1, 2] and not bad and mrb1_chain(3, 0) is None))
+    # the fade envelope: full at the start, 0 at the end, never rising
+    line = 'if (more.fade > 0.0f) k.shake = shake * fminf(1.0f, fmaxf(0.0f, (v[5] - v[5] * fr) / more.fade));'
+    k = mrb1_fade(20.0, 34.0, 3.0, 18)
+    mono = all(k[i] >= k[i + 1] for i in range(len(k) - 1))
+    cases.append(('fade envelope (shake 20, 34 s, fade 3 s, 19 keys): first %.1f, last %.1f, falling only in the last 3 s, '
+                  'monotone; source line in RunCpSpiral' % (k[0], k[-1]),
+                  line in cam and k[0] == 20.0 and k[-1] == 0.0 and mono and k[-3] == 20.0))
+    # the step table: nodes 1 / 2 / 3, rides / checkpoints of MRA1 6.2
+    steps = re.findall(r'\{(\d+), (\d+), (\d), ([\d.]+)f, (\d+), "', mr[mr.index('const MrStepDef kMrSteps[] = {'):])[:3]
+    want = [('10173', '10175', '1', '13.0', '11697'), ('10178', '10181', '2', '21.5', '10487'),
+            ('10179', '10183', '3', '23.0', '10204')]
+    cases.append(('step table = MRA1 6.2 (ride, dispatcher, node, done s, checkpoint): %s' % steps, steps == want))
+    # the solved-part list: no command to the column itself (its entries only through the chain), pairs parse
+    m = re.search(r'"SolvePartsList", "([^"]*)"', mr)
+    pairs = re.findall(r'(\d+):(\d+)', m.group(1)) if m else []
+    cases.append(('SolvePartsList default: %d intro:entry pairs, none for the column 11688' % len(pairs),
+                  len(pairs) == 11 and all(p[0] != '11688' for p in pairs)))
+    good = True
+    for name, ok in cases:
+        print('mrb1: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5560,6 +5638,7 @@ def main():
                check_pdaformat(),                                                     # 0.23.75 (PD5b)
                check_quickfix(),                                                      # 0.23.76 (BCS2a)
                check_cam6(),                                                          # 0.23.77 (CAM6)
+               check_mrb1(),                                                          # 0.23.78 (MRB1)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.77 (build CAM6 2026-12-12, module Camera: sub-module Rides - cam.skiprides / "
+const char *const kVersion = "TruMenu 0.23.78 (build MRB1 2026-12-13, module MachineRoom (DLC 2 machine room): mr.noride "
+    "never shows the game's camera rides (the camera switch of 3586 f7 left out, vt 60 posted, the end hook vt 64 runs), "
+    "mr.cphold holds a checkpoint while a puzzle step's dispatcher still works and sets it again after it (gate K asks "
+    "the module), mr.colstages keeps the interior stage (unit 25393 f7) at the column's height, mr.solve runs the column "
+    "0 -> 1 -> 2 with Lara carried on the top plate and an own camera (campath.spiral ... fade), mr.reset for the next "
+    "take; campath.spiral takes fade <s> / from <deg>; before: "
+    "0.23.77 CAM6 2026-12-12, module Camera: sub-module Rides - cam.skiprides / "
     "[Camera] SkipRides ends a camera ride of the game (reveal_object 3586) at once by putting its spline camera's player "
     "into its end state, the game then runs its own end path (end message vt 60, f8, the end hook vt 64), cam.rides lists "
     "the loaded rides; Path - campath.spiral (helix keys around Lara / an intro / a point, relative to a moving target), "
@@ -683,6 +689,7 @@ const OptDef kOpts[] = {
     TRUMENU_MODULE_OPTS("Mem"),              // 0.23.38 (MEM1): [Mem] Log / DelayMs / WarnMB - TruMenu_Mem.cpp kMemOpts
     TRUMENU_MODULE_OPTS("Loading"),          // 0.23.41 (LDB1): [Loading] (5 keys) - TruMenu_Loading.cpp kLoadingOpts
     TRUMENU_MODULE_OPTS("Camera"),           // 0.23.47 (CAM2b): [CamScene] Log / Repair - TruMenu_Camera.cpp kCameraOpts
+    TRUMENU_MODULE_OPTS("MachineRoom"),      // 0.23.78 (MRB1): [MachineRoom] - TruMenu_MachineRoom.cpp kMachineRoomOpts
     {"Cheat", "Experimental", "1", "1 = show the experimental actions (cheat / flight, camera mode, level load, costumes, "
                                    "developer menu rows, time /\nplayer / instance / video items); 0 = read-only"},
     {"Cheat", "FlightSpeed", "20", "flight: units per 30 fps frame at full trigger (RT up, LT down) while cheat mode is on"},
@@ -36617,9 +36624,23 @@ void AsNoteSceneObject(const char *unit, DWORD cp, const char *endWhy) {
     Log(1, "[Saves] checkpoint on a scene object: %s %lu is a cinematic_object - %s", unit, cp,
         endWhy[0] ? "end scene, skipped" : "not in the end-scene list, kept (the game's snapshot)");
 }
+// 0.23.78 (MRB1): module MachineRoom's checkpoint hold (TruMenu_Module.h) - asked first by K while g_cpHoldWant is 1
+bool (*g_cpHoldAsk)(const char *unit, DWORD cp) = nullptr;
+volatile LONG g_cpHoldWant = 0;
+bool AsHoldAsk() {
+    char unit[128];
+    DWORD cp = 0;
+    AsRecord(kAsTrackerPtr, 0x648, unit, sizeof(unit), &cp);
+    if (!g_cpHoldAsk(unit, cp)) return false;
+    g_asSkippedCp = cp;
+    InterlockedExchange(&g_asPending, 1);        // its countdown request is skipped too (S, while the end-scene gates are on)
+    return true;
+}
 // K (from B7SaveGate, inside the checkpoint handler before SAVE_SaveGame(0)): true = skip the snapshot; L2
 bool AsCheckpointSkip() {
-    if (!AsEndGatesWanted() || g_asOwnPost || g_asEndChk <= 0) return false;   // 0.22.90: K / S have their own checks
+    if (g_asOwnPost || g_asEndChk <= 0) return false;   // 0.22.90: K / S have their own checks
+    if (g_cpHoldWant && g_cpHoldAsk && AsHoldAsk()) return true;   // 0.23.78 (MRB1): the module logs its own line
+    if (!AsEndGatesWanted()) return false;
     char unit[128], snapUnit[128];
     DWORD cp = 0, snapCp = 0;
     AsRecord(kAsTrackerPtr, 0x648, unit, sizeof(unit), &cp);
@@ -36641,7 +36662,9 @@ int AsCheckpointSave(int arg) {                  // the game's call at 0x6a1e12 
     if (AsCheckpointSkip()) return 0;           // eax is not used by the handler after the call
     return reinterpret_cast<AsSaveFn>(kAsSaveFn)(arg);
 }
-bool AsCheckpointGateWanted() { return AsEndGatesWanted() && g_asEndChk > 0; }   // B7GuardTick keeps 0x6a1e12 on
+bool AsCheckpointGateWanted() {                 // B7GuardTick keeps 0x6a1e12 on; 0.23.78 (MRB1): also for the module's hold
+    return (AsEndGatesWanted() && g_asEndChk > 0) || (g_cpHoldWant && g_asEndChk > 0);
+}
 // 0.22.90: the exe stage tucf.c names the autosave files itself - TruMenu's W / C step aside
 bool AsFixedByExe() { return TucfIs(kTucfC, kTucfStage); }
 // one autosave file per game part is in force: TruMenu's switch, or the exe stage whatever the switch says
@@ -52026,6 +52049,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Story"),
     // 0.23.38 (MEM1): mem.heap, mem.log - TruMenu_Mem.cpp kMemItems
     TRUMENU_MODULE_ITEMS("Mem"),
+    // 0.23.78 (MRB1): mr.* (machine room: rides never shown, checkpoint hold, stages, solve) - TruMenu_MachineRoom.cpp
+    TRUMENU_MODULE_ITEMS("MachineRoom"),
     // 0.23.41 (LDB1): loading.bar / .style / .files / .filelog / .last / .state - TruMenu_Loading.cpp kLoadingItems
     TRUMENU_MODULE_ITEMS("Loading"),
     // 0.23.47 (CAM2b): cam.scene.log / .repair / .state - TruMenu_Camera.cpp kCameraItems
@@ -54077,7 +54102,8 @@ void QueueItem(const char *id, const char *arg) {
 __declspec(thread) char t_answer[49152];
 // 0.23.31 (MRG2): 16384 -> 20480 - settings.show at the defaults needs 16276 + 120 with the 492 keys of CUR1 + GSU1 (Q02225)
 // (HN5b made the same change on its branch; 0.23.32 MRG3 kept one line)
-__declspec(thread) char t_value[20480];
+// 0.23.78 (MRB1): 20480 -> 24576 - the 48 [MachineRoom] keys: settings.show at the defaults needs 20746 + 120 (Q02225)
+__declspec(thread) char t_value[24576];
 
 const char *CmdRunLine(const char *line, bool wait, const char *source);   // 0.6 command bar, below
 
@@ -58940,6 +58966,8 @@ const QbRow kQbTimeTest[] = {                // 0.18 Zeit / Test
     TRUMENU_MODULE_ROWS("Mem"),              // 0.23.38 (MEM1): group "Game memory (heap)" - TruMenu_Mem.cpp kMemRows
     TRUMENU_MODULE_ROWS("Loading"),          // 0.23.41 (LDB1): group "Loading bar" - TruMenu_Loading.cpp kLoadingRows
     TRUMENU_MODULE_ROWS("Camera"),           // 0.23.47 (CAM2b): group "Camera after a scene" - TruMenu_Camera.cpp
+    TRUMENU_MODULE_ROWS("MachineRoom"),      // 0.23.78 (MRB1): group "Machine room (DLC 2)" - TruMenu_MachineRoom.cpp
+                                             // (here, next to "Camera rides (game)": page Chapters keeps <= 64 rows)
 };
 // 0.18 Kapitel (coordinator, stage 1 - debug: only level.load, no story value is set): the start units the game's own
 // level select uses (generalbank script (8, 119), tools/script_dis.py pp 119, logs r18_levelselect_script119.txt:
@@ -60333,6 +60361,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Perf"),             // 0.23.59 (PERF1): perf.* - TruMenu_Perf.cpp kPerfHelp
     TRUMENU_MODULE_HELP("Graphics"),         // 0.23.65 (GFX2): gfx.ab.*, gfx.dofguard - TruMenu_Graphics.cpp kGraphicsHelp
     TRUMENU_MODULE_HELP("Pda"),              // 0.23.74 (PD5): pda.unify* - TruMenu_Pda.cpp kPdaHelp
+    TRUMENU_MODULE_HELP("MachineRoom"),      // 0.23.78 (MRB1): mr.* - TruMenu_MachineRoom.cpp kMachineRoomHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -60378,6 +60407,8 @@ const TmKnown kTmKnown[] = {
                                                       // module Loading's read hook), Dof (gfx.dofguard, gfx.dofstate)
     {"Pda", "pda.unify", "TruMenu_Pda.cpp"},       // 0.23.74 (PD5): sub-modules Unify (DLC 2 journal row = objectives /
                                                    // tips 26427), Controls (row 3 = 26428); pda.basepda stays a core item
+    {"MachineRoom", "mr.", "TruMenu_MachineRoom.cpp"},   // 0.23.78 (MRB1): sub-modules Rides (never shown), Hold
+                                                         // (checkpoint F2), Stages (unit 25393 f7), Solve (chain, carry, camera)
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)

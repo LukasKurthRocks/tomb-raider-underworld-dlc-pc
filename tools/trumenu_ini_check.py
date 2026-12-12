@@ -5447,6 +5447,19 @@ KOPTS_CHANGES = (
     ('0.23.68', ('CamPath:Log', 'CamPath:EaseMs'), ()),   # (CAM5) module Camera sub-module Path (own camera paths)
     ('0.23.74', ('PDA:Unify', 'PDA:UnifyControls'), ()),   # (PD5) module Pda: DLC 2 journal row = objectives / tips, row 3
     ('0.23.77', ('CamRides:SkipRides',), ()),   # (CAM6) module Camera sub-module Rides (skip the game's camera rides)
+    ('0.23.78', ('MachineRoom:NeverShowRides', 'MachineRoom:NeverShowAll', 'MachineRoom:WarpLog', 'MachineRoom:CheckpointHold',
+                 'MachineRoom:CheckpointDrop', 'MachineRoom:ColumnStages', 'MachineRoom:PlaceLara', 'MachineRoom:SolveParts',
+                 'MachineRoom:SolveCheckpoint', 'MachineRoom:ColumnCarry', 'MachineRoom:ColumnCarryAll',
+                 'MachineRoom:ColumnCarryFlight', 'MachineRoom:ColumnCarryStage', 'MachineRoom:ColumnCarrySafe',
+                 'MachineRoom:SolveCam', 'MachineRoom:CamCircle', 'MachineRoom:Shake', 'MachineRoom:ShakeFade',
+                 'MachineRoom:CamKeepMoving', 'MachineRoom:CamBackToGame', 'MachineRoom:Log', 'MachineRoom:GuardH4x',
+                 'MachineRoom:ColumnCarryOffset', 'MachineRoom:ColumnCarryRadius', 'MachineRoom:ColumnCarryLogMs',
+                 'MachineRoom:PlateOffset', 'MachineRoom:FloorOffset', 'MachineRoom:OtherHoldS', 'MachineRoom:SolveCheckpointId',
+                 'MachineRoom:CamRadius0', 'MachineRoom:CamRadius1', 'MachineRoom:CamHeight0', 'MachineRoom:CamHeight1',
+                 'MachineRoom:CamTurns', 'MachineRoom:CircleRadius', 'MachineRoom:CircleHeight', 'MachineRoom:CircleTurns',
+                 'MachineRoom:CamLookZ', 'MachineRoom:CamSeconds', 'MachineRoom:CamFov0', 'MachineRoom:CamFov1',
+                 'MachineRoom:CamFromDeg', 'MachineRoom:ShakeAmp', 'MachineRoom:ShakeHz', 'MachineRoom:ShakeFadeS',
+                 'MachineRoom:CamBackMs', 'MachineRoom:SolvePartsList'), ()),   # (MRB1) module MachineRoom
 )
 
 
