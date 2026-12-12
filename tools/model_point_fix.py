@@ -6,13 +6,15 @@ Structures (model header: {u32 nseg @4, ptr seg[] @0xc} ... {u32 n @0x5c, ptr @0
       Engine (PC exe, unpacked, VA): 0x716860 walks model->points: movzx eax, word [pt+2] = TYPE; TYPE&1 -> flags 0x71 (combat target,
       enemies), &4 -> 2 (grapple), &8 -> 4, &0x40 -> 8; registers (instance, flags, [pt+0x1c] ID) in 7 target lists via 0x7164d0.
       ID is a lookup key (0x4d4e13, 0x6b96ca compare [pt+0x1c] with the message datum [0xd98f9c]+0x10).
-      Base Xbox/PC: word +0 is ALWAYS a u16 pair (s16); the ID numbering differs per platform (enum) but is only matched inside the model.
+      Base Xbox/PC: word +0 is ALWAYS a u16 pair (s16); the ID numbering differs per platform (enum): TP_ID_MAP (2026-12-12),
+      the PC value of every Xbox ID the base pairs show (a permutation of 1..28); DLC-only IDs (29..33) keep the Xbox value.
   HS/HB/HC  HInfo hit spheres (36 B), boxes (68 B), capsules (56 B): {u16 flags, u8 id, u8 rank, ...} etc.
 Rules: per (kind, word offset) the byte permutation that ALL informative base pairs agree on (>= MIN_N informative samples), learned on
 the 1055 base model DTP pairs (same size, same internal relocs); arrays are used only when the element size is provable
 (next reloc target - array == n * size, or for HB / HC arrays of n > 1 elements on a 16-byte stride:
 (n - 1) * stride + size; e.g. HB 68 B elements 0x50 apart - these were skipped before 2026-11-28, DLC 1 pillory).  A word is rewritten only if every permutation still consistent with the rule gives the same
-bytes (ambiguity -> left alone).  Pointer / id-reloc slots are never touched.
+bytes (ambiguity -> left alone).  Pointer / id-reloc slots are never touched.  TP +0x1c (point ID) is no byte order rule
+but a value map (TP_ID_MAP, re-derived from the base pairs by idmap_proof in learn / selftest).
 Usage:
   tools/venv/bin/python -I tools/model_point_fix.py learn            -> work/chain_aim/model_point_rules.pkl (+ 2-fold held-out report)
   tools/venv/bin/python -I tools/model_point_fix.py selftest         (apply on REAL PC bytes of all base pairs: must change 0 words)
@@ -88,8 +90,40 @@ def stats(pairs):
                 stat[kind, off][cls(xd[o:o + 4], pd[o:o + 4])] += 1
     return stat
 
-SKIP = {('TP', 0x1c)}     # target ID: platform-specific enum (Xbox->PC renumbered in 32/79 base pairs); kept as the Xbox value
-                          # (matched only inside the same model, see 0x4d4e13/0x6b96ca); byte order handled by the table (s32)
+SKIP = {('TP', 0x1c)}     # target ID: platform-specific enum (Xbox->PC renumbered in 32/79 base pairs) - no byte order rule;
+                          # the value map TP_ID_MAP below writes it (fix_section), unknown IDs keep the converter's s32 word
+# TP +0x1c point ID Xbox -> PC (2026-12-12, workspace docs Befund-TPI1-1212.md): over the base model pairs every Xbox ID has
+# exactly one PC value (79 TP elements, Xbox 1..28 -> a permutation of 1..28, 0 contradicting; 2-fold held-out by DRM 57
+# right / 0 wrong / 22 unknown). The DLC kept the Xbox number (thralls 12 / 13 where the base PC twins have 25 / 27,
+# grapple targets 28 / 24). Xbox IDs without a base sample (DLC-only 29..33) are not written. idmap_proof() re-derives it.
+TP_ID_OFF = 0x1c
+TP_ID_MAP = {1: 1, 2: 2, 3: 3, 4: 4, 5: 5, 6: 6, 7: 7, 8: 8, 9: 17, 10: 9, 11: 26, 12: 25, 13: 27, 14: 14, 15: 11, 16: 28,
+             17: 10, 18: 12, 19: 13, 20: 15, 21: 16, 22: 18, 23: 19, 24: 20, 25: 21, 26: 22, 27: 23, 28: 24}
+
+def tp_id_want(xd, e, slots):
+    """the PC bytes of the point ID of TP element e (Xbox data), or None (pointer slot / ID without a base sample)"""
+    o = e + TP_ID_OFF
+    if o in slots or o + 4 > len(xd): return None
+    pid = TP_ID_MAP.get(struct.unpack_from('>I', xd, o)[0])
+    if pid is None: return None
+    return struct.pack('<I', pid)
+
+def idmap_proof(pairs=None):
+    """re-derive TP_ID_MAP from the base model pairs -> (ok, lines): one PC value per Xbox ID, injective, = the table"""
+    pairs = base_pairs() if pairs is None else pairs
+    seen = collections.defaultdict(set); n = 0
+    for x, src, xd, rel, pd in pairs:
+        slots = set(rel.pointer_offsets()) | set(rel.id_offsets())
+        for kind, e, es in elements(xd, rel):
+            o = e + TP_ID_OFF
+            if kind != 'TP' or o in slots: continue
+            seen[struct.unpack_from('>I', xd, o)[0]].add(struct.unpack_from('<I', pd, o)[0]); n += 1
+    bad = sorted(k for k, v in seen.items() if len(v) != 1)
+    derived = {k: min(v) for k, v in seen.items()}
+    ok = not bad and derived == TP_ID_MAP and len(set(derived.values())) == len(derived)
+    return ok, ['TP id map: %d samples, %d Xbox ids, contradicting %s, injective %s, pinned table %s' % (
+        n, len(seen), bad or 'none', len(set(derived.values())) == len(derived), 'equal' if derived == TP_ID_MAP else 'DIFFERS')]
+
 def make_rules(stat, n_min=MIN_N):
     rules = {}
     for key, c in stat.items():
@@ -109,6 +143,9 @@ def learn():
     stat = stats(pairs); rules = make_rules(stat)
     print('base model pairs', len(pairs), 'ruled (kind,offset)', len(rules))
     for key in sorted(rules): print('  %s +0x%02x %-12s informative %4d remap/none %d' % (key[0], key[1], '/'.join(rules[key][0]), rules[key][1], rules[key][2]))
+    ok, lines = idmap_proof(pairs)
+    for l in lines: print(' ', l)
+    if not ok: raise SystemExit('TP id map proof FAILED')
     # 2-fold held-out by DRM: rules from one fold applied on the REAL PC bytes of the other fold must change nothing
     ho = collections.Counter()
     for f in (0, 1):
@@ -144,6 +181,12 @@ def fix_section(xd, xrel, pd, rl=None):
             if bytes(out[o:o + 4]) != want:
                 log.append((kind, o, e, bytes(out[o:o + 4]).hex(), want.hex(), '/'.join(r[0])))
                 out[o:o + 4] = want
+        if kind != 'TP': continue
+        want = tp_id_want(xd, e, slots)                          # point ID: value map, not a byte order (TP_ID_MAP)
+        o = e + TP_ID_OFF
+        if want is None or bytes(out[o:o + 4]) == want: continue
+        log.append((kind, o, e, bytes(out[o:o + 4]).hex(), want.hex(), 'idmap'))
+        out[o:o + 4] = want
     return bytes(out), log
 
 def selftest():
@@ -153,7 +196,9 @@ def selftest():
         c['pairs'] += 1; c['words_changed'] += len(log); c['pairs_changed'] += bool(log)
         for l in log[:3]: print('  CHANGE', src, x, l)
     print('selftest on real PC bytes of base pairs:', dict(c))
-    return c['words_changed'] == 0
+    ok, lines = idmap_proof(pairs)
+    for l in lines: print(l)
+    return c['words_changed'] == 0 and ok
 
 # ------------------------------------------------------------------------------------------------- DLC files (installed overlay)
 def _dlc_files(dirs, names=None):
