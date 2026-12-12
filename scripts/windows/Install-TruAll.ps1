@@ -132,7 +132,7 @@ $steamless = @{
     Target = (Join-Path $dlDir 'Steamless.v3.1.0.5.-.by.atom0s.zip'); Sha256 = 'e3e2d22e098ff3fb359b2876aa2bed9596f0501e6ff588cbffae90a76d2dc4f5'
     Source = 'computed from the v3.1.0.5 release asset, 2026-11-10 (610 646 bytes; GitHub shows no digest)'
     Folder = (Join-Path $binDir 'steamless-3.1.0.5')
-    Manual = 'Run Steamless (https://github.com/atom0s/Steamless/releases, v3.1.0.5, default options) once on {0}; it writes {0}.unpacked.exe. Or unzip that Steamless release into {1}: the installer then runs it and checks the MD5 of what it writes. Then start Install.bat again.'
+    Manual = 'Run Steamless (https://github.com/atom0s/Steamless/releases, v3.1.0.5, option "Realign sections" / Steamless.CLI.exe --quiet --realign) once on {0}; it writes {0}.unpacked.exe. Or unzip that Steamless release into {1}: the installer then runs it and checks the MD5 of what it writes. Then start Install.bat again.'
 }
 # Prebuilt plugins from a release of this fork: none yet. Set Version, Url and Sha256 of the release asset
 # trudlcport-fork-plugins-<version>.zip to enable it (flat zip: <Plugin>.asi + .ini + the TruMenu text files).
@@ -593,7 +593,9 @@ try {
                     Write-Log "[do]    Steamless on $exeSource -> $exeSource.unpacked.exe (expected MD5 $md5UnpackedExe)"
                 } elseif ($steamlessExe) {
                     Write-Log "Running Steamless on $exeSource ..." -Level VERBOSE
-                    $code = Invoke-Native $steamlessExe.FullName @($exeSource)
+                    # --realign gives the exe every build starts from (56d1ce2d); without it Steamless writes 2d3d469f
+                    # (13 bytes of the section table differ, the content is the same) and the MD5 check below stops
+                    $code = Invoke-Native $steamlessExe.FullName @('--quiet', '--realign', $exeSource)
                     $out = "$exeSource.unpacked.exe"
                     if (!(Test-Path -LiteralPath $out -PathType Leaf)) { throw "Steamless wrote no $out (exit code $code); see $logFile." }
                     $outMd5 = Get-Md5 $out

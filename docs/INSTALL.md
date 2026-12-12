@@ -34,7 +34,7 @@ The rest of this page is the manual way.
 | # | What | Where it comes from | Check |
 |---|---|---|---|
 | 1 | **Tomb Raider: Underworld, Steam, PC** (exe v1.1) | Steam | `tru.exe` MD5 `b36da327a320eab8b5c8464b27685840` |
-| 2 | [**Steamless**](https://github.com/atom0s/Steamless/releases) (tested: the March 2024 release, v3.1.0.x, default options) | GitHub | run it once on your `tru.exe`. It writes `tru.exe.unpacked.exe` (MD5 `56d1ce2dffa62f16354063da2df44d5a`) |
+| 2 | [**Steamless**](https://github.com/atom0s/Steamless/releases) (tested: the March 2024 release, v3.1.0.x, with **Realign sections** = `Steamless.CLI.exe --quiet --realign`) | GitHub | run it once on your `tru.exe`; without realign the MD5 is `2d3d469ffad728a7e03efe0c33f2c274` and the installer stops. It writes `tru.exe.unpacked.exe` (MD5 `56d1ce2dffa62f16354063da2df44d5a`) |
 | 3 | **Beneath the Ashes**: `pack10.000` (+ `credits_DLC1.wmv`) | your Xbox 360 content folder `Content/<profile>/534307EC/00000002/9CA70CF0EDA43654D158C2E37470D301DFA850E753/` | checked by the installer |
 | 4 | **Lara's Shadow**: `pack11.000` (+ `credits_DLC2.wmv`) | same, folder `600A12643FCDAC84003E6E0DBD0A1A8F7DAE9DD153/` | required. Use `--dlc1-only` (untested) if you do not have it |
 | 5 | **ModLoader** (`ModLoader.asi` + its `binkw32.dll` proxy) | <https://github.com/TombRaiderModding/ModLoader/releases> | makes the game read the `mods` folder |
@@ -47,7 +47,7 @@ Other versions of the game (GOG, retail DVD, other exe) are **not supported**. T
 ## 2. Install ModLoader and unpack the exe
 
 1. Copy the ModLoader files (`ModLoader.asi` and the `binkw32.dll` proxy) into the game folder, usually `C:\Program Files (x86)\Steam\steamapps\common\Tomb Raider Underworld`.
-2. Run Steamless on `tru.exe` in that folder. Keep the `tru.exe.unpacked.exe` it writes. The installer builds the patched exe from it and leaves your Steam `tru.exe` as a backup.
+2. Run Steamless with **Realign sections** (`--realign`) on `tru.exe` in that folder. Keep the `tru.exe.unpacked.exe` it writes. The installer builds the patched exe from it and leaves your Steam `tru.exe` as a backup.
 
 ## 3. Run the installer
 
@@ -80,7 +80,7 @@ What the installer writes (nothing is deleted):
 
 Your `tru.exe` is the one patched by the old build, and the Steam exe is in `tru.exe.steam_original`.
 
-1. Run Steamless on `tru.exe.steam_original`. It writes `tru.exe.steam_original.unpacked.exe`, which the installer finds by itself.
+1. Run Steamless with **Realign sections** (`--realign`) on `tru.exe.steam_original`. It writes `tru.exe.steam_original.unpacked.exe`, which the installer finds by itself.
 2. Run the installer as above. Your old `mods\` is kept as `mods_backup_<date>`.
 
 ## 4. Play
@@ -123,7 +123,7 @@ Open this repository in your agent (Claude Code, Codex, …) and say:
 ## Istruzioni in italiano (breve)
 
 1. **Cosa serve:**
-   - TRU **Steam PC** (exe v1.1) e **Steamless**: va lanciato una volta su `tru.exe` e crea `tru.exe.unpacked.exe`;
+   - TRU **Steam PC** (exe v1.1) e **Steamless**: va lanciato una volta su `tru.exe` con **Realign sections** (`--realign`) e crea `tru.exe.unpacked.exe`;
    - i file Xbox 360 `pack10.000` e `pack11.000`, e per i crediti `credits_DLC1.wmv` e `credits_DLC2.wmv`;
    - **ModLoader**;
    - **Python 3.9+** con `pip install bsdiff4 numpy`;
