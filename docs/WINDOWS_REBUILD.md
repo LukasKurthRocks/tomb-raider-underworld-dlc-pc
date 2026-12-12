@@ -2747,6 +2747,12 @@ basis for converting DLC 2 (*Lara's Shadow*) with the same pipeline.
      g_pda belongs to `tools/gpda_port.py` (`UIDEBUG_SKIP`); in other DRMs `_uidebug_unpath` drops rows inside
      `script_u16array_check.arrays` (0 such rows on the installed copy and on the pre-PFX snapshot; the snapshot still
      plans its 145 words in 24 DRMs).
+   * **UIP1 (2026-12-12): base proof of `unit_intro_id_fix` on our side.** Run for the first time here (TPI1 gate,
+     12.12.), it failed: `waterlink` / `unitid` `R_sym` 0 instead of upstream's pinned 6 / 5, every other count equal.
+     `R_sym` = chance hits of the Symbol id map, which is learned per machine (`work/generic/idmap.json`) - ENGINE §2
+     "Water link / UnderWaterRay ids: the Symbol id map is no rule". The tool is no longer byte for byte upstream's:
+     `matches` pins every count except the `REFUTED` key `R_sym`, which only has to stay below `R_block`. `proof` exit
+     0, `--perturb` exit 1, gate step `unitintro` on the TPI1 package 0 words.
 
 ## The "VM" in upstream (what it was, what we do instead)
 

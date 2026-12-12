@@ -34,7 +34,8 @@ Inputs (all read with the repository's own loaders; no cache):
 
 Modes (from the repository root; read-only except `fix`):
   python -I tools/unit_intro_id_fix.py proof [--rules R1,R2] [--perturb] [--report R.json]
-        base proof (pinned counts); exit 1 on any difference or when an input is not readable.
+        base proof (pinned counts; the Symbol map hits R_sym only have to stay below R_block, see REFUTED);
+        exit 1 on any difference or when an input is not readable.
         --perturb is the harness check: Xbox id + 1 (waterlink, unitid: every record), u32 order instead of raw
         (intro70); the proof must then FAIL
   python -I tools/unit_intro_id_fix.py scan TREE[,TREE2] [--rules ..] [--names a.drm,b.drm] [--pack P] [--all]
@@ -66,11 +67,12 @@ UNITLIST = 'pc_unitlist.txt'
 
 PROOF_EXPECT = {
     # 21 base units with water volumes, 64 Xbox volumes paired by rounded position; PC id = intro renumbering of the
-    # Xbox id in 64 / 64, the Symbol map only in 6; first u16 equal in all
+    # Xbox id in 64 / 64, the Symbol map only in 6 (upstream map; not pinned, see REFUTED); first u16 equal in all
     'waterlink': {'units': 21, 'volumes': 64, 'unpaired': 0, 'relocated': 0, 'first_equal': 64,
                   'R_block': 64, 'R_sym': 6, 'contradicting': 0},
     # 27 base units with UnderWaterRay records, 84 records (Xbox / PC counts equal; l2_cliffclimb and l2_puzzleroom
-    # hold the array at another offset on each side); id = intro renumbering in 84 / 84 records (Symbol map 5),
+    # hold the array at another offset on each side); id = intro renumbering in 84 / 84 records (Symbol map 5 upstream,
+    # not pinned),
     # second u16 0, every record = record 0 of its unit on both sides; 15 / 15 units with water: a water link = the id
     'unitid': {'units': 27, 'records': 84, 'one_side': 0, 'count_differs': 0, 'outside': 0, 'relocated': 0,
                'second_zero': 84, 'same_as_rec0': 84, 'R_block': 84, 'R_sym': 5, 'contradicting': 0,
@@ -408,9 +410,22 @@ def proof_all(rules, log, perturb=False):
     return {r: dict(c[r]) for r in rules}
 
 
+# Counts of the refuted alternative (the Symbol id map) are not pinned: they depend on the machine's learned Symbol map
+# (work/generic/idmap.json, built locally, not in git) and on the exact Symbol entries of docs/data (symbol_twins.json,
+# b138_symbol_calibration.json) - 6 / 5 where the upstream counts were taken, 0 / 0 on the windows branch (UIP1
+# 2026-12-12). The proof requires only that the alternative is refuted: fewer hits than the rule (key -> rule key).
+REFUTED = {'R_sym': 'R_block'}
+
+
 def matches(rule, got):
     exp = PROOF_EXPECT[rule]
-    return all(got.get(k, 0) == v for k, v in exp.items()) and not set(got) - set(exp)
+    if set(got) - set(exp): return False
+    for k, v in exp.items():
+        if k in REFUTED:
+            if not got.get(k, 0) < got.get(REFUTED[k], 0): return False
+            continue
+        if got.get(k, 0) != v: return False
+    return True
 
 
 _PROVEN = {}
