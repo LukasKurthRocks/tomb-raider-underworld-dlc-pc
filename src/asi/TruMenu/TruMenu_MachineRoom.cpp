@@ -737,6 +737,8 @@ void MrHidTick() {
     if (!MrHidSame()) {
         Out(line, sizeof(line), "ride %ld: its script object is gone before the end was confirmed", g_mrHid.intro);
         Log(0, "[Camera] %s", line);
+        Out(line, sizeof(line), "hidden ride %ld ended without f8 (script object gone)", g_mrHid.intro);
+        TmControlBack(line);                 // 0.23.83 (CTL1): f8 would have given control back
         g_mrHid = {};
         return;
     }
@@ -774,6 +776,8 @@ void MrHidTick() {
     Out(line, sizeof(line), "ride %ld NOT confirmed after %.1f s: +41 %u, switch back %s - end path not seen", g_mrHid.intro, el,
         run, g_mrHid.back ? "seen" : "not seen");
     Log(0, "[Camera] %s", line);
+    Out(line, sizeof(line), "hidden ride %ld: f8 not seen after vt 60 / vt 65 and 5 s", g_mrHid.intro);
+    TmControlBack(line);                     // 0.23.83 (CTL1): the last resort - f8 would have given control back
     g_mrHid = {};
 }
 

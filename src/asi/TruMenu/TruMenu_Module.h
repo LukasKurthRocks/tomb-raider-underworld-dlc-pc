@@ -103,7 +103,8 @@ enum QbVal { kQvNone = 0, kQvDepth, kQvAlpha, kQvBright, kQvEncl, kQvSpeed, kQvP
              kQvGiveDelay,                                // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
              kQvHintHide,                                 // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
              kQvUnlockStyle,                              // 0.23.3 (UX2) golden.style 0 .. 3 (0.23.4 GR2: .pause gone)
-             kQvPoolGuard };                              // 0.23.82 (CRS3) costume.poolguard 0 .. 2
+             kQvPoolGuard,                                // 0.23.82 (CRS3) costume.poolguard 0 .. 2
+             kQvCtlSeconds };                             // 0.23.83 (CTL1) control.seconds 3 .. 60 s
 // colour 0 = the layer's; flags = QbFlag
 struct QbRow { const char *de, *en, *id, *arg; int kind, layer, count, val; ImU32 colour; int flags; };
 extern const ImU32 kQbWhite, kQbCheat;        // row colours (section "0.17 quick toggles")
@@ -313,6 +314,9 @@ bool TmLaraSet(const float *p, const char *why);   // Lara to p (SetPlayerPositi
 void TmLaraUnit(char *o, size_t n);           // Lara's own stream unit ("" = none)
 bool TmFlightOn();                            // flight (cheatMode) is on
 bool TmUnitLoaded(const char *unit);          // the stream unit table has it loaded (state 2)
+// 0.23.83 (CTL1): a module's last resort when an end it waits for never came (MachineRoom: a hidden ride's f8) - Lara's
+// control byte 0x008ab4e6 = 1 with one [Control] line; false = [Control] GiveBack 0, control already on or no byte check
+bool TmControlBack(const char *why);
 // 0.23.36 (TRV1b): trigger.go picks the copy of the story point, portal.go logs the engine's sweep pair
 void TmInstUnit(DWORD inst, char *o, size_t n);   // an instance's own stream unit (+0xe0, state 2; "" = not found)
 bool TmIntroPos(LONG intro, float *p, char *unit, size_t un);   // first instance with that intro: position + unit

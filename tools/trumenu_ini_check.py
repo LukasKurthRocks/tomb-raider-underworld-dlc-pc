@@ -296,6 +296,7 @@ QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'chea
                   'golden.delay',                                                # 0.22.99 (GS7) [Golden] GiveDelayMs
                   'golden.style',                                                # 0.23.3 (UX2) UnlockStyle
                   'costume.poolguard',                                           # 0.23.82 (CRS3) [Costume] PoolGuardMode
+                  'control.seconds',                                             # 0.23.83 (CTL1) [Control] GiveBackSeconds
                   # 0.23.4 (GR2): golden.style.pause gone; a value row without an ItemValueShort branch shows the item's
                   # value (QbViewOf fallback ItemValueText) - hints.autohide (0.23.0 GI1) is a value row that way
                   'hints.autohide') + tuple(
@@ -4980,10 +4981,12 @@ def check_02240(ini_path, switches_path):
     if not re.search(r'kQvAtStyle,[^\n]*\n\s*kQvSoFade, kQvSoArea(,[^\n]*\n\s*kQvSoTint(,[^\n]*\n\s*kQvHear'
                      r'(,[^\n]*\n\s*kQvChapKeep(,[^\n]*\n\s*kQvScrollStep(,[^\n]*\n\s*kQvToast'
                      r'(,[^\n]*\n\s*kQvGiveDelay(,[^\n]*\n\s*kQvHintHide'
-                     r'(,[^\n]*\n\s*kQvUnlockStyle(, kQvUnlockPause)?(,[^\n]*\n\s*kQvPoolGuard)?)?)?)?)?)?)?)?)? \};',
+                     r'(,[^\n]*\n\s*kQvUnlockStyle(, kQvUnlockPause)?(,[^\n]*\n\s*kQvPoolGuard'
+                     r'(,[^\n]*\n\s*kQvCtlSeconds)?)?)?)?)?)?)?)?)?)? \};',
                      src):
         # 0.22.80: kQvToast after kQvScrollStep; 0.22.99 (GS7): kQvGiveDelay after kQvToast; 0.23.0 (GI1): kQvHintHide;
-        # 0.23.3 (UX2): kQvUnlockStyle, kQvUnlockPause after kQvHintHide; 0.23.82 (CRS3): kQvPoolGuard after kQvUnlockStyle
+        # 0.23.3 (UX2): kQvUnlockStyle, kQvUnlockPause after kQvHintHide; 0.23.82 (CRS3): kQvPoolGuard after kQvUnlockStyle;
+        # 0.23.83 (CTL1): kQvCtlSeconds after kQvPoolGuard
         problems.append('TruMenu.cpp: kQvAtStyle must be in the QbVal enum (0.22.51: before kQvSoFade, kQvSoArea)')
     if ': val == kQvAtStyle ? kAtStyleN ' not in fn_body(src, 'int QbValueCount('):
         problems.append('TruMenu.cpp: QbValueCount must give kAtStyleN for kQvAtStyle')
@@ -5473,6 +5476,8 @@ KOPTS_CHANGES = (
                  'ExeStage:MissionRenderHold', 'Golden:LoadoutImageSizeX', 'Golden:LoadoutImageSizeY',
                  'Golden:LoadoutImageFileCheck', 'Golden:LoadMenuPoll'), ()),   # (TMB3) module ExeStage; golden picture / pollTick
     ('0.23.82', ('Costume:PoolGuardMode',), ()),   # (CRS3) anim pool guard around K1's request of the checkpoint costume
+    ('0.23.83', ('Pad:ChainRewrap', 'Pad:LostFrameTicks', 'Cheat:BodyKeep', 'Cheat:FlightFallGuard', 'Cheat:GodFall',
+                 'Control:GiveBack', 'Control:GiveBackSeconds'), ()),   # (CTL1) pad chain guard, body keep, fall guard, control
 )
 
 
@@ -14661,7 +14666,8 @@ PERF2_TICKS = ('ChTick', 'SnTick', 'SoundFreezeTick', 'ShaderClockTick', 'NaTick
                'TmLinksTick', 'SetStartCheckTick', 'DsStartTick', 'SaveLoadTick', 'AiTick', 'SndMuteTick', 'SgTick',
                'TrbGameTick', 'ArTick', 'CsTick', 'CnTick', 'SrTick', 'GsTick', 'AwTick', 'CtTick', 'FtTick', 'AmTick',
                'LxTick', 'LsTick', 'LcTick', 'LdTick', 'AkTick', 'PhTick', 'AdmTick', 'NavTick', 'SafeGroundTick',
-               'FallWatchTick', 'SvTick', 'ModulesPollTick')   # 0.23.69 (TMB2): ModulesPollTick
+               'FallWatchTick', 'SvTick', 'ModulesPollTick',   # 0.23.69 (TMB2): ModulesPollTick
+               'BodyKeepTick', 'CtlWatchTick')                 # 0.23.83 (CTL1)
 
 
 def check_perf2():

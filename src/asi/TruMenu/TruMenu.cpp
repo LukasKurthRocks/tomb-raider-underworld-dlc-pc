@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.82 (build CRS3 2026-12-13, the anim pool guard around K1's request of the "
+const char *const kVersion = "TruMenu 0.23.83 (build CTL1 2026-12-13, PadHook lost from the pad chain: the game-frame "
+    "ticks (modules, flight body, control watch) run in the Present hook once per game frame ([Pad] LostFrameTicks), PadHook "
+    "goes back on the pad pointer on top of the hook found there ([Pad] ChainRewrap), [PadChain] lines; the collision body "
+    "stays with Lara in flight ([Cheat] BodyKeep); Lara without control and no reason gets it back ([Control] GiveBack / "
+    "GiveBackSeconds), a hidden ride without f8 too; 0.23.82 CRS3: the anim pool guard around K1's request of the "
     "checkpoint costume ([Costume] PoolGuardMode / costume.poolguard, default 2 = refuse a costume switch after which the "
     "pool (3000) cannot hold the new body and the checkpoint costume; 1 = switch, K1's request left out when it would not "
     "fit, 'keep skipped (CRS3)'; 0 = off), a state line of the checkpoint costume before every switch; 0.23.81 CHT1: "
@@ -706,6 +710,12 @@ const OptDef kOpts[] = {
                                      "than at their definition,\ncomma separated <set>:<item>=0|1 (test, explore, climb, "
                                      "fight); empty = every member as defined"},
     {"Pad", "BlockInput", "1", "1 = the game gets a neutral pad while the menu is open; 0 = the game sees the pad as well"},
+    {"Pad", "ChainRewrap", "1", "0.23.83 (CTL1, pad.rewrap): 1 = PadHook not called for 400 ms while the world runs (a pad "
+                                "hook above it stopped\ncalling it): PadHook goes back on the pad pointer 0x00a02b8c on top "
+                                "of that hook; 0 = only the [PadChain] lines"},
+    {"Pad", "LostFrameTicks", "1", "0.23.83 (CTL1, pad.lostticks): 1 = while PadHook is lost, the Present hook runs "
+                                   "TruMenu's game-frame ticks (modules, flight\nbody, control watch) once per game frame "
+                                   "on the game thread; 0 = they wait for PadHook"},
     TRUMENU_MODULE_OPTS("Pad"),              // 0.23.5 (PAD1): [Pad] LogReal - TruMenu_Pad.cpp kPadOpts
     TRUMENU_MODULE_OPTS("Sound"),            // 0.23.10 (SND1): [SoundCompare] GapMs - TruMenu_Sound.cpp kSoundOpts
     TRUMENU_MODULE_OPTS("Story"),            // 0.23.35 (TRV1): [Story] (5 keys) - TruMenu_Story.cpp kStoryOpts
@@ -741,6 +751,18 @@ const OptDef kOpts[] = {
     {"Cheat", "BodyFollow", "1", "0.22.98 (GS6, body.follow): 1 = every TruMenu teleport (player.goto, pos.go, cp.jump, "
                                  "reward.goto ...) puts Lara's collision body\nat Lara + the offset of the last flight on "
                                  "(else 0 / 0 / 316.9) - no pull after flight off; 0 = the body stays behind"},
+    {"Cheat", "BodyKeep", "1", "0.23.83 (CTL1, body.keep): 1 = in flight a collision body more than 150 units from Lara + "
+                               "the offset is put there\nevery game frame (set, not pushed: also through floors), and "
+                               "before a flight off - no pull; 0 = the game's own carry only"},
+    {"Cheat", "FlightFallGuard", "1", "0.23.83 (CTL1, flight.fallguard): 1 = the first fall damage (kind 8) within 15 s "
+                                      "after a flight off is left out\n(one [Death] fall caught line); 0 = as the game"},
+    {"Cheat", "GodFall", "1", "0.23.83 (CTL1, cheat.godfall): 1 = while cheat.godfull is on, fall damage (kind 8) is left "
+                              "out too (god mode and\nthe no-damage bit let it pass); 0 = as 0.23.82"},
+    {"Control", "GiveBack", "1", "0.23.83 (CTL1, control.giveback): 1 = Lara without control for GiveBackSeconds in a "
+                                 "level with no cinematic,\npause, ride camera, photo mode, ring freeze or TruMenu menu: "
+                                 "one [Control] line and control back (byte 0x008ab4e6 = 1);\n0 = the line only"},
+    {"Control", "GiveBackSeconds", "8", "0.23.83 (CTL1, control.seconds): seconds without control before [Control] "
+                                        "GiveBack acts, 3 .. 60"},
     {"Chapter", "UnitFresh", "0", "0.22.58 (chapter.unitfresh): the mid-chapter unit rows of page Kapitel - 0 = level.keep "
                                   "(level.load, the state stays;\nan intro's own unit gets the intro's played mark 0 first); "
                                   "1 = experimental: new game data (f27) and the played marks of\nthe loaded level-start "
@@ -2485,6 +2507,9 @@ void SkPresentTick();  // 0.22.88 (SK1): the same while the game polls no pad (0
 void UmTick();         // 0.22.83 (M44e-3): [UnitMove] lines (section "0.22.83 (M44e-3 points 2, 5, 6)")
 void EtTick();         // 0.22.83 (M44e-3): the fixed target on an end record (same section)
 void FlOffTick();      // 0.22.84 (M-0412 FL1): the pull after flight off (section "0.22.84 FL1")
+void BodyKeepTick();   // 0.23.83 (CTL1): the collision body stays at Lara in flight (section "0.22.98 body follow")
+void CtlWatchTick();   // 0.23.83 (CTL1): Lara without control (section "0.23.83 (CTL1)")
+void PcPadHookMark();  // 0.23.83 (CTL1): PadHook ran (section "0.23.83 (CTL1)")
 void UnstuckVelTick(); // 0.22.92 (M-0412b 2): the line 0.5 s after a teleport (section "Lara's velocity at a teleport")
 void FlgPresentMark(); // 0.22.80: the Present time for the order lines (same section)
 void LowReadTick();    // 0.22.80 (M-0312 AB2): [LowRead] lines (section "0.22.80 low reads", after the toast)
@@ -2999,17 +3024,30 @@ SnPerf g_snPerf = {};
 #define FallWatchTick(...) PF_WRAP(FallWatchTick, __VA_ARGS__)
 #define SvTick(...) PF_WRAP(SvTick, __VA_ARGS__)
 #define ModulesPollTick(...) PF_WRAP(ModulesPollTick, __VA_ARGS__)
+#define BodyKeepTick(...) PF_WRAP(BodyKeepTick, __VA_ARGS__)
+#define CtlWatchTick(...) PF_WRAP(CtlWatchTick, __VA_ARGS__)
 
+// 0.23.83 (CTL1): PadHook(kPcFrameOnly, nullptr) = the Present hook's call while PadHook is lost (section "0.23.83
+// (CTL1)"): no pad poll, no pad state, no queued item, no "PadHook ran" mark - the per-poll ticks and the once-per-game-
+// frame block below run as at a poll that found no pad (FlightTick waits for the game's poll); g_lastClock keeps the
+// block to once per game clock value whichever call comes first
+const DWORD kPcFrameOnly = 0xfffffff0;
+extern volatile LONG g_padReentry;                      // 0.23.83 (CTL1), section "0.23.83 (CTL1)"
+extern volatile DWORD g_padEnterTick, g_padEnterThread;
 DWORD WINAPI PadHook(DWORD index, PadState *state) {
     if (t_padDepth > 0) {                     // re-entered through another plugin's wrapper: no second pass
+        InterlockedIncrement(&g_padReentry);  // 0.23.83 (CTL1): the hook below calls PadHook back (chain check)
         XInputGetStateFn real = RealXInput();
         return real ? real(index, state) : ERROR_DEVICE_NOT_CONNECTED;
     }
+    const bool frameOnly = index == kPcFrameOnly && !state;   // 0.23.83 (CTL1)
+    g_padEnterThread = GetCurrentThreadId(); // 0.23.83 (CTL1): a PadHook call that does not return is logged (worker)
+    g_padEnterTick = GetTickCount() | 1;
     const void *caller = _ReturnAddress();    // 0.21.2: the game (tru.exe) or another pad hook
     LARGE_INTEGER pfIn, pfX0, pfX1;           // 0.23.59 (PERF1): TruMenu's own PadHook time (the real poll taken out)
     QueryPerformanceCounter(&pfIn);
     ++t_padDepth;
-    XInputGetStateFn original = g_padOriginal;
+    XInputGetStateFn original = frameOnly ? nullptr : g_padOriginal;
     QueryPerformanceCounter(&pfX0);
     DWORD result = original ? original(index, state) : ERROR_DEVICE_NOT_CONNECTED;
     QueryPerformanceCounter(&pfX1);
@@ -3044,8 +3082,11 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         }
     }
     PF_PART("pad state (B6TrigKeep, HjSourceClear)");
-    g_lastPadHookTick = GetTickCount();
-    if (g_reqPending) {                       // game thread; the game clock may stand still (front end, pause)
+    if (!frameOnly) {                         // 0.23.83 (CTL1): only a real poll marks PadHook as called
+        g_lastPadHookTick = GetTickCount();
+        PcPadHookMark();                      // the pad chain guard's mark (thread, frames since)
+    }
+    if (g_reqPending && !frameOnly) {         // game thread; the game clock may stand still (front end, pause)
         if (CalledByGame(caller) || !g_presentOriginal) RunPending();   // (no Present hook: as 0.21.1)
         else DeferPending(caller);            // 0.21.2: another pad hook is outside - the Present hook runs it
     }
@@ -3083,6 +3124,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         FlOffTick();                          // 0.22.84 (M-0412 FL1): the pull after flight off
         UnstuckVelTick();                     // 0.22.92 (M-0412b 2): one line 0.5 s after a teleport (cheap: one tick)
         if (!g_menuOpen && connected) FlightTick(copy);
+        BodyKeepTick();                       // 0.23.83 (CTL1): the collision body stays at Lara in flight
         WeaponsTick();
         CosValidTick();                       // 0.21.7: only while page Kostueme is shown and the list changed
         JtTick();                             // 0.22.31 joint.set (cheap while idle: one flag)
@@ -3098,6 +3140,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         B7Tick();                             // 0.22.72 (B7): guard.on checks / notices, input.overlay action bits
         InvincibleTick();
         GsFrameTick();                        // 0.23.1 (MOD1): was GoldenTick (0.22.97 GS4) - core ticks + module ticks
+        CtlWatchTick();                       // 0.23.83 (CTL1): Lara without control (after the modules' own ride ends)
         NoDamageTick();                      // 0.10.2: cheat.godfull no-damage bit [0xfada74] & 0x20000
         CheatsTick();                         // 0.8: [Cheats] Persist restore, infinite ammo re-apply
         TmCheatsTick();                       // 0.23.12 (TMS1): [CheatsKept] restore (KeepCheatsOnClose=1), once
@@ -3133,6 +3176,7 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
         ModulesPollTick();                    // 0.23.69 (TMB2): the clock stands (pause, photo mode) or a further poll
     }
     PF_PART("PadHook (rest)");
+    g_padEnterTick = 0;                       // 0.23.83 (CTL1): returned
     t_pfMark = 0;
     LARGE_INTEGER pfOut;                      // 0.23.59 (PERF1): own time = all - the real poll
     QueryPerformanceCounter(&pfOut);
@@ -3212,6 +3256,8 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
 #undef FallWatchTick
 #undef SvTick
 #undef ModulesPollTick
+#undef BodyKeepTick
+#undef CtlWatchTick
 
 FARPROC WINAPI GetProcHook(HMODULE module, LPCSTR name) {
     GetProcAddressFn original = g_getProcOriginal;
@@ -7053,6 +7099,7 @@ void ScriptToFile(const char *line) {
 
 void OcScriptLine(const char *line);         // 0.18 shot.oncine segments, defined in the 0.17 cutscene shots section
 void WdScriptLine(const char *line);         // 0.22.58 loading-screen watchdog, section "0.22.58 chapter / loading"
+void CtlScriptLine(const char *line);        // 0.23.83 (CTL1): SetControlEnabledForReveal, section "0.23.83 (CTL1)"
 void (*g_scriptLine)(const char *line) = nullptr;   // 0.23.6 (PAD2): a module's reader (TruMenu_Module.h)
 void ScriptText(const char *text, bool newline) {
     for (const char *p = text; *p; ++p) {
@@ -7062,6 +7109,7 @@ void ScriptText(const char *text, bool newline) {
             ScriptToFile(g_scriptPartial);   // 0.16
             OcScriptLine(g_scriptPartial);   // 0.18
             WdScriptLine(g_scriptPartial);   // 0.22.58
+            CtlScriptLine(g_scriptPartial);  // 0.23.83 (CTL1)
             if (g_scriptLine) g_scriptLine(g_scriptPartial);   // 0.23.6
             g_scriptPartialLen = 0;
             if (*p == '\n') continue;
@@ -7074,6 +7122,7 @@ void ScriptText(const char *text, bool newline) {
         ScriptToFile(g_scriptPartial);       // 0.16
         OcScriptLine(g_scriptPartial);       // 0.18
         WdScriptLine(g_scriptPartial);       // 0.22.58
+        CtlScriptLine(g_scriptPartial);      // 0.23.83 (CTL1)
         if (g_scriptLine) g_scriptLine(g_scriptPartial);   // 0.23.6
         g_scriptPartialLen = 0;
     }
@@ -39867,10 +39916,15 @@ float FbGap(const float *lara, const float *body) {
     const float gap[3] = {body[0] - g_fbRel[0] - lara[0], body[1] - g_fbRel[1] - lara[1], body[2] - g_fbRel[2] - lara[2]};
     return FbLen(gap);
 }
+void BodyKeepReset();                        // 0.23.83 (CTL1), section "0.22.98 body follow" below
+void BodyKeepSum(const char *why);
+void BodyKeepAt(const float *lara, const char *why);
+extern volatile LONG g_bodyKeep;
 void FbFlightOn() {                          // RunCheat, game thread: cheat.flight 0 -> 1
     float r[3];
     DWORD inst = 0, object = 0, body = 0;
     g_fbOnSet = false;
+    BodyKeepReset();                         // 0.23.83 (CTL1): the keep counts per flight
     if (!FbCheck() || !ReadLara(g_fbOnPos, r, &inst)) return;
     if (!FbBody(g_fbOnBody, &object, &body)) {
         Log(1, "[FL1] flight on at %.1f %.1f %.1f: no collision body (object [inst+0x288] 0x%08lx, body +0x718 0x%08lx)",
@@ -39901,7 +39955,11 @@ bool FbOffAllowed(char *o, size_t n) {
     float lara[3], r[3], body[3];
     DWORD inst = 0, object = 0, bodyPtr = 0;
     if (!FbCheck() || !g_fbOnSet || !ReadLara(lara, r, &inst) || !FbBody(body, &object, &bodyPtr)) return true;
-    const float gap = FbGap(lara, body);
+    float gap = FbGap(lara, body);
+    if (gap > 150.0f && g_bodyKeep) {        // 0.23.83 (CTL1): body.keep puts the body at Lara first - no pull, no refusal
+        BodyKeepAt(lara, "flight off");
+        if (FbBody(body, &object, &bodyPtr)) gap = FbGap(lara, body);
+    }
     if (gap <= 150.0f) { g_fbWarnTick = 0; return true; }
     const DWORD now = GetTickCount();
     if (g_fbWarnTick && now - g_fbWarnTick <= 5000) {
@@ -39925,6 +39983,7 @@ bool FbOffAllowed(char *o, size_t n) {
     return false;
 }
 void FbArm(const float *lara) {              // FlOffArm, game thread: the flight just ended
+    BodyKeepSum("flight off");               // 0.23.83 (CTL1)
     g_fbFrames = g_fbShiftFrames = g_fbLimitFrames = g_fbExplained = g_fbLines = 0;
     g_fbSum = g_fbMax = g_fbGapOff = 0.0f;
     g_fbReached = false;
@@ -40076,6 +40135,79 @@ void BodyFollow(const float *lara, const char *why) {
         static_cast<double>(off[0]), static_cast<double>(off[1]), static_cast<double>(off[2]), src,
         static_cast<double>(FbLen(gap)), ok ? "" : " - WRITE FAILED");
 }
+// 0.23.83 (CTL1, workspace docs\Befund-CTL1-1213.md point 3): in flight the game itself takes the body along (the move
+// step 0x713ef0 is skipped while cheatMode bit 0 is set, 0x713f1d; no TruMenu code moved it in flight before 0.23.83).
+// Live 2026-12-13 (TruMenu.log 0.23.79): 11:49:40 - 45 (machine room, 4918 units flown) the body was 2 units from its
+// place at the flight off, but 11:54:36 - 11:56:23 (death reset and unit changes in flight, dlc2_hall_machine_ceremony)
+// 20249 units and 11:56:47 - 11:57:07 (a fresh flight after cp.reload, same unit) 27474 units behind - it moved 3528 of
+// about 31000 units. Why the game's carry stopped is not proven (🔶 restore / unit edge / geometry). [Cheat] BodyKeep=1
+// (body.keep): every game frame in flight a body farther than kBkGap from Lara + the offset (BodyOffset) is put there
+// (BodyWrite, the field BodyFollow writes since 0.22.98); a line for the first correction of a flight, then at most one
+// line in 2 s, a sum line at the flight off (FbArm). Game thread (PadHook's once-per-game-frame block - from the game's
+// poll, or from the Present hook while PadHook is lost).
+volatile LONG g_bodyKeep = 1;
+const float kBkGap = 150.0f;                 // the FL1 pull limit; the game's own carry is one frame (75 .. 122 units) late
+LONG g_bkFrames = 0, g_bkFixes = 0, g_bkLines = 0;
+float g_bkMax = 0.0f;
+DWORD g_bkLineAt = 0;
+void BodyKeepReset() { g_bkFrames = g_bkFixes = g_bkLines = 0; g_bkMax = 0.0f; g_bkLineAt = 0; }
+void BodyKeepLine(DWORD body, float gap, const float *to, const char *src) {
+    const DWORD now = GetTickCount();
+    if (g_bkLines && now - g_bkLineAt < 2000) return;
+    g_bkLineAt = now;
+    ++g_bkLines;
+    Log(1, "[Body] flight keep: collision body 0x%08lx was %.0f units from Lara + offset (%s) - put at %.1f %.1f %.1f "
+           "(correction %ld of this flight, frame %ld, largest gap %.0f)", body, static_cast<double>(gap), src,
+        static_cast<double>(to[0]), static_cast<double>(to[1]), static_cast<double>(to[2]), g_bkFixes, g_bkFrames,
+        static_cast<double>(g_bkMax));
+}
+void BodyKeepTick() {
+    if (!g_bodyKeep || !g_playerOk) return;
+    BYTE mode = 0;
+    if (!ReadByte(kCheatMode, &mode) || !(mode & 1) || !FbCheck()) return;
+    float lara[3], r[3], body[3], off[3], to[3];
+    DWORD inst = 0, object = 0, bodyAt = 0;
+    if (!ReadLara(lara, r, &inst) || !FbBody(body, &object, &bodyAt)) return;
+    ++g_bkFrames;
+    const char *src = BodyOffset(off);
+    for (int i = 0; i < 3; ++i) to[i] = lara[i] + off[i];
+    const float d[3] = {body[0] - to[0], body[1] - to[1], body[2] - to[2]};
+    const float gap = FbLen(d);
+    if (gap <= kBkGap) return;
+    if (!BodyWrite(bodyAt, to)) {
+        Log(0, "[Body] flight keep: WRITE FAILED at body 0x%08lx (gap %.0f units)", bodyAt, static_cast<double>(gap));
+        return;
+    }
+    ++g_bkFixes;
+    if (gap > g_bkMax) g_bkMax = gap;
+    BodyKeepLine(bodyAt, gap, to, src);
+}
+void BodyKeepAt(const float *lara, const char *why) {   // FbOffAllowed: before the flight off, whatever the gap
+    float body[3], off[3], to[3];
+    DWORD object = 0, bodyAt = 0;
+    if (!FbBody(body, &object, &bodyAt)) return;
+    const char *src = BodyOffset(off);
+    for (int i = 0; i < 3; ++i) to[i] = lara[i] + off[i];
+    const float d[3] = {body[0] - to[0], body[1] - to[1], body[2] - to[2]};
+    const bool ok = BodyWrite(bodyAt, to);
+    Log(ok ? 1 : 0, "[Body] %s (body.keep): collision body 0x%08lx was %.0f units from Lara + offset (%s) - %s", why, bodyAt,
+        static_cast<double>(FbLen(d)), src, ok ? "put there, no pull" : "WRITE FAILED");
+}
+void BodyKeepSum(const char *why) {          // FbArm (flight off) - one line per flight with frames checked
+    if (!g_bkFrames) return;
+    Log(1, "[Body] flight keep sum (%s): %ld frame(s) checked, %ld correction(s), largest gap %.0f units (limit %.0f)%s",
+        why, g_bkFrames, g_bkFixes, static_cast<double>(g_bkMax), static_cast<double>(kBkGap),
+        g_bodyKeep ? "" : " - body.keep is off");
+    BodyKeepReset();
+}
+void ValBodyKeep(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_bodyKeep)); }
+bool RunBodyKeep(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_bodyKeep != 0);
+    InterlockedExchange(&g_bodyKeep, on ? 1 : 0);
+    Log(1, "[Body] body.keep %d", on ? 1 : 0);
+    Out(o, n, "body.keep %d (this game run; [Cheat] BodyKeep in TruMenu.ini keeps it)", on ? 1 : 0);
+    return true;
+}
 void ValBodyFollow(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_bodyFollow)); }
 bool RunBodyFollow(const char *arg, char *o, size_t n) {
     const bool on = BoolArg(arg, g_bodyFollow != 0);
@@ -40103,13 +40235,17 @@ char g_flOffUnit[64] = "";
 void FlOffDisarm(const char *why) {
     if (!g_flOffAt) return;
     g_flOffAt = 0;
-    Log(1, "[FL1] watch ended early (%s): %d frame(s), %d pull(s)%s", why, g_flFrames, g_flPulls,
-        g_flPutBack ? ", put back once" : "");
+    Log(1, "[FL1] watch ended early (%s): %d frame(s), %d pull(s)%s%s", why, g_flFrames, g_flPulls,
+        g_flPutBack ? ", put back once" : "",
+        !g_flFrames && g_padModeIdle ? " - PadHook was not called: no game-frame tick ran (0.23.83 CTL1: [Pad] "
+                                       "LostFrameTicks runs them in Present while PadHook is lost)" : "");
     FbEnd(why);                              // 0.22.93: the collision body's sum line
 }
+extern volatile DWORD g_ffOffAt;             // 0.23.83 (CTL1): the fall guard's window (section "B1 5a [Death]")
 void FlOffArm() {
     float p[3], r[3];
     DWORD inst = 0;
+    g_ffOffAt = GetTickCount() | 1;          // 0.23.83 (CTL1): a fall within kFfWindowMs is caught ([Cheat] FlightFallGuard)
     if (!ReadLara(p, r, &inst)) { Log(1, "[FL1] flight off: Lara not read, no watch"); return; }
     CurrentUnit(g_flOffUnit, sizeof(g_flOffUnit));
     memcpy(g_flOffPos, p, sizeof(g_flOffPos));
@@ -52061,6 +52197,22 @@ void ValFrameSlowMs(char *o, size_t n);
 bool RunFrameSlowMs(const char *arg, char *o, size_t n);
 void ValFrameSpikeRate(char *o, size_t n);
 bool RunFrameSpikeRate(const char *arg, char *o, size_t n);
+void ValPadChain(char *o, size_t n);        // 0.23.83 (CTL1), section "0.23.83 (CTL1)" before Render
+void ValPadRewrap(char *o, size_t n);
+bool RunPadRewrap(const char *arg, char *o, size_t n);
+void ValPadLostTicks(char *o, size_t n);
+bool RunPadLostTicks(const char *arg, char *o, size_t n);
+void ValControlGive(char *o, size_t n);
+bool RunControlGive(const char *arg, char *o, size_t n);
+void ValControlSeconds(char *o, size_t n);
+bool RunControlSeconds(const char *arg, char *o, size_t n);
+void ValControlState(char *o, size_t n);
+void ValFlightFallGuard(char *o, size_t n);  // 0.23.83 (CTL1), section "B1 5a [Death]"
+bool RunFlightFallGuard(const char *arg, char *o, size_t n);
+void ValGodFall(char *o, size_t n);
+bool RunGodFall(const char *arg, char *o, size_t n);
+extern volatile LONG g_ctlSeconds;
+extern const LONG kCtlSteps[8];
 // 0.22.97 (GS4), section "0.22.97 reward.goto" after RunCpJump
 bool RunRewardGoto(const char *arg, char *o, size_t n);
 // 0.22.98 (GS6), sections "weapon.take", "reward.reset", "[DLC2] DPad" after the golden shotgun's former place
@@ -53439,6 +53591,30 @@ const Item kItems[] = {
     {"body.follow", "bool", "0.22.98 [Cheat] BodyFollow: 1 = every TruMenu teleport puts Lara's collision body at Lara + "
                             "the offset of the last flight on (no pull after flight off)", false, ValBodyFollow,
      RunBodyFollow, kTmSet, "Cheat:BodyFollow"},
+    {"body.keep", "bool", "0.23.83 (CTL1) [Cheat] BodyKeep: 1 = in flight the collision body stays at Lara (a gap over 150 "
+                          "units is set back every game frame, also through floors, and before a flight off - no pull)",
+     false, ValBodyKeep, RunBodyKeep, kTmSet, "Cheat:BodyKeep"},
+    {"flight.fallguard", "bool", "0.23.83 (CTL1) [Cheat] FlightFallGuard: 1 = the first fall damage (kind 8) within 15 s "
+                                 "after a flight off is left out (one [Death] fall caught line)", false, ValFlightFallGuard,
+     RunFlightFallGuard, kTmSet, "Cheat:FlightFallGuard"},
+    {"cheat.godfall", "bool", "0.23.83 (CTL1) [Cheat] GodFall: 1 = while cheat.godfull is on, fall damage (kind 8) is left "
+                              "out too", false, ValGodFall, RunGodFall, kTmSet, "Cheat:GodFall"},
+    {"control.giveback", "bool", "0.23.83 (CTL1) [Control] GiveBack: 1 = Lara without control for control.seconds in a level "
+                                 "with no cinematic, pause, ride camera, photo mode, ring freeze or TruMenu menu gets it "
+                                 "back (one [Control] line); 0 = the line only", false, ValControlGive, RunControlGive,
+     kTmSet, "Control:GiveBack"},
+    {"control.seconds", "value", "0.23.83 (CTL1) <3 .. 60>: [Control] GiveBackSeconds - seconds without control before "
+                                 "control.giveback acts (default 8)", false, ValControlSeconds, RunControlSeconds},
+    {"control.state", "info", "0.23.83 (CTL1): Lara's control byte 0x008ab4e6, the reason it may be off now, the watch's "
+                              "counts and last case (read only)", false, ValControlState, nullptr},
+    {"pad.rewrap", "bool", "0.23.83 (CTL1) [Pad] ChainRewrap: 1 = a lost PadHook (not called for 400 ms while the world "
+                           "runs) goes back on the pad pointer on top of the hook found there", false, ValPadRewrap,
+     RunPadRewrap, kTmSet, "Pad:ChainRewrap"},
+    {"pad.lostticks", "bool", "0.23.83 (CTL1) [Pad] LostFrameTicks: 1 = while PadHook is lost the Present hook runs the "
+                              "game-frame ticks (modules, flight body, control watch) on the game thread", false,
+     ValPadLostTicks, RunPadLostTicks, kTmSet, "Pad:LostFrameTicks"},
+    {"pad.chain", "info", "0.23.83 (CTL1): the pad chain - pointer 0x00a02b8c and its module, PadHook's last call, losses, "
+                          "re-wraps, re-entries (read only)", false, ValPadChain, nullptr},
     {"dlc2.dpadlock", "bool", "0.23.4 [DLC2] DPadLock: 1 = D-pad lock as on the Xbox (gate 0x71fa40: no weapon switch, no "
                               "golden shotgun for the doppelganger); 0 (default) = D-pad as on the PC plus the HUD weapon "
                               "display (generalbank 8:37 +0x5908, memory only)", false, ValDpadLock, RunDpadLock},
@@ -58663,6 +58839,11 @@ const QbRow kQbSettings[] = {
     {"Zielen X invertiert", "Aim X inverted", "game.aimxinv", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     {"Zielen Y invertiert", "Aim Y inverted", "game.aimyinv", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     {"Vibration (Spiel)", "Vibration (game)", "game.vibration", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
+    // 0.23.83 (CTL1): [Pad] ChainRewrap / LostFrameTicks, default on
+    {"Pad: TruMenu zur\303\274ck in die Pad-Kette", "Pad: TruMenu back into the pad chain", "pad.rewrap", "", kQbBool, -1,
+     kQcNone, 0, kQbPlayer, 0},
+    {"Pad: Bild-Takt ohne Pad-Abfrage", "Pad: frame ticks without the pad poll", "pad.lostticks", "", kQbBool, -1,
+     kQcNone, 0, kQbPlayer, 0},
     {"Vibration-St\303\244rke (TruMenu)", "Rumble strength (TruMenu)", "cam.rumble", "", kQbValue, -1, kQcNone, kQvRumble,
      kQbPhobia, 0},
     {"Maus-Empfindlichkeit", "Mouse sensitivity", "game.mouse", "", kQbValue, -1, kQcNone, kQvMouse, kQbPlayer, 0},
@@ -58706,6 +58887,15 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Taschenlampe", "Flashlight", "lara.flashlight", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     // 0.22.98 (GS6, plan 5.1b A5): [Cheat] BodyFollow, default on
     {"Sprung: K\303\266rper mitnehmen", "Teleport: body follows", "body.follow", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
+    // 0.23.83 (CTL1): [Cheat] BodyKeep, [Control] GiveBack / GiveBackSeconds, default on / 8 s
+    {"Fliegen: K\303\266rper bleibt bei Lara", "Flight: body stays with Lara", "body.keep", "", kQbBool, -1, kQcNone, 0,
+     kQbPlayer, 0},
+    {"Fliegen aus: kein Sturzschaden", "Flight off: no fall damage", "flight.fallguard", "", kQbBool, -1, kQcNone, 0,
+     kQbPlayer, 0},
+    {"Steuerung zur\303\274ckgeben, wenn sie h\303\244ngt", "Give control back when stuck", "control.giveback", "", kQbBool,
+     -1, kQcNone, 0, kQbPlayer, 0},
+    {"Steuerung zur\303\274ck nach (s)", "Control back after (s)", "control.seconds", "", kQbValue, -1, kQcNone,
+     kQvCtlSeconds, kQbPlayer, 0},
     // 0.22.99 (GS7, plan 5.1b A9): [Hints] NoFreeze, repo default off (original), the owner's INI on
     {"Hinweise ohne Anhalten", "Hints without stopping the game", "hints.nofreeze", "", kQbBool, -1, kQcNone, 0, kQbPlayer,
      0},
@@ -59501,6 +59691,8 @@ const QbRow kQbRescue[] = {
     {"Unverwundbar", "Invincible", "player.invincible", "", kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     {"Gott", "God mode", "cheat.god", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
     {"Gott (voll)", "God mode (full)", "cheat.godfull", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
+    {"Gott (voll): auch kein Sturzschaden", "God mode (full): no fall damage too", "cheat.godfall", "", kQbBool, -1,
+     kQcNone, 0, kQbCheat, 0},                                    // 0.23.83 (CTL1): [Cheat] GodFall, default on
     {"Gegner ignorieren Lara", "Enemies ignore Lara", "ai.dumb", "all", kQbBool, -1, kQcAi, 0, kQbAi, 0},   // 0.19
     {"Munition unendlich", "Infinite ammo", "cheat.ammo", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
     // 0.22.19 (owner 2026-11-10): TruShadowPower 0.23 [Meter] Infinite (the same key as the Figur / Fixes switch row)
@@ -60641,6 +60833,18 @@ const QbHelp kQbHelp[] = {
                          "back, then reload the checkpoint"},
     {"body.follow", "", "Nach jedem Sprung steht der Kollisionsk\303\266rper bei Lara|After every teleport the collision "
                         "body is at Lara"},
+    {"body.keep", "", "Im Flug bleibt der K\303\266rper bei Lara, kein Ziehen|In flight the body stays with Lara, no pull"},
+    {"flight.fallguard", "", "Erster Sturzschaden bis 15 s nach Fliegen aus entf\303\244llt|First fall damage up to 15 s "
+                             "after flight off: none"},
+    {"cheat.godfall", "", "Mit Gott (voll) auch kein Sturzschaden (Art 8)|With full god mode no fall damage (kind 8) "
+                          "either"},
+    {"control.giveback", "", "Ohne Steuerung ohne Grund: Steuerung zur\303\274ck|No control without a reason: control "
+                             "back"},
+    {"control.seconds", "*", "So lange darf die Steuerung ohne Grund aus sein|How long control may be off without a reason"},
+    {"pad.rewrap", "", "TruMenu nicht mehr aufgerufen: zur\303\274ck in die Pad-Kette|TruMenu not called: back into the "
+                       "pad chain"},
+    {"pad.lostticks", "", "Ohne Pad-Abfrage laufen TruMenus Bild-Takte im Present|Without the pad poll TruMenu's frame "
+                          "ticks run in Present"},
     // 0.23.4 (GR2): the row is dlc2.dpadlock now (on = the Xbox lock)
     {"dlc2.dpadlock", "", "An: wie Xbox, Doppelg\303\244ngerin ohne Waffenwahl / Goldene|On: as Xbox, doppelganger: no "
                           "weapon switch / golden"},
@@ -61560,6 +61764,7 @@ int QbValueCount(int val) {
          : val == kQvHintHide ? 7                                                // 0.23.0 (GI1) hints.autohide
          : val == kQvUnlockStyle ? 6                                             // 0.23.3 (UX2) golden.style; 0.23.30 (GSU1) 4 / 5
          : val == kQvPoolGuard ? 3                                               // 0.23.82 (CRS3) costume.poolguard
+         : val == kQvCtlSeconds ? 8                                              // 0.23.83 (CTL1) control.seconds
          : val == kQvSoFade ? kS5FadeStepN : val == kQvSoArea ? S5AreaCount() : 0;   // 0.22.51 S5
 }
 // 0.22.16: sub.lang steps - game language, English, French, German, Italian, Spanish, Dutch (the DLC 2 records' ids)
@@ -61614,6 +61819,7 @@ void QbValueArg(int val, int i, char *o, size_t n) {
     case kQvHintHide: Out(o, n, "%d", kHaSteps[i < 0 || i > 6 ? 2 : i]); break;          // 0.23.0 (GI1); 0.23.24: 2 = 6000
     case kQvUnlockStyle: Out(o, n, "%d", i); break;         // 0.23.3 (UX2) golden.style 0 .. 3
     case kQvPoolGuard: Out(o, n, "%d", i); break;           // 0.23.82 (CRS3) costume.poolguard 0 .. 2
+    case kQvCtlSeconds: Out(o, n, "%ld", kCtlSteps[i < 0 || i > 7 ? 2 : i]); break;   // 0.23.83 (CTL1) control.seconds
     case kQvHear: Out(o, n, "%s", kW8HearWord[i < 0 || i > 2 ? 0 : i]); break;   // 0.22.53 W11 (the row arg in front: QbHearArg)
     default: o[0] = 0;
     }
@@ -61699,6 +61905,10 @@ int QbValueNow(int val) {
         break;
     case kQvUnlockStyle: v = QbItemInt("golden.style", 0); break;         // 0.23.3 (UX2): module Golden
     case kQvPoolGuard: v = QbItemInt("costume.poolguard", 2); break;      // 0.23.82 (CRS3)
+    case kQvCtlSeconds:                                 // 0.23.83 (CTL1): the nearest step
+        for (int i = 0; i < 8; ++i)
+            if (labs(g_ctlSeconds - kCtlSteps[i]) < labs(g_ctlSeconds - kCtlSteps[v])) v = i;
+        break;
     case kQvSndPos: v = g_snPos; break;                 // 0.20.1
     case kQvSndSort: v = g_snSort; break;
     case kQvShake:                                      // 0.21: the nearest step
@@ -61795,6 +62005,7 @@ bool QbValueDefault(int val, char *o, size_t n) {
     case kQvHintHide: i = 3; break;                           // 0.23.0 (GI1): 6000 ms
     case kQvUnlockStyle: i = atoi(OptDefault("Golden", "UnlockStyle")); break;      // 0.23.3 (UX2): 0
     case kQvPoolGuard: i = atoi(OptDefault("Costume", "PoolGuardMode")); break;     // 0.23.82 (CRS3): 2
+    case kQvCtlSeconds: i = 2; break;                         // 0.23.83 (CTL1): 8 s
     default: return false;                                // kQvVol / kQvMouse / kQvGfx3 / kQvPass / kQvNone
     }
     if (i < 0 || i >= QbValueCount(val)) return false;
@@ -75037,6 +75248,47 @@ void DhDeathLine(const char *cause, const DhHit *h) {
         static_cast<double>(pos[0]), static_cast<double>(pos[1]), static_cast<double>(pos[2]), rt, cause,
         static_cast<double>(h ? h->amount : 0.0f), src, h ? h->ret : 0, h ? DhSite(h->ret) : "-", used ? last : "none");
 }
+// 0.23.83 (CTL1 point 4, live 2026-12-13 12:22:19 - 20, TruMenu_copy_neustart3.log): flight off over a drop, Lara fell
+// and "[Death] hit Falling (kind 8) amount 3000.0 health 2600.0 -> -400.0" with cheat.god 1 - god mode and the no-damage
+// bit of cheat.godfull let kind 8 pass (RunCheatGod's own note). Here, in front of the game's 0x6f5030, a kind-8 hit is
+// left out (health stays, one line) when [Cheat] FlightFallGuard=1 and a flight ended less than kFfWindowMs ago (the
+// first such hit closes the window), or when [Cheat] GodFall=1 and cheat.godfull is on. Instant deaths (0x6f55a0) are
+// not touched. Game thread (the game's damage call).
+volatile LONG g_ffGuard = 1, g_godFall = 1;   // [Cheat] FlightFallGuard / GodFall
+const DWORD kFfWindowMs = 15000;
+volatile DWORD g_ffOffAt = 0;                // the last flight off (FlOffArm), 0 = window closed
+LONG g_ffCaught = 0;
+bool FfCatch(float amount, int kind, DWORD ret, float hp) {
+    if (kind != 8) return false;
+    const DWORD now = GetTickCount(), off = g_ffOffAt;
+    const bool flight = g_ffGuard && off && now - off < kFfWindowMs;
+    const bool god = g_godFall && g_godFull;
+    if (!flight && !god) return false;
+    if (flight) g_ffOffAt = 0;
+    ++g_ffCaught;
+    char when[48] = "cheat.godfull on";
+    if (flight) Out(when, sizeof(when), "%.1f s after the flight off", (now - off) / 1000.0);
+    Log(1, "[Death] fall caught (%s, %s): Falling (kind 8) amount %.1f via 0x%08lx (%s) left out - health stays %.1f "
+           "(catch %ld)", flight ? "FlightFallGuard" : "GodFall", when, static_cast<double>(amount), ret, DhSite(ret),
+        static_cast<double>(hp), g_ffCaught);
+    return true;
+}
+void ValFlightFallGuard(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ffGuard)); }
+bool RunFlightFallGuard(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_ffGuard != 0);
+    InterlockedExchange(&g_ffGuard, on ? 1 : 0);
+    Log(1, "[Death] flight.fallguard %d", on ? 1 : 0);
+    Out(o, n, "flight.fallguard %d (%ld fall(s) caught)", on ? 1 : 0, g_ffCaught);
+    return true;
+}
+void ValGodFall(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_godFall)); }
+bool RunGodFall(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_godFall != 0);
+    InterlockedExchange(&g_godFall, on ? 1 : 0);
+    Log(1, "[Death] cheat.godfall %d", on ? 1 : 0);
+    Out(o, n, "cheat.godfall %d (with cheat.godfull: no fall damage; %ld fall(s) caught)", on ? 1 : 0, g_ffCaught);
+    return true;
+}
 void __cdecl DhHitHook(float amount, int kind, DWORD src) {
     const DWORD ret = reinterpret_cast<DWORD>(_ReturnAddress());
     DWORD t = 0;
@@ -75047,6 +75299,7 @@ void __cdecl DhHitHook(float amount, int kind, DWORD src) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         t = 0;
     }
+    if (FfCatch(amount, kind, ret, hp0)) return;   // 0.23.83 (CTL1): a fall after flight off / with cheat.godfull
     g_dhHit(amount, kind, src);
     DhHit h = {GetTickCount(), ret, src, amount, hp0, hp0, 0.0f, kind, -1};
     __try {
@@ -88141,6 +88394,343 @@ void FtReadOptions(const char *ini) {
 }
 // ---- end of 0.22.96 frame time ----
 
+// ---- 0.23.83 (CTL1, workspace docs\Befund-CTL1-1213.md): the pad chain guard, the frame ticks without PadHook, the
+// control watch ----
+// Live 2026-12-13 11:47:53 (TruMenu 0.23.79, TruMenu_copy_pr111c.log): right after story.go's unit.enter PadHook was
+// never called again ("pad: slot not polled - reading the pad in Present", no "slot polled again" for 25 min and more)
+// while the game ran frames and read the pad (Start + View opened UIPause::Run, the flight moved Lara). Every game-frame
+// tick of TruMenu ran inside PadHook only (its once-per-game-frame block: the modules, MachineRoom's MrTick that
+// posts vt 60 to a hidden ride, FlOffTick, ...): ride 12112 never got its vt 60 (no 3586 f5 / f8, Lara kept SetControlEnabledForReveal false),
+// mr.solve stood still, the FL1 watch counted 0 frames, the quick bar could not keep its buttons from the game.
+// The game polls the pad only through the pointer 0x00a02b8c (three calls, kPcChecks) and writes it once at its start
+// (0x5def70 -> 0x4868b0 -> 0x4866e0 -> 0x4824f0, store 0x482513; 0x482540 frees XInput at the exit, 0x478ac3), so a
+// PadHook that is not called means a pad hook ABOVE it stopped calling it. The last PadHook pass (11:47:53.807 - .817)
+// ran module Story's "cheat.flight 0 ifon" (message 12 to the player) inside PadHook, which was called through
+// TruShadowPower - the nested pad poll of 0.21.2 (section "0.21.2" above PadHook): a hook outside PadHook is re-entered.
+// TruLink (loaded) answers a same-thread re-entry with g_next = XInputGetState for good (TruLink.cpp PadHook); the hooks
+// below it - TruShadowPower, TruMenu - are never called again. TruShadowPower's own guard (g_inPadHook) only skips the
+// nested call. 🔶 TruLink sat above TruShadowPower (its log line "pad hook re-entered ... from now on" at 11:47:53).
+// Three answers, each with its log lines:
+//   * [Pad] LostFrameTicks=1 (pad.lostticks): PadHook "lost" = not called for kPcLostMs while the world ran
+//     kPcLostFrames game frames in a level (main state 1); then the Present hook (same thread as PadHook, checked) runs
+//     PadHook(kPcFrameOnly, nullptr): no pad poll, the per-poll ticks and the once-per-game-frame block (g_lastClock:
+//     never twice in a frame, never beside PadHook);
+//   * [Pad] ChainRewrap=1 (pad.rewrap): the worker puts PadHook back on the pointer on top of the hook found there (it
+//     becomes PadHook's original, its own chain stays), at most one re-wrap a second, kPcRewrapMax a session;
+//   * diagnosis: lost / back lines (pointer owner, frames, ticks run in Present), 2 s after a re-wrap whether the hook
+//     below calls PadHook back, a PadHook call that has not returned after 2 s (thread, the item running).
+const DvCheck kPcChecks[] = {                // tru.exe ba0568fb, tools/pe_dis.py + pe_callers.py (CTL1)
+    {0x00482505, "8b358ce08300 68984b8400 50 ffd6 a38c2ba000"},       // the only store: GetProcAddress -> [0xa02b8c]
+    {0x0048673f, "e8acbdffff"},                                        // ... its one caller 0x4866e0 (input init)
+    {0x004868c5, "e816feffff"},                                        // ... called once by 0x4868b0
+    {0x005df137, "e87477eaff"},                                        // ... called once by the game init 0x5def70
+    {0x00484b70, "83ec10 55 8be9 8b8d94080000 8d442404 50 51 ff158c2ba000"},   // per-frame poll through the pointer
+    {0x00482613, "8d542408 52 56 ff158c2ba000"},                       // presence test (every 500 ms)
+    {0x00486204, "8d4c2424 51 57 ff158c2ba000"},                       // the third call
+};
+const DWORD kPcLostMs = 400;
+const LONG kPcLostFrames = 10, kPcRewrapMax = 20;
+volatile LONG g_pcLostTicks = 1, g_pcRewrap = 1;   // [Pad] LostFrameTicks / ChainRewrap
+volatile LONG g_padLost = 0;                 // 1 = the world runs and PadHook is not called
+volatile DWORD g_padThread = 0;              // the thread PadHook last ran on (the game thread)
+volatile LONG g_pcRunFrames = 0;             // game clock changes the Present hook saw since PadHook's last call
+volatile LONG g_padReentry = 0;              // PadHook re-entered through a hook below it (PadHook)
+volatile DWORD g_padEnterTick = 0, g_padEnterThread = 0;   // PadHook entered and not returned yet (PadHook)
+volatile LONG g_pcRewraps = 0;
+volatile DWORD g_pcRewrapAt = 0;
+int g_pcChecksOk = -1;
+DWORD g_pcClockSeen = 0, g_pcLostAt = 0, g_pcCheckAt = 0;
+LONG g_pcLostN = 0, g_pcLostFrames = 0, g_pcReentryAt = 0, g_pcEpisodeRewraps = 0;
+bool g_pcTickLogged = false, g_pcThreadLogged = false, g_pcSelfLogged = false, g_pcMaxLogged = false, g_pcStuckLogged = false;
+char g_pcOwner[MAX_PATH] = "";               // the module of the hook PadHook went on top of (last re-wrap)
+char g_pcState[240] = "PadHook called (no loss seen in this session)";
+bool PlacePadHook(DWORD current, const char *mode);   // pad setup below
+bool IsXInputModule(const void *address);
+void PcStart() {                             // Start, after the core's byte checks: one line
+    DWORD at = 0;
+    g_pcChecksOk = DvChecks(kPcChecks, _countof(kPcChecks), &at) ? 1 : 0;
+    Log(g_pcChecksOk ? 1 : 0, "0.23.83 pad chain guard (CTL1): %s; LostFrameTicks %ld, ChainRewrap %ld (lost = no PadHook "
+        "call for %lu ms while the world ran %ld frames in a level)", g_pcChecksOk ? "7 byte checks ok - the game polls only "
+        "through 0x00a02b8c and writes it once at its start" : "byte check FAILED (the game's pad calls are not the known "
+        "ones) - the lost / back lines stay, the re-wrap is off", g_pcLostTicks, g_pcRewrap, kPcLostMs, kPcLostFrames);
+    if (!g_pcChecksOk) Log(0, "[PadChain] check failed at 0x%08lx", at);
+}
+void PcPadHookMark() {                       // PadHook (game thread): it ran
+    g_padThread = GetCurrentThreadId();
+    InterlockedExchange(&g_pcRunFrames, 0);
+}
+void PcOwner(DWORD address, char *o, size_t n) {
+    char path[MAX_PATH];
+    ModuleOf(reinterpret_cast<const void *>(address), path, sizeof(path));
+    const char *slash = strrchr(path, '\\');
+    Out(o, n, "%s", slash ? slash + 1 : path);
+}
+void PcDetect(DWORD now) {                   // Present: PadHook idle (250 ms) - is it lost?
+    DWORD state = 0, current = 0;
+    const DWORD idle = now - g_lastPadHookTick;
+    if (!g_padThread || idle < kPcLostMs || g_pcRunFrames < kPcLostFrames) return;
+    if (!ReadDword(kMainState, &state) || state != 1 || !InLevel()) return;
+    char owner[MAX_PATH] = "?";
+    if (ReadDword(kPadPointer, &current) && current) PcOwner(current, owner, sizeof(owner));
+    g_padLost = 1;
+    g_pcLostAt = now;
+    g_pcLostFrames = 0;
+    g_pcEpisodeRewraps = 0;
+    g_pcTickLogged = false;
+    ++g_pcLostN;
+    Out(g_pcState, sizeof(g_pcState), "LOST since %lu ms (loss %ld): pointer 0x%08lx (%s)", idle, g_pcLostN, current, owner);
+    Log(0, "[PadChain] PadHook LOST (%ld): not called for %lu ms while the world ran %ld game frame(s) in a level; pad "
+           "pointer 0x00a02b8c holds 0x%08lx (%s)%s - %s; %s", g_pcLostN, idle, static_cast<LONG>(g_pcRunFrames), current,
+        owner, current == reinterpret_cast<DWORD>(&PadHook) ? " = PadHook itself" : ", a hook above PadHook",
+        g_pcRewrap && g_pcChecksOk ? "re-wrap on the worker thread ([Pad] ChainRewrap 1)"
+                                   : "no re-wrap ([Pad] ChainRewrap 0 or byte checks failed)",
+        g_pcLostTicks ? "the game-frame ticks run in the Present hook meanwhile ([Pad] LostFrameTicks 1)"
+                      : "the game-frame ticks wait for PadHook ([Pad] LostFrameTicks 0)");
+}
+void PcBack(DWORD now) {                     // Present: PadHook called again
+    g_padLost = 0;
+    Out(g_pcState, sizeof(g_pcState), "called again after %.1f s lost (loss %ld, %ld re-wrap(s) in it, %ld session)",
+        (now - g_pcLostAt) / 1000.0, g_pcLostN, g_pcEpisodeRewraps, static_cast<LONG>(g_pcRewraps));
+    Log(1, "[PadChain] PadHook called again after %.1f s lost (%ld): %ld game frame(s) ticked in the Present hook, %ld "
+           "re-wrap(s) in this loss%s%s", (now - g_pcLostAt) / 1000.0, g_pcLostN, g_pcLostFrames, g_pcEpisodeRewraps,
+        g_pcEpisodeRewraps ? " - PadHook sits on top of " : "", g_pcEpisodeRewraps ? g_pcOwner : "");
+    if (!g_pcEpisodeRewraps) return;
+    g_pcCheckAt = now + 2000;
+    g_pcReentryAt = g_padReentry;
+}
+void PcChainCheck(DWORD now) {               // Present: 2 s after PadHook came back through a re-wrap
+    if (!g_pcCheckAt || static_cast<LONG>(now - g_pcCheckAt) < 0) return;
+    g_pcCheckAt = 0;
+    const LONG n = g_padReentry - g_pcReentryAt;
+    Log(1, "[PadChain] chain check 2 s after the re-wrap: %ld re-entr%s of PadHook through %s - %s", n, n == 1 ? "y" : "ies",
+        g_pcOwner, n ? "it calls PadHook back (its original is PadHook): a loop through the re-entry guards, as designed"
+                     : "it does not call PadHook back (it calls XInputGetState or another hook - TruLink after a "
+                       "re-entry calls XInputGetState for good): PadHook stays on top, the chain works");
+}
+void PcLostTick(DWORD clock) {               // Present while PadHook is lost: the game-frame ticks, once per clock value
+    if (!g_pcLostTicks) return;
+    if (GetCurrentThreadId() != g_padThread) {
+        if (!g_pcThreadLogged) Log(0, "[PadChain] Present runs on thread %lu, PadHook ran on %lu - no game-frame ticks in "
+                                      "Present (not the game thread)", GetCurrentThreadId(), static_cast<DWORD>(g_padThread));
+        g_pcThreadLogged = true;
+        return;
+    }
+    if (clock != g_lastClock) ++g_pcLostFrames;
+    if (!g_pcTickLogged && clock != g_lastClock) {
+        g_pcTickLogged = true;
+        Log(1, "[PadChain] game-frame ticks run in the Present hook now (thread %lu = PadHook's; once per game clock value, "
+               "never beside PadHook)", GetCurrentThreadId());
+    }
+    PadHook(kPcFrameOnly, nullptr);          // the per-poll ticks + the once-per-game-frame block, no pad (see PadHook)
+}
+void PcPresentTick(bool padIdle) {           // Render (Present hook), every frame
+    const DWORD now = GetTickCount(), clock = *kGameClock;
+    if (clock != g_pcClockSeen) {
+        g_pcClockSeen = clock;
+        InterlockedIncrement(&g_pcRunFrames);
+    }
+    PcChainCheck(now);
+    if (!padIdle) {
+        if (g_padLost) PcBack(now);
+        return;
+    }
+    if (!g_padLost) PcDetect(now);
+    if (g_padLost) PcLostTick(clock);
+}
+void PcStuckCheck(DWORD now) {               // worker: a PadHook call that has not returned
+    const DWORD at = g_padEnterTick;
+    if (!at) { g_pcStuckLogged = false; return; }
+    if (g_pcStuckLogged || now - at < 2000) return;
+    g_pcStuckLogged = true;
+    Log(0, "[PadChain] PadHook entered %lu ms ago on thread %lu and has not returned (item now: %s) - a hook above it keeps "
+           "its re-entry flag set meanwhile", now - at, static_cast<DWORD>(g_padEnterThread),
+        g_reqPending ? g_reqId : "none");
+}
+void PcRewrap(DWORD current, DWORD now) {    // worker: PadHook back on the pointer, on top of current
+    char owner[MAX_PATH];
+    PcOwner(current, owner, sizeof(owner));
+    const XInputGetStateFn before = g_padOriginal;
+    g_padOriginal = reinterpret_cast<XInputGetStateFn>(current);
+    if (InterlockedCompareExchange(reinterpret_cast<volatile LONG *>(kPadPointer),
+                                   static_cast<LONG>(reinterpret_cast<DWORD>(&PadHook)),
+                                   static_cast<LONG>(current)) != static_cast<LONG>(current)) {
+        g_padOriginal = before;
+        Log(1, "[PadChain] re-wrap skipped: the pointer changed under the worker (was 0x%08lx, %s)", current, owner);
+        return;
+    }
+    InterlockedIncrement(&g_pcRewraps);
+    ++g_pcEpisodeRewraps;
+    g_pcRewrapAt = now;
+    strncpy_s(g_pcOwner, sizeof(g_pcOwner), owner, _TRUNCATE);
+    Out(g_pcState, sizeof(g_pcState), "re-wrap %ld: PadHook on top of 0x%08lx (%s)", static_cast<LONG>(g_pcRewraps), current,
+        owner);
+    Log(0, "[PadChain] re-wrap %ld: PadHook back on the pad pointer 0x00a02b8c on top of 0x%08lx (%s) - PadHook calls it next "
+           "(was 0x%08lx), its own chain stays", static_cast<LONG>(g_pcRewraps), current, owner,
+        reinterpret_cast<DWORD>(before));
+}
+void PcWorkerTick() {                        // WorkerThread, every 250 ms
+    const DWORD now = GetTickCount();
+    PcStuckCheck(now);
+    if (!g_padLost || !g_pcRewrap || g_pcChecksOk != 1) return;
+    DWORD current = 0;
+    if (!ReadDword(kPadPointer, &current) || !current) return;
+    if (IsXInputModule(reinterpret_cast<const void *>(current))) return;   // CheckPadSlot re-places PadHook there
+    if (current == reinterpret_cast<DWORD>(&PadHook)) {
+        if (!g_pcSelfLogged) Log(0, "[PadChain] the pad pointer holds PadHook, yet PadHook is not called - the game polls "
+                                    "past the pointer (against kPcChecks) or no poll runs");
+        g_pcSelfLogged = true;
+        return;
+    }
+    if (g_pcRewrapAt && now - g_pcRewrapAt < 1000) return;
+    if (g_pcRewraps >= kPcRewrapMax) {
+        if (!g_pcMaxLogged) Log(0, "[PadChain] %ld re-wraps in this session - no more (kPcRewrapMax); PadHook stays lost",
+                                static_cast<LONG>(g_pcRewraps));
+        g_pcMaxLogged = true;
+        return;
+    }
+    PcRewrap(current, now);
+}
+void ValPadChain(char *o, size_t n) {        // pad.chain (read only)
+    DWORD current = 0;
+    char owner[MAX_PATH] = "-";
+    if (ReadDword(kPadPointer, &current) && current) PcOwner(current, owner, sizeof(owner));
+    Out(o, n, "%s; pointer 0x%08lx (%s)%s; PadHook %lu ms ago, thread %lu; losses %ld, re-wraps %ld, re-entries %ld; checks %s",
+        g_pcState, current, owner, current == reinterpret_cast<DWORD>(&PadHook) ? " = PadHook" : "",
+        GetTickCount() - g_lastPadHookTick, static_cast<DWORD>(g_padThread), g_pcLostN, static_cast<LONG>(g_pcRewraps),
+        static_cast<LONG>(g_padReentry), g_pcChecksOk == 1 ? "ok" : g_pcChecksOk == 0 ? "FAILED" : "not run");
+}
+void ValPadRewrap(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_pcRewrap)); }
+bool RunPadRewrap(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_pcRewrap != 0);
+    InterlockedExchange(&g_pcRewrap, on ? 1 : 0);
+    Log(1, "[PadChain] pad.rewrap %d", on ? 1 : 0);
+    Out(o, n, "pad.rewrap %d", on ? 1 : 0);
+    return true;
+}
+void ValPadLostTicks(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_pcLostTicks)); }
+bool RunPadLostTicks(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_pcLostTicks != 0);
+    InterlockedExchange(&g_pcLostTicks, on ? 1 : 0);
+    Log(1, "[PadChain] pad.lostticks %d", on ? 1 : 0);
+    Out(o, n, "pad.lostticks %d", on ? 1 : 0);
+    return true;
+}
+
+// Lara's control (ENGINE "Camera drives (reveals) and their skip"): the frame 3586 f7 turns it off (script205 vt 58(0),
+// script line "Lara.SetControlEnabledForReveal: false" = byte 0x008ab4e6 = 0, game.status "Lara control no") and only
+// f8 (state 2, after vt 60 -> f5 with +41 == 1, or vt 65 -> f6) turns it on again (vt 58(1), "...: true"). A ride whose
+// end never arrives leaves Lara standing (2026-12-13 11:49:43 ride 12112). [Control] GiveBack=1 (control.giveback):
+// control off for [Control] GiveBackSeconds (control.seconds, default 8) in a level with none of the reasons below ->
+// one line with the reason and byte 0x008ab4e6 = 1 (what f8's vt 58(1) leaves; player.control writes the same byte).
+// The HUD (uigamedata f14) is not touched (// TODO: f14(0) through a script call once its object is known). GiveBack=0:
+// the line only. Game thread (PadHook's once-per-game-frame block).
+volatile LONG g_ctlGive = 1, g_ctlSeconds = 8;
+const LONG kCtlSteps[8] = {3, 5, 8, 10, 15, 20, 30, 60};
+DWORD g_ctlOffAt = 0, g_ctlRevealAt = 0;
+bool g_ctlActed = false, g_ctlRevealOff = false;
+LONG g_ctlGiven = 0, g_ctlSeen = 0;
+char g_ctlLast[240] = "no stuck control seen in this session";
+void CtlScriptLine(const char *line) {       // ScriptText (game thread): the reveal's own control lines
+    const char *p = strstr(line, "SetControlEnabledForReveal: ");
+    if (!p) return;
+    g_ctlRevealOff = strstr(p, "false") != nullptr;
+    g_ctlRevealAt = GetTickCount();
+}
+extern volatile LONG g_pmActive;              // photo mode (section "0.22.33 photo mode")
+const char *CtlExcuse() {                    // why control may be off now; nullptr = no reason
+    DWORD state = 0, flags = 0, cam = 0, vt = 0;
+    if (!ReadDword(kMainState, &state) || state != 1 || !InLevel()) return "not in a level";
+    if (CinematicNow()) return "cinematic";
+    if (ReadDword(0x00e7f0b4, &flags) && (flags & 0x10000000)) return "pause";
+    if (g_menuOpen) return "TruMenu menu";
+    if (g_radCtlOurs) return "ring freeze";
+    if (g_pmActive) return "photo mode";
+    if (ReadDword(0x00e80534, &cam) && cam && ReadDword(cam, &vt) && vt == 0x008556b4) return "camera ride shown";
+    const DWORD ps = PlayerState();
+    float health = 1.0f;
+    if (ps && ReadFloats(ps + 0x628, &health, 1) && health <= 0.0f) return "Lara dead";
+    return nullptr;
+}
+bool CtlGiveBack(const char *why) {          // byte 0x008ab4e6 = 1 (also TmControlBack for the modules)
+    if (!g_controlOk) return false;
+    volatile BYTE *b = reinterpret_cast<volatile BYTE *>(kPlayerControl);
+    __try {
+        *b = 1;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+    ++g_ctlGiven;
+    Out(g_ctlLast, sizeof(g_ctlLast), "given back (%s)", why);
+    return true;
+}
+void CtlWatchTick() {                        // PadHook's once-per-game-frame block (game thread)
+    BYTE c = 1;
+    if (!g_controlOk || !ReadByte(kPlayerControl, &c)) return;
+    const DWORD now = GetTickCount();
+    if (c || CtlExcuse()) { g_ctlOffAt = 0; if (c) g_ctlActed = false; return; }
+    if (!g_ctlOffAt) { g_ctlOffAt = now | 1; return; }
+    if (g_ctlActed || static_cast<LONG>(now - g_ctlOffAt) < g_ctlSeconds * 1000) return;
+    g_ctlActed = true;
+    ++g_ctlSeen;
+    char unit[48] = "", reveal[96] = "no SetControlEnabledForReveal line seen (log.script off?)";
+    CurrentUnit(unit, sizeof(unit));
+    if (g_ctlRevealAt) Out(reveal, sizeof(reveal), "last SetControlEnabledForReveal: %s %.1f s ago", g_ctlRevealOff ? "false" :
+                           "true", (now - g_ctlRevealAt) / 1000.0);
+    const bool give = g_ctlGive && CtlGiveBack("control watch");
+    Out(g_ctlLast, sizeof(g_ctlLast), "%.1f s without control in %s (%s) - %s", (now - g_ctlOffAt) / 1000.0, unit, reveal,
+        give ? "given back" : "left");
+    Log(0, "[Control] Lara without control for %.1f s in unit %s - no cinematic, pause, ride camera, photo mode, ring freeze "
+           "or TruMenu menu; %s; PadHook %s - %s", (now - g_ctlOffAt) / 1000.0, unit[0] ? unit : "-", reveal,
+        g_padLost ? "LOST" : "called", give ? "GIVEN BACK: byte 0x008ab4e6 = 1 (as 3586 f8's script205 vt 58(1); the HUD is "
+        "left as it is)" : g_ctlGive ? "give back FAILED (byte check)" : "left as it is ([Control] GiveBack 0)");
+}
+bool TmControlBack(const char *why) {        // TruMenu_Module.h: a module's last resort (MachineRoom: a hidden ride's end)
+    BYTE c = 1;
+    if (!g_ctlGive || !g_controlOk || !ReadByte(kPlayerControl, &c) || c) return false;
+    const bool ok = CtlGiveBack(why);
+    Log(ok ? 1 : 0, "[Control] %s: Lara's control %s (byte 0x008ab4e6 = 1, as 3586 f8's script205 vt 58(1); the HUD is left)",
+        why, ok ? "given back" : "NOT given back (write failed)");
+    return ok;
+}
+void ValControlGive(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ctlGive)); }
+bool RunControlGive(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_ctlGive != 0);
+    InterlockedExchange(&g_ctlGive, on ? 1 : 0);
+    Log(1, "[Control] control.giveback %d", on ? 1 : 0);
+    Out(o, n, "control.giveback %d (last: %s)", on ? 1 : 0, g_ctlLast);
+    return true;
+}
+void ValControlSeconds(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ctlSeconds)); }
+bool RunControlSeconds(const char *arg, char *o, size_t n) {
+    const long v = arg && isdigit(static_cast<unsigned char>(arg[0])) ? atol(arg) : -1;
+    if (v < 3 || v > 60) { Out(o, n, "usage: control.seconds <3 .. 60>"); return false; }
+    InterlockedExchange(&g_ctlSeconds, v);
+    IniKeepInt("Control", "GiveBackSeconds", v);
+    Log(1, "[Control] control.seconds %ld", v);
+    Out(o, n, "control.seconds %ld", v);
+    return true;
+}
+void ValControlState(char *o, size_t n) {    // control.state (read only)
+    BYTE c = 0;
+    const bool read = ReadByte(kPlayerControl, &c);
+    const char *ex = read && !c ? CtlExcuse() : nullptr;
+    Out(o, n, "Lara control %s%s%s; watch: GiveBack %ld after %ld s, %ld seen, %ld given back; last: %s", !read ? "?" : c ?
+        "yes" : "no", ex ? " - reason: " : "", ex ? ex : "", static_cast<LONG>(g_ctlGive), static_cast<LONG>(g_ctlSeconds),
+        g_ctlSeen, g_ctlGiven, g_ctlLast);
+}
+void CtlReadOptions(const char *ini) {
+    InterlockedExchange(&g_ctlGive, OptInt(ini, "Control", "GiveBack") != 0 ? 1 : 0);
+    const LONG s = OptInt(ini, "Control", "GiveBackSeconds");
+    InterlockedExchange(&g_ctlSeconds, s >= 3 && s <= 60 ? s : 8);
+    InterlockedExchange(&g_pcRewrap, OptInt(ini, "Pad", "ChainRewrap") != 0 ? 1 : 0);
+    InterlockedExchange(&g_pcLostTicks, OptInt(ini, "Pad", "LostFrameTicks") != 0 ? 1 : 0);
+    InterlockedExchange(&g_bodyKeep, OptInt(ini, "Cheat", "BodyKeep") != 0 ? 1 : 0);
+    InterlockedExchange(&g_ffGuard, OptInt(ini, "Cheat", "FlightFallGuard") != 0 ? 1 : 0);
+    InterlockedExchange(&g_godFall, OptInt(ini, "Cheat", "GodFall") != 0 ? 1 : 0);
+}
+// ---- end of 0.23.83 (CTL1) ----
+
 void Render(IDirect3DDevice9 *device) {
     FtFrame();                                   // 0.22.96: frame time (one log line a minute, frame.now)
     RwFrame(device);                             // (RNG3): the white copy of texture 11 in / out of its slot
@@ -88157,6 +88747,7 @@ void Render(IDirect3DDevice9 *device) {
         g_padModeIdle = padIdle;
         Log(2, padIdle ? "pad: slot not polled - reading the pad in Present" : "pad: slot polled again");
     }
+    PcPresentTick(padIdle);                      // 0.23.83 (CTL1): PadHook lost -> lines, the game-frame ticks here
     // 0.21.2: also an item PadHook left here because another pad hook sat outside it (DeferPending)
     if ((InterlockedExchange(&g_reqDeferred, 0) || padIdle) && g_reqPending) RunPending();
     ChTick();                                    // 0.22.56: stale camera hints on the loading screen (P3 fix 1)
@@ -88573,6 +89164,7 @@ DWORD WINAPI WorkerThread(LPVOID) {
     while (!g_stop) {
         if (!padDone) padDone = SetupPad();
         else if (g_padCodeOk && !g_selfPoll) CheckPadSlot();
+        if (padDone && g_padCodeOk && !g_selfPoll) PcWorkerTick();   // 0.23.83 (CTL1): re-wrap a lost PadHook
         if (g_d3dCodeOk) {
             DWORD manager = 0, device = 0;
             if (ReadDword(kDeviceManager, &manager) && manager && ReadDword(manager + kDeviceField, &device) && device &&
@@ -89034,6 +89626,7 @@ void ReadOptions(const char *dir) {
     g_glDevGlyphs = OptInt(ini, "Input", "DeviceGlyphs") != 0 ? 1 : 0;              // 0.22.30 Q95 device glyphs
     g_achEnabled = OptInt(ini, "Achievements", "Enabled") != 0 ? 1 : 0;             // 0.22.34 Q20 (patch at the start)
     InterlockedExchange(&g_bodyFollow, OptInt(ini, "Cheat", "BodyFollow") != 0 ? 1 : 0);   // 0.22.98 (GS6)
+    CtlReadOptions(ini);                     // 0.23.83 (CTL1): [Control] GiveBack*, [Pad] ChainRewrap / LostFrameTicks, BodyKeep
     InterlockedExchange(&g_dpad, DpLockRead(ini) ? 0 : 1);   // 0.22.98 (GS6), DpadTick; 0.23.4 (GR2) [DLC2] DPadLock
     ModulesReadOptions(ini);                 // 0.23.1 (MOD1): [Modules], then [Golden] (TruMenu_Golden.cpp) and the others
     InterlockedExchange(&g_hnWant, OptInt(ini, "Hints", "NoFreeze") != 0 ? 1 : 0);            // 0.22.99 (GS7, A9)
@@ -89350,6 +89943,7 @@ void Start(HMODULE self) {
         g_quitTruLink ? "allowed with guards, 0.23.9 [Quit] AllowTruLink=1" : "off, [Quit] AllowTruLink=0");
     // 0.8: cheats (each row its own check), camera log (manager process -> chooser, mode fields), regression lists
     CheatsCheck();
+    PcStart();                                // 0.23.83 (CTL1): the pad chain guard's byte checks, one line
     NavCheck();                               // 0.12 Debug-Zeichnung: NavPower switches (precheck_012.txt)
     LabelCheck();                             // 0.13 Thrall-Labels (precheck_013.txt)
     UberCheck();                              // 0.21.7 uber labels (precheck_0217.txt)

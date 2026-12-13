@@ -2966,6 +2966,121 @@ def check_crs3():
     return good
 
 
+def check_ctl1():
+    """0.23.83 (CTL1, workspace docs/Befund-CTL1-1213.md): PadHook lost from the pad chain (live 2026-12-13 11:47:53),
+    the frame ticks from the Present hook, the re-wrap, the control watch, body keep, the fall guard."""
+    import os
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    mr = open(os.path.join(folder, 'TruMenu_MachineRoom.cpp'), encoding='utf-8').read()
+    ini = open(os.path.join(folder, 'TruMenu.ini'), encoding='utf-8').read().replace('\r\n', '\n')
+    cases = []
+
+    def fn_body(src, head):
+        i = src.find(head)
+        if i < 0:
+            return ''
+        m = re.search(r'\n\}\r?\n', src[i:])
+        return src[i:i + m.start()] if m else ''
+    pad = fn_body(core, 'DWORD WINAPI PadHook(')
+    cases.append(('PadHook: frameOnly = kPcFrameOnly + no state; no original call, no "called" mark, no queued item then',
+                  'const bool frameOnly = index == kPcFrameOnly && !state;' in pad and
+                  'XInputGetStateFn original = frameOnly ? nullptr : g_padOriginal;' in pad and
+                  0 <= pad.find('if (!frameOnly) {') < pad.find('g_lastPadHookTick = GetTickCount();') and
+                  'if (g_reqPending && !frameOnly) {' in pad))
+    cases.append(('PadHook: BodyKeepTick after FlightTick, CtlWatchTick after GsFrameTick, both in the clock block',
+                  0 <= pad.find('if (clock != g_lastClock) {') < pad.find('FlightTick(copy);') < pad.find('BodyKeepTick();')
+                  < pad.find('GsFrameTick();') < pad.find('CtlWatchTick();') < pad.find('} else {\n        ModulesPollTick();')))
+    lost = fn_body(core, 'void PcLostTick(')
+    cases.append(('PcLostTick: only on PadHook\'s thread, then PadHook(kPcFrameOnly, nullptr)',
+                  0 <= lost.find('GetCurrentThreadId() != g_padThread') < lost.find('PadHook(kPcFrameOnly, nullptr);')))
+    det = fn_body(core, 'void PcDetect(')
+    cases.append(('PcDetect: lost = idle >= kPcLostMs, >= kPcLostFrames clock changes, main state 1 and a level',
+                  'idle < kPcLostMs || g_pcRunFrames < kPcLostFrames' in det and 'state != 1 || !InLevel()' in det))
+    rw = fn_body(core, 'void PcRewrap(')
+    cases.append(('PcRewrap: original first, CAS on the pointer, original back when the CAS fails',
+                  0 <= rw.find('g_padOriginal = reinterpret_cast<XInputGetStateFn>(current);') <
+                  rw.find('InterlockedCompareExchange(') < rw.find('g_padOriginal = before;')))
+    render = fn_body(core, 'void Render(IDirect3DDevice9 *device) {')
+    cases.append(('Render calls PcPresentTick(padIdle) after the idle line; the worker PcWorkerTick',
+                  0 <= render.find('pad: slot polled again') < render.find('PcPresentTick(padIdle);') and
+                  'if (padDone && g_padCodeOk && !g_selfPoll) PcWorkerTick();' in core))
+    cases.append(('MachineRoom: TmControlBack at "script object is gone" and at "NOT confirmed after 5 s"',
+                  mr.count('TmControlBack(line);') == 2))
+    hit = fn_body(core, 'void __cdecl DhHitHook(')
+    cases.append(('DhHitHook: FfCatch before the game\'s damage call', 0 <= hit.find('if (FfCatch(') < hit.find('g_dhHit(amount')))
+    keys = all(k in ini for k in ('\nChainRewrap=1\n', '\nLostFrameTicks=1\n', '\nBodyKeep=1\n', '\nFlightFallGuard=1\n',
+                                  '\nGodFall=1\n', '\n[Control]\n', '\nGiveBack=1\n', '\nGiveBackSeconds=8\n'))
+    cases.append(('TruMenu.ini: [Pad] ChainRewrap / LostFrameTicks, [Cheat] BodyKeep / FlightFallGuard / GodFall, [Control]', keys))
+
+    # model: game -> hooks -> XInput; TruShadowPower's global re-entry flag; PadHook's thread-local depth
+    def chain(pointer, tsp_original, tsp_flag_stuck, polls):
+        called = {'PadHook': 0}
+        state = {'flag': tsp_flag_stuck, 'depth': 0}
+
+        def tsp():
+            if state['flag']:
+                return 'real'
+            state['flag'] = True
+            r = call(tsp_original)
+            state['flag'] = False
+            return r
+
+        def padhook():
+            if state['depth']:
+                return 'real'
+            state['depth'] += 1
+            called['PadHook'] += 1
+            r = call(chain.original)
+            state['depth'] -= 1
+            return r
+
+        def call(name):
+            return {'TSP': tsp, 'PadHook': padhook, 'real': lambda: 'real'}[name]()
+        for _ in range(polls):
+            call(pointer)
+        return called['PadHook']
+    chain.original = 'real'
+    normal = chain('TSP', 'PadHook', False, 5)                  # 11:41 - 11:47: game -> TSP -> PadHook
+    stuck = chain('TSP', 'PadHook', True, 5)                    # flag left set: TSP calls XInput directly
+    chain.original = 'TSP'
+    rewrap_stuck = chain('PadHook', 'PadHook', True, 5)         # re-wrap: game -> PadHook -> TSP (stuck) -> real
+    rewrap_ok = chain('PadHook', 'PadHook', False, 5)           # re-wrap with a healthy TSP: loop through the guards
+    rewrap_real = chain('PadHook', 'real', False, 5)            # TSP took the real XInput as its original
+    cases.append(('pad chain model: 5 polls -> PadHook 5 / 0 (TSP flag stuck) / after the re-wrap 5 / 5 / 5',
+                  (normal, stuck, rewrap_stuck, rewrap_ok, rewrap_real) == (5, 0, 5, 5, 5)))
+
+    def frames(events):                                         # 'P' = PadHook poll, 'R' = Present while lost; clock values
+        last, runs = None, 0
+        for who, clock in events:
+            if clock != last:
+                last = clock
+                runs += 1
+        return runs
+    ev = [('P', 1), ('P', 1), ('R', 1), ('R', 2), ('P', 2), ('R', 3), ('R', 3), ('P', 4), ('R', 4)]
+    cases.append(('frame block model: PadHook polls and Present calls share g_lastClock - 4 clock values, 4 runs',
+                  frames(ev) == 4))
+
+    def keep(gaps, limit=150.0):                                # BodyKeepTick: a gap over the limit is set back
+        return [g > limit for g in gaps]
+    cases.append(('body keep model: one-frame lag 75 / 122 left, 3750 (plate) and 27474 set back',
+                  keep([75.0, 122.0, 3750.0, 27474.0]) == [False, False, True, True]))
+
+    def fall(kind, since_off_ms, guard=1, godfall=1, godfull=0, window=15000):
+        flight = guard and since_off_ms is not None and since_off_ms < window
+        return kind == 8 and bool(flight or (godfall and godfull))
+    cases.append(('fall guard model: kind 8 at +1 s caught, +20 s not, kind 0 never, godfull + GodFall caught',
+                  [fall(8, 1000), fall(8, 20000), fall(0, 1000), fall(8, None, godfull=1), fall(8, None, godfall=0, godfull=1)]
+                  == [True, False, False, True, False]))
+    good = True
+    for name, ok in cases:
+        print('ctl1: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5966,6 +6081,7 @@ def main():
                check_tmb3(),                                                          # 0.23.80 (TMB3)
                check_cht1(),                                                          # 0.23.81 (CHT1)
                check_crs3(),                                                          # 0.23.82 (CRS3)
+               check_ctl1(),                                                          # 0.23.83 (CTL1)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

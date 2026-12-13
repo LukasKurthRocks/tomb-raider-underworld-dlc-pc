@@ -2981,6 +2981,67 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.83 - CTL1: PadHook lost from the pad chain, Lara without control, the body in flight, falls (2026-12-13)
+
+Built on 0.23.82 (workspace `docs\Befund-CTL1-1213.md`; inputs `docs\Befund-N1-1213.md` "Spielstände",
+`docs\Befund-MRA1-1212.md` 1.1, `docs\Befund-Padkette-StartView-0711.md`). Built into the workspace, not installed, not
+played.
+
+* **One cause behind three live faults** (2026-12-13, TruMenu 0.23.79): right after story.go's `unit.enter
+  dlc2_machine_room` (11:47:53) PadHook was never called again (`pad: slot not polled - reading the pad in Present`, no
+  `slot polled again` for the rest of the session) while the game ran and read the pad. Every game-frame tick of TruMenu
+  ran inside PadHook only, so (1) MachineRoom never posted vt 60 to the hidden ride 12112 (no 3586 f5 / f8: Lara kept
+  `SetControlEnabledForReveal: false`, `game.status` "Lara control no"; `mr.solve` stood still later too), (2) the quick
+  bar could not keep Start + View from the game (`UIPause::Run` at every open), (3) the FL1 watch counted 0 frames. A
+  fresh start with PadHook called (12:15) ran the same `mr.solve` to its end.
+* The game polls the pad only through the pointer `0x00a02b8c` (calls 0x484b82 / 0x482619 / 0x48620a) and writes it
+  once at its start (0x5def70 -> 0x4868b0 -> 0x4866e0 -> 0x4824f0, store 0x482513) - so a PadHook that is not called
+  means a hook above it stopped calling it. The last PadHook pass ran module Story's `cheat.flight 0 ifon` (message 12
+  polls the pad again) inside PadHook called through TruShadowPower - the nested poll of 0.21.2, which the 0.21.2 rule
+  (queued items in Present) does not cover for a module's `ItemRunNow`. TruLink answers such a re-entry with
+  XInputGetState for good; that TruLink sat above TruShadowPower is not proven (its log line `pad hook re-entered` at
+  11:47:53 would show it). After a re-wrap TruMenu is the outer hook: its own re-entry guard skips only the nested call.
+* **`[Pad] LostFrameTicks=1`** (item `pad.lostticks`, bar Game settings -> Controls -> "Pad: frame ticks without the pad
+  poll"): PadHook counts as **lost** when it was not called for 400 ms while the world ran 10 game frames in a level; then
+  the Present hook (same thread, checked) calls `PadHook(kPcFrameOnly, nullptr)`: no pad poll, the per-poll ticks and the
+  once-per-game-frame block (modules, FL1, body keep, control watch) - `g_lastClock` keeps the block to once per game
+  clock value, never twice in a frame, never beside PadHook. FlightTick (RT / LT up / down) waits for the game's poll.
+* **`[Pad] ChainRewrap=1`** (item `pad.rewrap`, bar Game settings -> Controls -> "Pad: TruMenu back into the pad chain"):
+  the worker puts PadHook back on the pointer on top of the hook found there (it becomes PadHook's original; its own
+  chain stays), at most one re-wrap a second, 20 a session. 7 byte checks (`kPcChecks`) at the start.
+* **Lines `[PadChain]`**: `PadHook LOST (n): not called for ... while the world ran ... frames; pad pointer 0x00a02b8c
+  holds ... (<module>)`, `game-frame ticks run in the Present hook now`, `re-wrap n: PadHook back on the pad pointer on
+  top of ...`, `PadHook called again after ... s lost`, `chain check 2 s after the re-wrap: n re-entries of PadHook
+  through <module>` (0 = that hook does not call PadHook back), `PadHook entered ... ms ago on thread ... and has not
+  returned`; item `pad.chain` (read only). `[FL1] watch ended early ... 0 frame(s)` now says when PadHook was not called.
+* **`[Control] GiveBack=1` / `GiveBackSeconds=8`** (items `control.giveback`, `control.seconds 3 .. 60`, `control.state`;
+  bar Character -> Movement / display -> "Give control back when stuck", "Control back after (s)"): Lara's control byte
+  0x008ab4e6 off for that long in a level with no cinematic, pause, ride camera (AutoSplineCamera current), photo mode,
+  ring freeze, TruMenu menu or dead Lara -> `[Control] Lara without control for ... s in unit ...; last
+  SetControlEnabledForReveal: false ... s ago; PadHook ...` and the byte back to 1 (what f8's `script205` vt 58(1)
+  leaves; the HUD stays - `// TODO:` uigamedata f14(0)). MachineRoom: a hidden ride whose end is not confirmed after vt 60
+  / vt 65 and 5 s, or whose script object is gone, gives control back at once (`[Control] hidden ride ...`).
+* **`[Cheat] BodyKeep=1`** (item `body.keep`, bar Character -> Movement / display -> "Flight: body stays with Lara"): in
+  flight a collision body more than 150 units from Lara + the offset is set there every game frame (not pushed: also
+  through floors and plates), `[Body] flight keep: ...` (first correction, then at most one line in 2 s), `[Body] flight
+  keep sum (flight off): n frame(s) checked, n correction(s), largest gap ...`; before `cheat.flight 0` a body more than
+  150 units away is set at Lara (`[Body] flight off (body.keep): ... put there, no pull`) - no refusal, no pull.
+* **`[Cheat] FlightFallGuard=1`** (item `flight.fallguard`, bar Character -> Movement / display -> "Flight off: no fall
+  damage"): the first fall damage (kind 8) within 15 s after a flight off is left out in front of 0x6f5030 - `[Death]
+  fall caught (FlightFallGuard, n s after the flight off): Falling (kind 8) amount ... left out - health stays ...`.
+  **`[Cheat] GodFall=1`** (item `cheat.godfall`, bar Rescue / cheats -> Cheats -> "God mode (full): no fall damage too"):
+  with `cheat.godfull` on every kind-8 hit is left out (god mode and the no-damage bit let it pass). Instant deaths
+  (0x6f55a0) are not touched.
+
+| # | TO TEST 0.23.83 | expected |
+|---|---|---|
+| T1 | start, `menu pad.chain` | start line `0.23.83 pad chain guard (CTL1): 7 byte checks ok ...`; answer `PadHook called ...; pointer 0x00a02b8c (...)` |
+| T2 | the 11:47 path: Story -> D2 45 (`story.go 2 45`) from the bar, then open the bar with Start + View | if PadHook drops out: `[PadChain] PadHook LOST`, `game-frame ticks run in the Present hook now`, `re-wrap 1 ...`, `PadHook called again after ...`; the bar opens **without** `UIPause::Run` once PadHook is back |
+| T3 | machine room, a hidden ride (mr.noride 1) | `[Camera] ride ... vt 60 posted after ... ms - end hook vt64 ran`, then `SetControlEnabledForReveal: true`; never longer than 8 s without control (else `[Control] Lara without control ... GIVEN BACK`) |
+| T4 | Character -> Movement / display -> Flight on the column top plate, fly down through the floor, Flight off | `[Body] flight keep: ...`, `[Body] flight keep sum (flight off): ...`, `[FL1] flight off: ... no pull expected`; Lara does not fly back up |
+| T5 | flight off high over a drop (god mode off) | `[Death] fall caught (FlightFallGuard, ...)`, Lara lives |
+| T6 | Rescue / cheats -> Cheats -> God mode (full) on, jump down a deep drop | `[Death] fall caught (GodFall, cheat.godfull on)` |
+
 ## 0.23.82 - CRS3: anim pool guard around K1's request of the checkpoint costume (2026-12-13)
 
 Built on 0.23.81 (workspace `docs\Befund-CRS3-1213.md`; inputs `docs\Befund-CRS2-1213.md`, `docs\Befund-A4-2011.md` a).
