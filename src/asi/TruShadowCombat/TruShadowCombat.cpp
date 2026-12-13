@@ -179,6 +179,10 @@
 // 36. 0.6.30 (TDP1, names only): the stage poll's mask line names bits 19 / 20 of the proposed exe stage 48 `mission`
 //    (dialog accept case 8: rule + UILoadLevel, render hold; recognised by TruDlc2Player 0.12) instead of "free".
 //    Nothing else changes.
+// 37. 0.6.31 (TMB3 PSD1, texts only): the stage numbers in the log follow the chain of this exe - with upstream PR #104
+//    padshadow in the exe (chain stage 47 since 2026-12-12, proof: the call 0x123df5c -> ps_held 0x1242f80 and its first
+//    bytes) hit / mission are stages 48 / 49, else 47 / 48 (HitStageNo). One start line "0.6.31 stage numbers: ...".
+//    Recognition and behaviour unchanged.
 //
 // Every engine address is byte-checked before use; a failed check switches the affected part off with a logged
 // reason. Options: TruShadowCombat.ini next to the .asi (README.md).
@@ -196,7 +200,9 @@
 
 namespace {
 
-const char kVersion[] = "TruShadowCombat 0.6.30 (TDP1: mask bits 19 / 20 named - exe stage 48 mission, TruDlc2Player; "
+const char kVersion[] = "TruShadowCombat 0.6.31 (TMB3: stage numbers in the log from the chain - hit / mission 48 / 49 "
+                        "behind upstream #104 padshadow, else 47 / 48; 0.6.30 TDP1: mask bits 19 / 20 named - exe stage "
+                        "48 mission, TruDlc2Player; "
                         "0.6.29 TSC1: exe stage 47 hit recognised - selector / knockback force step "
                         "back with proof, decision log stays, stage counters in the log; 0.6.28 CDL1: [Chunk] Limit as a number - TU 8 by default, settable e.g. 12, "
                         "live, also in exe stage 38's bit-2 compare after a byte-for-byte proof; body pool guard in front "
@@ -4244,12 +4250,30 @@ const BYTE kS47Sel = 0x01, kS47Force = 0x02, kS47Flag = 0x04;
 const DWORD kS47FlagSite = 0x00620983, kS47CountSel = 0x80, kS47CountForce = 0x84, kS47CountFlag0 = 0x88;
 bool g_s47Sel = false, g_s47Force = false, g_s47Flag = false;
 
+// 0.6.31 (TMB3 PSD1): the stage NUMBER of `hit` in log texts comes from the chain this exe holds. Upstream PR #104
+// padshadow came in as chain stage 47 on 2026-12-12 and hit / mission became 48 / 49 (exes dbea1eb7 / 817b2ddc); the
+// first builds on stage 46 (6b81833c / 7f088e9d) had them as 47 / 48. Positive proof of #104: shadow_update 0x123df5c
+// calls ps_held 0x1242f80 and ps_held begins with its bytes (`call sh_held; test al, al; jnz; cmp byte [0x8ab4e6], 0`).
+// Only the number in texts follows it - recognition and behaviour stay on the entries (the identifiers keep "47").
+const DWORD kPad104Call = 0x0123df5c, kPad104Code = 0x01242f80;
+int HitStageNo() {
+    static int no = 0;
+    if (!no)
+        no = HexAt(kPad104Call, "e81f500000 0fb6d8") && HexAt(kPad104Code, "e8a8acffff 84c0 7531 803de6b48a0000") ? 48 : 47;
+    return no;
+}
+// "with #104 padshadow in front" / "" - the reason of the number, for the start lines
+const char *HitStageWhy() {
+    return HitStageNo() == 48 ? "stage number 48: upstream #104 padshadow is stage 47 of this exe"
+                              : "stage number 47: no #104 padshadow in this exe";
+}
+
 bool Stage47Branch(DWORD site, BYTE bit) {
     return IsStageEntryIn(JumpTargetAt(site), 2, bit);
 }
 
 void Stage47Verdict(BYTE bit, char *out, size_t size) {
-    StageBitVerdict(47, 16, bit, out, size);
+    StageBitVerdict(HitStageNo(), 16, bit, out, size);
 }
 
 bool Stage47Found() {
@@ -6882,8 +6906,9 @@ DWORD __cdecl HitDecideHook(BYTE *inst, BYTE *msg, BYTE *d, float amount) {
         HitStageText(inst, parts, sizeof(parts));
         // 0.6.29 (TSC1): with exe stage 47 the selection runs in the exe - its counters instead of this plugin's source
         if (g_s47Sel)
-            _snprintf_s(st, sizeof(st), _TRUNCATE, "in the exe (stage 47 bit 16 %s; so far %lu from a record, %lu "
-                        "knockbacks with record force, %lu flag-0 calls)", ExeBitText(0x10000), Stage47Count(kS47CountSel),
+            _snprintf_s(st, sizeof(st), _TRUNCATE, "in the exe (stage %d bit 16 %s; so far %lu from a record, %lu "
+                        "knockbacks with record force, %lu flag-0 calls)", HitStageNo(), ExeBitText(0x10000),
+                        Stage47Count(kS47CountSel),
                         Stage47Count(kS47CountForce), Stage47Count(kS47CountFlag0));
         else
             _snprintf_s(st, sizeof(st), _TRUNCATE, "%s (flags +0x14 0x%08lx)", kSelSource[src], src ? g_selFlags : 0);
@@ -6952,14 +6977,15 @@ void SetupChunkLimit();              // 0.6.28 (CDL1), with the 0.6.9 chunk buil
 // of the check. Half a stage (only one of the two parts) is never filled up by this plugin: one MISSING line.
 void SetupHitStage47() {
     if (g_s47Sel)
-        StageBitLine(47, 16, "0.6.29 hit", kS47Sel, "selector with the companion hit records (TU 0x82301dc0, records = "
+        StageBitLine(HitStageNo(), 16, "0.6.29 hit", kS47Sel, "selector with the companion hit records (TU 0x82301dc0, records = "
                      "s + 0xc, redirect D+0x758)", "the calls tru+0x223429 / +0x23b157 / +0x24f338");
     if (g_s47Force)
-        StageBitLine(47, 16, "0.6.29 knockback", kS47Force, "knockback force record +0x40 (TU 0x822f77e4, fneg "
+        StageBitLine(HitStageNo(), 16, "0.6.29 knockback", kS47Force, "knockback force record +0x40 (TU 0x822f77e4, fneg "
                      "0x822f7894)", "the jumps tru+0x220940 / +0x220971");
     if (!g_s47Sel || !g_s47Force)
-        Log(0, "0.6.29 hit: MISSING - %s - the exe holds only one of the two stage 47 parts; this plugin places no half "
-               "of its 0.6.7 part", g_s47Sel ? "knockback force (record +0x40)" : "selector (companion hit records)");
+        Log(0, "0.6.29 hit: MISSING - %s - the exe holds only one of the two stage %d parts; this plugin places no half "
+               "of its 0.6.7 part", g_s47Sel ? "knockback force (record +0x40)" : "selector (companion hit records)",
+            HitStageNo());
     if (!g_s47Sel) return;
     const Fact dec[] = {
         {0x00623410, "51 8b442410 57 8b7c2410 50 8d4c2408 57 51 c744241000000000",
@@ -6975,7 +7001,7 @@ void SetupHitStage47() {
 }
 
 const char *HitPartState(bool placed, bool stage47) {
-    return stage47 ? "in the exe (stage 47)" : placed ? "on" : "OFF";
+    return stage47 ? (HitStageNo() == 48 ? "in the exe (stage 48)" : "in the exe (stage 47)") : placed ? "on" : "OFF";
 }
 
 void SetupHit() {
@@ -7007,7 +7033,7 @@ void SetupHit() {
     g_s47Force = Stage47Branch(kKbMulSite, kS47Force) && Stage47Branch(kKbNegSite, kS47Force);
     g_s47Flag = Stage47Branch(kS47FlagSite, kS47Flag);
     if (g_s47Flag)
-        StageBitLine(47, 16, "0.6.29 knockback flag", kS47Flag, "second knockback call takes the byte [E+0x19] instead "
+        StageBitLine(HitStageNo(), 16, "0.6.29 knockback flag", kS47Flag, "second knockback call takes the byte [E+0x19] instead "
                      "of 1 (TU 0x822f7890; no part of this plugin up to 0.6.28)", "the jump tru+0x220983");
     if (g_s47Sel || g_s47Force) {
         SetupHitStage47();
@@ -8496,21 +8522,33 @@ struct StagePollState {
 };
 StagePollState g_sp;
 
+// 0.6.31 (TMB3 PSD1): names of bits 16..20 carry the stage number of this exe's chain (HitStageNo), filled once
+char g_cmbHitName[3][48] = {"", "", ""}, g_cmbMisName[2][72] = {"", ""};
+void NameStageBits() {
+    if (g_cmbHitName[0][0]) return;
+    const int hit = HitStageNo();
+    _snprintf_s(g_cmbHitName[0], sizeof(g_cmbHitName[0]), _TRUNCATE, "hit selector companion records (stage %d)", hit);
+    _snprintf_s(g_cmbHitName[1], sizeof(g_cmbHitName[1]), _TRUNCATE, "knockback force (stage %d)", hit);
+    _snprintf_s(g_cmbHitName[2], sizeof(g_cmbHitName[2]), _TRUNCATE, "knockback flag (stage %d)", hit);
+    _snprintf_s(g_cmbMisName[0], sizeof(g_cmbMisName[0]), _TRUNCATE,
+                "mission case-8 rule + UILoadLevel (stage %d, TruDlc2Player)", hit + 1);
+    _snprintf_s(g_cmbMisName[1], sizeof(g_cmbMisName[1]), _TRUNCATE, "mission render hold (stage %d, TruDlc2Player)",
+                hit + 1);
+}
 const char *const kCmbBitName[24] = {"reserved", "reserved", "Limit8 (stage 38)", "splash (a) main target (stage 41)",
                                      "impulse gate (stage 41)", "hit speed (stage 41)", "state1004 (stage 40)",
                                      "difmedium (stage 42, TruDlc2Player)", "notification 33 (stage 43)",
                                      "notification 34 (stage 43)", "finisher kind 7 + 38 (stage 43)",
                                      "regeneration list (stage 43)", "Land (stage 43)", "T5 (stage 43)",
                                      "MeleeAttack T-M1 + T-M2 (stage 44)", "MeleeAttack T-M3 (stage 44)",
-                                     "hit selector companion records (stage 47)", "knockback force (stage 47)",
-                                     "knockback flag (stage 47)",
-                                     "mission case-8 rule + UILoadLevel (stage 48, TruDlc2Player)",
-                                     "mission render hold (stage 48, TruDlc2Player)", "free", "free", "free"};
+                                     g_cmbHitName[0], g_cmbHitName[1], g_cmbHitName[2], g_cmbMisName[0],
+                                     g_cmbMisName[1], "free", "free", "free"};
 const char *const kFinBitName[8] = {"fin F1 (up.fin)", "fin F2 (up.fin)", "fin F3 (up.fin)", "fin F4 (up.fin)",
                                     "fin F5 (up.fin)", "chunk guard (up.chunk)", "fin1008 + 1015 exit (#64, stage 39)", "free"};
 
 // bits = 8 (fin mask) or 24 (.tucmb mask, 0.6.26: stage 43 uses bits 8..13; 0.6.29: stage 47 bits 16..18)
 void StageMaskLine(const char *what, const char *const *names, int bits, DWORD before, DWORD now) {
+    NameStageBits();                                      // 0.6.31: bits 16..20 named with this exe's stage numbers
     char text[600];
     int w = 0;
     const DWORD all = (1u << bits) - 1;
@@ -8560,8 +8598,8 @@ void StagePollHit47(DWORD now) {
     if (now - g_sp.hit47Tick < (full ? 500u : 30000u)) return;
     g_sp.hit47Tick = now;
     ++g_sp.hit47Lines;
-    Log(1, "0.6.29 stage 47 hit in the exe: selections from a record %+ld (total %lu, bit 16 %s), knockbacks with record "
-           "force %+ld (total %lu, bit 17 %s), second calls with flag 0 %+ld (total %lu, bit 18 %s)%s",
+    Log(1, "0.6.29 stage %d hit in the exe: selections from a record %+ld (total %lu, bit 16 %s), knockbacks with record "
+           "force %+ld (total %lu, bit 17 %s), second calls with flag 0 %+ld (total %lu, bit 18 %s)%s", HitStageNo(),
         static_cast<long>(c[0] - g_sp.hit47[0]), c[0], ExeBitText(0x10000), static_cast<long>(c[1] - g_sp.hit47[1]), c[1],
         ExeBitText(0x20000), static_cast<long>(c[2] - g_sp.hit47[2]), c[2], ExeBitText(0x40000),
         full ? "" : " - sum line, at most one per 30 s");
@@ -8970,23 +9008,25 @@ void LogStage43Parts() {
     else _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_h5 ? "this plugin" : "PC");
     Log(1, "0.6.27 stage part 44/bit15 MeleeAttack T-M3 (TU 0x82330830): %s - events: %s", who,
         g_s44Int ? "MeleeAttack -> Vaulted / RegenerateDeath in TruMenu's enemy state log" : "'0.6.5 melee: ...' lines");
-    // 0.6.29 (TSC1): stage 47 `hit`
+    // 0.6.29 (TSC1): stage 47 `hit` (0.6.31: number from HitStageNo - 48 behind #104 padshadow)
+    const int hit = HitStageNo();
     if (g_s47Sel) Stage47Verdict(kS47Sel, who, sizeof(who));
     else _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_hitSelPlaced ? "this plugin" : "PC (not in this exe, plugin part off)");
-    Log(1, "0.6.29 stage part 47/bit16 hit selector with the companion hit records (TU 0x82301dc0): %s - events: %s", who,
-        g_s47Sel ? "'0.6.29 stage 47 hit in the exe: selections from a record +n' (counter .tucmb+0x80); '0.6.7 hit: ... "
-                   "structure: in the exe (stage 47 ...)'"
-                 : "'0.6.7 hit: ... structure: companion record (TU) ...' lines");
+    Log(1, "0.6.29 stage part %d/bit16 hit selector with the companion hit records (TU 0x82301dc0): %s - events: %s", hit,
+        who, g_s47Sel ? "'0.6.29 stage n hit in the exe: selections from a record +n' (counter .tucmb+0x80); '0.6.7 hit: "
+                        "... structure: in the exe (stage n ...)'"
+                      : "'0.6.7 hit: ... structure: companion record (TU) ...' lines");
     if (g_s47Force) Stage47Verdict(kS47Force, who, sizeof(who));
     else _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", g_hitKbPlaced ? "this plugin" : "PC (not in this exe, plugin part off)");
-    Log(1, "0.6.29 stage part 47/bit17 knockback force record +0x40 (TU 0x822f77e4): %s - events: %s", who,
-        g_s47Force ? "'0.6.29 stage 47 hit in the exe: ... knockbacks with record force +n' (counter .tucmb+0x84)"
+    Log(1, "0.6.29 stage part %d/bit17 knockback force record +0x40 (TU 0x822f77e4): %s - events: %s", hit, who,
+        g_s47Force ? "'0.6.29 stage n hit in the exe: ... knockbacks with record force +n' (counter .tucmb+0x84)"
                    : "'0.6.7 knockback: ... force n' lines");
     if (g_s47Flag) Stage47Verdict(kS47Flag, who, sizeof(who));
     else _snprintf_s(who, sizeof(who), _TRUNCATE, "%s", "PC (not in this exe; no part of this plugin)");
-    Log(1, "0.6.29 stage part 47/bit18 knockback flag of the second call (TU 0x822f7890): %s - events: %s", who,
-        g_s47Flag ? "'0.6.29 stage 47 hit in the exe: ... second calls with flag 0 +n' (counter .tucmb+0x88)"
+    Log(1, "0.6.29 stage part %d/bit18 knockback flag of the second call (TU 0x822f7890): %s - events: %s", hit, who,
+        g_s47Flag ? "'0.6.29 stage n hit in the exe: ... second calls with flag 0 +n' (counter .tucmb+0x88)"
                   : "none (argument 3 = 1 as the PC)");
+    if (Stage47Found()) Log(1, "0.6.31 stage numbers: %s (hit %d, mission %d)", HitStageWhy(), hit, hit + 1);
 }
 
 bool FindExeStage40() {
@@ -9074,9 +9114,9 @@ void LogStageParts() {
                      g_listExe ? "in the exe" : g_listOk ? "this plugin" : "MISSING", "'0.6.16 exe targeter numbering' line");
     InterlockedExchange(&g_stagePollReady, 1);
     Log(1, "0.6.25 stage poll armed (read only, every 100 ms): .tucmb mask %s, fin mask %s, splash cell 0x1243008 %s, "
-           "clear counter 0x124300c %s, stage 47 counters 0x1243080..0x124308b %s", g_stageFin1008.found ? "yes" : "no",
+           "clear counter 0x124300c %s, stage %d hit counters 0x1243080..0x124308b %s", g_stageFin1008.found ? "yes" : "no",
         g_finFound ? "yes" : "no", g_stage41Splash ? "yes" : "no (no stage 41 store at 0x1243257)",
-        g_stage40 ? "yes" : "no (no stage 40 code)", Stage47Found() ? "yes" : "no (no stage 47 entry)");
+        g_stage40 ? "yes" : "no (no stage 40 code)", HitStageNo(), Stage47Found() ? "yes" : "no (no stage hit entry)");
 }
 
 void Start(HMODULE self) {

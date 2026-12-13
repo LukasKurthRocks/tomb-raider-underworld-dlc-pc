@@ -1,4 +1,19 @@
-# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.30)
+# TruShadowCombat.asi - DLC 2 combat of the title update (0.6.31)
+
+0.6.31 (2026-12-13, TMB3 PSD1, offline build `local_results\tmb3_1213\build` in the workspace, not installed, not
+played). **Texts only**: the stage numbers in the log follow the chain of this exe. Upstream PR #104 padshadow came in
+as chain stage 47 on 2026-12-12, so `hit` / `mission` are stages 48 / 49 on the exes `dbea1eb7` / `817b2ddc` and 47 / 48
+on the first builds `6b81833c` / `7f088e9d` (live block D 2026-12-12 showed "stage 47" on the stage 49 exe). Proof of
+#104: the call 0x123df5c leads to ps_held 0x1242f80 and ps_held begins with its bytes (`HitStageNo`). The verdicts
+(`in the exe (stage 48, bit 16, on)`), the part lines (`0.6.29 stage part 48/bit16 ...`), the counter line, the mask
+names of bits 16..20 and the poll line carry the number; new start line `0.6.31 stage numbers: stage number 48: upstream
+#104 padshadow is stage 47 of this exe (hit 48, mission 49)`. Recognition and behaviour unchanged.
+
+| # | TO TEST TMB3 (0.6.31) | expected log line |
+|---|---|---|
+| 1 | start on stage 49 `817b2ddc` | `0.6.31 stage numbers: stage number 48: upstream #104 padshadow ... (hit 48, mission 49)`; `0.6.29 hit: selector ...: in the exe (stage 48, bit 16, on)`; `0.6.29 stage part 48/bit16 ...` |
+| 2 | start on the old stage 48 `7f088e9d` | `0.6.31 stage numbers: stage number 47: no #104 padshadow in this exe (hit 47, mission 48)` |
+| 3 | stage 49: TruLink `write 0x01243002 07 force` | `0.6.25 stage mask ... bit 19 mission case-8 rule + UILoadLevel (stage 49, TruDlc2Player) off ...` |
 
 0.6.30 (2026-12-12, TDP1, offline build `local_results\tdp1_1212\build_tsc` in the workspace, not installed, not
 played). **Names only**: the stage poll's mask line names bits 19 / 20 of the proposed exe stage 48 `mission` (dialog
