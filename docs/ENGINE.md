@@ -1840,6 +1840,25 @@ deliver the TU camera records, count empty filter entries offline, log native 0'
 (tables, target list, wall run) into the exe. ✅ static (scripts, catalogue, plugin sources, installed exe check) / ⬜
 nothing measured live.
 
+### 14.3 Exe hash list: every exe the upstream chain produces (2026-12-13)
+
+`docs/data/exe_hash_list.tsv` + `docs/EXE_HASHES.md`, tool `work/exh1_1213/tmp_exh1_buildloop.py` (parallel worktrees,
+each with its own `rebuild.py`). 266 git states with `work/ws/exe_chain/tools/chain.py` (upstream `main` since
+2026-12-03, all stage branches of upstream / fork / local, their reflog heads, 3 contributor states) in 100 groups by
+the chain's script blobs; 102 chain builds, 39 cross builds, 517 s with 16 workers. Findings: (1) **60 distinct chain
+exes**; per position: 46 `climb` only `ff579bbe` (from 2026-12-11 `f886858c` on) and `58993a96` (`b2edced1` /
+`3dd202b0`, without the diagnostics counter); 47 `padshadow` `7c2b414c` or 47 `hit` `6b81833c` (stage branch before the
+padshadow merge), 48 `hit` `dbea1eb7` or 48 `mission` `7f088e9d`, 49 `mission` `817b2ddc`, 50 `continue` `31e73fc7`;
+the older order 43 `death` `fd939dde` / 44 `melee` `d951522c` / 45 `k2` gives the same 45 `9b92cf01` as 43 `k2fix` /
+44 `death` / 45 `melee`. (2) **All 39 cross builds are refused** by the stage's input assert (`unexpected IN`): each
+output depends only on the script version and its input; 2 control groups built twice give the same MD5s. (3) The
+clang stages (s8, 44, 45, 46, 48, 49, ...) assert only their **input** MD5; the output MD5 is compared only by
+`rebuild.py`, which prints `NO` and stops but leaves the file - a different assembler would give an exe outside the
+list. 🔶 not measured (one clang 23.1.7 here). (4) 205 mask variants (mask word 0 / one bit cleared / all subsets up to
+4 bits, `NEW.json` `data.mask_file_offset`). (5) PR #111's exe `cf5cb600...` ("stage 46 / B304, 2026-12-12") is **not**
+among the 265 chain / mask MD5 (`list --find`, exit 1). States before 2026-12-03 have absolute paths in `chain.py`
+(`FileNotFoundError` in `prepare()`, 5 groups). ✅ offline (md5)
+
 ---
 
 ## 15. Navmesh (NavPower / BabelFlux)
