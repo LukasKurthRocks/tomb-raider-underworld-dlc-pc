@@ -468,6 +468,10 @@ struct CpRun {
     bool anchored, anchorSeen;
     float anchorNow[3];
     DWORD anchorInst, aroundInst;
+    // 0.23.79 (MRB2): campath.play ... floor <z> - the camera never goes below this world height (clamped, counted)
+    bool floorOn;
+    float floorZ, floorMaxBelow;
+    LONG floorTicks;
 };
 CpRun g_cpRun = {};
 LONG g_cpFrame = -1;                          // 0.23.69 (TMB2): Present number of the last tick (gameTick or pollTick)
@@ -854,8 +858,12 @@ void CpEnd(const char *reason) {
     r.on = false;
     Out(g_cpLast, sizeof(g_cpLast), "%s: end (%s) after %.0f ms, %ld ticks (%ld while the world stood), max tick gap %.0f "
         "ms, last key %d of %d", r.name, reason, ms, r.ticks, r.pollTicks, r.maxGapMs, r.lastKey + 1, r.startKeys);
+    char floorText[120] = "", pool[48];       // 0.23.79 (MRB2): floor clamp count; the instance pool (CRS1)
+    if (r.floorOn) Out(floorText, sizeof(floorText), ", floor %.0f: clamped in %ld ticks (at most %.0f u below)", r.floorZ,
+                       r.floorTicks, r.floorMaxBelow);
+    TmPoolText(pool, sizeof(pool));
     Log(1, "[CamPath] end (%s) after %.0f ms: %ld ticks (%ld while the world stood), max tick gap %.0f ms, last key %d of "
-        "%d, path %s", reason, ms, r.ticks, r.pollTicks, r.maxGapMs, r.lastKey + 1, r.startKeys, r.name);
+        "%d, path %s%s; %s", reason, ms, r.ticks, r.pollTicks, r.maxGapMs, r.lastKey + 1, r.startKeys, r.name, floorText, pool);
     if (g_cpFov.on && !g_cpFov.held) CpFovRestore(reason);
 }
 // why the run must end now ("" = it goes on)
@@ -906,6 +914,24 @@ void CpSecondLine(const CpRun &r, double el, float u, const CpPose &q) {
     Log(1, "[CamPath] %.1f s (path %.2f of %.2f s): key %d -> %d (%.2f), wanted %.0f %.0f %.0f facing %.0f pitch %+.0f%s; %s%s",
         el, u, r.total, q.from + 1, q.to + 1, q.s, q.p[0], q.p[1], q.p[2], q.facing, q.pitch, fov, camText, anchor);
 }
+// 0.23.79 (MRB2, live 13.12. "goes through the floor"): campath.play ... floor <z> - a pose below z is lifted to z and
+// looks again at the segment's target (Lara / an intro / a point) from there; the first clamp of a run gets a line,
+// the end line counts the ticks and the deepest point asked for
+void CpFloorClamp(CpRun &r, CpPose &q) {
+    if (!r.floorOn || !(q.p[2] < r.floorZ)) return;
+    const float below = r.floorZ - q.p[2];
+    if (!r.floorTicks) Log(1, "[CamPath] floor: the path wants %.0f %.0f %.0f, %.0f u below the floor %.0f - clamped (one line "
+                              "per run; the end line counts)", q.p[0], q.p[1], q.p[2], below, r.floorZ);
+    ++r.floorTicks;
+    if (below > r.floorMaxBelow) r.floorMaxBelow = below;
+    q.p[2] = r.floorZ;
+    const CpKey &k = r.k[q.from];
+    float t[3];
+    if (k.look != kCpFree && CpTarget(k, r.inst[q.from], t)) {
+        CpAnglesTo(q.p, t, &q.facing, &q.pitch);
+        q.pitch = fmaxf(-85.0f, fminf(85.0f, q.pitch));
+    }
+}
 void CpTick() {                              // game thread: gameTick (PadHook, game frame) or pollTick (world paused)
     CpRun &r = g_cpRun;
     if (!r.on) {
@@ -925,7 +951,8 @@ void CpTick() {                              // game thread: gameTick (PadHook, 
     const double el = static_cast<double>(now - r.start) / static_cast<double>(r.freq);
     bool done = false;
     const float u = CpWarp(r, static_cast<float>(el) * r.speed, &done);
-    const CpPose q = CpPoseAt(r, u);
+    CpPose q = CpPoseAt(r, u);
+    CpFloorClamp(r, q);                      // 0.23.79 (MRB2): never below the floor height
     float dir[3];
     CpDir(q.facing, q.pitch, dir);
     if (!CpFinite(q.p, 3) || !CpFinite(dir, 3)) { CpEnd("the curve gave no finite position"); return; }
@@ -1285,7 +1312,10 @@ bool RunCpOrbit(const char *arg, char *o, size_t n) {
 // fov when an instance with that id exists, else x y z). Replaces the keys like campath.orbit.
 // 0.23.78 (MRB1): [fade <s>] = the shake fades out linearly over the last s seconds of the path (per key, 0 at the end);
 // [from <deg>] = the helix starts at this bearing around the centre (0 = +y, 90 = +x) instead of the camera's angle now
-struct CpSpiralMore { float fade, from; bool fromSet; };
+// 0.23.79 (MRB2): [point] first = the numbers are x y z (never an intro); [watch lara] = every key looks at Lara (+ look
+// z) instead of the centre / the point - a fixed camera that follows her (the machine room's tower); turns 0 = no turn
+// (all keys at the start bearing: a fixed position)
+struct CpSpiralMore { float fade, from; bool fromSet, point, watchLara; };
 int CpSpiralNumbers(char **tok, int t, float *num, int max, bool *lara, float *lookZ, bool *lookSet, LONG *around,
                     float *shake, float *shakeHz, CpSpiralMore *more) {
     int nn = 0;
@@ -1293,6 +1323,11 @@ int CpSpiralNumbers(char **tok, int t, float *num, int max, bool *lara, float *l
         float v = 0.0f;
         if (i == 0 && !_stricmp(tok[i], "lara")) {
             *lara = true;
+        } else if (i == 0 && !_stricmp(tok[i], "point")) {
+            more->point = true;
+        } else if (!_stricmp(tok[i], "watch") && i + 1 < t && !_stricmp(tok[i + 1], "lara")) {
+            more->watchLara = true;
+            ++i;
         } else if (!_stricmp(tok[i], "fade") && i + 1 < t && CpNumber(tok[i + 1], &v) && v >= 0.0f && v <= 600.0f) {
             more->fade = v;
             ++i;
@@ -1318,8 +1353,9 @@ int CpSpiralNumbers(char **tok, int t, float *num, int max, bool *lara, float *l
     return nn;
 }
 // how many leading numbers name the target: 0 = lara, 1 = an intro, 3 = x y z; -1 = no valid shape
-int CpSpiralHead(const float *num, int nn, bool lara) {
+int CpSpiralHead(const float *num, int nn, bool lara, bool point) {
     if (lara) return nn == 6 || nn == 8 ? 0 : -1;
+    if (point) return nn == 9 || nn == 11 ? 3 : -1;   // 0.23.79 (MRB2)
     if (nn == 7) return 1;
     if (nn == 11) return 3;
     if (nn != 9) return -1;
@@ -1327,9 +1363,9 @@ int CpSpiralHead(const float *num, int nn, bool lara) {
     return introLike && TmIntroInst(static_cast<LONG>(num[0])) ? 1 : 3;
 }
 void CpSpiralUsage(char *o, size_t n) {
-    Out(o, n, "usage: campath.spiral <lara | intro | x y z> <r0> <r1> <h0> <h1> <turns 0.1 .. 20, - = the other way> "
-        "<seconds 1 .. 600> [fov0 fov1] [look <z>] [around <intro>] [shake <amp> [hz]] [fade <s>] [from <deg>] (replaces "
-        "the keys)");
+    Out(o, n, "usage: campath.spiral <lara | intro | [point] x y z> <r0> <r1> <h0> <h1> <turns 0 or 0.1 .. 20, - = the "
+        "other way> <seconds 1 .. 600> [fov0 fov1] [look <z>] [around <intro>] [watch lara] [shake <amp> [hz]] [fade <s>] "
+        "[from <deg>] (replaces the keys)");
 }
 bool RunCpSpiral(const char *arg, char *o, size_t n) {
     if (!CpNeedOk(o, n)) return false;
@@ -1340,11 +1376,12 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
     LONG around = 0;
     CpSpiralMore more = {};                  // 0.23.78 (MRB1): fade / from
     const int nn = CpSpiralNumbers(tok, t, num, 11, &lara, &lookZ, &lookSet, &around, &shake, &shakeHz, &more);
-    const int head = nn < 0 ? -1 : CpSpiralHead(num, nn, lara);
+    const int head = nn < 0 ? -1 : CpSpiralHead(num, nn, lara, more.point);
     if (head < 0) { CpSpiralUsage(o, n); return false; }
     const float *v = num + head;             // r0 r1 h0 h1 turns seconds [fov0 fov1]
     const bool fovs = nn - head == 8;
-    if (v[0] < 10.0f || v[0] > 100000.0f || v[1] < 10.0f || v[1] > 100000.0f || fabsf(v[4]) < 0.1f || fabsf(v[4]) > 20.0f ||
+    const bool turnsBad = v[4] != 0.0f && (fabsf(v[4]) < 0.1f || fabsf(v[4]) > 20.0f);   // 0.23.79: 0 = fixed
+    if (v[0] < 10.0f || v[0] > 100000.0f || v[1] < 10.0f || v[1] > 100000.0f || turnsBad ||
         v[5] < 1.0f || v[5] > 600.0f || (fovs && (v[6] < 5.0f || v[6] > 150.0f || v[7] < 5.0f || v[7] > 150.0f))) {
         CpSpiralUsage(o, n);
         return false;
@@ -1353,9 +1390,9 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
     proto.anchor = lara ? kCpLara : head == 1 ? kCpIntro : kCpFree;
     proto.anchorIntro = head == 1 ? static_cast<LONG>(num[0]) : 0;
     proto.around = around;
-    proto.look = lara ? kCpLara : head == 1 ? kCpIntro : kCpPoint;
+    proto.look = lara || more.watchLara ? kCpLara : head == 1 ? kCpIntro : kCpPoint;
     proto.intro = proto.anchorIntro;
-    proto.lookZ = lookSet ? lookZ : head == 3 ? 0.0f : kCpLookZ;
+    proto.lookZ = lookSet ? lookZ : head == 3 && !more.watchLara ? 0.0f : kCpLookZ;
     if (head == 3) memcpy(proto.at, num, 12);
     proto.shake = shake;
     proto.shakeHz = shakeHz;
@@ -1369,7 +1406,8 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
         if (ok && around) { c[0] = ac[0]; c[1] = ac[1]; }
     }
     if (!ok || !CpTarget(proto, ia, target, true)) {
-        Out(o, n, "refused: %s not found now", lara ? "Lara" : head == 1 ? "the intro's instance" : "the around intro's instance");
+        Out(o, n, "refused: %s not found now", lara || more.watchLara ? "Lara" : head == 1 ? "the intro's instance" :
+            "the around intro's instance");
         return false;
     }
     float cam[3], f = 0.0f, p = 0.0f, a0 = 0.0f;
@@ -1377,6 +1415,7 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
         a0 = CpBearing(cam[0] - c[0], cam[1] - c[1]);   // start where the camera is now, seen from the centre
     if (more.fromSet) a0 = more.from;        // 0.23.78 (MRB1): a fixed start bearing
     const float sweep = v[4] * 360.0f, stepDeg = fmaxf(30.0f, fabsf(sweep) / static_cast<float>(kCpMax - 1));
+    // (turns 0: sweep 0 -> 4 steps at one bearing; the centripetal knots keep 1e-2 apart, CpKnot)
     const int steps = static_cast<int>(fminf(static_cast<float>(kCpMax - 1), fmaxf(4.0f, ceilf(fabsf(sweep) / stepDeg))));
     if (g_cpRun.on) CpEnd("keys changed (campath.spiral)");
     char unit[48];
@@ -1400,9 +1439,10 @@ bool RunCpSpiral(const char *arg, char *o, size_t n) {
         Out(k.label, sizeof(k.label), "spiral%d", i + 1);
         g_cpKeys[g_cpN++] = k;
     }
-    char who[48];
+    char who[64];
     CpAnchorText(proto, who, sizeof(who));
-    if (head == 3) Out(who, sizeof(who), "point %.0f %.0f %.0f%s", num[0], num[1], num[2], around ? " (around)" : "");
+    if (head == 3) Out(who, sizeof(who), "point %.0f %.0f %.0f%s%s", num[0], num[1], num[2], around ? " (around)" : "",
+                       more.watchLara ? ", watching Lara" : "");
     Out(g_cpName, sizeof(g_cpName), "spiral_%s", lara ? "lara" : head == 1 ? "intro" : "point");
     Log(1, "[CamPath] spiral around %s: centre %.0f %.0f %.0f, radius %.0f -> %.0f, height %+.0f -> %+.0f, %.2f turns from %.0f "
         "deg%s in %.1f s, look z %+.0f, fov %s, shake %.0f (fade %.1f s): %d keys (%s)", who, c[0], c[1], c[2], v[0], v[1], v[2],
@@ -1477,18 +1517,27 @@ void CpRunTimes(CpRun &r) {
 bool RunCpPlay(const char *arg, char *o, size_t n) {
     if (!CpNeedOk(o, n)) return false;
     if (g_cpN < 2) { Out(o, n, "refused: %d key(s) - a path needs 2 (campath.key, campath.load, campath.orbit)", g_cpN); return false; }
-    char buf[64], *all[5], *tok[4];
-    const int ta = CpSplit(arg, buf, sizeof(buf), all, 5);
+    char buf[96], *all[9], *tok[4];
+    const int ta = CpSplit(arg, buf, sizeof(buf), all, 9);
     int t = 0;
-    bool world = false;                      // 0.23.77 (CAM6): "world" = time.pause 0 after photo.on (the world runs)
+    // 0.23.77 (CAM6): "world" = time.pause 0 after photo.on (the world runs). 0.23.79 (MRB2, CRS1 crash 13.12. 00:58: the
+    // instance pool filled while the world stood ~160 s): the world runs by default, "still" keeps photo mode's pause;
+    // "flight" = photo mode also while flight is on (a module that carries Lara, mr.solve); "floor <z>" = CpFloorClamp
+    bool world = true, flight = false, floorOn = false;
+    float floorZ = 0.0f;
     for (int i = 0; i < ta; ++i) {
         if (!_stricmp(all[i], "world")) world = true;
+        else if (!_stricmp(all[i], "still")) world = false;
+        else if (!_stricmp(all[i], "flight")) flight = true;
+        else if (!_stricmp(all[i], "floor") && i + 1 < ta && CpNumber(all[i + 1], &floorZ)) { floorOn = true; ++i; }
         else if (t < 4) tok[t++] = all[i];
+        else t = 5;
     }
     float speed = 1.0f, loop = 0.0f;
     if ((t >= 1 && (!CpNumber(tok[0], &speed) || speed < 0.05f || speed > 10.0f)) ||
         (t >= 2 && (!CpNumber(tok[1], &loop) || (loop != 0.0f && loop != 1.0f))) || t > 2) {
-        Out(o, n, "usage: campath.play [speed 0.05 .. 10, 1 = as keyed] [loop 0|1] [world]");
+        Out(o, n, "usage: campath.play [speed 0.05 .. 10, 1 = as keyed] [loop 0|1] [still] [flight] [floor <z>] (0.23.79: the "
+            "world runs unless still)");
         return false;
     }
     if (g_cpRun.on) CpEnd("campath.play again");
@@ -1497,13 +1546,16 @@ bool RunCpPlay(const char *arg, char *o, size_t n) {
     memset(&r, 0, sizeof(r));
     r.loop = loop != 0.0f;
     r.speed = speed;
+    r.floorOn = floorOn;
+    r.floorZ = floorZ;
     if (!CpRunKeys(r, o, n)) return false;
     CpRunTimes(r);
     char pm[300] = "on already";
     if (!TmPhotoActive(nullptr, 0)) {
         char res[300];
-        if (!TmPhotoOn(res, sizeof(res))) { Out(o, n, "refused: photo.on: %s", res); return false; }
-        Out(pm, sizeof(pm), "switched on for the path (photo.off = back)");
+        const bool on = flight ? TmPhotoOnFlight(res, sizeof(res)) : TmPhotoOn(res, sizeof(res));
+        if (!on) { Out(o, n, "refused: photo.on: %s", res); return false; }
+        Out(pm, sizeof(pm), "switched on for the path%s (photo.off = back)", flight ? " (flight allowed)" : "");
     }
     DWORD cur = 0, flags = 0, lookAt = 0;
     if (!CpFreeCamCurrent(&cur)) { Out(o, n, "refused: the FreeCamera is not current (0x%08lx)", cur); return false; }
@@ -1539,16 +1591,19 @@ bool RunCpPlay(const char *arg, char *o, size_t n) {
         Out(anchor, sizeof(anchor), "keys relative to %s, read every tick (now %.0f %.0f %.0f)", who, r.anchorNow[0],
             r.anchorNow[1], r.anchorNow[2]);
     }
+    char floorText[48] = "no floor", pool[48];   // 0.23.79 (MRB2)
+    if (r.floorOn) Out(floorText, sizeof(floorText), "floor %.0f", r.floorZ);
+    TmPoolText(pool, sizeof(pool));
     Log(1, "[CamPath] play %s: %d keys (%d in the run%s), path %.2f s at speed %.2f = %.2f s%s, ease %.2f s; photo mode %s; "
-        "world %s; FOV %s (now %.3f); FreeCamera +0xd4 look-at 0x%08lx; key 1 at %.0f %.0f %.0f facing %.0f pitch %+.0f; %s",
-        r.name, g_cpN, r.n, r.loop ? ", loop" : "", r.total, r.speed, real, r.loop ? " per round" : "", r.ease, pm,
-        paused ? "paused (the path ticks on the pad polls; time.pause 0 lets the world run)" : "runs",
+        "world %s; FOV %s (now %.3f); FreeCamera +0xd4 look-at 0x%08lx; key 1 at %.0f %.0f %.0f facing %.0f pitch %+.0f; %s; "
+        "%s; %s", r.name, g_cpN, r.n, r.loop ? ", loop" : "", r.total, r.speed, real, r.loop ? " per round" : "", r.ease, pm,
+        paused ? "paused (still: the path ticks on the pad polls; the pool guard watches)" : "runs",
         !r.fovDriven ? "the game's" : g_cpFovOk ? "driven by the keys (camera data record + FreeCamera +0xb0)" :
         "driven by the keys (FreeCamera +0xb0 only: FOV byte checks failed)", r.fovBase,
-        lookAt, r.k[0].p[0], r.k[0].p[1], r.k[0].p[2], r.k[0].facing, r.k[0].pitch, anchor);
-    Out(o, n, "campath.play %s: %d keys, %.1f s%s at speed %.2f; photo mode %s; world %s; campath.stop ends", r.name, g_cpN,
-        real, r.loop ? " per round, loop" : "", r.speed, pm, paused ? "paused (the path runs anyway; time.pause 0 lets the "
-        "world run)" : "runs");
+        lookAt, r.k[0].p[0], r.k[0].p[1], r.k[0].p[2], r.k[0].facing, r.k[0].pitch, anchor, floorText, pool);
+    Out(o, n, "campath.play %s: %d keys, %.1f s%s at speed %.2f; photo mode %s; world %s; %s; campath.stop ends", r.name,
+        g_cpN, real, r.loop ? " per round, loop" : "", r.speed, pm, paused ? "paused (still; the path runs anyway)" : "runs",
+        floorText);
     return true;
 }
 bool RunCpStop(const char *, char *o, size_t n) {
@@ -1976,7 +2031,8 @@ const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
     {"campath.load", "action", "0.23.68 <name>: the keys of a saved path (positions follow the unit's shift at play)", true,
      ValCpList, RunCpLoad, kTmSession},
     {"campath.play", "action", "0.23.68 [speed] [loop 0|1]: play the keys on the FreeCamera (photo.on when off; Catmull-Rom, "
-                               "from the clock, [CamPath] EaseMs)", true, ValCpState, RunCpPlay, kTmSession},
+                               "from the clock, [CamPath] EaseMs); 0.23.79: the world runs (still = paused), flight = "
+                               "photo mode with flight on, floor <z> = never below z", true, ValCpState, RunCpPlay, kTmSession},
     {"campath.stop", "action", "0.23.68: end the path; the camera stays where it is (photo.off = back)", true, ValCpState,
      RunCpStop, kTmSession},
     {"campath.orbit", "action", "0.23.68 <intro> <radius> <height> <s> [deg] [look z]: keys around an object, looking at it "
@@ -1990,7 +2046,8 @@ const Item kCameraItems[] = {   TRUMENU_MODULE_TABLE(Camera, ITEMS)
     // 0.23.77 (CAM6): Path - helix keys, shake; sub-module Rides - the game's camera rides
     {"campath.spiral", "action", "0.23.77 <lara|intro|x y z> <r0> <r1> <h0> <h1> <turns> <s> [fov0 fov1] [look z] [around "
                                  "intro] [shake amp [hz]] [fade s] [from deg]: helix keys around a target (replaces the "
-                                 "keys; 0.23.78: fade = shake out over the last s, from = start bearing)", true, ValCpList,
+                                 "keys; 0.23.78: fade = shake out over the last s, from = start bearing; 0.23.79: point x y "
+                                 "z, watch lara, turns 0 = fixed)", true, ValCpList,
      RunCpSpiral, kTmSession},
     {"campath.shake", "action", "0.23.77 <amp 0 .. 500> [hz]: shake on every key (units; 20 = 1 deg wobble; 0 = off)", true,
      ValCpList, RunCpShake, kTmSession},

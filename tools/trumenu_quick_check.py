@@ -2643,6 +2643,83 @@ def check_mrb1():
     return good
 
 
+# ---- 0.23.79 (MRB2) camera kinds, carry one frame ahead, floor clamp, pool guard, save.contgo ----
+def mrb2_carry(bones, predict):
+    """MrCarryTick per game frame: Lara is written before the world update moves the column (live 13.12. 00:49: dz =
+    -step); the frame shows her at the written z while the plate is at the next bone. Returns the shown gaps."""
+    gaps, last, step = [], bones[0], 0.0
+    for n in range(len(bones) - 1):
+        b = bones[n]
+        if n:
+            step = max(-100.0, min(100.0, b - last))
+        last = b
+        written = b + (step if predict else 0.0)
+        gaps.append(written - bones[n + 1])   # her z against the plate in the frame that is drawn
+    return gaps
+
+
+def mrb2_floor(z, floor_z):
+    """CpFloorClamp: (z shown, clamped)"""
+    return (floor_z, True) if z < floor_z else (z, False)
+
+
+def mrb2_turns(t):
+    """MrTurns: as campath.spiral takes them (0 = fixed, else at least 0.1)"""
+    if t == 0.0 or abs(t) >= 0.1: return t
+    return -0.1 if t < 0 else 0.1
+
+
+def check_mrb2():
+    import os, math
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    mr = open(os.path.join(folder, 'TruMenu_MachineRoom.cpp'), encoding='utf-8').read()
+    cam = open(os.path.join(folder, 'TruMenu_Camera.cpp'), encoding='utf-8').read()
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    cases = []
+    need_mr = ('g_mrSolve.camTried = true;', 'Out(play, sizeof(play), "1 0 flight floor %.0f", g_mrSolve.camFloorZ);',
+               'MrCamStart(c);\n    g_mrSolve.phase = kSvSend;','const float ahead = g_mrB[kBPredict] && g_mrCarry.settleAt < 0.0 ? g_mrCarry.step : 0.0f;',
+               'p[2] = MrCarryTarget(c);\n    TmLaraSet(p, "mr.carry land");', 'if (!ReadDword(kMrFrameCounter, &fc) || fc == g_mrCarry.lastFc) return;',
+               '{"MachineRoom", "Shake", "0",', 'MrClean(false, "solve ended");', 'MrRowView,')
+    miss = [n for n in need_mr if n not in mr]
+    cases.append(('TruMenu_MachineRoom.cpp holds the %d modelled lines (one try, flight + floor, camera after the flight, '
+                  'ahead, exact landing, shaky off, clean back, rowView)%s' % (len(need_mr), '' if not miss else ' - missing: ' +
+                  ' | '.join(miss)), not miss))
+    need_cam = ('bool world = true, flight = false, floorOn = false;', 'CpFloorClamp(r, q);',
+                'const bool on = flight ? TmPhotoOnFlight(res, sizeof(res)) : TmPhotoOn(res, sizeof(res));',
+                'if (point) return nn == 9 || nn == 11 ? 3 : -1;', 'proto.look = lara || more.watchLara ? kCpLara')
+    miss = [n for n in need_cam if n not in cam]
+    cases.append(('TruMenu_Camera.cpp: world runs by default, floor clamp, flight, point head, watch lara%s' %
+                  ('' if not miss else ' - missing: ' + ' | '.join(miss)), not miss))
+    need_core = ('if (g_flight && !g_pmAllowFlight) { Out(o, n, "flight is on (cheat.flight 0 first)"); return; }',
+                 'if (paused && g_poolGuard && live >= g_poolGuardAt) PoolRelease(live);',
+                 'InterlockedAnd(reinterpret_cast<volatile LONG *>(kStreamFlags), ~0x1000L);',
+                 'if (!strstr(pad, "ring sel -1 (centre)")) {', 'PoolTick();')
+    miss = [n for n in need_core if n not in core]
+    cases.append(('TruMenu.cpp: photo.on with flight only for TmPhotoOnFlight, pool guard clears 0x1000 at GuardAt, '
+                  'save.contgo needs the ring centre%s' % ('' if not miss else ' - missing: ' + ' | '.join(miss)), not miss))
+    # the carry model: a smooth ride (ease in / out, ~760 u/s at full speed, 26 fps) - one frame behind vs ahead
+    fps, total, rise = 26.0, 11.0, 4400.0
+    bones = [-33813.4 + rise * (0.5 - 0.5 * math.cos(math.pi * min(1.0, i / fps / total))) for i in range(int(fps * total) + 30)]
+    lag = max(abs(g) for g in mrb2_carry(bones, False))
+    ahead = max(abs(g) for g in mrb2_carry(bones, True)[2:])
+    cases.append(('carry model (%.0f u in %.0f s, %.0f fps): behind %.1f u at most (the 0.23.78 kind), ahead %.2f u at most' %
+                  (rise, total, fps, lag, ahead), lag > 20.0 and ahead < 1.0))
+    # the floor: the corkscrew starts 2500 below Lara on the start plate - clamped to plate + 150, later free
+    plate = -22140.6
+    a = mrb2_floor(plate + 7 - 2500, plate + 150)
+    b = mrb2_floor(plate + 5000, plate + 150)
+    cases.append(('floor clamp: start %.0f -> %.0f (clamped %s), later %.0f free (clamped %s)' % (plate + 7 - 2500, a[0], a[1],
+                  b[0], b[1]), a == (plate + 150, True) and b == (plate + 5000, False)))
+    turns = [mrb2_turns(t) for t in (0.0, 0.05, -0.05, 0.5, -1.5)]
+    cases.append(('turns for campath.spiral: %s (0 fixed, never 0 < |t| < 0.1)' % turns, turns == [0.0, 0.1, -0.1, 0.5, -1.5]))
+    good = True
+    for name, ok in cases:
+        print('mrb2: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5639,6 +5716,7 @@ def main():
                check_quickfix(),                                                      # 0.23.76 (BCS2a)
                check_cam6(),                                                          # 0.23.77 (CAM6)
                check_mrb1(),                                                          # 0.23.78 (MRB1)
+               check_mrb2(),                                                          # 0.23.79 (MRB2)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

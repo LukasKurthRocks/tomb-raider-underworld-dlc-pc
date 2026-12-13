@@ -17,7 +17,8 @@
 //     calls and primitives, in a loaded level only; *UP draws (slots 83 / 84) are not counted.
 //   * texture memory: IDirect3DDevice9::GetAvailableTextureMem of the presented device (render thread, once a second).
 //   * instances: live count [0xd98d50] (+1 in the allocator 0x5b2ef0 at 0x5b2f34, -1 in the free path at 0x5bc6f1),
-//     the game's spawn budget 0x3fc (0x696fe9), the pool of 1023 slots of 0x2f0 bytes (init loop 0x5b2e4c .. 0x5b2e7f),
+//     the game's spawn budget 0x3fc (0x696fe9), the pool of 1024 slots of 0x2f0 bytes (0xcdcd50 .. 0xd98d50 = 0xbc000;
+//     0.23.79: was "1023" - the crash dump of 13.12. 00:58 had all 1024 stamped; init loop 0x5b2e4c .. 0x5b2e7f),
 //     allocations so far [0xd98d58] (also the next handle stamp +0x44, 0x5b2f2b).
 //   * physics bodies / chunkdolls: the core's PhRead ([[0xa037f4]+0x20a8] / [0xa037f4]+0, [0xecfc70]).
 //   * stream requests: the MultiFS list +0x580 (0x473631) behind the resolver [0x9ce278] (vtable 0x84cd74, inner fs
@@ -54,7 +55,7 @@ const PfCheck kPfPoolChecks[] = {
     {0x005bc6ec, "a15c8dd900 832d508dd90001"},                                    // free path: live - 1
     {0x00696fe9, "b8fc030000 2b05508dd900"},                                       // spawn budget 0x3fc - live
     {0x005b2e4c, "b8f0020000"},                                                    // pool init: slot 0x2f0 ..
-    {0x005b2e7a, "3d10bd0b00"},                                                    // .. up to 0xbbd10 (1023 slots)
+    {0x005b2e7a, "3d10bd0b00"},                                                    // .. up to 0xbbd10 (+ one slot = 0xbc000: 1024)
     {0x005b2ec0, "890d508dd900 890d548dd900"},                                     // live = 0, list head = 0
 };
 const PfCheck kPfStreamChecks[] = {
@@ -72,7 +73,7 @@ const PfCheck kPfPurgeChecks[] = {
     {0x005bd37b, "8996e4000000 897e54"},                                           // BirthObject: +0x54 = parent
 };
 const DWORD kPfLive = 0x00d98d50, kPfFirst = 0x00d98d54, kPfAllocs = 0x00d98d58;
-const LONG kPfBudget = 0x3fc, kPfSlots = 1023;
+const LONG kPfBudget = 0x3fc, kPfSlots = 1024;   // 0.23.79 (MRB2, CRS1 dump): 1024 slots in use at the crash (was 1023)
 const DWORD kPfFs = 0x009ce278, kPfResolverVt = 0x0084cd74, kPfMultiVt = 0x008440ec, kPfQueue = 0x580;
 const DWORD kPfKill = 0x20, kPfSkip = 0x20 | 0x20000 | 0x400;
 const int kPfWalkMax = 1100, kPfMarkMax = 64, kPfKinds = 256;

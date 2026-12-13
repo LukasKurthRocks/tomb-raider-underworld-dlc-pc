@@ -74,7 +74,14 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.78 (build MRB1 2026-12-13, module MachineRoom (DLC 2 machine room): mr.noride "
+const char *const kVersion = "TruMenu 0.23.79 (build MRB2 2026-12-13, module MachineRoom: one camera path per Solve "
+    "(mr.camkind corkscrew / circle above / tower / elevator, shaky as an extra switch, never below the room's floor), "
+    "the camera's photo.on accepts the carry's flight (0.23.78: refused - the Solve camera never played), landing without "
+    "a hop, the carry one frame ahead of the column, mr.clean = view.clean while Solve runs; core: [Pool] guard releases "
+    "TruMenu's world pause before the instance pool (1024) is full (crash 13.12. 00:58), instance counts at photo.on / "
+    "off / a path's end, save.contgo <part> loads an autosave from the main menu; campath.play: the world runs by "
+    "default (still = paused), flight, floor <z>; campath.spiral: point, watch lara, turns 0; before: "
+    "0.23.78 MRB1 2026-12-13, module MachineRoom (DLC 2 machine room): mr.noride "
     "never shows the game's camera rides (the camera switch of 3586 f7 left out, vt 60 posted, the end hook vt 64 runs), "
     "mr.cphold holds a checkpoint while a puzzle step's dispatcher still works and sets it again after it (gate K asks "
     "the module), mr.colstages keeps the interior stage (unit 25393 f7) at the column's height, mr.solve runs the column "
@@ -690,6 +697,16 @@ const OptDef kOpts[] = {
     TRUMENU_MODULE_OPTS("Loading"),          // 0.23.41 (LDB1): [Loading] (5 keys) - TruMenu_Loading.cpp kLoadingOpts
     TRUMENU_MODULE_OPTS("Camera"),           // 0.23.47 (CAM2b): [CamScene] Log / Repair - TruMenu_Camera.cpp kCameraOpts
     TRUMENU_MODULE_OPTS("MachineRoom"),      // 0.23.78 (MRB1): [MachineRoom] - TruMenu_MachineRoom.cpp kMachineRoomOpts
+    // 0.23.79 (MRB2, CRS1 crash 13.12.2026 00:58): the instance pool guard (section "0.23.79 instance pool guard")
+    {"Pool", "Guard", "1", "0.23.79 (MRB2, pool.guard): 1 = while TruMenu's world pause stands (streamFlags bit 0x1000: "
+                           "time.pause, photo mode,\nthe open menu / ring) the instance count [0xd98d50] is read once a "
+                           "second; at GuardAt the pause is released\n(the world runs again, photo mode stays) - the script "
+                           "clocks go on in the pause and a clock spawner fills\nthe pool of 1024 (crash 13.12. 00:58); "
+                           "0 = off"},
+    {"Pool", "GuardAt", "960", "0.23.79 (MRB2, pool.guardat): the guard releases the pause at this many live instances "
+                               "(800 .. 1020)"},
+    {"Pool", "WarnAt", "900", "0.23.79 (MRB2, pool.warnat): one [Pool] line when the live instances reach this (also "
+                              "while the world runs; 0 = none)"},
     {"Cheat", "Experimental", "1", "1 = show the experimental actions (cheat / flight, camera mode, level load, costumes, "
                                    "developer menu rows, time /\nplayer / instance / video items); 0 = read-only"},
     {"Cheat", "FlightSpeed", "20", "flight: units per 30 fps frame at full trigger (RT up, LT down) while cheat mode is on"},
@@ -37305,6 +37322,39 @@ bool RunAs2Continue(const char *arg, char *o, size_t n) {
     }
     return As2SetPick(part, ShotSource("save.continue"), o, n);
 }
+// 0.23.79 (MRB2; owner 13.12. 01:2x "load the autosave over TruLink by hand - simpler and more consistent"):
+// save.contgo <main|dlc1|dlc2> = save.continue <part> + Continue in the main menu. The game's own load of Continue, no
+// file written (As2TargetThere only reads the autosave: CRCs, no end record). Guards: the main menu ring (main state 10,
+// front end 3, save system idle, the Continue gates - As2PickWhyNot), a usable autosave of that part (As2SetPick), and
+// module Pad's ring selection on the centre (Continue; pad.state "ring sel -1 (centre)") - else nothing is pressed. The
+// press = pad.press A 150 (module Pad, the owner's pad path). Before 0.23.79 the same took two TruLink lines (Nachtplan
+// 13.12.: save.continue dlc2, pad.press A 150) and nothing checked the ring selection.
+bool RunAs2ContGo(const char *arg, char *o, size_t n) {
+    const int part = arg && !_stricmp(arg, "main") ? 0 : arg && !_stricmp(arg, "dlc1") ? 1 : arg && !_stricmp(arg, "dlc2") ? 2 : -1;
+    if (part < 0) { Out(o, n, "usage: save.contgo <main|dlc1|dlc2> (main menu: load that part's autosave with Continue)"); return false; }
+    char pick[300], pad[1600], why[240];
+    if (As2PickWhyNot(why, sizeof(why))[0]) { Out(o, n, "save.contgo %s refused: %s", arg, why); return false; }
+    if (!ItemValueText("pad.state", pad, sizeof(pad))) {
+        Out(o, n, "save.contgo %s refused: module Pad off (no ring selection, no pad press)", arg);
+        return false;
+    }
+    if (!strstr(pad, "ring sel -1 (centre)")) {
+        const char *sel = strstr(pad, "ring sel");
+        Out(o, n, "save.contgo %s refused: the ring's selection is not the centre (Continue): %.80s", arg, sel ? sel : "no ring "
+            "selection read");
+        Log(1, "save.contgo %s refused (src=%s): ring selection not the centre (%.120s)", arg, ShotSource("save.contgo"),
+            sel ? sel : "-");
+        return false;
+    }
+    if (!As2SetPick(part, ShotSource("save.contgo"), pick, sizeof(pick))) { Out(o, n, "save.contgo %s refused: %s", arg, pick); return false; }
+    char res[300];
+    const bool pressed = ItemRunNow("pad.press", "A 150", res, sizeof(res));
+    Log(pressed ? 1 : 0, "save.contgo %s (src=%s): %s; ring sel -1 (centre); pad.press A 150 -> %s", arg,
+        ShotSource("save.contgo"), pick, res);
+    Out(o, n, "save.contgo %s: %s; Continue %s (%s) - wait.state level / TruMenu.log 'continue'", arg, pick,
+        pressed ? "pressed" : "NOT pressed", res);
+    return pressed;
+}
 // 0.22.83 (M44e-3 point 1): save.contfe4 = [Saves] ContinueFrontEnd4
 void ValAs2Fe4(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_as2Fe4)); }
 bool RunAs2Fe4(const char *arg, char *o, size_t n) {
@@ -48751,7 +48801,148 @@ bool RunLcStable(const char *arg, char *o, size_t n) {
 // ---- end of 0.22.10 light cut
 
 // ======================================================================================================================
-// 0.22.33 photo mode (group K, F1 / Q78; workspace docs\Befund-Gruppe-F-1211.md section 3, docs\Befund-Gruppe-K-1211.md):
+// ---- 0.23.79 instance pool guard (MRB2; workspace docs\Befund-CRS1-1213.md, crash 13.12.2026 00:58:24) ----
+// The instance pool is a static field 0xcdcd50 of 0x2f0-byte slots up to the counters at 0xd98d50: 0xbc000 / 0x2f0 =
+// 1024 slots (the dump showed all 1024 stamped); live count [0xd98d50], first instance [0xd98d54], stamps [0xd98d58].
+// While streamFlags [0xe7f0b8] bit 0x1000 stands (time.pause, photo mode, the open menu / ring with [Menu] PauseGame /
+// [Radial] Freeze) the game skips its world block 0x5dfeb2 - 0x5dff0f: no instance process, no cleanup 0x5bcbb0. The
+// script clocks run after it (0x5e01cb) - a clock spawner (treadmill spawner 939, intro 11429 in dlc2_machine_room:
+// blocks 982 / 983 / 984) births instances that never die, until the birth gives 0 and uber action 19 posts message
+// 0x1e8 to NULL (INSTANCE_Post 0x5b3760). [Pool] Guard: once a second (Present) the live count; while the bit stands and
+// the count reaches GuardAt the bit is cleared (the world runs again, photo mode / campath stay) with one [Pool] line:
+// count, + since the pause was first seen, the most frequent object (one walk of the instance list). WarnAt: one line per
+// crossing, also while the world runs. pool.state = the count now. Writes: only the pause bit (as time.pause 0).
+// TODO: (CRS1 proposal 2) give the script clocks dt = 0 during TruMenu's pause (TruMenu holds the clock slot 0x84584c,
+// NaUpdate) - not built: whether other script waits (op80 waits of the dispatchers 11787 / 11788) follow the world time
+// or the clocks is not proven; the guard covers the case without it.
+const DWORD kPoolLive = 0x00d98d50;
+const LONG kPoolSlots = 1024;
+const DvCheck kPoolChecks[] = {
+    {0x00696fe9, "b8fc030000 2b05508dd900"},                      // the game's spawn budget reads [0xd98d50]
+    {0x005dfeb2, "8535b8f0e700 7555"},                            // bit 0x1000 skips the world block (as kPmChecks)
+};
+volatile LONG g_poolGuard = 1, g_poolGuardAt = 960, g_poolWarnAt = 900;
+volatile LONG g_poolReleases = 0;
+bool g_poolChecked = false, g_poolOk = false, g_poolWarned = false;
+LONG g_poolBase = -1;                         // the count when the pause was first seen (-1 = the world runs)
+DWORD g_poolTickAt = 0;
+char g_poolLast[220] = "no release yet";
+void PoolReadOptions(const char *ini) {
+    InterlockedExchange(&g_poolGuard, OptInt(ini, "Pool", "Guard") ? 1 : 0);
+    const int at = OptInt(ini, "Pool", "GuardAt"), warn = OptInt(ini, "Pool", "WarnAt");
+    InterlockedExchange(&g_poolGuardAt, at < 800 ? 800 : at > 1020 ? 1020 : at);
+    InterlockedExchange(&g_poolWarnAt, warn < 0 ? 0 : warn > 1020 ? 1020 : warn);
+}
+bool PoolCheck() {
+    if (g_poolChecked) return g_poolOk;
+    g_poolChecked = true;
+    DWORD at = 0;
+    g_poolOk = g_pauseOk && DvChecks(kPoolChecks, sizeof(kPoolChecks) / sizeof(kPoolChecks[0]), &at);
+    Log(g_poolOk ? 1 : 0, "0.23.79 [Pool] guard: %s (%d byte checks; Guard %ld, GuardAt %ld, WarnAt %ld)", g_poolOk ? "ok" :
+        !g_pauseOk ? "streamFlags check failed - off" : "byte check failed - off", static_cast<int>(sizeof(kPoolChecks) /
+        sizeof(kPoolChecks[0])), static_cast<LONG>(g_poolGuard), static_cast<LONG>(g_poolGuardAt),
+        static_cast<LONG>(g_poolWarnAt));
+    if (!g_poolOk && at) Log(0, "[Pool] byte check 0x%08lx failed", at);
+    return g_poolOk;
+}
+bool PoolLive(LONG *live) {
+    DWORD v = 0;
+    if (!PoolCheck() || !ReadDword(kPoolLive, &v) || v > static_cast<DWORD>(kPoolSlots)) return false;
+    *live = static_cast<LONG>(v);
+    return true;
+}
+// module API (TruMenu_Module.h): "instances <n>/1024" for the photo / campath lines
+void TmPoolText(char *o, size_t n) {
+    LONG live = 0;
+    if (PoolLive(&live)) Out(o, n, "instances %ld/%ld", live, kPoolSlots);
+    else Out(o, n, "instances not read");
+}
+// the most frequent object in the instance list (one walk, only at a release / pool.state most)
+void PoolMost(char *o, size_t n) {
+    const int kMax = 96;
+    int ids[kMax] = {}, counts[kMax] = {}, used = 0, best = -1;
+    ForInstances([&](const InstInfo &x) {
+        int k = 0;
+        while (k < used && ids[k] != x.objectId) ++k;
+        if (k == used && used < kMax) ids[used++] = x.objectId;
+        if (k < used) ++counts[k];
+        return true;
+    });
+    for (int k = 0; k < used; ++k)
+        if (best < 0 || counts[k] > counts[best]) best = k;
+    if (best < 0) { Out(o, n, "-"); return; }
+    char name[64] = "?";
+    ObjectName(ids[best], name, sizeof(name));
+    Out(o, n, "%s (object %d) %d", name, ids[best], counts[best]);
+}
+void PoolRelease(LONG live) {
+    InterlockedAnd(reinterpret_cast<volatile LONG *>(kStreamFlags), ~0x1000L);
+    InterlockedIncrement(&g_poolReleases);
+    char most[96];
+    PoolMost(most, sizeof(most));
+    Out(g_poolLast, sizeof(g_poolLast), "%ld/%ld instances while the world stands (+%ld since the pause, most: %s) - world "
+        "pause released (photo mode / campath stay)", live, kPoolSlots, g_poolBase >= 0 ? live - g_poolBase : 0L, most);
+    Log(0, "[Pool] %s", g_poolLast);
+    g_poolBase = -1;
+}
+// render thread (the game's Present call), every frame: one read a second
+void PoolTick() {
+    const DWORD now = GetTickCount();
+    if (now - g_poolTickAt < 1000) return;
+    g_poolTickAt = now;
+    LONG live = 0;
+    DWORD flags = 0;
+    if (!InLevel() || !PoolLive(&live) || !ReadDword(kStreamFlags, &flags)) return;
+    const bool paused = (flags & 0x1000) != 0;
+    if (!paused) g_poolBase = -1;
+    else if (g_poolBase < 0) g_poolBase = live;
+    if (g_poolWarnAt > 0 && live >= g_poolWarnAt && !g_poolWarned) {
+        g_poolWarned = true;
+        Log(0, "[Pool] %ld/%ld instances (WarnAt %ld) - world %s", live, kPoolSlots, static_cast<LONG>(g_poolWarnAt),
+            paused ? "paused by TruMenu (the guard releases at GuardAt)" : "runs");
+    } else if (g_poolWarned && live < g_poolWarnAt - 20) {
+        g_poolWarned = false;
+    }
+    if (paused && g_poolGuard && live >= g_poolGuardAt) PoolRelease(live);
+}
+void ValPoolState(char *o, size_t n) {
+    LONG live = 0;
+    DWORD flags = 0;
+    const bool read = PoolLive(&live);
+    ReadDword(kStreamFlags, &flags);
+    Out(o, n, "%s%ld/%ld instances, world %s (since the pause +%ld); guard %ld at %ld, warn at %ld; releases %ld; last: %s",
+        read ? "" : "not read: ", live, kPoolSlots, (flags & 0x1000) ? "paused (bit 0x1000)" : "runs",
+        g_poolBase >= 0 ? live - g_poolBase : 0L, static_cast<LONG>(g_poolGuard), static_cast<LONG>(g_poolGuardAt),
+        static_cast<LONG>(g_poolWarnAt), static_cast<LONG>(g_poolReleases), g_poolLast);
+}
+void ValPoolGuard(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_poolGuard)); }
+bool RunPoolGuard(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_poolGuard != 0);
+    InterlockedExchange(&g_poolGuard, on ? 1 : 0);
+    IniKeepInt("Pool", "Guard", on ? 1 : 0);
+    Log(1, "pool.guard %d (src=%s)", on ? 1 : 0, ShotSource("pool.guard"));
+    Out(o, n, "pool.guard %d: %s", on ? 1 : 0, on ? "TruMenu's world pause is released at GuardAt live instances" :
+        "off - a long pause with a clock spawner can fill the pool (crash 13.12. 00:58)");
+    return true;
+}
+// pool.guardat / pool.warnat <n>
+bool PoolNumber(volatile LONG *v, const char *key, const char *id, LONG lo, LONG hi, const char *arg, char *o, size_t n) {
+    char *end = nullptr;
+    const long x = arg && arg[0] ? strtol(arg, &end, 10) : -1;
+    if (!arg || !arg[0] || *end || x < lo || x > hi) {
+        Out(o, n, "%s %ld now; usage: %s <%ld .. %ld>", id, static_cast<LONG>(*v), id, lo, hi);
+        return !arg || !arg[0];
+    }
+    InterlockedExchange(v, x);
+    IniKeepInt("Pool", key, x);
+    Out(o, n, "%s %ld", id, x);
+    return true;
+}
+void ValPoolGuardAt(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_poolGuardAt)); }
+bool RunPoolGuardAt(const char *a, char *o, size_t n) { return PoolNumber(&g_poolGuardAt, "GuardAt", "pool.guardat", 800, 1020, a, o, n); }
+void ValPoolWarnAt(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_poolWarnAt)); }
+bool RunPoolWarnAt(const char *a, char *o, size_t n) { return PoolNumber(&g_poolWarnAt, "WarnAt", "pool.warnat", 0, 1020, a, o, n); }
+// ---- end of 0.23.79 instance pool guard ---- workspace docs\Befund-Gruppe-F-1211.md section 3, docs\Befund-Gruppe-K-1211.md):
 // the game's own free camera, not one of TruMenu's. FreeCamera = the camera manager's slot of mode 5 ([0xe804f0+0x18] =
 // 0xe8e9a0 from the ctor 0x5f3bc2, vtable 0x855e54): activate vf+0x1c 0x5f91b0 takes position / rotation / transform of
 // the camera it replaces, pad 0 (+0xf0) and Lara's control off (0x5d5f60); update 0x5f9770 reads the left stick (fly),
@@ -48821,6 +49012,10 @@ bool PmCheck() {
     Log(g_pmOk ? 1 : 0, "0.22.33: photo mode %s (%d checks)", g_pmWhy, static_cast<int>(sizeof(kPmChecks) / sizeof(kPmChecks[0])));
     return g_pmOk;
 }
+// 0.23.79 (MRB2): 1 while TmPhotoOnFlight runs photo.on (game thread) - a module that carries Lara itself (mr.solve:
+// flight holds her on the rising plate, live 13.12. 00:49 "photo.on refused: flight is on" = the Solve camera never
+// played) asks for the FreeCamera with flight on; the owner's photo.on keeps the refusal (the triggers move both)
+bool g_pmAllowFlight = false;
 // why photo.on may not start now ("" = it may); any thread, read only
 void PmRefusal(char *o, size_t n) {
     o[0] = 0;
@@ -48835,7 +49030,7 @@ void PmRefusal(char *o, size_t n) {
     if (CinematicNow()) { Out(o, n, "a cutscene plays"); return; }
     if (g_cnPause) { Out(o, n, "cine.pause holds a cutscene"); return; }
     if (ReadDword(kPmGamePause, &v) && (v & 0x10000000)) { Out(o, n, "the game is paused (pause menu)"); return; }
-    if (g_flight) { Out(o, n, "flight is on (cheat.flight 0 first)"); return; }
+    if (g_flight && !g_pmAllowFlight) { Out(o, n, "flight is on (cheat.flight 0 first)"); return; }
     if (!ReadDword(kCameraManager + 0x4c, &layer) || !ReadDword(kCameraManager + 0x60, &mode) ||
         !ReadByte(kCameraManager + 0x7c, &hold) || !ReadDword(kCurrentCamera, &cur) ||
         !ReadDword(kCameraManager + 0x30, &slot11) || !ReadDword(kCameraManager + 0x18, &freeCam) ||
@@ -49092,7 +49287,9 @@ void PmLeave(const char *reason, char *o, size_t n) {
     Out(g_pmLast, sizeof(g_pmLast), "off (%s) after %lu s: %s, camera now 0x%08lx, %s, %s, %s", reason,
         (GetTickCount() - g_pmStart) / 1000, cam, now, ctlText, pauseBack ? "world runs again" : "pause bit left",
         uiBack ? "HUD back" : "UI byte left");
-    Log(1, "photo: %s", g_pmLast);
+    char pool[48];                               // 0.23.79 (MRB2, CRS1)
+    TmPoolText(pool, sizeof(pool));
+    Log(1, "photo: %s; %s", g_pmLast, pool);
     Out(o, n, "photo mode %s", g_pmLast);
 }
 bool RunPhotoOn(const char *, char *o, size_t n) {
@@ -49143,8 +49340,11 @@ bool RunPhotoOn(const char *, char *o, size_t n) {
     InterlockedExchange(&g_pmActive, 1);
     Out(g_pmLast, sizeof(g_pmLast), "on (mode before %d, control before %u, pause %s, UI %s)", g_pmMode, g_pmCtl,
         g_pmPauseOurs ? "set" : "was set", g_pmUiOurs ? "hidden" : "was hidden");
-    Log(1, "photo.on (src=%s): FreeCamera 0x%08lx current, %s; left stick = fly, right stick / mouse = look, the game's "
-        "keys of actions 19 - 22 = speed / up-down; photo.shot, photo.off", ShotSource("photo.on"), cur, g_pmLast);
+    char pool[48];                               // 0.23.79 (MRB2, CRS1): the instance count at every on / off
+    TmPoolText(pool, sizeof(pool));
+    Log(1, "photo.on (src=%s): FreeCamera 0x%08lx current, %s%s; left stick = fly, right stick / mouse = look, the game's "
+        "keys of actions 19 - 22 = speed / up-down; photo.shot, photo.off; %s", ShotSource("photo.on"), cur, g_pmLast,
+        g_pmAllowFlight && g_flight ? ", flight on (allowed by the caller)" : "", pool);
     Out(o, n, "photo mode on: the game's FreeCamera (left stick fly, right stick / mouse look), world paused, HUD hidden "
         "- photo.shot = clean shot, photo.off = back");
     return true;
@@ -52415,6 +52615,15 @@ const Item kItems[] = {
                                  "is frozen (ring or time.pause; the pause menu's 0x5bfdf0; kept with [Menu] "
                                  "KeepSettingsOnClose=1)",
      false, ValFreezeClock, RunFreezeClock, kTmSet, "Radial:FreezeShaderClock"},
+    // 0.23.79 (MRB2, CRS1 crash 13.12. 00:58): the instance pool guard (section "0.23.79 instance pool guard")
+    {"pool.guard", "bool", "0.23.79 0|1: release TruMenu's world pause at [Pool] GuardAt live instances (a clock spawner "
+                           "fills the pool while the world stands; [Pool] Guard)", false, ValPoolGuard, RunPoolGuard, kTmSet},
+    {"pool.guardat", "action", "0.23.79 <800 .. 1020>: live instances at which the guard releases the pause ([Pool] "
+                               "GuardAt)", false, ValPoolGuardAt, RunPoolGuardAt, kTmSet},
+    {"pool.warnat", "action", "0.23.79 <0 .. 1020>: one [Pool] line at this many live instances, 0 = none ([Pool] WarnAt)",
+     false, ValPoolWarnAt, RunPoolWarnAt, kTmSet},
+    {"pool.state", "info", "0.23.79: live instances / 1024, world paused or running, + since the pause, guard, last release",
+     false, ValPoolState, nullptr, kTmReading},
     {"time.clock", "info", "0.10.4: shader clock state - switch, pause bit, gameMode, [0xdb94de], RenderDevice "
                            "+0xfa4c / +0xfa48, last action", false, ValClockState, nullptr},
     {"player.control", "bool", "player control byte 0x8ab4e6 (1 = on)", true, ValControl, RunControl,
@@ -53238,6 +53447,10 @@ const Item kItems[] = {
                               "0.22.90 [main|dlc1|dlc2|default]: the Continue target, as LB / RB in the main menu (only "
                               "there, only an autosave that is there; stage tucf.b: a DLC target sets R / F' 0x7a8584)",
      false, ValAs2Info, RunAs2Continue},
+    // 0.23.79 (MRB2): save.continue + Continue in one line (TruLink), ring selection checked
+    {"save.contgo", "action", "0.23.79 <main|dlc1|dlc2>: main menu - load that part's autosave with the game's Continue "
+                              "(save.continue <part>, then pad.press A only while the ring's selection is the centre; no "
+                              "file written)", true, ValAs2Info, RunAs2ContGo, kTmSession},
     // 0.22.90 (M44e-4 part 2 / 3): LB / RB choice of the Continue target, the colour probe L5
     {"save.contchoose", "bool", "0.22.90 [0|1]: LB / RB in the main menu step the autosave Continue starts (those that are "
                                 "there), the centre label names a picked DLC ([Saves] ContinueChoose)", false, ValAs3On,
@@ -58953,6 +59166,14 @@ const QbRow kQbTimeTest[] = {                // 0.18 Zeit / Test
     // 0.21.5 (ring frozen): ring-only entries of TruMenu.radial.txt as bar rows
     {"Ton mit Welt anhalten", "Sound with world pause", "time.pausesound", "", kQbBool, -1, kQcNone, 0, kQbTime, 0},
     {"Shader-Uhr mit anhalten", "Shader clock with freeze", "time.freezeclock", "", kQbBool, -1, kQcNone, 0, kQbTime, 0},
+    // 0.23.79 (MRB2, CRS1): the instance pool guard
+    {"Instanz-Wache (Pause freigeben, wenn voll)", "Instance pool guard (release the pause when full)", "pool.guard", "",
+     kQbBool, -1, kQcNone, 0, kQbTime, 0},
+    {"Wache gibt frei ab ... Instanzen", "Guard releases at ... instances", "pool.guardat", "", kQbAction, -1, kQcNone, 0,
+     kQbTime, kQfLine},
+    {"Warnzeile ab ... Instanzen", "Warning line at ... instances", "pool.warnat", "", kQbAction, -1, kQcNone, 0, kQbTime,
+     kQfLine},
+    {"Instanzen: Stand", "Instances: state", "pool.state", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
     // 0.22.16: music / ambience / sound groups on page Spiel-Einstellungen (Ton), the sound list on Debug / Darstellung,
     // the depth dump on Tests
     {"Claude-Marke", "Claude mark", "claude.mark", "", kQbChoice, -1, kQcNone, kQvMark, kQbClaude, 0},
@@ -59880,6 +60101,8 @@ const QbRow kQbSaves[] = {
     {"Fortsetzen: Ring nur Mitte", "Continue: ring centre only", "save.contringcentre", "", kQbBool, -1, kQcNone, 0,
      kQbPlayer, 0},
     {"Fortsetzen: Stand", "Continue: state", "save.continue", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},
+    {"Fortsetzen: DLC 2 laden (Hauptmen\303\274)", "Continue: load DLC 2 (main menu)", "save.contgo", "dlc2", kQbAction, -1,
+     kQcNone, 0, kQbPlayer, 0},   // 0.23.79 (MRB2): save.contgo <part> - over TruLink "menu save.contgo dlc2"
     {"DLC-Marke", "DLC marker", "save.dlcmark", "", kQbInfo, -1, kQcDlcMark, 0, kQbGrey, 0},   // 0.22.84 (M-0412 SM1); 0.22.96 live
     {"Exe-Stufe tucf: Stand", "Exe stage tucf: state", "save.stage", "", kQbInfo, -1, kQcNone, 0, kQbGrey, 0},   // 0.22.90
     {"Endszenen-Start: Bild + Boden retten", "End-scene start: picture + ground", "rescue.endscene", "", kQbBool, -1,
@@ -60207,6 +60430,11 @@ const QbHelp kQbHelp[] = {
     {"time.pausesound", "", "Ton pausiert bei jeder Welt-Pause (gemerkt)|Sound pauses with every world pause (kept)"},
     {"time.freezeclock", "", "Shader-Uhr steht mit der Welt (Wasser, Licht)|Shader clock stops with the world (water, "
                              "light)"},
+    {"pool.guard", "", "Welt-Pause frei, bevor Instanzen voll|Release the pause before the pool is full"},   // 0.23.79
+    {"pool.guardat", "*", "Freigabe ab n lebenden Instanzen|Release at n live instances"},
+    {"pool.warnat", "*", "Warnzeile ab n Instanzen (0 = keine)|Warning line at n instances (0 = none)"},
+    {"pool.state", "", "Instanzen / 1024, Pause, Wache|Instances / 1024, pause, guard"},
+    {"save.contgo", "*", "Hauptmen\303\274: Autosave des Teils laden|Main menu: load the part's autosave"},
     {"costume.next", "", "N\303\244chstes Kost\303\274m der Wechsel-Liste des Spiels|Next costume of the game's cycle list"},
     // 0.21.9 test spots of page Tests (Befund 17i) and the shot key (installed TruMenu.ini [Shot] Hotkey=0x7A)
     {"cp.jump", "dlc_yggdrasil_end 9608", "CP 9608 liegt wohl im Trigger 10026: 020_ghoul sofort|CP 9608 is likely inside "
@@ -65432,6 +65660,12 @@ void TmCamText(char *o, size_t n) { FcCameraText(o, n); }
 // (facing / pitch in the overlay's degrees), the 23 photo-mode and 3 cam.set byte checks, a loaded unit's shift (pos.save's
 // frame), a file next to tru.exe, the first instance of an intro id and a pending level change
 bool TmPhotoOn(char *o, size_t n) { return RunPhotoOn("", o, n); }
+bool TmPhotoOnFlight(char *o, size_t n) {    // 0.23.79 (MRB2): photo.on that accepts flight (g_pmAllowFlight)
+    g_pmAllowFlight = true;
+    const bool ok = RunPhotoOn("", o, n);
+    g_pmAllowFlight = false;
+    return ok;
+}
 bool TmPhotoActive(char *last, size_t n) {
     if (last && n) Out(last, n, "%s", g_pmLast);
     return g_pmActive != 0;
@@ -87459,7 +87693,8 @@ void Render(IDirect3DDevice9 *device) {
     if ((InterlockedExchange(&g_reqDeferred, 0) || padIdle) && g_reqPending) RunPending();
     ChTick();                                    // 0.22.56: stale camera hints on the loading screen (P3 fix 1)
     PmTick();                                   // 0.22.33 photo mode: leaves by itself on a level / state / camera change
-    PhxTick();                                  // 0.22.63 (S3 3): pose run bit, hidden Lara, the ui shot after the panel
+    PoolTick();                                  // 0.23.79 (MRB2): [Pool] guard - one read a second
+    PhxTick();                                 // 0.22.63 (S3 3): pose run bit, hidden Lara, the ui shot after the panel
     QlTick();                                    // 0.22.33 arena.load: progress, ready / stalled lines (every 100 ms)
     if (padIdle) WeaponsTick();
     if (padIdle) NaTick();                       // 0.22.20 menu.noattract: also while the game polls no pad
@@ -88075,6 +88310,7 @@ void ReadOptions(const char *dir) {
     // 0.7.1
     g_blockGameInput = OptInt(ini, "Menu", "BlockGameInput");
     g_pauseGame = OptInt(ini, "Menu", "PauseGame");
+    PoolReadOptions(ini);                    // 0.23.79 (MRB2): [Pool] Guard / GuardAt / WarnAt
     g_pauseSound = g_pauseSoundIni = OptInt(ini, "Menu", "PauseSound") != 0 ? 1 : 0;      // 0.10.3
     {                                        // 0.22.19 open pages of the big window
         g_mpRemember = OptInt(ini, "Menu", "RememberPage") != 0 ? 1 : 0;

@@ -2943,7 +2943,7 @@ one at a time builds (build lock). Every `.cpp` still ends up in the one `TruMen
 | `TruMenu_Pad.cpp` | module **Pad** (0.23.5, PAD1): sub-module **Press** = `pad.press` / `pad.seq` / `pad.stop` / `pad.state`, a simulated press mixed into the real pad state in PadHook (core hook `g_padMix`); **RealLog** = `[Pad] LogReal`, one line per real press; **MainMenu** = `game.mainmenu`, back to the main menu the way the pause menu's QUIT GAME -> yes does it (0.23.6: then B on the player-status screen up to the ring main menu); **Stick** (0.23.6, PAD2) = `pad.stick`, `pad.seq LS=` / `RS=`, the ring's selection in `pad.state` |
 | `TruMenu_Restart.cpp` | module **Restart** (0.23.55, RS3): sub-module **Direct** = `restart.now` (twice: saves copied, tru.exe again suspended with the same command line, this process ends with exit code 0x5253, the new one waits before WinMain), `restart.state`, `restart.backup` |
 | `TruMenu_Pda.cpp` | module **Pda** (0.23.74, PD5): sub-module **Unify** = `pda.unify` (DLC 2 with the base PDA: the main game's 7 rows, the journal row opens the objectives / tips 26427), **Controls** = `pda.unifyctl` (row 3 = controls 26428), `pda.unifystate`; words of g_pda 3347 in memory, default off |
-| `TruMenu_MachineRoom.cpp` | module **MachineRoom** (0.23.78, MRB1; DLC 2 `dlc2_machine_room`): sub-module **Rides** = `mr.noride` / `mr.norideall` (the camera switch of a game ride left out, its end vt 60 posted), **Hold** = `mr.cphold` / `mr.cpdrop` (a checkpoint inside an open puzzle step held through the core's gate K, `g_cpHoldAsk`, and set again after it), **Stages** = `mr.colstages` (unit 25393 f7 at the column's height), **Solve** = `mr.solve` / `mr.reset` / `mr.stop`, carry, camera (module Camera's `campath.spiral ... fade`) |
+| `TruMenu_MachineRoom.cpp` | module **MachineRoom** (0.23.78, MRB1; DLC 2 `dlc2_machine_room`): sub-module **Rides** = `mr.noride` / `mr.norideall` (the camera switch of a game ride left out, its end vt 60 posted), **Hold** = `mr.cphold` / `mr.cpdrop` (a checkpoint inside an open puzzle step held through the core's gate K, `g_cpHoldAsk`, and set again after it), **Stages** = `mr.colstages` (unit 25393 f7 at the column's height), **Solve** = `mr.solve` / `mr.reset` / `mr.stop`, carry, camera (module Camera's `campath.spiral ... fade`); 0.23.79 (MRB2): one camera path per Solve, `mr.camkind` corkscrew / circle above / tower / elevator, shaky, carry ahead, `mr.clean` |
 
 **A module** (`TruMenu_<Topic>.cpp`, English topic name): code inside `namespace trumenu { namespace { ... } }`; four
 tables - INI keys (`OptDef`), command items (`Item`), quick-bar rows (`QbRow`), help rows (`QbHelp`), each opened by a
@@ -2981,7 +2981,62 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
-## 0.23.78 - MRB1: module MachineRoom - rides never shown, checkpoint hold, stages at the column, Solve take (2026-12-13)
+## 0.23.79 - MRB2: one Solve camera (four kinds + shaky), carry ahead, landing without a hop, clean capture, pool guard, save.contgo (2026-12-13)
+
+Built on 0.23.78 (workspace `docs\Befund-MRB2-1213.md`, live test 13.12. 00:43 - 00:59 in `docs\Befund-MRB1-1212.md`,
+crash `docs\Befund-CRS1-1213.md`).
+
+* **Why the Solve camera of 0.23.78 never played** (log 13.12. 00:49:05 / 00:54:08): `campath.play 1 0 world -> refused:
+  photo.on: refused: flight is on` - the carry had switched flight on, photo.on refuses it; `g_mrSolve.cam` stayed false,
+  so every stage tried again (three camera lines per Solve). The picture was the game's own camera ("from below",
+  "through the floor"). The direct `campath.spiral ... 0.25 8` without flight looked right.
+* **One camera path per Solve** (`mr.cam`): started once, after the carry's flight is on, with `campath.play 1 0 flight
+  floor <start plate + CamFloor>`; no second try (one line "camera NOT started" instead). **`mr.camkind 0..3`**
+  (`CamKind`, rows **Camera: corkscrew / circle above / tower / elevator**, the chosen one marked):
+  corkscrew = block B R2 (`CamRadius0/1`, `CamHeight0/1`, `CamTurns`, `CamFromDeg`: 2500 -> 1800, -2500 -> +600 around
+  Lara, 1.5 turns); circle above (`Circle*` + new `CircleFromDeg`); **tower** = a fixed point above the end height
+  (`campath.spiral point <axis x y> <start plate + TowerHeight> ... watch lara`, `TowerRadius` 2500, `TowerHeight` 15500,
+  `TowerTurns` 0 = fixed, `TowerFromDeg`); **elevator** = the same height above Lara on the plate, circling with it
+  (`LiftRadius` 2200, `LiftHeight` 300, `LiftTurns` 1, `LiftFromDeg`). **Shaky** (`mr.shake`, now default 0) = an extra
+  for every kind (`ShakeAmp` / `ShakeHz` / `ShakeFadeS`, fade-out with `mr.shakefade`). `mr.camcircle` and `mr.camkeep`
+  are gone (`CamCircle`, `CamKeepMoving`). **`mr.camfloor`** (`CamFloor`, 150): never below the start plate + this.
+* **Carry one frame ahead** (`mr.carrypredict`, `CarryPredict`, 1): Lara is written before the world update moves the
+  column - the 0.23.78 lag `dz` (up to -29 u) was exactly one frame of the column's motion (16.1 s: ~760 u/s, dz -28.9);
+  now the bone's last step per game frame (frame counter [0xe7f0ac], clamped +-100 u) is added; `carry` lines show `dz`,
+  `step`, `ahead`.
+* **Landing without the hop** (`mr.landhold`, `LandHoldS`, 0.3 s): when the column rests, Lara stays exactly on plate +
+  `ColumnCarryOffset` (no prediction) for LandHoldS, then flight off at exactly that height (0.23.78: + 2, the flight
+  went off 9 u above the plate); the fall watch line gives the z range (`a HOP` / `no hop`).
+* **Clean capture** (`mr.clean`, `CleanCapture`, 1): `view.clean 1` while Solve runs (photo mode hides the HUD itself),
+  `view.clean 0` at its end only when Solve switched it on.
+* Module Camera: **`campath.play`** - the world runs by default (`still` = photo mode's pause as before; CRS1), `flight`
+  = photo.on with flight on (`TmPhotoOnFlight`), `floor <z>` = the camera never below z (`[CamPath] floor` line at the
+  first clamp, the end line counts ticks); **`campath.spiral`** - `point x y z` (never an intro), `watch lara` (every
+  key looks at Lara), turns 0 = fixed. Play / end lines carry the instance count.
+* Core **[Pool] guard** (`pool.guard`, `Guard` 1, `pool.guardat` / `GuardAt` 960, `pool.warnat` / `WarnAt` 900,
+  `pool.state`; page Time / flow, group Time): the instance pool holds 1024 slots (0xcdcd50 .. 0xd98d50); while
+  TruMenu's world pause stands (streamFlags bit 0x1000: time.pause, photo mode, the open menu / ring) the game skips its
+  world block (no cleanup) but the script clocks run - the treadmill spawner 939 filled the pool in ~2.5 min (crash
+  13.12. 00:58). Once a second the live count [0xd98d50]; at GuardAt the bit is cleared (the world runs again, photo
+  mode stays) with `[Pool] ... - world pause released` (count, + since the pause, the most frequent object); WarnAt =
+  one line per crossing. Instance counts at `photo.on` / `photo:` off / `[CamPath]` play and end. Not built: clocks with
+  dt = 0 in the pause (TODO in the code: not proven which script waits follow the world time).
+* Core **`save.contgo <main|dlc1|dlc2>`** (page Saves, row **Continue: load DLC 2 (main menu)**): in the main menu
+  `save.continue <part>` (the autosave is only read: CRCs, no end record) and then `pad.press A 150` - only while module
+  Pad's ring selection is the centre (Continue, `pad.state` "ring sel -1 (centre)"); otherwise nothing is pressed.
+* `photo.on` keeps refusing flight for the owner (`flight is on`); only `TmPhotoOnFlight` (TruMenu_Module.h) accepts it.
+* Module Perf: `kPfSlots` 1024 (was 1023; the crash dump had all 1024 stamped).
+* Checks: `tools/trumenu_quick_check.py` case `mrb2` (source lines, carry model behind / ahead, floor clamp, turns);
+  `tools/trumenu_ini_check.py` KOPTS_CHANGES 0.23.79 (+17 keys, -2).
+
+### TO TEST 0.23.79
+
+| # | Test (workspace `docs\Befund-MRB2-1213.md` section 6) | expected |
+|---|---|---|
+| MRB2 N1-0 | start line | `0.23.79 module MachineRoom: 15 byte checks ok; ... SolveCam 1 (kind 0 corkscrew, shaky 0, floor +150), CleanCapture 1`; `0.23.79 [Pool] guard: ok` |
+| MRB2 N1-1 | main menu, `menu save.contgo dlc2` | `save.contgo dlc2: continue target dlc2; Continue pressed`, `dlc_level2_start` loads |
+| MRB2 N1-2 | `menu mr.camkind 0`, `menu mr.solve` | `[CamPath] play ... flight allowed ... floor`, `[CamPath] floor: ... clamped`, `carry ... ahead`, dz small, `carry settle`, `carry land ok ... no hop`, `[CamPath] end ... instances` |
+| MRB2 N1-3 | `mr.reset`, kinds 1 / 2 / 3, each again with `mr.shake 1` | one camera line per Solve, the path from above / fixed / circling with the plate |
 
 Built on 0.23.77 (workspace `docs\Befund-MRB1-1212.md`, plans `docs\Befund-MRA1-1212.md` section 6 and
 `docs\Befund-COL1-1212.md` section 4). New module **MachineRoom** (`TruMenu_MachineRoom.cpp`, `[MachineRoom]`, item

@@ -5460,6 +5460,11 @@ KOPTS_CHANGES = (
                  'MachineRoom:CamLookZ', 'MachineRoom:CamSeconds', 'MachineRoom:CamFov0', 'MachineRoom:CamFov1',
                  'MachineRoom:CamFromDeg', 'MachineRoom:ShakeAmp', 'MachineRoom:ShakeHz', 'MachineRoom:ShakeFadeS',
                  'MachineRoom:CamBackMs', 'MachineRoom:SolvePartsList'), ()),   # (MRB1) module MachineRoom
+    ('0.23.79', ('MachineRoom:CamKind', 'MachineRoom:CleanCapture', 'MachineRoom:CarryPredict', 'MachineRoom:CircleFromDeg',
+                 'MachineRoom:TowerRadius', 'MachineRoom:TowerHeight', 'MachineRoom:TowerTurns', 'MachineRoom:TowerFromDeg',
+                 'MachineRoom:LiftRadius', 'MachineRoom:LiftHeight', 'MachineRoom:LiftTurns', 'MachineRoom:LiftFromDeg',
+                 'MachineRoom:CamFloor', 'MachineRoom:LandHoldS', 'Pool:Guard', 'Pool:GuardAt', 'Pool:WarnAt'),
+     ('MachineRoom:CamCircle', 'MachineRoom:CamKeepMoving')),   # (MRB2) camera kinds, carry ahead, clean capture; core pool guard
 )
 
 

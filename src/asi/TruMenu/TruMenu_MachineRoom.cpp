@@ -26,6 +26,15 @@
 //            the checkpoint (SolveCheckpointId); own camera = module Camera's campath.spiral / campath.play (circle from
 //            above or spiral up, shake fading out). mr.reset: the column down (entry 4 at idle_three), Lara into the
 //            middle, stage 0 - the next take. mr.carryall carries Lara on every column ride of the game.
+// 0.23.79 (MRB2, workspace docs\Befund-MRB2-1213.md; live 13.12. 00:49 / 00:54): the Solve camera never played in
+// 0.23.78 - campath.play asked photo.on while the carry's flight was on and photo.on refused ("flight is on"), so every
+// stage tried again (three [MachineRoom] camera lines) and the picture was the game's own camera ("from below", "through
+// the floor"). Now: ONE path per Solve, started with the carry's flight on (campath.play ... flight = TmPhotoOnFlight), never below
+// the start plate + CamFloor (campath.play ... floor), four kinds (mr.camkind): corkscrew (block B R2), circle above,
+// tower (fixed above the end height, watches Lara), elevator (fixed height above the plate, circles with it); shaky =
+// an extra switch for every kind (default off). Carry: one frame ahead (the bone's last step added - the 0.23.78 lag
+// of up to 29 u was exactly one frame of the column's motion), landing exactly on plate + offset for LandHoldS, then
+// flight off (no +2 hop), the z range of the fall watch in the line. mr.clean: view.clean while Solve runs.
 // Writes: the 6 bytes of 0x798060 / 0x798080 (only while a part needs the hook, game thread), script calls (vt 60 / 65
 // of a ride, vt 28 of the unit script), INSTANCE_Post 0x196, the column's / the parts' own command entries (X vf+4
 // 0x4d77a0), Lara's position and flight through the core items. Robustness: module off = nothing; a failed byte check =
@@ -86,8 +95,8 @@ const int kMrStepN = static_cast<int>(_countof(kMrSteps));
 
 // ---- settings: switches and numbers ([MachineRoom], one item each) ----
 enum MrBoolId { kBNoRide, kBNoRideAll, kBWarpLog, kBCpHold, kBCpDrop, kBStages, kBPlace, kBSolveParts, kBSolveCp, kBCarry,
-                kBCarryAll, kBCarryFlight, kBCarryStage, kBCarrySafe, kBCam, kBCamCircle, kBShake, kBShakeFade, kBCamKeep,
-                kBCamBack, kBLog, kBGuard, kBoolN };
+                kBCarryAll, kBCarryFlight, kBCarryStage, kBCarrySafe, kBCam, kBShake, kBShakeFade, kBCamBack, kBLog, kBGuard,
+                kBPredict, kBClean, kBoolN };
 struct MrBoolDef { const char *id, *key, *on, *off; };
 const MrBoolDef kMrBools[kBoolN] = {
     {"mr.noride", "NeverShowRides", "the game's camera rides in the machine room are never shown (end hooks run)",
@@ -106,21 +115,30 @@ const MrBoolDef kMrBools[kBoolN] = {
     {"mr.carryflight", "ColumnCarryFlight", "flight during the ride", "position only (no flight)"},
     {"mr.carrystage", "ColumnCarryStage", "the interior stage is set before the landing", "no stage before the landing"},
     {"mr.carrysafe", "ColumnCarrySafe", "on an abort Lara goes onto the column's own floor", "on an abort Lara stays"},
-    {"mr.cam", "SolveCam", "Solve plays the own camera", "no own camera"},
-    {"mr.camcircle", "CamCircle", "camera: circle from above", "camera: spiral up"},
-    {"mr.shake", "Shake", "the camera shakes while the column moves", "no shake"},
+    {"mr.cam", "SolveCam", "Solve plays the own camera (one path, mr.camkind)", "no own camera"},
+    {"mr.shake", "Shake", "shaky: the camera shakes while the column moves (any camera kind)", "no shake"},
     {"mr.shakefade", "ShakeFade", "the shake fades out at the end", "full shake to the end"},
-    {"mr.camkeep", "CamKeepMoving", "the camera keeps moving through the column's short rests", "one camera part per stage"},
     {"mr.camback", "CamBackToGame", "back to the game camera after the path", "the camera stays (photo.off = back)"},
     {"mr.log", "Log", "[MachineRoom] lines", "only refusals and errors"},
     {"mr.guard", "GuardH4x", "after Solve the column's entry 2 is blocked while it is up (uber.hold 11688 block 2)",
      "no block (a later third switch would send entry 2 at idle_three = h4x)"},
+    {"mr.carrypredict", "CarryPredict", "carry one frame ahead (the column's last step added)",
+     "carry on the bone as read (one frame behind, up to ~29 u)"},
+    {"mr.clean", "CleanCapture", "clean capture: view.clean while Solve runs (nothing of TruMenu in the picture), as before "
+     "afterwards", "TruMenu's overlays stay as set"},
 };
 volatile LONG g_mrB[kBoolN];
 bool g_mrGuardOn = false;                     // our uber.hold 11688 block 2 is in
 enum MrNumId { kNCarryOff, kNCarryRadius, kNCarryLogMs, kNPlateOff, kNFloorOff, kNOtherHold, kNSolveCpId, kNCamR0, kNCamR1,
                kNCamH0, kNCamH1, kNCamTurns, kNCircleR, kNCircleH, kNCircleTurns, kNCamLookZ, kNCamSec, kNCamFov0, kNCamFov1,
-               kNCamFrom, kNShakeAmp, kNShakeHz, kNShakeFadeS, kNCamBackMs, kNumN };
+               kNCamFrom, kNShakeAmp, kNShakeHz, kNShakeFadeS, kNCamBackMs,
+               // 0.23.79 (MRB2)
+               kNCamKind, kNCircleFrom, kNTowerR, kNTowerH, kNTowerTurns, kNTowerFrom, kNLiftR, kNLiftH, kNLiftTurns,
+               kNLiftFrom, kNCamFloor, kNLandHold, kNumN };
+// 0.23.79 (MRB2): the four camera kinds (mr.camkind; names from the owner 13.12. 00:5x)
+enum MrCamKind { kCkCorkscrew = 0, kCkCircle, kCkTower, kCkLift, kCkN };
+const char *const kMrKindEn[kCkN] = {"corkscrew", "circle above", "tower", "elevator"};
+const char *const kMrKindDe[kCkN] = {"Korkenzieher", "Kreis oben", "Turm", "Fahrstuhl"};
 struct MrNumDef { const char *id, *key; float min, max; const char *what; };
 const MrNumDef kMrNums[kNumN] = {
     {"mr.carryoff", "ColumnCarryOffset", 0.0f, 500.0f, "carry: Lara's feet above the plate (units)"},
@@ -147,6 +165,18 @@ const MrNumDef kMrNums[kNumN] = {
     {"mr.shakehz", "ShakeHz", 0.1f, 30.0f, "shake: frequency (Hz)"},
     {"mr.shakefades", "ShakeFadeS", 0.0f, 60.0f, "shake: fades out over the last n s"},
     {"mr.cambackms", "CamBackMs", 0.0f, 30000.0f, "camera: back to the game camera n ms after the path"},
+    {"mr.camkind", "CamKind", 0.0f, 3.0f, "camera: 0 corkscrew, 1 circle above, 2 tower, 3 elevator"},
+    {"mr.circlefrom", "CircleFromDeg", -1.0f, 360.0f, "circle: start bearing (-1 = the camera's now)"},
+    {"mr.towerr", "TowerRadius", 10.0f, 20000.0f, "tower: distance from the column's axis (units)"},
+    {"mr.towerh", "TowerHeight", -5000.0f, 40000.0f, "tower: height above the start plate (units)"},
+    {"mr.towerturns", "TowerTurns", -20.0f, 20.0f, "tower: turns (0 = fixed; else 0.1 .. 20)"},
+    {"mr.towerfrom", "TowerFromDeg", -1.0f, 360.0f, "tower: bearing around the axis (-1 = the camera's now)"},
+    {"mr.liftr", "LiftRadius", 10.0f, 20000.0f, "elevator: distance from the column's axis (units)"},
+    {"mr.lifth", "LiftHeight", -5000.0f, 5000.0f, "elevator: height above Lara on the plate (units)"},
+    {"mr.liftturns", "LiftTurns", -20.0f, 20.0f, "elevator: turns (0 = fixed; else 0.1 .. 20)"},
+    {"mr.liftfrom", "LiftFromDeg", -1.0f, 360.0f, "elevator: start bearing (-1 = the camera's now)"},
+    {"mr.camfloor", "CamFloor", -5000.0f, 5000.0f, "camera: never below the start plate + this (units)"},
+    {"mr.landhold", "LandHoldS", 0.0f, 5.0f, "landing: Lara exactly on the plate for n s, then flight off"},
 };
 float g_mrN[kNumN];
 char g_mrParts[400] = "";                     // [MachineRoom] SolvePartsList "intro:entry ..."
@@ -781,6 +811,11 @@ struct MrCarry {
     double at, lastLog, stillSince, landAt;
     float relDz, lastBone, landZ;
     char why[40];
+    // 0.23.79 (MRB2): step = the bone's last move per game frame (the prediction), settle = exact on the plate before
+    // the landing, the fall watch's z range (the "small hop" of 0.23.78)
+    float step, maxStep, landMin, landMax;
+    DWORD lastFc;
+    double settleAt;
 };
 MrCarry g_mrCarry = {};
 bool g_mrColMoving = false;
@@ -812,6 +847,8 @@ bool MrCarryStart(const char *why, bool solve, char *o, size_t n) {
     g_mrCarry.at = g_mrCarry.lastLog = g_mrClock;
     g_mrCarry.lastBone = c.bone;
     g_mrCarry.stillSince = -1.0;
+    g_mrCarry.settleAt = -1.0;
+    ReadDword(kMrFrameCounter, &g_mrCarry.lastFc);
     strncpy_s(g_mrCarry.why, sizeof(g_mrCarry.why), why, _TRUNCATE);
     char line[400];
     Out(line, sizeof(line), "carry start (%s): link 0 intro %lu bone1 z %.1f (links %.1f / %.1f / %.1f), plate %.1f, target %.1f, "
@@ -854,7 +891,9 @@ void MrCarryLand(const MrCol &c, float *p) {
         const DWORD so = MrUnitScript();
         if (MrStageRead(so) != c.stage) MrStageSet(c.stage, "carry: before the landing");
     }
-    p[2] = MrCarryTarget(c) + 2.0f;
+    // 0.23.79 (MRB2, live 13.12. "at the end a small hop"): exactly on plate + offset (0.23.78: + 2, the flight went off
+    // 9 u above the plate); the settle phase held her there for LandHoldS before
+    p[2] = MrCarryTarget(c);
     TmLaraSet(p, "mr.carry land");
     char res[200];
     if (g_mrCarry.byUs) MrFlight(false, res, sizeof(res));
@@ -862,9 +901,28 @@ void MrCarryLand(const MrCol &c, float *p) {
     g_mrCarry.landing = true;
     g_mrCarry.landAt = g_mrClock;
     g_mrCarry.landZ = p[2];
-    Out(line, sizeof(line), "carry land: column %s, stage %d, Lara %.1f (plate %.1f), flight off - 1 s fall watch", kMrNodes[c.stage],
-        c.stage, p[2], MrPlate(c));
+    g_mrCarry.landMin = g_mrCarry.landMax = 0.0f;
+    Out(line, sizeof(line), "carry land: column %s, stage %d, Lara %.1f (plate %.1f + %.1f), held %.2f s exactly there, flight "
+        "off - 1 s fall watch", kMrNodes[c.stage], c.stage, p[2], MrPlate(c), g_mrN[kNCarryOff], g_mrCarry.settleAt >= 0.0 ?
+        g_mrClock - g_mrCarry.settleAt : 0.0);
     MrNote(1, line);
+}
+// 0.23.79 (MRB2): the bone's step of the last game frame (frame counter [0xe7f0ac] moved); live 13.12. 00:49: the carry
+// lag dz was the column's motion of one frame (16.1 s: ~760 u/s, dz -28.9) - Lara is written before the world update
+// moves the column, so the frame shows her one step low. Prediction = the last step added (clamped +-100 u).
+void MrCarryStep(const MrCol &c) {
+    DWORD fc = 0;
+    if (!ReadDword(kMrFrameCounter, &fc) || fc == g_mrCarry.lastFc) return;   // a second tick in the same frame
+    const float s = c.bone - g_mrCarry.lastBone;
+    g_mrCarry.step = s > 100.0f ? 100.0f : s < -100.0f ? -100.0f : s;
+    if (fabsf(g_mrCarry.step) > fabsf(g_mrCarry.maxStep)) g_mrCarry.maxStep = g_mrCarry.step;
+    if (fabsf(s) < 0.5f) {
+        if (g_mrCarry.stillSince < 0.0) g_mrCarry.stillSince = g_mrClock;
+    } else {
+        g_mrCarry.stillSince = -1.0;
+    }
+    g_mrCarry.lastBone = c.bone;
+    g_mrCarry.lastFc = fc;
 }
 void MrCarryTick() {
     if (!g_mrCarry.on) return;
@@ -877,6 +935,9 @@ void MrCarryTick() {
     float p[3];
     if (!MrColRead(&c) || !c.boneOk || !TmLaraPos(p)) { MrCarryAbort("column bone or Lara not readable", false); return; }
     if (g_mrCarry.landing) {
+        const float rel = p[2] - g_mrCarry.landZ;   // 0.23.79: the z range of the fall watch (a hop shows as max > 0)
+        if (rel < g_mrCarry.landMin) g_mrCarry.landMin = rel;
+        if (rel > g_mrCarry.landMax) g_mrCarry.landMax = rel;
         if (p[2] < g_mrCarry.landZ - 100.0f) {
             const float floorZ = c.bone + g_mrN[kNFloorOff] + 5.0f;
             p[2] = g_mrB[kBCarrySafe] ? floorZ : MrCarryTarget(c);
@@ -888,37 +949,44 @@ void MrCarryTick() {
             return;
         }
         if (g_mrClock - g_mrCarry.landAt < 1.0) return;
-        Out(line, sizeof(line), "carry land ok: Lara %.1f after 1 s (dz %+.1f), %.1f s carried", p[2], p[2] - g_mrCarry.landZ,
-            g_mrCarry.landAt - g_mrCarry.at);
+        Out(line, sizeof(line), "carry land ok: Lara %.1f after 1 s (dz %+.1f; z range in the watch %+.1f .. %+.1f = %s), %.1f s "
+            "carried, largest step %+.1f u / frame", p[2], p[2] - g_mrCarry.landZ, g_mrCarry.landMin, g_mrCarry.landMax,
+            g_mrCarry.landMax > 3.0f ? "a HOP" : "no hop", g_mrCarry.landAt - g_mrCarry.at, g_mrCarry.maxStep);
         MrCarryEnd(line, 1);
         return;
     }
-    const float target = MrCarryTarget(c), r = MrDist2(p, c.axis), R = g_mrN[kNCarryRadius];
+    MrCarryStep(c);
+    const float plateTarget = MrCarryTarget(c), r = MrDist2(p, c.axis), R = g_mrN[kNCarryRadius];
+    const float ahead = g_mrB[kBPredict] && g_mrCarry.settleAt < 0.0 ? g_mrCarry.step : 0.0f;
+    const float target = plateTarget + ahead;
     if (r > R && r > 1.0f) {                  // x / y free inside the radius
         p[0] = c.axis[0] + (p[0] - c.axis[0]) * R / r;
         p[1] = c.axis[1] + (p[1] - c.axis[1]) * R / r;
     }
-    const float dz = p[2] - target;
+    const float dz = p[2] - plateTarget;      // where she was in the frame before against the plate now
     p[2] = target;
     TmLaraSet(p, "mr.carry");
-    if (fabsf(c.bone - g_mrCarry.lastBone) < 0.5f) {
-        if (g_mrCarry.stillSince < 0.0) g_mrCarry.stillSince = g_mrClock;
-    } else {
-        g_mrCarry.stillSince = -1.0;
-    }
-    g_mrCarry.lastBone = c.bone;
     const double ms = g_mrN[kNCarryLogMs];
     if (ms > 0.0 && 1000.0 * (g_mrClock - g_mrCarry.lastLog) >= ms) {
         g_mrCarry.lastLog = g_mrClock;
         char nodes[96];
         MrNodesText(c, nodes, sizeof(nodes));
-        Out(line, sizeof(line), "carry %.1f s: bone1 %.1f plate %.1f Lara %.1f (dz %+.1f) floor %.1f r %.0f node %s", g_mrClock -
-            g_mrCarry.at, c.bone, MrPlate(c), target, dz, c.bone + g_mrN[kNFloorOff], r, nodes);
+        Out(line, sizeof(line), "carry %.1f s: bone1 %.1f plate %.1f Lara %.1f (dz %+.1f, step %+.1f, ahead %+.1f) floor %.1f r %.0f "
+            "node %s", g_mrClock - g_mrCarry.at, c.bone, MrPlate(c), target, dz, g_mrCarry.step, ahead, c.bone +
+            g_mrN[kNFloorOff], r, nodes);
         MrNote(1, line);
     }
     const bool still = g_mrCarry.stillSince >= 0.0 && g_mrClock - g_mrCarry.stillSince >= 0.3;
     const bool end = g_mrCarry.solve ? MrSolveLanding() : (c.rest && c.stage > 0 && g_mrClock - g_mrCarry.at > 1.0);
-    if (end && still && c.stage >= 0) MrCarryLand(c, p);
+    if (!(end && still && c.stage >= 0)) { g_mrCarry.settleAt = -1.0; return; }
+    if (g_mrCarry.settleAt < 0.0) {           // 0.23.79: exactly on the plate (no prediction) for LandHoldS, then land
+        g_mrCarry.settleAt = g_mrClock;
+        Out(line, sizeof(line), "carry settle: column %s at rest, Lara exactly on plate + %.1f (%.1f) for %.2f s, then flight off",
+            kMrNodes[c.stage], g_mrN[kNCarryOff], plateTarget, g_mrN[kNLandHold]);
+        MrNote(1, line);
+        return;
+    }
+    if (g_mrClock - g_mrCarry.settleAt >= g_mrN[kNLandHold]) MrCarryLand(c, p);
 }
 void MrCarryAllTick() {                       // the game's column rides (mr.carryall)
     MrCol c;
@@ -939,11 +1007,34 @@ void MrCarryAllTick() {                       // the game's column rides (mr.car
 // ---- Solve: chain, landing, parts, checkpoint, camera ----
 enum MrSolvePhase { kSvIdle = 0, kSvSend, kSvWait, kSvMove, kSvLand, kSvParts, kSvCp, kSvCam };
 struct MrSolve {
-    int phase, from, sent, part, partStep, startStage;
+    int phase, from, sent, part, partStep, startStage, kind;
     double at, phaseAt, camEnd;
-    bool cam, camSeg;
+    bool cam, camTried;                       // 0.23.79: one try per Solve (0.23.78 tried again at every stage)
+    float startPlate, camFloorZ;
 };
 MrSolve g_mrSolve = {};
+bool g_mrCleanByUs = false;                   // 0.23.79 (MRB2): mr.clean switched view.clean on (and puts it back)
+// 0.23.79 (MRB2, point 5): clean capture - the core's view.clean while Solve runs (TruMenu draws nothing in the picture;
+// photo mode hides the game's HUD itself); back only when we switched it on
+void MrClean(bool on, const char *why) {
+    char v[16] = "", res[200], line[300];
+    if (on) {
+        if (!g_mrB[kBClean] || g_mrCleanByUs) return;
+        if (ItemValueText("view.clean", v, sizeof(v)) && v[0] == '1') {
+            MrNote(1, "clean capture: view.clean is on already - left as it is");
+            return;
+        }
+        g_mrCleanByUs = ItemRunNow("view.clean", "1", res, sizeof(res));
+        Out(line, sizeof(line), "clean capture on (%s): view.clean 1 -> %s", why, res);
+        MrNote(g_mrCleanByUs ? 1 : 0, line);
+        return;
+    }
+    if (!g_mrCleanByUs) return;
+    g_mrCleanByUs = false;
+    const bool ok = ItemRunNow("view.clean", "0", res, sizeof(res));
+    Out(line, sizeof(line), "clean capture off (%s): view.clean 0 -> %s", why, res);
+    MrNote(ok ? 1 : 0, line);
+}
 // the h4x guard: the core's uber.hold (command table record count 0 for entry 2 of the column's object, original back at off)
 bool g_mrGuardUsed = false;
 void MrGuard(bool on, const char *why) {
@@ -962,6 +1053,7 @@ bool MrBusy() { return g_mrSolve.phase || g_mrReset.phase; }
 bool MrSolveLanding() { return g_mrSolve.phase >= kSvLand; }
 void MrSolveEnd(const char *line, int level) {
     MrNote(level, line);
+    MrClean(false, "solve ended");
     g_mrSolve = {};
 }
 void MrSolveAbort(const char *why, bool write = true) {   // write = false: Lara died (nothing is written)
@@ -970,51 +1062,87 @@ void MrSolveAbort(const char *why, bool write = true) {   // write = false: Lara
     if (g_mrCarry.on && g_mrCarry.solve) MrCarryAbort(why, write);
     MrSolveEnd(line, 0);
 }
-// module Camera's campath.spiral (+ campath.play ... world); seg = -1 one path for the rest, 0 .. 2 = the stage's part
-void MrCamStart(int seg) {
-    if (!g_mrB[kBCam]) return;
-    const bool circle = g_mrB[kBCamCircle] != 0;
-    const int left = 3 - g_mrSolve.startStage;
-    float r0 = circle ? g_mrN[kNCircleR] : g_mrN[kNCamR0], r1 = circle ? g_mrN[kNCircleR] : g_mrN[kNCamR1];
-    float h0 = circle ? g_mrN[kNCircleH] : g_mrN[kNCamH0], h1 = circle ? g_mrN[kNCircleH] : g_mrN[kNCamH1];
-    float turns = circle ? g_mrN[kNCircleTurns] : g_mrN[kNCamTurns];
-    float sec = g_mrN[kNCamSec] * static_cast<float>(left) / 3.0f;
-    if (seg >= 0) {                           // one third per stage: the camera rests with the column
-        const float a = static_cast<float>(seg) / 3.0f, b = static_cast<float>(seg + 1) / 3.0f;
-        const float ra = r0 + (r1 - r0) * a, rb = r0 + (r1 - r0) * b, ha = h0 + (h1 - h0) * a, hb = h0 + (h1 - h0) * b;
-        r0 = ra; r1 = rb; h0 = ha; h1 = hb;
-        turns /= 3.0f;
-        sec = g_mrN[kNCamSec] / 3.0f;
+// 0.23.79 (MRB2): turns as campath.spiral takes them (0 = fixed, else at least 0.1)
+float MrTurns(float t) {
+    if (t == 0.0f || fabsf(t) >= 0.1f) return t;
+    return t < 0.0f ? -0.1f : 0.1f;
+}
+// the spiral's numbers of a camera kind: target head ("lara" or "point x y z"), r0 r1 h0 h1 turns, start bearing
+void MrCamShape(int kind, const MrCol &c, char *head, size_t hn, float *v, float *from) {
+    Out(head, hn, "lara");
+    switch (kind) {
+    case kCkCircle:                           // above Lara at a fixed height, circling (owner 00:5x: "okay")
+        v[0] = v[1] = g_mrN[kNCircleR];
+        v[2] = v[3] = g_mrN[kNCircleH];
+        v[4] = g_mrN[kNCircleTurns];
+        *from = g_mrN[kNCircleFrom];
+        return;
+    case kCkTower: {                          // fixed above the end height (start plate + TowerHeight), watches Lara
+        const float z = g_mrSolve.startPlate + g_mrN[kNTowerH];
+        Out(head, hn, "point %.0f %.0f %.0f", c.axis[0], c.axis[1], z);
+        v[0] = v[1] = g_mrN[kNTowerR];
+        v[2] = v[3] = 0.0f;
+        v[4] = g_mrN[kNTowerTurns];
+        *from = g_mrN[kNTowerFrom];
+        return;
     }
-    if (fabsf(turns) < 0.1f) turns = turns < 0.0f ? -0.1f : 0.1f;
-    char args[260], part[80];
-    Out(args, sizeof(args), "lara %.0f %.0f %.0f %.0f %.2f %.1f", r0, r1, h0, h1, turns, sec);
+    case kCkLift:                             // the same height above the plate the whole ride, circling with it
+        v[0] = v[1] = g_mrN[kNLiftR];
+        v[2] = v[3] = g_mrN[kNLiftH];
+        v[4] = g_mrN[kNLiftTurns];
+        *from = g_mrN[kNLiftFrom];
+        return;
+    default:                                  // corkscrew = block B R2 (cam6_r2): from below up like a screw
+        v[0] = g_mrN[kNCamR0];
+        v[1] = g_mrN[kNCamR1];
+        v[2] = g_mrN[kNCamH0];
+        v[3] = g_mrN[kNCamH1];
+        v[4] = g_mrN[kNCamTurns];
+        *from = g_mrN[kNCamFrom];
+    }
+}
+// module Camera's campath.spiral + campath.play ... flight floor <z>: ONE path for the whole Solve, started before the
+// carry switches the flight on (and with "flight", so photo.on takes it either way); never tried twice
+void MrCamStart(const MrCol &c) {
+    if (!g_mrB[kBCam] || g_mrSolve.camTried) return;
+    g_mrSolve.camTried = true;
+    const int kind = static_cast<int>(g_mrN[kNCamKind]);
+    g_mrSolve.kind = kind < 0 || kind >= kCkN ? 0 : kind;
+    const int left = 3 - g_mrSolve.startStage;
+    const float sec = g_mrN[kNCamSec] * static_cast<float>(left) / 3.0f;
+    char head[80], args[320], part[80];
+    float v[5], from = -1.0f;
+    MrCamShape(g_mrSolve.kind, c, head, sizeof(head), v, &from);
+    Out(args, sizeof(args), "%s %.0f %.0f %.0f %.0f %.2f %.1f", head, v[0], v[1], v[2], v[3], MrTurns(v[4]), sec);
     if (g_mrN[kNCamFov0] >= 5.0f && g_mrN[kNCamFov1] >= 5.0f) {
         Out(part, sizeof(part), " %.0f %.0f", g_mrN[kNCamFov0], g_mrN[kNCamFov1]);
         strncat_s(args, sizeof(args), part, _TRUNCATE);
     }
-    Out(part, sizeof(part), " look %.0f around %ld", g_mrN[kNCamLookZ], kMrColumn);
+    Out(part, sizeof(part), " look %.0f around %ld%s", g_mrN[kNCamLookZ], kMrColumn, g_mrSolve.kind == kCkTower ?
+        " watch lara" : "");
     strncat_s(args, sizeof(args), part, _TRUNCATE);
-    if (g_mrB[kBShake] && g_mrN[kNShakeAmp] > 0.0f) {
+    if (g_mrB[kBShake] && g_mrN[kNShakeAmp] > 0.0f) {   // shaky: an extra on any kind
         Out(part, sizeof(part), " shake %.0f %.1f", g_mrN[kNShakeAmp], g_mrN[kNShakeHz]);
         strncat_s(args, sizeof(args), part, _TRUNCATE);
-        if (g_mrB[kBShakeFade] && g_mrN[kNShakeFadeS] > 0.0f && (seg < 0 || seg == 2)) {
+        if (g_mrB[kBShakeFade] && g_mrN[kNShakeFadeS] > 0.0f) {
             Out(part, sizeof(part), " fade %.1f", g_mrN[kNShakeFadeS]);
             strncat_s(args, sizeof(args), part, _TRUNCATE);
         }
     }
-    if (g_mrN[kNCamFrom] >= 0.0f && seg <= g_mrSolve.startStage) {
-        Out(part, sizeof(part), " from %.0f", g_mrN[kNCamFrom]);
+    if (from >= 0.0f) {
+        Out(part, sizeof(part), " from %.0f", from);
         strncat_s(args, sizeof(args), part, _TRUNCATE);
     }
-    char res[300], res2[300] = "-", line[700];
+    char play[64], res[300], res2[300] = "-", line[900];
+    Out(play, sizeof(play), "1 0 flight floor %.0f", g_mrSolve.camFloorZ);
     bool ok = ItemRunNow("campath.spiral", args, res, sizeof(res));
-    if (ok) ok = ItemRunNow("campath.play", "1 0 world", res2, sizeof(res2));
-    g_mrSolve.cam = g_mrSolve.cam || ok;
+    if (ok) ok = ItemRunNow("campath.play", play, res2, sizeof(res2));
+    g_mrSolve.cam = ok;
     if (ok) g_mrSolve.camEnd = g_mrClock + sec + 1.0 + g_mrN[kNCamBackMs] / 1000.0;
-    Out(line, sizeof(line), "camera %s%s: campath.spiral %s -> %s; campath.play 1 0 world -> %s", circle ? "circle from above" :
-        "spiral up", seg >= 0 ? " (one part per stage)" : "", args, res, res2);
+    Out(line, sizeof(line), "camera %s (%s)%s: campath.spiral %s -> %s; campath.play %s -> %s", kMrKindEn[g_mrSolve.kind],
+        kMrKindDe[g_mrSolve.kind], g_mrB[kBShake] ? " + shaky" : "", args, res, play, res2);
     MrNote(ok ? 1 : 0, line);
+    if (!ok) MrNote(0, "camera NOT started - Solve runs without the own camera (no second try)");
 }
 // SolvePartsList "intro:entry ...": the entries the dispatchers send on the way (MRA1 1.4, dlc_switches.csv)
 bool MrPartAt(int index, LONG *intro, int *entry) {
@@ -1084,8 +1212,7 @@ void MrSolveTick() {
         g_mrSolve.phaseAt = g_mrClock;
         return;
     case kSvWait:
-        if (read && !c.rest) {
-            if (g_mrB[kBCam] && (!g_mrSolve.cam || g_mrSolve.camSeg)) MrCamStart(g_mrSolve.camSeg ? g_mrSolve.from : -1);
+        if (read && !c.rest) {                // 0.23.79: the camera started once with mr.solve (MrCamStart)
             g_mrSolve.phase = kSvMove;
             g_mrSolve.phaseAt = g_mrClock;
             return;
@@ -1191,6 +1318,7 @@ void MrDropAll(const char *why) {
     g_mrSolve = {};
     g_mrReset = {};
     MrNote(1, line);
+    MrClean(false, why);                      // 0.23.79: view.clean back when Solve had switched it on
 }
 void MrRestoreTick() {
     DWORD fc = 0;
@@ -1221,18 +1349,20 @@ void MrStart() {
         if (HexBytesAt(c.at, c.hex)) continue;
         Out(g_mrWhy, sizeof(g_mrWhy), "byte check 0x%08lx failed", c.at);
         g_mrFailed = true;
-        Log(0, "0.23.78 module MachineRoom: %s - mr.* grey, nothing written", g_mrWhy);
+        Log(0, "0.23.79 module MachineRoom: %s - mr.* grey, nothing written", g_mrWhy);
         return;
     }
     g_mrOk = true;
     Out(g_mrWhy, sizeof(g_mrWhy), "%d byte checks ok", static_cast<int>(_countof(kMrChecks)));
     g_cpHoldAsk = MrHoldAsk;
     InterlockedExchange(&g_cpHoldWant, g_mrB[kBCpHold] ? 1 : 0);
-    Log(1, "0.23.78 module MachineRoom: %s; NeverShowRides %ld, NeverShowAll %ld, CheckpointHold %ld, CheckpointDrop %ld, "
-        "ColumnStages %ld, ColumnCarry %ld, SolveCam %ld (circle %ld), PlateOffset %.2f; script call checks %s; the hook at "
-        "f52 / f53 is placed on the game thread when a part needs it", g_mrWhy, g_mrB[kBNoRide], g_mrB[kBNoRideAll],
-        g_mrB[kBCpHold], g_mrB[kBCpDrop], g_mrB[kBStages], g_mrB[kBCarry], g_mrB[kBCam], g_mrB[kBCamCircle], g_mrN[kNPlateOff],
-        PullOk() ? "ok" : "FAILED (rides stay shown, no stage calls)");
+    const int kind = static_cast<int>(g_mrN[kNCamKind]);
+    Log(1, "0.23.79 module MachineRoom: %s; NeverShowRides %ld, NeverShowAll %ld, CheckpointHold %ld, CheckpointDrop %ld, "
+        "ColumnStages %ld, ColumnCarry %ld (ahead %ld), SolveCam %ld (kind %d %s, shaky %ld, floor +%.0f), CleanCapture %ld, "
+        "PlateOffset %.2f; script call checks %s; the hook at f52 / f53 is placed on the game thread when a part needs it",
+        g_mrWhy, g_mrB[kBNoRide], g_mrB[kBNoRideAll], g_mrB[kBCpHold], g_mrB[kBCpDrop], g_mrB[kBStages], g_mrB[kBCarry],
+        g_mrB[kBPredict], g_mrB[kBCam], kind, kMrKindEn[kind >= 0 && kind < kCkN ? kind : 0], g_mrB[kBShake],
+        g_mrN[kNCamFloor], g_mrB[kBClean], g_mrN[kNPlateOff], PullOk() ? "ok" : "FAILED (rides stay shown, no stage calls)");
 }
 void MrStateText(char *o, size_t n);
 void MrTick() {                               // game thread, once per game frame (the world runs)
@@ -1310,6 +1440,13 @@ void MrStateText(char *o, size_t n) {
         c.boneOk && haveLara ? lara[2] - MrPlate(c) - g_mrN[kNCarryOff] : 0.0f, c.ok && haveLara ? MrDist2(lara, c.axis) : 0.0f,
         so ? MrStageRead(so) : -1L, g_mrCarry.on ? g_mrCarry.why : "off", g_mrSolve.phase, g_mrReset.phase,
         g_mrHid.phase ? "yes" : "no", g_mrHolds, g_mrSets, g_mrHidden, g_mrStageCalls, g_mrLast);
+    const int kind = static_cast<int>(g_mrN[kNCamKind]);   // 0.23.79 (MRB2)
+    char cam[200];
+    Out(cam, sizeof(cam), "; camera %s%s (%s), clean capture %s (%s), carry step %+.1f", kMrKindEn[kind >= 0 && kind < kCkN ?
+        kind : 0], g_mrB[kBShake] ? " + shaky" : "", !g_mrB[kBCam] ? "off" : g_mrSolve.phase ? (g_mrSolve.cam ? "playing" :
+        "NOT playing") : "idle", g_mrB[kBClean] ? "on" : "off", g_mrCleanByUs ? "view.clean set by Solve" : "-",
+        g_mrCarry.on ? g_mrCarry.step : 0.0f);
+    strncat_s(o, n, cam, _TRUNCATE);
 }
 
 // ---- the items ----
@@ -1365,6 +1502,11 @@ bool RunSolve(const char *, char *o, size_t n) {
     if (!ItemRunNow("save.backup", "mr_solve", res, sizeof(res))) { Out(o, n, "refused: save.backup mr_solve: %s", res); return false; }
     MrGuard(false, "solve: the chain sends entry 2 at idle_two");
     MrNote(1, "solve: save.backup mr_solve done");
+    g_mrSolve = {};
+    g_mrSolve.startStage = c.stage;
+    g_mrSolve.startPlate = MrPlate(c);
+    g_mrSolve.camFloorZ = g_mrSolve.startPlate + g_mrN[kNCamFloor];
+    MrClean(true, "mr.solve");               // 0.23.79 (MRB2): clean capture
     // the carry first: its plate check reads where Lara stands now (on the bottom disc = plate + 7 when she is in the middle)
     if (g_mrB[kBCarry]) MrCarryStart("solve", true, part, sizeof(part));
     if (g_mrB[kBPlace]) {
@@ -1378,15 +1520,20 @@ bool RunSolve(const char *, char *o, size_t n) {
         Out(res, sizeof(res), "Lara put into the middle: %.0f %.0f %.1f (was %.0f u off the axis)", lara[0], lara[1], lara[2], r);
         MrNote(1, res);
     }
-    g_mrSolve = {};
+    // 0.23.79 (MRB2): the camera after the flight is on - campath.play ... flight (TmPhotoOnFlight); 0.23.78 asked photo.on
+    // with flight on and was refused ("flight is on"): the Solve camera never played. A camera switch the flight might
+    // cause has happened before photo.on this way; a later one ends the path with a [CamPath] end line
+    MrCamStart(c);
     g_mrSolve.phase = kSvSend;
     g_mrSolve.at = g_mrSolve.phaseAt = g_mrClock;
-    g_mrSolve.startStage = c.stage;
-    g_mrSolve.camSeg = g_mrB[kBCam] && !g_mrB[kBCamKeep];
-    char line[400];
-    Out(line, sizeof(line), "solve start: column %s -> idle_three (%d command(s)), %s, camera %s, parts %s, checkpoint %s",
-        kMrNodes[c.stage], 3 - c.stage, part, !g_mrB[kBCam] ? "off" : g_mrB[kBCamCircle] ? "circle from above" : "spiral up",
-        g_mrB[kBSolveParts] ? "solved at the end" : "left", g_mrB[kBSolveCp] ? "set at the end" : "not set");
+    char line[500], pool[48];
+    TmPoolText(pool, sizeof(pool));
+    Out(line, sizeof(line), "solve start: column %s -> idle_three (%d command(s)), %s, camera %s%s%s (floor %.0f = start plate "
+        "%.1f + %.0f), clean capture %s, carry ahead %s, parts %s, checkpoint %s; %s", kMrNodes[c.stage], 3 - c.stage, part,
+        !g_mrB[kBCam] ? "off" : kMrKindEn[g_mrSolve.kind], g_mrB[kBCam] && g_mrB[kBShake] ? " + shaky" : "",
+        g_mrB[kBCam] && !g_mrSolve.cam ? " NOT playing" : "", g_mrSolve.camFloorZ, g_mrSolve.startPlate, g_mrN[kNCamFloor],
+        g_mrCleanByUs ? "on" : "off", g_mrB[kBPredict] ? "on" : "off", g_mrB[kBSolveParts] ? "solved at the end" : "left",
+        g_mrB[kBSolveCp] ? "set at the end" : "not set", pool);
     MrNote(1, line);
     Out(o, n, "%s", line);
     return true;
@@ -1459,6 +1606,16 @@ void MrModuleState(char *o, size_t n) {
     Out(o, n, "%s; hook %s; holds %ld, set again %ld, hidden rides %ld, stage calls %ld", g_mrWhy, g_mrHookWhy, g_mrHolds, g_mrSets,
         g_mrHidden, g_mrStageCalls);
 }
+// 0.23.79 (MRB2): TmModule::rowView - the camera kind rows say which one is chosen (render thread: the number only)
+bool MrRowView(const char *id, const char *arg, bool de, char *label, size_t ln, char *why, size_t wn) {
+    if (_stricmp(id, "mr.camkind") || !arg || !arg[0]) return false;
+    const int k = atoi(arg), now = static_cast<int>(g_mrN[kNCamKind]);
+    if (k < 0 || k >= kCkN) return false;
+    Out(label, ln, "%s: %s%s", de ? "Kamera" : "Camera", de ? kMrKindDe[k] : kMrKindEn[k], k == now ? (de ? " (gew\303\244hlt)" :
+        " (chosen)") : "");
+    if (wn) why[0] = 0;
+    return true;
+}
 
 }  // namespace
 
@@ -1494,16 +1651,21 @@ const OptDef kMachineRoomOpts[] = {   TRUMENU_MODULE_TABLE(MachineRoom, OPTS)
                                              "landing (the static disc under the plate)"},
     {"MachineRoom", "ColumnCarrySafe", "1", "0.23.78 (MRB1, mr.carrysafe): 1 = on an abort while the column moves Lara goes "
                                             "onto the column's own floor"},
-    {"MachineRoom", "SolveCam", "1", "0.23.78 (MRB1, mr.cam): 1 = mr.solve plays the own camera (campath.spiral, "
-                                     "campath.play ... world)"},
-    {"MachineRoom", "CamCircle", "0", "0.23.78 (MRB1, mr.camcircle): 1 = circle from above (Circle*); 0 = spiral up "
-                                      "(CamRadius / CamHeight / CamTurns)"},
-    {"MachineRoom", "Shake", "1", "0.23.78 (MRB1, mr.shake): 1 = the camera shakes (ShakeAmp / ShakeHz)"},
+    {"MachineRoom", "SolveCam", "1", "0.23.78 (MRB1, mr.cam): 1 = mr.solve plays the own camera; 0.23.79: ONE path for the "
+                                     "whole ride (CamKind), photo mode with the carry's flight on"},
+    {"MachineRoom", "CamKind", "0", "0.23.79 (MRB2, mr.camkind): the Solve camera - 0 corkscrew (CamRadius / CamHeight / "
+                                    "CamTurns / CamFromDeg), 1 circle above\n(Circle*), 2 tower (Tower*: fixed above the "
+                                    "end height, watches Lara), 3 elevator (Lift*: fixed height above the plate, circles "
+                                    "with it)"},
+    {"MachineRoom", "Shake", "0", "0.23.78 (MRB1, mr.shake): 1 = the camera shakes (ShakeAmp / ShakeHz); 0.23.79: shaky = "
+                                  "an extra for every camera kind, default off"},
     {"MachineRoom", "ShakeFade", "1", "0.23.78 (MRB1, mr.shakefade): 1 = the shake fades out over the last ShakeFadeS "
                                       "seconds"},
-    {"MachineRoom", "CamKeepMoving", "1", "0.23.78 (MRB1, mr.camkeep): 1 = one camera path through the column's short rests; "
-                                          "0 = one part per stage"},
     {"MachineRoom", "CamBackToGame", "1", "0.23.78 (MRB1, mr.camback): 1 = photo.off CamBackMs after the path"},
+    {"MachineRoom", "CleanCapture", "1", "0.23.79 (MRB2, mr.clean): 1 = view.clean while mr.solve runs (nothing of TruMenu "
+                                         "in the picture; back as before at the end)"},
+    {"MachineRoom", "CarryPredict", "1", "0.23.79 (MRB2, mr.carrypredict): 1 = the carry writes Lara one frame ahead (the "
+                                         "column's last step added; 0.23.78 lagged up to 29 u)"},
     {"MachineRoom", "Log", "1", "0.23.78 (MRB1, mr.log): 1 = [MachineRoom] lines (refusals and errors always)"},
     {"MachineRoom", "GuardH4x", "1", "0.23.78 (MRB1, mr.guard): 1 = after mr.solve the column's entry 2 is blocked while it "
                                      "is up (uber.hold 11688 block 2;\noff again at mr.solve / mr.reset): a later third "
@@ -1539,6 +1701,23 @@ const OptDef kMachineRoomOpts[] = {   TRUMENU_MODULE_TABLE(MachineRoom, OPTS)
     {"MachineRoom", "ShakeHz", "6", "0.23.78 (MRB1, mr.shakehz): shake frequency (Hz)"},
     {"MachineRoom", "ShakeFadeS", "3", "0.23.78 (MRB1, mr.shakefades): the shake fades out over the last n seconds"},
     {"MachineRoom", "CamBackMs", "1500", "0.23.78 (MRB1, mr.cambackms): photo.off n ms after the camera path"},
+    {"MachineRoom", "CircleFromDeg", "-1", "0.23.79 (MRB2, mr.circlefrom): circle above - start bearing (-1 = the camera's "
+                                           "angle now)"},
+    {"MachineRoom", "TowerRadius", "2500", "0.23.79 (MRB2, mr.towerr): tower - distance from the column's axis (units)"},
+    {"MachineRoom", "TowerHeight", "15500", "0.23.79 (MRB2, mr.towerh): tower - height above the start plate (units; the "
+                                            "plate rises ~13900 to idle_three)"},
+    {"MachineRoom", "TowerTurns", "0", "0.23.79 (MRB2, mr.towerturns): tower - turns (0 = fixed)"},
+    {"MachineRoom", "TowerFromDeg", "-1", "0.23.79 (MRB2, mr.towerfrom): tower - bearing around the axis (-1 = the camera's "
+                                          "angle now)"},
+    {"MachineRoom", "LiftRadius", "2200", "0.23.79 (MRB2, mr.liftr): elevator - distance from the column's axis (units)"},
+    {"MachineRoom", "LiftHeight", "300", "0.23.79 (MRB2, mr.lifth): elevator - height above Lara on the plate (units)"},
+    {"MachineRoom", "LiftTurns", "1", "0.23.79 (MRB2, mr.liftturns): elevator - turns during the ride"},
+    {"MachineRoom", "LiftFromDeg", "-1", "0.23.79 (MRB2, mr.liftfrom): elevator - start bearing (-1 = the camera's angle "
+                                         "now)"},
+    {"MachineRoom", "CamFloor", "150", "0.23.79 (MRB2, mr.camfloor): the camera never goes below the start plate + this "
+                                      "(campath.play ... floor; a clamp gets a [CamPath] line)"},
+    {"MachineRoom", "LandHoldS", "0.3", "0.23.79 (MRB2, mr.landhold): at the landing Lara stays exactly on plate + offset "
+                                        "for n s, then flight off"},
     {"MachineRoom", "SolvePartsList", "11682:3 11683:0 11683:4 11676:4 11689:4 11686:0 11686:4 11685:3 11673:0 11673:4 11687:3",
      "0.23.78 (MRB1): mr.solve's part commands \"intro:entry\" in order (the dispatchers' entries: weight switches 3 =\n"
      "locked>disable, bridges 0 = extend / 4 = powered, cobra 11676 4 = link 1 disable); an entry waits while its object "
@@ -1595,11 +1774,36 @@ const Item kMachineRoomItems[] = {   TRUMENU_MODULE_TABLE(MachineRoom, ITEMS)
     {"mr.otherhold", "action", "0.23.78<s>: mr.norideall hold time ([MachineRoom] OtherHoldS)", false, ValN<kNOtherHold>,
      RunN<kNOtherHold>, kTmSet},
     {"mr.cam", "bool", "0.23.78 0|1: mr.solve plays the own camera ([MachineRoom] SolveCam)", false, ValB<kBCam>, RunB<kBCam>, kTmSet},
-    {"mr.camcircle", "bool", "0.23.78 0|1: circle from above, else spiral up ([MachineRoom] CamCircle)", false,
-     ValB<kBCamCircle>, RunB<kBCamCircle>, kTmSet},
-    {"mr.camkeep", "bool", "0.23.78 0|1: one path through the rests, else one part per stage ([MachineRoom] CamKeepMoving)",
-     false, ValB<kBCamKeep>, RunB<kBCamKeep>, kTmSet},
-    {"mr.shake", "bool", "0.23.78 0|1: camera shake ([MachineRoom] Shake)", false, ValB<kBShake>, RunB<kBShake>, kTmSet},
+    {"mr.camkind", "action", "0.23.79 <0..3>: the Solve camera - 0 corkscrew, 1 circle above, 2 tower, 3 elevator "
+                             "([MachineRoom] CamKind)", false, ValN<kNCamKind>, RunN<kNCamKind>, kTmSet},
+    {"mr.shake", "bool", "0.23.78 0|1: camera shake; 0.23.79: shaky for every camera kind, default off ([MachineRoom] Shake)",
+     false, ValB<kBShake>, RunB<kBShake>, kTmSet},
+    {"mr.clean", "bool", "0.23.79 0|1: clean capture - view.clean while mr.solve runs ([MachineRoom] CleanCapture)", false,
+     ValB<kBClean>, RunB<kBClean>, kTmSet},
+    {"mr.carrypredict", "bool", "0.23.79 0|1: carry one frame ahead ([MachineRoom] CarryPredict)", false, ValB<kBPredict>,
+     RunB<kBPredict>, kTmSet},
+    {"mr.circlefrom", "action", "0.23.79<deg>: circle start bearing, -1 = now ([MachineRoom] CircleFromDeg)", false,
+     ValN<kNCircleFrom>, RunN<kNCircleFrom>, kTmSet},
+    {"mr.towerr", "action", "0.23.79<units>: tower distance from the axis ([MachineRoom] TowerRadius)", false, ValN<kNTowerR>,
+     RunN<kNTowerR>, kTmSet},
+    {"mr.towerh", "action", "0.23.79<units>: tower height above the start plate ([MachineRoom] TowerHeight)", false,
+     ValN<kNTowerH>, RunN<kNTowerH>, kTmSet},
+    {"mr.towerturns", "action", "0.23.79<turns>: tower turns, 0 = fixed ([MachineRoom] TowerTurns)", false, ValN<kNTowerTurns>,
+     RunN<kNTowerTurns>, kTmSet},
+    {"mr.towerfrom", "action", "0.23.79<deg>: tower bearing, -1 = now ([MachineRoom] TowerFromDeg)", false, ValN<kNTowerFrom>,
+     RunN<kNTowerFrom>, kTmSet},
+    {"mr.liftr", "action", "0.23.79<units>: elevator distance from the axis ([MachineRoom] LiftRadius)", false, ValN<kNLiftR>,
+     RunN<kNLiftR>, kTmSet},
+    {"mr.lifth", "action", "0.23.79<units>: elevator height above Lara ([MachineRoom] LiftHeight)", false, ValN<kNLiftH>,
+     RunN<kNLiftH>, kTmSet},
+    {"mr.liftturns", "action", "0.23.79<turns>: elevator turns ([MachineRoom] LiftTurns)", false, ValN<kNLiftTurns>,
+     RunN<kNLiftTurns>, kTmSet},
+    {"mr.liftfrom", "action", "0.23.79<deg>: elevator start bearing, -1 = now ([MachineRoom] LiftFromDeg)", false,
+     ValN<kNLiftFrom>, RunN<kNLiftFrom>, kTmSet},
+    {"mr.camfloor", "action", "0.23.79<units>: camera never below the start plate + this ([MachineRoom] CamFloor)", false,
+     ValN<kNCamFloor>, RunN<kNCamFloor>, kTmSet},
+    {"mr.landhold", "action", "0.23.79<s>: Lara exactly on the plate before flight off ([MachineRoom] LandHoldS)", false,
+     ValN<kNLandHold>, RunN<kNLandHold>, kTmSet},
     {"mr.shakefade", "bool", "0.23.78 0|1: shake fades out at the end ([MachineRoom] ShakeFade)", false, ValB<kBShakeFade>,
      RunB<kBShakeFade>, kTmSet},
     {"mr.camback", "bool", "0.23.78 0|1: back to the game camera after the path ([MachineRoom] CamBackToGame)", false,
@@ -1688,14 +1892,22 @@ const QbRow kMachineRoomRows[] = {   TRUMENU_MODULE_TABLE(MachineRoom, ROWS)
      kQbWhite, kQfLine},
     {"S\303\244ulenboden = Knochen + ... (Einheiten)", "Column floor = bone + ... (units)", "mr.flooroff", "", kQbAction, -1,
      kQcNone, 0, kQbWhite, kQfLine},
+    {"Eine Bildfolge voraus (Nachlauf)", "Carry: one frame ahead (no lag)", "mr.carrypredict", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Landung: genau auf der Platte ... (s)", "Landing: exactly on the plate for ... (s)", "mr.landhold", "", kQbAction, -1,
+     kQcNone, 0, kQbWhite, kQfLine},
     {"Kamera (L\303\266sen)", "Camera (Solve)", "-", "mr_cam", kQbGroup, -1, kQcNone, 0, 0, kQfSub},
     {"Eigene Kamera beim L\303\266sen", "Own camera on the column ride", "mr.cam", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
-    {"Kreis von oben (aus = Schraube hoch)", "Camera: circle from above (off = spiral up)", "mr.camcircle", "", kQbBool, -1,
-     kQcNone, 0, kQbWhite, 0},
-    {"Kamera l\303\244uft in der Ruhe weiter", "Camera keeps moving in the column's rests", "mr.camkeep", "", kQbBool, -1,
-     kQcNone, 0, kQbWhite, 0},
-    {"Wackeln w\303\244hrend die S\303\244ule f\303\244hrt", "Camera shake while the column moves", "mr.shake", "", kQbBool, -1,
-     kQcNone, 0, kQbWhite, 0},
+    // 0.23.79 (MRB2): the four kinds as rows (rowView marks the chosen one)
+    {"Kamera: Korkenzieher", "Camera: corkscrew", "mr.camkind", "0", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Kamera: Kreis oben", "Camera: circle above", "mr.camkind", "1", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Kamera: Turm", "Camera: tower", "mr.camkind", "2", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Kamera: Fahrstuhl", "Camera: elevator", "mr.camkind", "3", kQbAction, -1, kQcNone, 0, kQbWhite, 0},
+    {"Shaky (Wackeln, jede Kamera)", "Shaky (shake, any camera)", "mr.shake", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Saubere Aufnahme (nichts von TruMenu)", "Clean capture (nothing of TruMenu)", "mr.clean", "", kQbBool, -1, kQcNone, 0,
+     kQbWhite, 0},
+    {"Kamera nie unter Startplatte + ...", "Camera never below the start plate + ... (units)", "mr.camfloor", "", kQbAction,
+     -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Wackeln klingt am Ende aus", "Shake fades out at the end", "mr.shakefade", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Danach zur\303\274ck zur Spielkamera", "Back to the game camera afterwards", "mr.camback", "", kQbBool, -1, kQcNone, 0,
      kQbWhite, 0},
@@ -1710,6 +1922,22 @@ const QbRow kMachineRoomRows[] = {   TRUMENU_MODULE_TABLE(MachineRoom, ROWS)
     {"Kreis: Radius ...", "Circle: radius ... (units)", "mr.circler", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Kreis: H\303\266he ...", "Circle: height ... (units)", "mr.circleh", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
     {"Kreis: Runden ...", "Circle: turns ...", "mr.circleturns", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Kreis: Startwinkel ...", "Circle: start bearing ... (deg)", "mr.circlefrom", "", kQbAction, -1, kQcNone, 0, kQbWhite,
+     kQfLine},
+    {"Turm: Abstand zur Achse ...", "Tower: distance from the axis ... (units)", "mr.towerr", "", kQbAction, -1, kQcNone, 0,
+     kQbWhite, kQfLine},
+    {"Turm: H\303\266he \303\274ber Startplatte ...", "Tower: height above the start plate ... (units)", "mr.towerh", "",
+     kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Turm: Runden ... (0 = fest)", "Tower: turns ... (0 = fixed)", "mr.towerturns", "", kQbAction, -1, kQcNone, 0, kQbWhite,
+     kQfLine},
+    {"Turm: Winkel ...", "Tower: bearing ... (deg)", "mr.towerfrom", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Fahrstuhl: Abstand zur Achse ...", "Elevator: distance from the axis ... (units)", "mr.liftr", "", kQbAction, -1,
+     kQcNone, 0, kQbWhite, kQfLine},
+    {"Fahrstuhl: H\303\266he \303\274ber Lara ...", "Elevator: height above Lara ... (units)", "mr.lifth", "", kQbAction, -1,
+     kQcNone, 0, kQbWhite, kQfLine},
+    {"Fahrstuhl: Runden ...", "Elevator: turns ...", "mr.liftturns", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Fahrstuhl: Startwinkel ...", "Elevator: start bearing ... (deg)", "mr.liftfrom", "", kQbAction, -1, kQcNone, 0,
+     kQbWhite, kQfLine},
     {"Blickh\303\266he \303\274ber Lara ...", "Look height above Lara ... (units)", "mr.camlookz", "", kQbAction, -1, kQcNone,
      0, kQbWhite, kQfLine},
     {"Dauer der Kamerafahrt ... (s)", "Camera path length ... (s)", "mr.camsec", "", kQbAction, -1, kQcNone, 0, kQbWhite,
@@ -1753,9 +1981,21 @@ const QbHelp kMachineRoomHelp[] = {   TRUMENU_MODULE_TABLE(MachineRoom, HELP)
     {"mr.plateoff", "*", "Platte = Knochen 1 + Wert|Top plate = bone 1 + value"},
     {"mr.flooroff", "*", "S\303\244ulenboden = Knochen 1 + Wert|Column floor = bone 1 + value"},
     {"mr.cam", "", "Eigene Kamera beim L\303\266sen|Own camera during Solve"},
-    {"mr.camcircle", "", "Kreis von oben statt Schraube|Circle from above instead of spiral"},
-    {"mr.camkeep", "", "Kamera l\303\244uft durch die Ruhe|Camera keeps moving in the rests"},
-    {"mr.shake", "", "Wackeln w\303\244hrend der Fahrt|Shake during the ride"},
+    {"mr.camkind", "*", "Kamera f\303\274r L\303\266sen w\303\244hlen|Choose the Solve camera"},   // 0.23.79 (MRB2)
+    {"mr.shake", "", "Shaky: Wackeln, jede Kamera|Shaky: shake, any camera"},
+    {"mr.clean", "", "Beim L\303\266sen nichts von TruMenu im Bild|Nothing of TruMenu in the picture while Solve runs"},
+    {"mr.carrypredict", "", "Lara eine Bildfolge voraus (kein Nachlauf)|Lara one frame ahead (no lag)"},
+    {"mr.landhold", "*", "Landung: so lange genau auf der Platte|Landing: this long exactly on the plate"},
+    {"mr.camfloor", "*", "Kamera nie unter Startplatte + Wert|Camera never below the start plate + value"},
+    {"mr.circlefrom", "*", "Kreis: Startwinkel (-1 = jetzt)|Circle: start bearing (-1 = now)"},
+    {"mr.towerr", "*", "Turm: Abstand zur Achse|Tower: distance from the axis"},
+    {"mr.towerh", "*", "Turm: H\303\266he \303\274ber Startplatte|Tower: height above the start plate"},
+    {"mr.towerturns", "*", "Turm: Runden (0 = fest)|Tower: turns (0 = fixed)"},
+    {"mr.towerfrom", "*", "Turm: Winkel (-1 = jetzt)|Tower: bearing (-1 = now)"},
+    {"mr.liftr", "*", "Fahrstuhl: Abstand zur Achse|Elevator: distance from the axis"},
+    {"mr.lifth", "*", "Fahrstuhl: H\303\266he \303\274ber Lara|Elevator: height above Lara"},
+    {"mr.liftturns", "*", "Fahrstuhl: Runden|Elevator: turns"},
+    {"mr.liftfrom", "*", "Fahrstuhl: Startwinkel (-1 = jetzt)|Elevator: start bearing (-1 = now)"},
     {"mr.shakefade", "", "Wackeln klingt am Ende aus|Shake fades out at the end"},
     {"mr.camback", "", "Danach zur\303\274ck zur Spielkamera|Back to the game camera afterwards"},
     {"mr.camr0", "*", "Schraube: Radius am Start|Spiral: radius at the start"},
@@ -1784,8 +2024,8 @@ const TmSub kMachineRoomSubs[] = {
     {"Hold", "Checkpoint im R\303\244tselschritt halten und danach setzen (F2)",
      "Hold a checkpoint inside a puzzle step, set it after (F2)"},
     {"Stages", "Innenraum-Stufe passend zur S\303\244ule (Unit 25393 f7)", "Interior stage at the column's height (unit 25393 f7)"},
-    {"Solve", "L\303\266sen: Kette 0-1-2, Mitfahren, eigene Kamera, Zur\303\274cksetzen",
-     "Solve: chain 0-1-2, carry, own camera, reset"},
+    {"Solve", "L\303\266sen: Kette 0-1-2, Mitfahren, eine Kamerafahrt (4 Arten + Shaky), Zur\303\274cksetzen",
+     "Solve: chain 0-1-2, carry, one camera path (4 kinds + shaky), reset"},
 };
 const TmModule kMachineRoomModule = {
     "MachineRoom", "Maschinenraum", "Machine room",
@@ -1795,6 +2035,8 @@ const TmModule kMachineRoomModule = {
     kMachineRoomRows, static_cast<int>(_countof(kMachineRoomRows)),
     kMachineRoomHelp, static_cast<int>(_countof(kMachineRoomHelp)),
     MrReadOptions, MrStart, MrTick, MrShutdown, nullptr, MrItemWhy, MrModuleState,
+    nullptr, nullptr, nullptr,               // beforeRestart, liveRepair, pollTick
+    MrRowView,                               // 0.23.79 (MRB2): the camera kind rows
 };
 TmRegistrar g_machineRoomRegistrar(kMachineRoomModule);
 

@@ -431,5 +431,9 @@ bool TmLevelChange(char *why, size_t n);      // a level change is pending (Leve
 // keeps the gate at 0x6a1e12 in (B7GuardTick). Game thread. Set by module MachineRoom (nullptr / 0 = no module).
 extern bool (*g_cpHoldAsk)(const char *unit, DWORD cp);
 extern volatile LONG g_cpHoldWant;
+// 0.23.79 (MRB2): photo.on that accepts flight (a module that holds Lara itself: mr.solve's carry); the owner's photo.on
+// keeps the refusal. "instances <n>/1024" of the pool (core section "0.23.79 instance pool guard"; CRS1)
+bool TmPhotoOnFlight(char *o, size_t n);
+void TmPoolText(char *o, size_t n);
 
 }  // namespace trumenu
