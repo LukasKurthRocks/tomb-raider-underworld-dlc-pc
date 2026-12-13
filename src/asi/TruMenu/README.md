@@ -2981,6 +2981,49 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.82 - CRS3: anim pool guard around K1's request of the checkpoint costume (2026-12-13)
+
+Built on 0.23.81 (workspace `docs\Befund-CRS3-1213.md`; inputs `docs\Befund-CRS2-1213.md`, `docs\Befund-A4-2011.md` a).
+Built into the workspace, not installed, not played.
+
+* **Crash 2026-12-13 04:22** after `costume.set dlc_costume_b` in the DLC 2 goo room although 0.23.81 said `reload not
+  armed`: the live switch 0x6f0a90 unloads the old body (doppelganger_casual 857, 1428 anims, status 2 before the
+  switch) and births the new one (21, 1818 anims); then K1 (0.22.67) asked for 857 again with 0x5c1760 - status 0, so the
+  request started its load with 366 pool entries free; the loader wrote past the pool (dump: tracker entry 76 id 857
+  status 1, hint `[0x8c1210]` 0xf9b, AV in memcpy as CRS2). 0.23.81's test ran after K1 and only guarded its own reload.
+* K1 stays needed: without the checkpoint costume's object a death / restart births 0 (0x556fbd sets current =
+  `+0x20c`, nothing requested) and crashes at 0x5ff851 (dump 2026-11-19 22:07). So the guard has two ways, switch
+  **`[Costume] PoolGuardMode`** (item `costume.poolguard 0|1|2`, kept in TruMenu.ini, bar page Character -> Costume ->
+  "Costume: anim pool guard (0-2)"):
+  * **2 (default)**: before 0x6f0a90 a model of the pool decides - the old body's anim ids with refs 1 freed, then the
+    new body's and the checkpoint costume's (which K1 brings back) ids not in the pool added; less than 100 left ->
+    `[Costume] costume switch to 21 refused (CRS3): anim pool ... - n left, 100 needed; nothing switched` and the answer
+    `refused (CRS3): anim pool - ...`. Ids come from the objects (+0x3c count, +0x44 table 12 B {u16 id, s16 slot},
+    children +0x2c) while they are resident, kept per id for the session (6 objects); a body never seen resident counts
+    as unknown = refused in a DLC 2 unit (not 857 / its clone), allowed elsewhere. With 857 as the checkpoint costume a
+    full Lara costume (about 1800) and 857 (1428) never fit together in DLC 2, so there the switch to a Lara costume is
+    refused.
+  * **1**: the switch runs; K1's request is left out when it would not fit - `[Costume] keep skipped (CRS3): ... not
+    requested (...); a death / restart now would birth it without its object (0x5ff851) - no death / reload until a
+    checkpoint takes the worn costume`. TruMenu's own reloads stay refused by K1Gate (its request is tested the same way).
+  * **0**: off (0.23.81).
+  * Modes 1 and 2 also refuse a switch whose **new body alone** does not fit: 0x6f0a90 releases one load reference of the
+    old body (0x6f0b90 -> 0x5c1a00 -> 0x54f020 -> 0x54ea50, which unloads only at handle refs 1), so a body held twice
+    (for example by `[Costume] HoldRef`) stays loaded and the new one comes on top. The model frees the old body's ids
+    only at load refs <= 1.
+* Modes 1 and 2 test every K1 request (K1AfterSwitch, K1Gate) right before 0x5c1760: an object at status 1 / 2 is only
+  referenced; status 0 needs its new anim ids + 100 free. HoldWorn (module Costume, "reference on 21 taken") requests
+  only an object at status 2 - it never starts a load, no test.
+* Diagnosis: `[Costume] before the switch (CRS3): checkpoint costume (s16)[gd+0x20c] <name> status s refs r object o, n
+  anim ids; worn ...; target ...` before every switch, `[Costume] pool guard (CRS3): switch allowed - ...` when mode 2
+  lets it through.
+
+| # | TO TEST 0.23.82 | expected |
+|---|---|---|
+| T1 | DLC 2 goo room, `menu costume.set dlc_costume_b` (mode 2) | no crash, nothing switched; `[Costume] before the switch (CRS3): checkpoint costume ... doppelganger_casual status 2 ...`, `costume switch to 21 refused (CRS3): anim pool ...` |
+| T2 | `menu costume.poolguard 1`, then the same switch | switch live, no crash; `[Costume] keep skipped (CRS3): costume switch - checkpoint costume 857 ... not requested`; then `reload not armed` (CRS2) |
+| T3 | after T2: `menu costume.set doppelganger_casual` | no crash: with 21 held more than once (HoldRef, `load refs 3` in the before line) `refused (CRS3): ... old body refs 3 ...`; with load refs 1 back to 857 (`pool guard (CRS3): switch allowed`) |
+
 ## 0.23.81 - CHT1: test tools on the chain exe - one start line, re-checked on stages 47 / 48 / 49 (2026-12-13)
 
 Built on 0.23.80 (workspace `docs\Befund-CHT1-1213.md`; inputs `docs\Befund-KET1-1012.md` L14 / L15,

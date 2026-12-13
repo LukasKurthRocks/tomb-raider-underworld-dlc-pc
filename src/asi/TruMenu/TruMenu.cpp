@@ -74,7 +74,11 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.81 (build CHT1 2026-12-13, one start line for the test tools on this exe "
+const char *const kVersion = "TruMenu 0.23.82 (build CRS3 2026-12-13, the anim pool guard around K1's request of the "
+    "checkpoint costume ([Costume] PoolGuardMode / costume.poolguard, default 2 = refuse a costume switch after which the "
+    "pool (3000) cannot hold the new body and the checkpoint costume; 1 = switch, K1's request left out when it would not "
+    "fit, 'keep skipped (CRS3)'; 0 = off), a state line of the checkpoint costume before every switch; 0.23.81 CHT1: "
+    "one start line for the test tools on this exe "
     "(ai.remove / ai.kill / fix.hall02 / thrall.scriptval / cam.shake*: ok, in the exe (<upstream form>) or MISSING) for "
     "the stage regression - the chain forms of 0.23.57 re-checked on stages 47 / 48 / 49; switch rows TruShadowPower "
     "[Meter] InfiniteLook / [ShadowPower] Key; CRS2 F1 / D1: in a DLC 2 unit the reload after a switch to a Lara costume "
@@ -751,6 +755,11 @@ const OptDef kOpts[] = {
                                    "its clone dlc_doppel_costume_a\n(no shadow power); 1 = experimental: the real 857, game "
                                    "data +0x390 = 0 before message 35, slot 0 checked\ntwo frames later (empty = back to "
                                    "the previous costume)"},
+    {"Costume", "PoolGuardMode", "2", "0.23.82 (CRS3, costume.poolguard): the anim pool (3000) around a costume switch - 2 = "
+                                      "refuse a switch after which the pool\ncannot hold the new body and the checkpoint "
+                                      "costume K1 keeps loaded for a death / restart (crash 2026-12-13);\n1 = switch, but "
+                                      "leave out K1's request when it would not fit (no death / reload until a checkpoint "
+                                      "takes\nthe worn costume); 0 = off (0.23.81)"},
     TRUMENU_MODULE_OPTS("Costume"),          // 0.23.53 (CS2): [Costume] IntroGuard / HoldRef - TruMenu_Costume.cpp kCostumeOpts
     // 0.22.62 (S1 b, live 18.11.: level 1 hid the action rows, the owner looked for them): two switches instead of the
     // 0.22.59 level [Puzzle] Help (still read when neither key is in the file: 0 = both off, 1 = hints, 2 = both on)
@@ -6458,6 +6467,7 @@ bool CosBlocked(int id, bool de, char *o, size_t n) {
 void K1AfterSwitch(const char *what);        // 0.22.67 (B1 K1), section "0.22.67 B1" (after the [Perch] log)
 void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReload, char *note, size_t nn);   // 0.22.70 (B5 P1)
 void B5PoolLine(const char *when);           // 0.23.81 (CRS2 D1): anim pool fill around a costume switch (section B5)
+bool CrsSwitchGate(int target, char *o, size_t n);   // 0.23.82 (CRS3), section "0.22.67 B1": state line + mode 2 refusal
 struct DgLive { int phase; int frames; DWORD prev; int target; };   // phase 1 = before message 35, 2 = slot-0 check
 DgLive g_dg = {0, 0, 0, 0};
 // 0.23.62 (CST2): a switch in a DLC 2 unit to a body that is not doppelganger_casual - as on the TU no shadow power (its
@@ -6539,6 +6549,10 @@ bool SwitchCostume(int id, char *o, size_t n) {
     DWORD oldSo = 0;
     if (oldPlayer) ReadDword(oldPlayer + 0x60, &oldSo);
     B5PoolLine("before the switch");         // 0.23.81 (CRS2 D1)
+    if (CrsSwitchGate(id, o, n)) {           // 0.23.82 (CRS3): K1 would bring the checkpoint costume back into a full pool
+        if (liveB) g_dg.phase = 0;           // option B was armed for this switch - nothing switched
+        return false;
+    }
     *reinterpret_cast<volatile DWORD *>(kAltPlayerObject) = static_cast<DWORD>(id);
     reinterpret_cast<VoidFn>(kCostumeSwitch)();
     InterlockedExchange(&g_weaponsPending, 2);   // INSTANCE_Post(player, 35, 0) two game frames later
@@ -52200,6 +52214,8 @@ void ValCosLive(char *o, size_t n);         // 0.22.70 (B5), section "0.22.70 B5
 bool RunCosLive(const char *arg, char *o, size_t n);
 void ValCosPool(char *o, size_t n);         // 0.23.81 (CRS2 F1), section "0.22.70 B5"
 bool RunCosPool(const char *arg, char *o, size_t n);
+void ValCosGuard(char *o, size_t n);        // 0.23.82 (CRS3), section "0.22.67 B1"
+bool RunCosGuard(const char *arg, char *o, size_t n);
 void ValLedgeTu(char *o, size_t n);
 bool RunLedgeTu(const char *arg, char *o, size_t n);
 extern bool g_b5LimInExe;                   // 0.22.73 (M1a): B274 already in the exe (B5Check row 0 holds the TU value)
@@ -53037,6 +53053,11 @@ const Item kItems[] = {
                                   "costume is armed only with room in the anim pool (3000) for doppelganger_casual's anims "
                                   "+ 100 (else the live switch stays: a full pool crashed 2026-12-13); 0 = no test "
                                   "(session only, default 1)", true, ValCosPool, RunCosPool},
+    {"costume.poolguard", "value", "0.23.82 (CRS3): [Costume] PoolGuardMode 0|1|2 - the anim pool (3000) around K1's "
+                                   "request of the checkpoint costume: 2 (default) = refuse a switch the pool cannot hold "
+                                   "with the checkpoint costume, 1 = switch but leave out K1's request when it would not fit "
+                                   "(no death / reload after it), 0 = off; kept in TruMenu.ini", false, ValCosGuard,
+     RunCosGuard},
     {"ledge.tu", "bool", "0.22.70 (B5 P4, upstream B274): Ledge floor limit as TU - 0x85e4ac -628.9395 -> -616.2975 (TU "
                          "0x824201d8), written only over the old bytes, back over the new ones (session only, default off); "
                          "0.22.73: an exe that already holds the TU value shows 'in exe' and nothing is written; "
@@ -58837,6 +58858,9 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.23.81 (CRS2 F1): the anim pool test before the reload in DLC 2 (default on)
     {"Kost\303\274m: Anim-Pool pr\303\274fen (DLC 2)", "Costume: check the anim pool (DLC 2)", "costume.poolcheck", "",
      kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
+    // 0.23.82 (CRS3): K1's checkpoint costume and the pool - 2 refuse the switch, 1 leave out K1, 0 off (default 2)
+    {"Kost\303\274m: Anim-Pool-Schutz (0-2)", "Costume: anim pool guard (0-2)", "costume.poolguard", "", kQbValue, -1,
+     kQcNone, kQvPoolGuard, kQbPlayer, 0},
     TRUMENU_MODULE_ROWS("Costume"),          // 0.23.53 (CS2): fix 4.1 / live repair - TruMenu_Costume.cpp kCostumeRows
     {"Objekte spawnen (Rad-Stufe R2)", "Spawn objects (ring stage R2)", "-", "obj_spawn", kQbGroup, -1, kQcNone, 0,
      kQbPlayer, 0},
@@ -61535,6 +61559,7 @@ int QbValueCount(int val) {
          : val == kQvGiveDelay ? 7                                               // 0.22.99 (GS7) golden.delay
          : val == kQvHintHide ? 7                                                // 0.23.0 (GI1) hints.autohide
          : val == kQvUnlockStyle ? 6                                             // 0.23.3 (UX2) golden.style; 0.23.30 (GSU1) 4 / 5
+         : val == kQvPoolGuard ? 3                                               // 0.23.82 (CRS3) costume.poolguard
          : val == kQvSoFade ? kS5FadeStepN : val == kQvSoArea ? S5AreaCount() : 0;   // 0.22.51 S5
 }
 // 0.22.16: sub.lang steps - game language, English, French, German, Italian, Spanish, Dutch (the DLC 2 records' ids)
@@ -61588,6 +61613,7 @@ void QbValueArg(int val, int i, char *o, size_t n) {
     case kQvGiveDelay: Out(o, n, "%d", kGdDelaySteps[i < 0 || i > 6 ? 2 : i]); break;   // 0.22.99 (GS7) golden.delay
     case kQvHintHide: Out(o, n, "%d", kHaSteps[i < 0 || i > 6 ? 2 : i]); break;          // 0.23.0 (GI1); 0.23.24: 2 = 6000
     case kQvUnlockStyle: Out(o, n, "%d", i); break;         // 0.23.3 (UX2) golden.style 0 .. 3
+    case kQvPoolGuard: Out(o, n, "%d", i); break;           // 0.23.82 (CRS3) costume.poolguard 0 .. 2
     case kQvHear: Out(o, n, "%s", kW8HearWord[i < 0 || i > 2 ? 0 : i]); break;   // 0.22.53 W11 (the row arg in front: QbHearArg)
     default: o[0] = 0;
     }
@@ -61672,6 +61698,7 @@ int QbValueNow(int val) {
             if (abs(static_cast<int>(g_haMs) - kHaSteps[i]) < abs(static_cast<int>(g_haMs) - kHaSteps[v])) v = i;
         break;
     case kQvUnlockStyle: v = QbItemInt("golden.style", 0); break;         // 0.23.3 (UX2): module Golden
+    case kQvPoolGuard: v = QbItemInt("costume.poolguard", 2); break;      // 0.23.82 (CRS3)
     case kQvSndPos: v = g_snPos; break;                 // 0.20.1
     case kQvSndSort: v = g_snSort; break;
     case kQvShake:                                      // 0.21: the nearest step
@@ -61767,6 +61794,7 @@ bool QbValueDefault(int val, char *o, size_t n) {
     case kQvGiveDelay: i = 2; break;                          // 0.22.99 (GS7): 500 ms
     case kQvHintHide: i = 3; break;                           // 0.23.0 (GI1): 6000 ms
     case kQvUnlockStyle: i = atoi(OptDefault("Golden", "UnlockStyle")); break;      // 0.23.3 (UX2): 0
+    case kQvPoolGuard: i = atoi(OptDefault("Costume", "PoolGuardMode")); break;     // 0.23.82 (CRS3): 2
     default: return false;                                // kQvVol / kQvMouse / kQvGfx3 / kQvPass / kQvNone
     }
     if (i < 0 || i >= QbValueCount(val)) return false;
@@ -74475,6 +74503,266 @@ WORD K1Status(int id, WORD *refs, DWORD *object) {
     ReadDword(e + 8, object);
     return st;
 }
+// ---- 0.23.82 (CRS3, workspace docs\Befund-CRS3-1213.md): the anim pool around K1's request ----
+// Crash 2026-12-13 04:22 after costume.set dlc_costume_b in DLC 2 although 0.23.81's reload test said "reload not armed":
+// the live switch 0x6f0a90 unloads the old body (857, 1428 anims; the before line said status 2) and births the new one
+// (21, 1818 anims) synchronously, then K1 requested 857 again - status 0, so 0x5c1760 started its load with 366 pool
+// entries free and the loader wrote past the pool (tracker entry 76 id 857 status 1, hint [0x8c1210] 0xf9b, AV in memcpy
+// as CRS2). K1 is needed: without the checkpoint costume's object a death / restart births 0 (0x556fbd sets current =
+// +0x20c, no request) and crashes at 0x5ff851 (dump 2026-11-19 22:07, Befund A4 a). So the guard has two ways:
+// [Costume] PoolGuardMode 2 (default) = refuse a switch after which the pool could not hold the new body AND the
+// checkpoint costume K1 brings back (model before the switch: the old body's anims with refs 1 freed, the new body's and
+// then the checkpoint costume's anim ids not in the pool added - ids read from the objects (+0x3c count, +0x44 table of
+// 12 B {u16 id, s16 slot}, children +0x2c) while they are resident, kept per id for the session; a body never seen
+// resident counts as unknown = refused in a DLC 2 unit, allowed elsewhere); 1 = switch, but leave out K1's request when
+// it would not fit (then no death / reload until a checkpoint takes the worn costume - TruMenu's own reloads stay refused
+// by K1Gate); 0 = off (0.23.81). Modes 1 and 2 also refuse a switch whose new body alone does not fit: 0x6f0a90 releases
+// ONE load reference of the old body (0x6f0b90 -> 0x5c1a00 -> 0x54f020 -> 0x54ea50 unloads only at handle refs 1), so a
+// body held twice (e.g. [Costume] HoldRef) stays and the new one loads on top. Modes 1 and 2 test every K1 request (K1AfterSwitch, K1Gate) the same way right before
+// 0x5c1760: an object at status 1 / 2 is only referenced (nothing new loads); status 0 needs its new anim ids + 100 free.
+// HoldWorn's request (module Costume, "reference on 21 taken") only runs for an object at status 2 - it never starts a
+// load and needs no test. The line "[Costume] before the switch (CRS3)" shows the checkpoint costume's state before
+// 0x6f0a90 (proves whether the switch itself unloads it).
+volatile LONG g_crsMode = 2;                 // [Costume] PoolGuardMode (costume.poolguard)
+LONG g_crsRefusals = 0, g_crsSkips = 0;
+const int kCrsIdCap = 4096, kCrsSnapN = 6;
+struct CrsSnap { int id, body, n; DWORD used; WORD ids[kCrsIdCap]; };   // body = ids of the object itself, then children
+CrsSnap g_crsSnap[kCrsSnapN];
+DWORD g_crsSnapClock = 0;
+WORD g_crsRefs[0x10000];                     // the pool modelled per anim id: refs (CrsPoolRead, then CrsUnload / CrsLoad)
+BYTE g_crsSeen[0x10000 / 8];
+bool CrsSeen(WORD id) {
+    BYTE &b = g_crsSeen[id >> 3];
+    const BYTE bit = static_cast<BYTE>(1u << (id & 7));
+    if (b & bit) return true;
+    b |= bit;
+    return false;
+}
+// the distinct anim ids of a resident object's table (+0x3c count, +0x44 12 B entries); false = not resident
+bool CrsTableIds(int id, CrsSnap *s) {
+    WORD refs = 0, count = 0;
+    DWORD object = 0, table = 0;
+    if (K1Status(id, &refs, &object) != 2 || !object) return false;
+    if (!ReadWord(object + 0x3c, &count) || !ReadDword(object + 0x44, &table) || !table) return count == 0;
+    for (DWORD k = 0; k < count && s->n < kCrsIdCap; ++k) {
+        WORD aid = 0;
+        if (ReadWord(table + k * 12, &aid) && aid && !CrsSeen(aid)) s->ids[s->n++] = aid;
+    }
+    return true;
+}
+CrsSnap *CrsSnapFind(int id) {
+    for (CrsSnap &s : g_crsSnap)
+        if (id > 0 && s.id == id) return &s;
+    return nullptr;
+}
+CrsSnap *CrsSnapSlot() {                     // an empty slot, else the one read longest ago
+    CrsSnap *oldest = &g_crsSnap[0];
+    for (CrsSnap &s : g_crsSnap) {
+        if (!s.id) return &s;
+        if (s.used < oldest->used) oldest = &s;
+    }
+    return oldest;
+}
+// read the object (and its resident children, one level) into the session store; nullptr = not resident
+CrsSnap *CrsSnapTake(int id) {
+    if (id <= 0) return nullptr;
+    WORD refs = 0;
+    DWORD object = 0;
+    if (K1Status(id, &refs, &object) != 2 || !object) return CrsSnapFind(id);
+    CrsSnap *slot = CrsSnapFind(id);
+    if (!slot) slot = CrsSnapSlot();
+    memset(g_crsSeen, 0, sizeof(g_crsSeen));
+    slot->id = id;
+    slot->n = 0;
+    slot->used = ++g_crsSnapClock;
+    CrsTableIds(id, slot);
+    slot->body = slot->n;
+    DWORD list = 0;
+    if (ReadDword(object + 0x2c, &list) && list)
+        for (DWORD k = 0; k < 16; ++k) {
+            WORD child = 0;
+            if (!ReadWord(list + k * 2, &child) || !child) break;
+            CrsTableIds(child, slot);
+        }
+    return slot;
+}
+// the pool 0x8c1240 into g_crsRefs; free entries (refs 0) or -1 (byte checks of the pool failed)
+int CrsPoolRead() {
+    if (!QlCheck()) return -1;
+    memset(g_crsRefs, 0, sizeof(g_crsRefs));
+    int freeCount = 0;
+    for (DWORD i = 0; i < kQlAnimPoolCount; ++i) {
+        WORD refs = 1, id = 0;
+        if (!ReadWord(kQlAnimPool + i * 8, &refs) || !ReadWord(kQlAnimPool + i * 8 + 2, &id)) continue;
+        if (!refs) { ++freeCount; continue; }
+        g_crsRefs[id] = static_cast<WORD>(g_crsRefs[id] + refs);
+    }
+    return freeCount;
+}
+// model: the object itself unloaded (its ids with refs 1 become free; children stay - they may be held elsewhere)
+int CrsUnload(const CrsSnap *s) {
+    int freed = 0;
+    for (int k = 0; s && k < s->body; ++k)
+        if (g_crsRefs[s->ids[k]] == 1) { g_crsRefs[s->ids[k]] = 0; ++freed; }
+    return freed;
+}
+// model: the object loaded - every id not in the pool takes a new entry
+int CrsLoad(const CrsSnap *s) {
+    int added = 0;
+    for (int k = 0; s && k < s->n; ++k)
+        if (!g_crsRefs[s->ids[k]]) { g_crsRefs[s->ids[k]] = 1; ++added; }
+    return added;
+}
+void CrsObjText(int id, char *o, size_t n) {
+    char nm[96];
+    IdName(id, nm, sizeof(nm));
+    WORD refs = 0;
+    DWORD object = 0;
+    const WORD st = K1Status(id, &refs, &object);
+    const CrsSnap *s = CrsSnapFind(id);
+    char ids[48];
+    if (s) Out(ids, sizeof(ids), "%d anim ids (%d own)", s->n, s->body);
+    else Out(ids, sizeof(ids), "anim ids unknown");
+    Out(o, n, "%s status %u refs %u object 0x%08lx, %s", nm, static_cast<unsigned>(st), static_cast<unsigned>(refs), object, ids);
+}
+bool CrsUnknownOk(int id) {                  // a body never seen resident: refused only in a DLC 2 unit (not 857 / clone)
+    return !CosDoppelUnit() || CosIsDoppel(id) || id == CosDoppelClone();
+}
+// the load references of an object (tracker entry +0 = handle, refs at handle +0x18; 0 = no entry). The live switch
+// releases ONE reference of the old body (0x6f0b90 -> 0x5c1a00 -> 0x54f020 -> 0x54ea50: unloads only at refs 1)
+DWORD CrsLoadRefs(int id) {
+    int freeCount = 0;
+    const int i = id > 0 ? TrackerScan(id, &freeCount) : -1;
+    DWORD handle = 0, refs = 0;
+    if (i < 0 || !ReadDword(kObjectTable + static_cast<DWORD>(i) * 0x24, &handle) || !handle) return 0;
+    ReadDword(handle + 0x18, &refs);
+    return refs;
+}
+// the pool model of one switch (CrsPoolRead first): what it frees / adds and what K1 adds after it
+struct CrsPlan { int freeNow, freed, needT, needS, left; bool oldGoes, request; DWORD oldRefs; };
+// "" = the plan fits (or cannot be judged outside DLC 2); else why not. k1 = add K1's request (mode 2)
+void CrsModel(int old, int target, int s, bool k1, CrsPlan *p, char *why, size_t wn) {
+    memset(p, 0, sizeof(*p));
+    why[0] = 0;
+    p->freeNow = CrsPoolRead();
+    if (p->freeNow < 0) {
+        if (CosDoppelUnit()) Out(why, wn, "anim pool not verified (%s)", g_qlWhy);
+        return;
+    }
+    p->oldRefs = CrsLoadRefs(old);
+    p->oldGoes = p->oldRefs <= 1;
+    if (p->oldGoes) p->freed = CrsUnload(CrsSnapFind(old));
+    const CrsSnap *ts = CrsSnapFind(target);
+    if (ts) p->needT = CrsLoad(ts);
+    else if (k1 && !CrsUnknownOk(target)) {  // mode 1 lets an unknown body through (its own load fitted on 2026-12-13)
+        Out(why, wn, "the anim ids of the target are unknown (never resident in this session)");
+        return;
+    }
+    if (k1 && s > 0 && s != target) {        // K1 requests s when the switch unloaded it or it has no object
+        WORD refs = 0;
+        DWORD object = 0;
+        const WORD sst = K1Status(s, &refs, &object);
+        p->request = s == old ? p->oldGoes : sst == 0;
+    }
+    const CrsSnap *ss = CrsSnapFind(s);
+    if (p->request && ss) p->needS = CrsLoad(ss);
+    else if (p->request && !CrsUnknownOk(s)) {
+        Out(why, wn, "the anim ids of the checkpoint costume %d are unknown", s);
+        return;
+    }
+    p->left = p->freeNow + p->freed - p->needT - p->needS;
+    if (p->left >= 100) return;
+    Out(why, wn, "anim pool %d free of %lu; the switch frees %d (old body refs %lu), the new body needs %d new, the "
+        "checkpoint costume %d %d more%s - %d left, 100 needed", p->freeNow, kQlAnimPoolCount, p->freed, p->oldRefs, p->needT,
+        s, p->needS, p->request ? " (K1 keeps it for a death / restart)" : "", p->left);
+}
+// 0.23.82 (CRS3): before 0x6f0a90 (SwitchCostume, game thread) - the state line, then the refusal (true = refused):
+// mode 2 = the new body and K1's checkpoint costume must fit, mode 1 = the new body alone (its load runs inside 0x6f0a90)
+bool CrsSwitchGate(int target, char *o, size_t n) {
+    const int s = K1CpCostume();
+    DWORD cur = 0;
+    ReadDword(kCostumeNow, &cur);
+    const int old = static_cast<int>(cur);
+    CrsSnapTake(old);
+    CrsSnapTake(s);
+    CrsSnapTake(target);
+    char st[200], ot[200], tt[200];
+    CrsObjText(s, st, sizeof(st));
+    CrsObjText(old, ot, sizeof(ot));
+    CrsObjText(target, tt, sizeof(tt));
+    Log(1, "[Costume] before the switch (CRS3): checkpoint costume (s16)[gd+0x20c] %s, load refs %lu; worn %s, load refs %lu; "
+        "target %s; PoolGuardMode %ld", st, CrsLoadRefs(s), ot, CrsLoadRefs(old), tt, static_cast<LONG>(g_crsMode));
+    if (!g_crsMode) return false;
+    const bool k1 = g_crsMode == 2 && K1Ok();
+    char why[300];
+    CrsPlan p;
+    CrsModel(old, target, s, k1, &p, why, sizeof(why));
+    if (!why[0]) {
+        if (p.freeNow >= 0)
+            Log(1, "[Costume] pool guard (CRS3): switch allowed - anim pool %d free, frees %d, new body %d new ids, checkpoint "
+                "costume %d %d new ids (%s) - %d left", p.freeNow, p.freed, p.needT, s, p.needS, p.request ? "K1 requests it"
+                : k1 ? "no K1 request" : "mode 1: K1 tested on its own", p.left);
+        return false;
+    }
+    const LONG k = InterlockedIncrement(&g_crsRefusals);
+    Log(0, "[Costume] costume switch to %d refused (CRS3): %s; nothing switched ([Costume] PoolGuardMode %ld; 2 = new body + "
+        "checkpoint costume, 1 = new body only, 0 = off; refusal %ld)", target, why, static_cast<LONG>(g_crsMode), k);
+    const bool de = g_qbLang == 0;
+    Out(o, n, de ? "abgelehnt (CRS3): Anim-Pool - %s (PoolGuardMode %ld)" : "refused (CRS3): anim pool - %s (PoolGuardMode %ld)",
+        why, static_cast<LONG>(g_crsMode));
+    return true;
+}
+// 0.23.82 (CRS3): right before K1's 0x5c1760(s) - true = it may request; false = why (modes 1 / 2)
+bool CrsKeepRoom(int s, char *why, size_t wn) {
+    if (!g_crsMode) return true;
+    WORD refs = 0;
+    DWORD object = 0;
+    const WORD st = K1Status(s, &refs, &object);
+    if (st == 1 || st == 2) return true;     // in the tracker already: the request only adds a reference
+    const int freeNow = CrsPoolRead();
+    if (freeNow < 0) {
+        if (!CosDoppelUnit()) return true;
+        Out(why, wn, "anim pool not verified (%s)", g_qlWhy);
+        return false;
+    }
+    const CrsSnap *ss = CrsSnapFind(s);
+    if (!ss) {
+        if (CrsUnknownOk(s)) return true;
+        Out(why, wn, "anim pool %d free, the anim ids of %d are unknown (never resident in this session)", freeNow, s);
+        return false;
+    }
+    const int need = CrsLoad(ss);
+    if (freeNow - need >= 100) return true;
+    Out(why, wn, "anim pool %d free of %lu, %d needs %d new + 100", freeNow, kQlAnimPoolCount, s, need);
+    return false;
+}
+void CrsSkipLine(int s, const char *what, const char *why) {
+    char sn[96];
+    IdName(s, sn, sizeof(sn));
+    const LONG k = InterlockedIncrement(&g_crsSkips);
+    Log(0, "[Costume] keep skipped (CRS3): %s - checkpoint costume %s not requested (%s); a death / restart now would birth "
+        "it without its object (0x5ff851) - no death / reload until a checkpoint takes the worn costume (PoolGuardMode %ld, "
+        "skip %ld)", what, sn, why, static_cast<LONG>(g_crsMode), k);
+}
+void ValCosGuard(char *o, size_t n) {
+    Out(o, n, "%ld (%s; %ld switch(es) refused, %ld K1 request(s) left out)", static_cast<LONG>(g_crsMode),
+        g_crsMode == 2 ? "refuse a switch the pool cannot hold" : g_crsMode == 1 ? "switch, leave out K1's request"
+        : "off", g_crsRefusals, g_crsSkips);
+}
+bool RunCosGuard(const char *arg, char *o, size_t n) {
+    if (!arg || !arg[0]) { ValCosGuard(o, n); return true; }
+    char *end = nullptr;
+    const long v = strtol(arg, &end, 10);
+    if (*end || v < 0 || v > 2) { Out(o, n, "usage: costume.poolguard 0|1|2"); return false; }
+    InterlockedExchange(&g_crsMode, v);
+    IniKeepInt("Costume", "PoolGuardMode", static_cast<int>(v));
+    Log(1, "costume.poolguard %ld (src=%s): [Costume] PoolGuardMode=%ld written - %s", v, ShotSource("costume.poolguard"), v,
+        v == 2 ? "a costume switch the anim pool cannot hold with the checkpoint costume is refused"
+        : v == 1 ? "the switch runs, K1's request is left out when it would not fit (no death / reload after it)"
+        : "no anim pool guard around K1 (0.23.81)");
+    Out(o, n, "costume.poolguard %ld", v);
+    return true;
+}
 bool K1Request(int s, const char *why) {     // game thread
     DWORD got = 0;
     bool fault = false;
@@ -74503,11 +74791,17 @@ void K1AfterSwitch(const char *what) {       // game thread, right after 0x6f0a9
     IdName(s, sn, sizeof(sn));
     IdName(static_cast<int>(cur), cn, sizeof(cn));
     const bool other = s > 0 && s != static_cast<int>(cur);
-    bool req = false;
-    if (other && st != 2) req = K1Request(s, what);
+    bool req = false, skipped = false;
+    if (other && st != 2) {
+        char kw[220] = "";
+        CrsSnapTake(static_cast<int>(cur));  // 0.23.82 (CRS3): the new body's anim ids for a later switch back
+        if (CrsKeepRoom(s, kw, sizeof(kw))) req = K1Request(s, what);   // 0.23.82 (CRS3): pool test first
+        else { skipped = true; CrsSkipLine(s, what, kw); }
+    }
     Log(1, "[Costume] %s: now %s; checkpoint costume (s16)[gd+0x20c] %s status %u refs %u object 0x%08lx%s", what, cn, sn,
         static_cast<unsigned>(st), static_cast<unsigned>(refs), obj, s <= 0 ? " - none, nothing to keep"
         : !other ? " - the same, nothing to keep" : st == 2 ? " - loaded (kept: no request)" : req ? " - requested with a reference"
+        : skipped ? " - NOT requested (CRS3 anim pool guard; reloads stay refused until it is loaded)"
         : " - request FAILED (reloads stay refused until it is loaded)");
     const int keepReq = g_k1.req;
     memset(&g_k1, 0, sizeof(g_k1));
@@ -74532,7 +74826,9 @@ bool K1Gate(const char *what, char *o, size_t n) {   // game thread (the load it
     const WORD st = K1Status(s, &refs, &obj);
     if (st == 2 && obj) return false;
     bool req = false;
-    if (g_k1.req != s) req = K1Request(s, what);
+    char kw[220] = "";
+    if (g_k1.req != s && !CrsKeepRoom(s, kw, sizeof(kw))) CrsSkipLine(s, what, kw);   // 0.23.82 (CRS3)
+    else if (g_k1.req != s) req = K1Request(s, what);
     char sn[96];
     IdName(s, sn, sizeof(sn));
     InterlockedIncrement(&g_k1Refusals);
@@ -88407,6 +88703,12 @@ void ReadOptions(const char *dir) {
         InterlockedExchange(&g_thDirect, OptInt(ini, "Puzzle", "ThorGalleryDirect") != 0 ? 1 : 0);
     }
     InterlockedExchange(&g_dgLive, OptInt(ini, "Costume", "DoppelLive") != 0 ? 1 : 0);   // 0.22.58 (857 option B): default 0
+    {                                        // 0.23.82 (CRS3): [Costume] PoolGuardMode 0 .. 2, default 2
+        const int guard = OptInt(ini, "Costume", "PoolGuardMode");
+        const bool bad = guard < 0 || guard > 2;
+        InterlockedExchange(&g_crsMode, bad ? 2 : guard);
+        if (bad) Log(1, "[Costume] PoolGuardMode=%d is not 0 .. 2 - 2 used", guard);
+    }
     InterlockedExchange(&g_lsWant, OptInt(ini, "Light", "Stable") != 0 ? 1 : 0);   // 0.22.5: default on (end-cutscene flicker)
     InterlockedExchange(&g_lcStableWant, OptInt(ini, "Light", "StableCut") != 0 ? 1 : 0);   // 0.22.10: default off
     InterlockedExchange(&g_ldWant, OptInt(ini, "Light", "Demote") != 0 ? 1 : 0);   // 0.22.18: default off

@@ -2891,6 +2891,81 @@ def check_cht1():
     return good
 
 
+# ---- 0.23.82 CRS3 (2026-12-13, workspace Befund-CRS3-1213.md): the anim pool guard around K1's request ----
+def check_crs3():
+    import os
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    ini = open(os.path.join(folder, 'TruMenu.ini'), encoding='utf-8').read()
+    cases = []
+
+    def fn_body(head):                       # a definition (head ends with '{') up to its closing brace at column 0
+        i = core.find(head)
+        if i < 0:
+            return ''
+        m = re.search(r'\n\}\r?\n', core[i:])
+        return core[i:i + m.start()] if m else ''
+    sw = fn_body('bool SwitchCostume(int id, char *o, size_t n) {')
+    cases.append(('SwitchCostume: CrsSwitchGate (state line + mode 2 refusal) before the live switch 0x6f0a90',
+                  0 <= sw.find('if (CrsSwitchGate(id, o, n))') < sw.find('reinterpret_cast<VoidFn>(kCostumeSwitch)();')))
+    after = fn_body('void K1AfterSwitch(const char *what) {')
+    gate = fn_body('bool K1Gate(const char *what, char *o, size_t n) {')
+    cases.append(('K1AfterSwitch / K1Gate: CrsKeepRoom right before K1Request, a skip logs "keep skipped (CRS3)"',
+                  0 <= after.find('CrsKeepRoom(s, kw, sizeof(kw))') < after.find('K1Request(s, what)') and
+                  0 <= gate.find('CrsKeepRoom(s, kw, sizeof(kw))') < gate.find('K1Request(s, what)') and
+                  '"[Costume] keep skipped (CRS3): %s' in core))
+    keep = fn_body('bool CrsKeepRoom(int s, char *why, size_t wn) {')
+    cases.append(('CrsKeepRoom: mode 0 = old way, status 1 / 2 only a reference, need = new ids + 100',
+                  all(x in keep for x in ('if (!g_crsMode) return true;', 'if (st == 1 || st == 2) return true;',
+                                          'if (freeNow - need >= 100) return true;'))))
+    opt = '{"Costume", "PoolGuardMode", "2",' in core and '\nPoolGuardMode=2\n' in ini.replace('\r\n', '\n')
+    item = '{"costume.poolguard", "value",' in core and '"costume.poolguard", "", kQbValue, -1,\n     kQcNone, kQvPoolGuard' in core
+    cases.append(('[Costume] PoolGuardMode default 2 in kOpts and TruMenu.ini, item + value row costume.poolguard', opt and item))
+
+    model_fn = fn_body('void CrsModel(int old, int target, int s, bool k1, CrsPlan *p, char *why, size_t wn) {')
+    cases.append(('CrsModel: the old body is freed only at load refs <= 1 (0x54ea50), K1 part only in mode 2',
+                  all(x in model_fn for x in ('p->oldGoes = p->oldRefs <= 1;', 'if (p->oldGoes) p->freed = CrsUnload(',
+                                              'p->request = s == old ? p->oldGoes : sst == 0;', 'if (p->left >= 100) return;'))
+                  and 'const bool k1 = g_crsMode == 2 && K1Ok();' in core))
+
+    def gate_model(free, old, target, cp, ids, old_refs=1, mode=2, cp_status=2):   # model of CrsModel / CrsSwitchGate
+        pool = {i: 1 for i in ids.get(old, ())}
+        goes = old_refs <= 1
+        freed = 0
+        if goes:
+            for i in ids.get(old, ()):
+                if pool.get(i) == 1:
+                    pool[i] = 0
+                    freed += 1
+        need_t = 0
+        for i in ids.get(target, ()):
+            if not pool.get(i):
+                pool[i] = 1
+                need_t += 1
+        need_s = 0
+        request = mode == 2 and cp != target and (goes if cp == old else cp_status == 0)
+        for i in ids.get(cp, ()) if request else ():
+            if not pool.get(i):
+                pool[i] = 1
+                need_s += 1
+        return free + freed - need_t - need_s >= 100
+    ids = {'857': range(1, 1429), '21': range(5000, 6818)}
+    model = [gate_model(754, '857', '21', '857', ids),             # the crash: 754 + 1428 - 1818 - 1428 < 100 -> refused
+             gate_model(754, '857', '21', '857', ids, mode=1),     # mode 1: 754 + 1428 - 1818 = 364 -> allowed (K1 tested later)
+             gate_model(366, '21', '857', '857', ids),             # the way back, 21 held once: 366 + 1818 - 1428 -> allowed
+             gate_model(366, '21', '857', '857', ids, old_refs=3, mode=1),   # 21 held 3 times (HoldRef): stays -> refused
+             gate_model(3000 - 1428, '857', '21', '857', ids)]     # an empty level: 1572 + 1428 - 1818 - 1428 -> refused
+    cases.append(('CRS3 model: dump 754 / 857 1428 / 21 1818 refused (mode 2), allowed (mode 1); way back ok, refused at refs 3',
+                  model == [False, True, True, False, False]))
+    good = True
+    for name, ok in cases:
+        print('crs3: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5890,6 +5965,7 @@ def main():
                check_mrb2(),                                                          # 0.23.79 (MRB2)
                check_tmb3(),                                                          # 0.23.80 (TMB3)
                check_cht1(),                                                          # 0.23.81 (CHT1)
+               check_crs3(),                                                          # 0.23.82 (CRS3)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

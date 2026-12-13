@@ -102,7 +102,8 @@ enum QbVal { kQvNone = 0, kQvDepth, kQvAlpha, kQvBright, kQvEncl, kQvSpeed, kQvP
              kQvToast,                                    // 0.22.80 (M-0312 ER0) toast.<key>: the key's own steps (QbRowArg)
              kQvGiveDelay,                                // 0.22.99 (GS7) golden.delay 0 / 250 / 500 / 1000 / 2000 / 3000 / 5000 ms
              kQvHintHide,                                 // 0.23.0 (GI1) hints.autohide 0 / 3000 / 4000 / 6000 / 8000 / 10000 / 15000 ms
-             kQvUnlockStyle };                            // 0.23.3 (UX2) golden.style 0 .. 3 (0.23.4 GR2: .pause gone)
+             kQvUnlockStyle,                              // 0.23.3 (UX2) golden.style 0 .. 3 (0.23.4 GR2: .pause gone)
+             kQvPoolGuard };                              // 0.23.82 (CRS3) costume.poolguard 0 .. 2
 // colour 0 = the layer's; flags = QbFlag
 struct QbRow { const char *de, *en, *id, *arg; int kind, layer, count, val; ImU32 colour; int flags; };
 extern const ImU32 kQbWhite, kQbCheat;        // row colours (section "0.17 quick toggles")
