@@ -152,6 +152,12 @@
 // for the power: TruMenu's PadHook mixes them in only after the hook below it (this one) returned, so with the live
 // order game -> TruMenu -> this plugin -> XInputGetState they were never seen; TruMenu 0.23.72 exports TruMenuPadSim,
 // GameButtons ORs it in (minus TruMenuPadBlock), one line per simulated press / release. Section "0.27.9" above PadHook.
+// 0.27.10 (2026-12-13, project doc Befund-TMB3-1213.md part PSD1): the exe pad check knows upstream PR #104 padshadow
+// (chain stage 47 since 2026-12-12: shadow_update calls ps_held at .tufin 0x1242f80, 67 bytes, records read with
+// `test byte [eax+0x420 / 0x3f0], 4`, no window test). 0.27.9 looked only for #47's `mov / or cl` reads and logged
+// "exe pad: MISSING" on the stage 49 exe (live 2026-12-12 block D) - it wrote nothing then, so only the log was wrong.
+// Now: #104's 62 bytes behind `call sh_held` = "in the exe (#104 padshadow)", the record reads in any of the three forms
+// = "other bytes"; the plugin steps back as before. #47's exact form stays as the second form. Section "0.27.7".
 //
 // 0.27.4 (2026-12-10, project doc Befund-PLG1-1012.md, KET1 L11): [Camera] DoppelgangerSettings and the camera trace
 // accept an upstream exe's jump at the section lookup tru+0x14df80 (chain B289 and later: bound test id < 0x8000, then
@@ -2810,6 +2816,7 @@ void ExeMeterTick() {
 // 0.27.7 also asked for the own window in front (#47's gate) - dropped in 0.27.8, see ExePadGate. sh_held itself stays (stage loge ORs it into record 141 at 0x1240f25). Positive proof: the
 // call going to #47's ps_held (call sh_held + its 106 bytes, or call sh_held + the record reads +0x420 / +0x3f0) = "in
 // the exe (#47 padshadow)", this plugin steps back; neither = MISSING, nothing written. [ShadowPower] ExePad=0: off.
+// 0.27.10: the chain's padshadow is upstream PR #104 (ps_held at 0x1242f80, `test byte` reads) - a third form, see PsHeldAt.
 const DWORD kShUpdateCall = 0x0123df5c;          // shadow_update: call sh_held (e8 rel32) ; movzx ebx, al (0f b6 d8)
 const DWORD kShHeld = 0x0123dc2d;                // sh_held, stage shadow s5+
 const DWORD kInputEnabledVar = 0x008ab4e6;       // byte, input enabled (TU 0x8275422a), sh_held's first gate
@@ -2828,6 +2835,12 @@ const char *const kPsHeldTailHex =
     "84c0755d 803de6b48a0000 745a 833d2cd8230101 7551 ff1524d82301 85c0 7447 6834d82301 50 ff1528d82301 ff152ce18300 "
     "3b0534d82301 752d a1682ba000 85c0 7424 8b4018 85c0 741d 8b00 85c0 7417 8a8820040000 0a88f0030000 f6c104 7406 "
     "b801000000 c3 31c0 c3";
+// 0.27.10: upstream PR #104 padshadow (chain stage 47, exe 47_padshadow md5 7c2b414c, also in 48 dbea1eb7 / 49 817b2ddc):
+// ps_held at .tufin 0x1242f80, 67 bytes - after its `call sh_held` (62 bytes): input gate, controller 0, record 22
+// (+0x420) / 21 (+0x3f0) tested with `test byte [eax+n], 4`, no window test
+const char *const kPsHeld104TailHex =
+    "84c07531 803de6b48a0000 742e a1682ba000 85c0 7425 8b4018 85c0 741e 8b00 85c0 7418 f68020040000 04 7509 "
+    "f680f0030000 04 7406 b801000000 c3 31c0 c3";
 typedef DWORD(__cdecl *ShHeldFn)();
 int g_exePad = 1;                                // [ShadowPower] ExePad
 bool g_exePadLast = false;                       // last pad answer (log on change)
@@ -2906,17 +2919,31 @@ DWORD __cdecl ExePadHeld() {
     return on ? 1 : 0;
 }
 
-// #47 ps_held at `at`: call sh_held, then its bytes - exact (106 bytes) or the record reads 22 / 21 in its first 160
-// bytes (a moved / rebuilt ps_held); 0 = not ps_held, 1 = exact, 2 = record reads
+// ps_held at `at`: call sh_held, then its bytes - #47 exact (106 bytes), #104 exact (62 bytes, 0.27.10) or the record
+// reads 22 / 21 in its first 160 bytes (a moved / rebuilt ps_held: `mov cl, [eax+n]`, `or cl, [eax+n]` or, 0.27.10,
+// `test byte [eax+n], 4`); 0 = not ps_held, 1 = #47 exact, 2 = record reads, 3 = #104 exact
+enum { kPsNone = 0, kPs47 = 1, kPsReads = 2, kPs104 = 3 };
+bool PsRecordRead(DWORD p, const char *disp) {
+    char mov[16], orr[16], test[20];
+    _snprintf_s(mov, sizeof(mov), _TRUNCATE, "8a88%s", disp);
+    _snprintf_s(orr, sizeof(orr), _TRUNCATE, "0a88%s", disp);
+    _snprintf_s(test, sizeof(test), _TRUNCATE, "f680%s04", disp);
+    return HexBytesAt(p, mov) || HexBytesAt(p, orr) || HexBytesAt(p, test);
+}
 int PsHeldAt(DWORD at) {
-    if (ExeRel(at, 0xe8) != kShHeld) return 0;
-    if (HexBytesAt(at + 5, kPsHeldTailHex)) return 1;
+    if (ExeRel(at, 0xe8) != kShHeld) return kPsNone;
+    if (HexBytesAt(at + 5, kPsHeldTailHex)) return kPs47;
+    if (HexBytesAt(at + 5, kPsHeld104TailHex)) return kPs104;
     bool rb = false, lb = false;
     for (DWORD p = at + 5; p < at + 160; ++p) {
-        rb = rb || HexBytesAt(p, "8a8820040000") || HexBytesAt(p, "0a8820040000");
-        lb = lb || HexBytesAt(p, "8a88f0030000") || HexBytesAt(p, "0a88f0030000");
+        rb = rb || PsRecordRead(p, "20040000");
+        lb = lb || PsRecordRead(p, "f0030000");
     }
-    return rb && lb ? 2 : 0;
+    return rb && lb ? kPsReads : kPsNone;
+}
+const char *PsHeldFormText(int form) {
+    return form == kPs47 ? "#47 padshadow, its 111 bytes" : form == kPs104 ? "#104 padshadow, its 67 bytes"
+                                                                            : "other bytes, call sh_held + records 22 / 21";
 }
 
 void CheckExePad() {
@@ -2938,13 +2965,17 @@ void CheckExePad() {
         char owner[MAX_PATH] = {0};
         ModuleBaseName(static_cast<LONG>(target), owner, sizeof(owner));
         const int ps = (_stricmp(owner, "?") == 0 || _stricmp(owner, "tru.exe") == 0) ? PsHeldAt(target) : 0;
-        if (ps)
-            Log(1, "0.27.7 exe pad: in the exe (#47 padshadow) - shadow_update 0x0123df5c calls ps_held 0x%08lx (%s: "
-                   "Shift or PC records 22 / 21 under input / foreground gates) - this plugin steps back", target,
-                ps == 1 ? "the 111 bytes of upstream PR #47" : "other bytes, call sh_held + records 22 / 21");
+        if (ps == kPs104)
+            Log(1, "0.27.10 exe pad: in the exe (#104 padshadow) - shadow_update 0x0123df5c calls ps_held 0x%08lx (%s: "
+                   "Shift or PC records 22 / 21 under the input gate, no window test) - this plugin steps back", target,
+                PsHeldFormText(ps));
+        else if (ps)
+            Log(1, "0.27.7 exe pad: in the exe (%s) - shadow_update 0x0123df5c calls ps_held 0x%08lx (Shift or PC records "
+                   "22 / 21) - this plugin steps back", PsHeldFormText(ps), target);
         else
-            Log(0, "0.27.7 exe pad: MISSING - shadow_update 0x0123df5c calls 0x%08lx (%s), neither sh_held 0x0123dc2d "
-                   "nor #47's ps_held - nothing written, pad not given to S'", target, owner);
+            Log(0, "0.27.10 exe pad: MISSING - shadow_update 0x0123df5c calls 0x%08lx (%s), neither sh_held 0x0123dc2d "
+                   "nor a ps_held of #104 / #47 (call sh_held + records 22 / 21) - nothing written, pad not given to S'",
+                target, owner);
         return;
     }
     for (const auto &c : kShHeldChecks)
@@ -5983,7 +6014,7 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.9 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.10 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "

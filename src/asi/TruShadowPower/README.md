@@ -43,6 +43,34 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.10: the exe pad check knows upstream PR #104 padshadow (TMB3 PSD1, 2026-12-13)
+
+Built into the workspace (`local_results\tmb3_1213\build`), not installed, not played; workspace
+`docs\Befund-TMB3-1213.md` part PSD1. Why (live 2026-12-12 block D on the chain exe stage 49 `817b2ddc`): the chain's
+padshadow is now upstream PR #104 (chain stage 47, renumbered hit / mission to 48 / 49). Its `ps_held` sits at `.tufin`
+0x1242f80 (67 bytes; `call sh_held`, input gate, controller 0, records 22 / 21 read with `test byte [eax+0x420], 4` /
+`test byte [eax+0x3f0], 4`, no window test). 0.27.9 knew only #47's form (0x1242d10, `mov / or cl` reads) and logged
+`exe pad: MISSING - ... calls 0x01242f80 ... nothing written` - it wrote nothing, LB / RB worked through the exe, only the
+line was wrong.
+
+Fix: `PsHeldAt` returns a third form - #104's 62 bytes behind `call sh_held` exactly - and the loose form (a moved or
+rebuilt ps_held: `call sh_held` plus both record reads in its first 160 bytes) accepts `test byte [eax+n], 4` next to
+`mov cl` / `or cl`. #47's exact form stays (second form). Nothing else changed; the plugin steps back as before.
+
+Lines: `0.27.10 exe pad: in the exe (#104 padshadow) - shadow_update 0x0123df5c calls ps_held 0x01242f80 (#104
+padshadow, its 67 bytes: Shift or PC records 22 / 21 under the input gate, no window test) - this plugin steps back`;
+#47 / loose form `0.27.7 exe pad: in the exe (#47 padshadow, its 111 bytes) - ...`; neither `0.27.10 exe pad: MISSING
+- ... neither sh_held 0x0123dc2d nor a ps_held of #104 / #47 ...`. Offline twin
+`local_results\tmb3_1213\tmp_tmb3_psprobe.py` (workspace): our exe `ba0568fb` no `.tufin` (own meter), stage 41
+`1148411a` / old 47 hit `6b81833c` / old 48 mission `7f088e9d` call sh_held (the plugin patches), stage 47 `7c2b414c` /
+48 `dbea1eb7` / 49 `817b2ddc` form #104.
+
+| # | TO TEST TMB3 PSD1 (TruShadowPower 0.27.10) | expected log line |
+|---|---|---|
+| P1 | chain exe 49 `817b2ddc`, start | `0.27.10 exe pad: in the exe (#104 padshadow) ... ps_held 0x01242f80 ...`, no `MISSING` |
+| P2 | DLC 2, LB / RB held (with and without focus) | power on (the exe's own S'), no line here (the exe does it) |
+| P3 | our exe | `0.27.7 exe pad: no exe meter S' - this plugin's own meter reads the buttons` as before |
+
 ## 0.27.9: TruMenu's simulated buttons reach the meter (TMF1 PADSP1, 2026-12-12)
 
 Built into the workspace (`local_results\tmf1_1212\build`), not installed, not played; workspace
