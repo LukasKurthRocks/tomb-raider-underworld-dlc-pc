@@ -4362,7 +4362,7 @@ Start the game as usual (`Start-TruWithOverlay.ps1`). Read TruMenu.log after the
 - [ ] RS3 T5 Shift+Tab after the restart; then `Start-TruWithOverlay.ps1`: overlay there or not - note it
 - [ ] RS3 T6 in a level: arm it: the loss text with the autosave time; restart; folder
       `TruMenu.saves\<time>_before_restart`
-- [ ] RS3 T7 Bitdefender during T2: no message (report one at once, never work around it)
+- [ ] RS3 T7 antivirus during T2: no message (report one at once, never work around it)
 - [ ] RS3 T8 Fixes: change a restart switch (e.g. TruTrace -> Channel ground), restart via Character -> TruTrace (next
       start) -> "Restart game now (2x)": the value is active after the restart
 - [ ] RS3 T9 TruLink `menu restart.now`: `err restart.now only from the menu ...`; a shortcut with restart.now is
