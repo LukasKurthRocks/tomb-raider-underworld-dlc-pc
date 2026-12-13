@@ -1,0 +1,60 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- Italian window texts of the trudlcport converter (machine translation, not yet read by a native speaker). Keys and placeholders as in the reference TruConverter.en.xml. -->
+<language code="it" name="Italiano">
+  <flag stripes="vertical" colors="#009246 #FFFFFF #CE2B37"/>
+  <text key="Title">Convertitore trudlcport</text>
+  <text key="Subtitle">DLC Xbox 360 di Tomb Raider: Underworld su PC - verifica e configurazione degli strumenti (nome provvisorio)</text>
+  <text key="GameLabel">Cartella del gioco</text>
+  <text key="GameConfirm">confermata</text>
+  <text key="DlcLabel">Cartella dei DLC</text>
+  <text key="WorkLabel">Cartella di lavoro (facoltativa)</text>
+  <text key="Browse">Scegli...</text>
+  <text key="ToolsHeader">Strumenti</text>
+  <text key="LogHeader">Registro</text>
+  <text key="SummaryHeader">Riepilogo</text>
+  <text key="ColItem">Voce</text>
+  <text key="ColState">Stato</text>
+  <text key="ColDetail">Dettagli</text>
+  <text key="Check">Verifica</text>
+  <text key="Apply">Applica</text>
+  <text key="Close">Chiudi</text>
+  <text key="ToolButton">Installa / Percorso</text>
+  <text key="MenuInstall">Installa (con Applica)</text>
+  <text key="MenuPath">Indica un percorso...</text>
+  <text key="MenuSkip">Salta</text>
+  <text key="MenuAsk">Chiedi durante Applica</text>
+  <text key="ChoiceAsk">Applica: chiedi</text>
+  <text key="ChoiceInstall">Applica: installa</text>
+  <text key="ChoiceSkip">Applica: salta</text>
+  <text key="ChoicePath">Applica: percorso</text>
+  <text key="State.ready">pronto</text>
+  <text key="State.missing">mancante</text>
+  <text key="State.warning">avviso</text>
+  <text key="State.info">info</text>
+  <text key="State.none">non verificato</text>
+  <text key="Tool.Python">Python</text>
+  <text key="Tool.Packages">Pacchetti Python</text>
+  <text key="Tool.Ffmpeg">ffmpeg</text>
+  <text key="Tool.Steamless">Steamless</text>
+  <text key="Tool.RadVideo">RAD Video Tools (titoli di coda)</text>
+  <text key="Tool.ModLoader">ModLoader</text>
+  <text key="Idle">Pronto. "Verifica" non modifica nulla.</text>
+  <text key="Searching">Ricerca del gioco (Steam, GOG) ...</text>
+  <text key="Running">in corso</text>
+  <text key="Finished">terminato, codice di uscita {0}</text>
+  <text key="Failed">Errore: {0}</text>
+  <text key="VerdictReady">PRONTO - pronti {0}, mancanti {1}, avvisi {2}</text>
+  <text key="VerdictMissing">NON PRONTO: manca qualcosa - pronti {0}, mancanti {1}, avvisi {2}</text>
+  <text key="Stopped"> (interrotto dall'utente)</text>
+  <text key="GameFound">trovato: {0}</text>
+  <text key="GameNone">nessuna installazione Steam o GOG trovata - scegli la cartella</text>
+  <text key="GameUnconfirmed">Cartella del gioco non confermata: il convertitore la chiederà durante l'esecuzione.</text>
+  <text key="ApplyConfirm">Applica installa gli strumenti mancanti come scelto per ogni riga (winget, release GitHub, pacchetti Python in un venv nella cartella di lavoro). La cartella del gioco non viene modificata. Continuare?</text>
+  <text key="ChoiceQuestion">{0} manca.&#10;&#10;Sì = installa, No = salta, Annulla = interrompi.&#10;(Un percorso si sceglie prima di Applica con il pulsante della riga.)</text>
+  <text key="QuestionTitle">Domanda del convertitore</text>
+  <text key="CloseBusy">Un'esecuzione è ancora attiva. Chiudere comunque? Le installazioni in corso (winget, pip) non vengono interrotte.</text>
+  <text key="EngineMissing">Invoke-TruConverter.ps1 manca accanto a questo script: {0}</text>
+  <text key="NeedSta">Avvia la finestra con -STA:&#10;&#10;powershell.exe -NoProfile -STA -File "{0}"</text>
+  <text key="ThemeToDark">Modalità scura</text>
+  <text key="ThemeToLight">Modalità chiara</text>
+</language>

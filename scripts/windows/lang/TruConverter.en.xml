@@ -1,0 +1,69 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Window texts of the trudlcport converter (Show-TruConverter.ps1). REFERENCE LANGUAGE: this file is complete and
+  decides which keys exist. Another language = a copy named TruConverter.<code>.xml (code = two letters, e.g. fr) with
+  the texts translated; no code change, the window offers every file it finds as a flag. A key missing in another
+  language shows the English text and writes one "missing key" line into the window log.
+  Placeholders {0}, {1}, ... must stay the same in every language. A line break is written as &#10;.
+  Flag: <flag stripes="horizontal|vertical" colors="#RRGGBB #RRGGBB ..."/> or <flag pattern="union-jack"/>; without a
+  flag the button shows the language code.
+  Check all files against this one: powershell -NoProfile -File Show-TruConverter.ps1 -CheckLanguages
+-->
+<language code="en" name="English" reference="true">
+  <flag pattern="union-jack"/>
+  <text key="Title">trudlcport converter</text>
+  <text key="Subtitle">Xbox 360 DLCs for Tomb Raider: Underworld on PC - check and set up the tools (working name)</text>
+  <text key="GameLabel">Game folder</text>
+  <text key="GameConfirm">confirmed</text>
+  <text key="DlcLabel">DLC folder</text>
+  <text key="WorkLabel">Work folder (optional)</text>
+  <text key="Browse">Choose...</text>
+  <text key="ToolsHeader">Tools</text>
+  <text key="LogHeader">Log</text>
+  <text key="SummaryHeader">Summary</text>
+  <text key="ColItem">Item</text>
+  <text key="ColState">State</text>
+  <text key="ColDetail">Detail</text>
+  <text key="Check">Check</text>
+  <text key="Apply">Apply</text>
+  <text key="Close">Close</text>
+  <text key="ToolButton">Install / Path</text>
+  <text key="MenuInstall">Install (on Apply)</text>
+  <text key="MenuPath">Use a path...</text>
+  <text key="MenuSkip">Skip</text>
+  <text key="MenuAsk">Ask during Apply</text>
+  <text key="ChoiceAsk">Apply: ask</text>
+  <text key="ChoiceInstall">Apply: install</text>
+  <text key="ChoiceSkip">Apply: skip</text>
+  <text key="ChoicePath">Apply: path</text>
+  <text key="State.ready">ready</text>
+  <text key="State.missing">missing</text>
+  <text key="State.warning">warning</text>
+  <text key="State.info">info</text>
+  <text key="State.none">not checked</text>
+  <text key="Tool.Python">Python</text>
+  <text key="Tool.Packages">Python packages</text>
+  <text key="Tool.Ffmpeg">ffmpeg</text>
+  <text key="Tool.Steamless">Steamless</text>
+  <text key="Tool.RadVideo">RAD Video Tools (credits)</text>
+  <text key="Tool.ModLoader">ModLoader</text>
+  <text key="Idle">Ready. "Check" changes nothing.</text>
+  <text key="Searching">Looking for the game (Steam, GOG) ...</text>
+  <text key="Running">running</text>
+  <text key="Finished">finished, exit code {0}</text>
+  <text key="Failed">Error: {0}</text>
+  <text key="VerdictReady">READY - ready {0}, missing {1}, warning {2}</text>
+  <text key="VerdictMissing">NOT READY: something is missing - ready {0}, missing {1}, warning {2}</text>
+  <text key="Stopped"> (stopped by the user)</text>
+  <text key="GameFound">found: {0}</text>
+  <text key="GameNone">no Steam or GOG install found - choose the folder</text>
+  <text key="GameUnconfirmed">Game folder not confirmed: the converter asks during the run.</text>
+  <text key="ApplyConfirm">Apply installs missing tools as chosen per row (winget, GitHub release, Python packages into a venv in the work folder). The game folder is not changed. Go on?</text>
+  <text key="ChoiceQuestion">{0} is missing.&#10;&#10;Yes = install, No = skip, Cancel = stop.&#10;(Choose a path before Apply with the button of the row.)</text>
+  <text key="QuestionTitle">Question of the converter</text>
+  <text key="CloseBusy">A run is still active. Close anyway? Running installs (winget, pip) are not ended.</text>
+  <text key="EngineMissing">Invoke-TruConverter.ps1 is missing next to this script: {0}</text>
+  <text key="NeedSta">Please start the window with -STA:&#10;&#10;powershell.exe -NoProfile -STA -File "{0}"</text>
+  <text key="ThemeToDark">Dark mode</text>
+  <text key="ThemeToLight">Light mode</text>
+</language>

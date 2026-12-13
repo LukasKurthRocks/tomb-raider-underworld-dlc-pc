@@ -1,0 +1,60 @@
+﻿<?xml version="1.0" encoding="utf-8"?>
+<!-- German window texts of the trudlcport converter. Keys and placeholders as in the reference TruConverter.en.xml. -->
+<language code="de" name="Deutsch">
+  <flag stripes="horizontal" colors="#000000 #DD0000 #FFCE00"/>
+  <text key="Title">trudlcport Konverter</text>
+  <text key="Subtitle">Xbox-360-DLCs für Tomb Raider: Underworld auf dem PC - prüfen und Werkzeuge einrichten (Arbeitsname)</text>
+  <text key="GameLabel">Spielordner</text>
+  <text key="GameConfirm">bestätigt</text>
+  <text key="DlcLabel">DLC-Ordner</text>
+  <text key="WorkLabel">Arbeitsordner (optional)</text>
+  <text key="Browse">Auswählen...</text>
+  <text key="ToolsHeader">Werkzeuge</text>
+  <text key="LogHeader">Protokoll</text>
+  <text key="SummaryHeader">Zusammenfassung</text>
+  <text key="ColItem">Punkt</text>
+  <text key="ColState">Status</text>
+  <text key="ColDetail">Einzelheiten</text>
+  <text key="Check">Prüfen</text>
+  <text key="Apply">Anwenden</text>
+  <text key="Close">Schließen</text>
+  <text key="ToolButton">Install / Pfad</text>
+  <text key="MenuInstall">Installieren (bei Anwenden)</text>
+  <text key="MenuPath">Pfad angeben...</text>
+  <text key="MenuSkip">Überspringen</text>
+  <text key="MenuAsk">Beim Anwenden fragen</text>
+  <text key="ChoiceAsk">Anwenden: fragen</text>
+  <text key="ChoiceInstall">Anwenden: installieren</text>
+  <text key="ChoiceSkip">Anwenden: überspringen</text>
+  <text key="ChoicePath">Anwenden: Pfad</text>
+  <text key="State.ready">bereit</text>
+  <text key="State.missing">fehlt</text>
+  <text key="State.warning">Warnung</text>
+  <text key="State.info">Info</text>
+  <text key="State.none">nicht geprüft</text>
+  <text key="Tool.Python">Python</text>
+  <text key="Tool.Packages">Python-Pakete</text>
+  <text key="Tool.Ffmpeg">ffmpeg</text>
+  <text key="Tool.Steamless">Steamless</text>
+  <text key="Tool.RadVideo">RAD Video Tools (Abspann)</text>
+  <text key="Tool.ModLoader">ModLoader</text>
+  <text key="Idle">Bereit. "Prüfen" ändert nichts.</text>
+  <text key="Searching">Suche nach dem Spiel (Steam, GOG) ...</text>
+  <text key="Running">läuft</text>
+  <text key="Finished">fertig, Exitcode {0}</text>
+  <text key="Failed">Fehler: {0}</text>
+  <text key="VerdictReady">BEREIT - bereit {0}, fehlt {1}, Warnung {2}</text>
+  <text key="VerdictMissing">NICHT BEREIT: etwas fehlt - bereit {0}, fehlt {1}, Warnung {2}</text>
+  <text key="Stopped"> (vom Nutzer gestoppt)</text>
+  <text key="GameFound">gefunden: {0}</text>
+  <text key="GameNone">kein Steam- oder GOG-Spiel gefunden - Ordner auswählen</text>
+  <text key="GameUnconfirmed">Spielordner nicht bestätigt: der Konverter fragt beim Lauf nach.</text>
+  <text key="ApplyConfirm">Anwenden installiert fehlende Werkzeuge so, wie je Zeile gewählt (winget, GitHub-Release, Python-Pakete in eine venv im Arbeitsordner). Der Spielordner wird nicht verändert. Weiter?</text>
+  <text key="ChoiceQuestion">{0} fehlt.&#10;&#10;Ja = installieren, Nein = überspringen, Abbrechen = stoppen.&#10;(Einen Pfad wählst du vor dem Anwenden mit dem Knopf der Zeile.)</text>
+  <text key="QuestionTitle">Frage des Konverters</text>
+  <text key="CloseBusy">Ein Lauf ist noch aktiv. Trotzdem schließen? Laufende Installationen (winget, pip) werden nicht beendet.</text>
+  <text key="EngineMissing">Invoke-TruConverter.ps1 fehlt neben diesem Skript: {0}</text>
+  <text key="NeedSta">Bitte das Fenster mit -STA starten:&#10;&#10;powershell.exe -NoProfile -STA -File "{0}"</text>
+  <text key="ThemeToDark">Dunkler Modus</text>
+  <text key="ThemeToLight">Heller Modus</text>
+</language>
