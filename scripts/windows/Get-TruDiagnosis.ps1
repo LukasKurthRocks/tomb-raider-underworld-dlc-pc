@@ -20,11 +20,11 @@
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File Get-TruDiagnosis.ps1
 .EXAMPLE
-    powershell -ExecutionPolicy Bypass -File Get-TruDiagnosis.ps1 -GameDir 'D:\Games\Tomb Raider Underworld' -IncludeDumps
+    powershell -ExecutionPolicy Bypass -File Get-TruDiagnosis.ps1 -GameDir '<your game folder>' -IncludeDumps
 .EXAMPLE
     powershell -ExecutionPolicy Bypass -File Get-TruDiagnosis.ps1 -EnableCrashDumps -Apply
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$GameDir = '',
     [string]$OutDir = '',
@@ -52,8 +52,8 @@ $LocalDumpsKey = 'HKLM:\SOFTWARE\Microsoft\Windows\Windows Error Reporting\Local
 # md5 of tru.exe -> what it is; more from -HashList (tab separated: md5, name), e.g. the exe hash list of the port
 $KnownExe = @{
     '817b2ddc362bb9adc85177b892589704' = 'exe chain stage 49 (mission)'
-    '31e73fc7ce89edb1233c24658ef6aa69' = 'exe chain stage 50 (continue)'
-    '6751d4f8532d387b5da06d10d5912eea' = 'exe chain stage 51 (threadcap)'
+    '31e73fc7ce89edb1233c24658ef6aa69' = 'exe chain stage 50 (continue, proposed in #114)'
+    '6751d4f8532d387b5da06d10d5912eea' = 'exe chain stage 51 (threadcap, proposed in #126)'
 }
 
 $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
@@ -74,6 +74,10 @@ function Write-Log {
 
 function Add-Line {
     param([string]$Text = '')
+    # the report is meant to be posted: no Windows user name in paths
+    if ($env:USERPROFILE) {
+        $Text = $Text.Replace($env:USERPROFILE, '%USERPROFILE%')
+    }
     $script:Report.Add($Text)
     Write-Host $Text
 }
@@ -120,59 +124,56 @@ function Format-Bytes {
     return '{0:N0} MB' -f ($Bytes / 1MB)
 }
 
-function Get-SteamLibraryFolders {
-    $SteamPath = $null
-    foreach ($Key in @('HKCU:\Software\Valve\Steam', 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam')) {
-        $Item = Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue
-        if (!$Item) {
-            continue
-        }
-        foreach ($Name in @('SteamPath', 'InstallPath')) {
-            if ($Item.PSObject.Properties[$Name] -and $Item.$Name) {
-                $SteamPath = $Item.$Name
-                break
-            }
-        }
-        if ($SteamPath) {
-            break
-        }
+function Get-RegistryValue {
+    param([string]$Key, [string]$Name)
+    $Item = Get-ItemProperty -LiteralPath $Key -ErrorAction SilentlyContinue
+    if (!$Item -or !$Item.PSObject.Properties[$Name]) {
+        return ''
     }
+    return [string]$Item.$Name
+}
+
+function Get-SteamPath {
+    $Candidates = @(
+        (Get-RegistryValue -Key 'HKCU:\Software\Valve\Steam' -Name 'SteamPath'),
+        (Get-RegistryValue -Key 'HKLM:\SOFTWARE\WOW6432Node\Valve\Steam' -Name 'InstallPath'))
+    return [string]($Candidates | Where-Object { $_ } | Select-Object -First 1)
+}
+
+function Get-SteamLibraryFolders {
+    $SteamPath = Get-SteamPath
     if (!$SteamPath) {
         return @()
     }
     $Folders = New-Object System.Collections.Generic.List[string]
     $Folders.Add(($SteamPath -replace '/', '\'))
     $Vdf = Join-Path $SteamPath 'steamapps\libraryfolders.vdf'
-    if (Test-Path -LiteralPath $Vdf) {
-        foreach ($Match in [regex]::Matches((Get-Content -LiteralPath $Vdf -Raw), '"path"\s+"([^"]+)"')) {
-            $Folders.Add(($Match.Groups[1].Value -replace '\\\\', '\'))
-        }
+    if (!(Test-Path -LiteralPath $Vdf)) {
+        return @($Folders)
+    }
+    foreach ($Match in [regex]::Matches((Get-Content -LiteralPath $Vdf -Raw), '"path"\s+"([^"]+)"')) {
+        $Folders.Add(($Match.Groups[1].Value -replace '\\\\', '\'))
     }
     return @($Folders | Select-Object -Unique)
+}
+
+function Get-GogGameFolders {
+    $Keys = @('HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games', 'HKLM:\SOFTWARE\GOG.com\Games')
+    $Games = @($Keys | ForEach-Object { Get-ChildItem -LiteralPath $_ -ErrorAction SilentlyContinue })
+    return @($Games | ForEach-Object { Get-RegistryValue -Key $_.PSPath -Name 'path' } | Where-Object { $_ })
 }
 
 function Find-GameDir {
     if ($GameDir) {
         return $GameDir
     }
-    foreach ($Library in Get-SteamLibraryFolders) {
-        $Candidate = Join-Path $Library 'steamapps\common\Tomb Raider Underworld'
-        if (Test-Path -LiteralPath (Join-Path $Candidate 'tru.exe')) {
-            return $Candidate
-        }
+    $SteamCandidates = @(Get-SteamLibraryFolders | ForEach-Object { Join-Path $_ 'steamapps\common\Tomb Raider Underworld' })
+    $Candidates = $SteamCandidates + @(Get-GogGameFolders)
+    $Found = $Candidates | Where-Object { Test-Path -LiteralPath (Join-Path $_ 'tru.exe') } | Select-Object -First 1
+    if (!$Found) {
+        return ''
     }
-    foreach ($Key in @('HKLM:\SOFTWARE\WOW6432Node\GOG.com\Games', 'HKLM:\SOFTWARE\GOG.com\Games')) {
-        foreach ($Game in @(Get-ChildItem -LiteralPath $Key -ErrorAction SilentlyContinue)) {
-            $Item = Get-ItemProperty -LiteralPath $Game.PSPath -ErrorAction SilentlyContinue
-            if (!$Item -or !$Item.PSObject.Properties['path']) {
-                continue
-            }
-            if (Test-Path -LiteralPath (Join-Path $Item.path 'tru.exe')) {
-                return $Item.path
-            }
-        }
-    }
-    return ''
+    return [string]$Found
 }
 
 function Read-HashList {
@@ -200,7 +201,7 @@ function Write-SystemSection {
     }
     $Logical = [Environment]::ProcessorCount
     if ($Logical -ge 32) {
-        Add-Warning ("$Logical logical CPUs: the original exe crashes at start with 32 or more; use exe chain stage 51 " +
+        Add-Warning ("$Logical logical CPUs: the original exe crashes at start with 32 or more; use exe chain stage 51 (#126) " +
             'or start with: start "" /affinity FFFF tru.exe')
     }
     Add-Line ('  RAM          {0}' -f (Format-Bytes ([double]$Os.TotalVisibleMemorySize * 1KB)))
@@ -221,49 +222,72 @@ function Write-GameSection {
         return
     }
     Add-Line "  folder       $Dir"
-    $Drive = Get-PSDrive -Name $Dir.Substring(0, 1) -ErrorAction SilentlyContinue
-    if ($Drive) {
-        Add-Line ('  free space   {0} on {1}:' -f (Format-Bytes $Drive.Free), $Drive.Name)
-    }
+    Write-FreeSpaceLine -Dir $Dir
     $Exe = Join-Path $Dir 'tru.exe'
     if (!(Test-Path -LiteralPath $Exe)) {
         Add-Warning 'tru.exe missing in the game folder'
         return
     }
+    Write-ExeLine -Exe $Exe
+    Write-WrapperLines -Dir $Dir
+    Write-PluginLines -Dir $Dir
+    Write-ModsLine -Dir $Dir
+}
+
+function Write-FreeSpaceLine {
+    param([string]$Dir)
+    $Drive = Get-PSDrive -Name $Dir.Substring(0, 1) -ErrorAction SilentlyContinue
+    if (!$Drive) {
+        return
+    }
+    Add-Line ('  free space   {0} on {1}:' -f (Format-Bytes $Drive.Free), $Drive.Name)
+}
+
+function Write-ExeLine {
+    param([string]$Exe)
     $Md5 = Get-Md5 $Exe
-    $What = 'unknown (not in the list; pass -HashList with the exe hash list)'
+    $What = 'unknown (not in the list; pass -HashList with the exe hash list of #119)'
     if ($KnownExe.ContainsKey($Md5)) {
         $What = $KnownExe[$Md5]
     }
     Add-Line "  tru.exe      $Md5 = $What"
-    foreach ($Name in @('d3d9.dll', 'dinput8.dll', 'binkw32.dll', 'dxgi.dll', 'd3d11.dll', 'dgVoodoo.conf', 'dxvk.conf')) {
+}
+
+function Write-WrapperLines {
+    param([string]$Dir)
+    $Names = @('d3d9.dll', 'dinput8.dll', 'binkw32.dll', 'dxgi.dll', 'd3d11.dll', 'dgVoodoo.conf', 'dxvk.conf')
+    $Present = @($Names | Where-Object { Test-Path -LiteralPath (Join-Path $Dir $_) })
+    foreach ($Name in $Present) {
         $Path = Join-Path $Dir $Name
-        if (!(Test-Path -LiteralPath $Path)) {
-            continue
-        }
         $Info = (Get-Item -LiteralPath $Path).VersionInfo
         $Label = (@($Info.ProductName, $Info.FileDescription, $Info.FileVersion) | Where-Object { $_ }) -join ' | '
         Add-Line ('  {0,-12} {1} {2}' -f $Name, (Get-Md5 $Path), $Label)
     }
-    $Plugins = @(Get-ChildItem -LiteralPath $Dir -Filter '*.asi' -File -ErrorAction SilentlyContinue)
-    $Plugins += @(Get-ChildItem -LiteralPath (Join-Path $Dir 'scripts') -Filter '*.asi' -File -ErrorAction SilentlyContinue)
-    $Shown = 0
-    foreach ($Plugin in $Plugins) {
-        if (Test-Excluded $Plugin.Name) {
-            continue
-        }
-        Add-Line ('  plugin       {0,-28} {1} {2}' -f $Plugin.Name, (Get-Md5 $Plugin.FullName), $Plugin.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
-        $Shown++
-    }
-    if ($Shown -eq 0) {
+}
+
+function Write-PluginLines {
+    param([string]$Dir)
+    $Folders = @($Dir, (Join-Path $Dir 'scripts'))
+    $Plugins = @($Folders | ForEach-Object { Get-ChildItem -LiteralPath $_ -Filter '*.asi' -File -ErrorAction SilentlyContinue } |
+            Where-Object { !(Test-Excluded $_.Name) })
+    if ($Plugins.Count -eq 0) {
         Add-Line '  plugin       none (.asi in the game folder or scripts\)'
+        return
     }
+    foreach ($Plugin in $Plugins) {
+        Add-Line ('  plugin       {0,-28} {1} {2}' -f $Plugin.Name, (Get-Md5 $Plugin.FullName), $Plugin.LastWriteTime.ToString('yyyy-MM-dd HH:mm'))
+    }
+}
+
+function Write-ModsLine {
+    param([string]$Dir)
     $Mods = Join-Path $Dir 'mods'
-    if (Test-Path -LiteralPath $Mods) {
-        $Files = @(Get-ChildItem -LiteralPath $Mods -Recurse -File -ErrorAction SilentlyContinue)
-        $Size = ($Files | Measure-Object -Property Length -Sum).Sum
-        Add-Line ('  mods\        {0} files, {1}' -f $Files.Count, (Format-Bytes ([double]$Size)))
+    if (!(Test-Path -LiteralPath $Mods)) {
+        return
     }
+    $Files = @(Get-ChildItem -LiteralPath $Mods -Recurse -File -ErrorAction SilentlyContinue)
+    $Size = ($Files | Measure-Object -Property Length -Sum).Sum
+    Add-Line ('  mods\        {0} files, {1}' -f $Files.Count, (Format-Bytes ([double]$Size)))
 }
 
 function Write-SavesSection {
@@ -275,49 +299,83 @@ function Write-SavesSection {
     Add-Line "  folder       $Dir"
     # names, sizes and dates only: never open the files (cloud placeholders would be downloaded)
     foreach ($File in @(Get-ChildItem -LiteralPath $Dir -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)) {
-        $Cloud = ''
-        # Offline (0x1000) or RecallOnDataAccess (0x400000, OneDrive files on demand)
-        if (([int]$File.Attributes -band 0x401000) -ne 0) {
-            $Cloud = '  (cloud placeholder, not on this PC)'
-        }
-        Add-Line ('  {0,-28} {1,10:N0} B  {2}{3}' -f $File.Name, $File.Length, $File.LastWriteTime.ToString('yyyy-MM-dd HH:mm'), $Cloud)
+        Add-Line ('  {0,-28} {1,10:N0} B  {2}{3}' -f $File.Name, $File.Length, $File.LastWriteTime.ToString('yyyy-MM-dd HH:mm'), (Get-CloudNote $File))
     }
 }
 
+function Get-CloudNote {
+    param([System.IO.FileInfo]$File)
+    # Offline (0x1000) or RecallOnDataAccess (0x400000, OneDrive files on demand)
+    if (([int]$File.Attributes -band 0x401000) -eq 0) {
+        return ''
+    }
+    return '  (cloud placeholder, not on this PC)'
+}
+
 function Write-CrashSection {
+    $Since = (Get-Date).AddDays(-$Days)
+    Write-DumpLines
+    Write-FullDumpLine
+    Write-AppEventLines -Since $Since
+    Write-DriverResetLines -Since $Since
+}
+
+function Write-DumpLines {
     $DumpDir = Join-Path $env:LOCALAPPDATA 'CrashDumps'
     $Dumps = @(Get-ChildItem -LiteralPath $DumpDir -Filter 'tru.exe*.dmp' -File -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
     Add-Line ('  crash dumps  {0} in {1}' -f $Dumps.Count, $DumpDir)
     foreach ($Dump in ($Dumps | Select-Object -First $DumpCount)) {
         Add-Line ('    {0}  {1}  {2}' -f $Dump.LastWriteTime.ToString('yyyy-MM-dd HH:mm'), (Format-Bytes $Dump.Length), $Dump.Name)
-        if ($IncludeDumps) {
-            Copy-Item -LiteralPath $Dump.FullName -Destination (Join-Path $OutDir $Dump.Name)
-        }
+        Copy-DumpToReport -Dump $Dump
     }
+}
+
+function Copy-DumpToReport {
+    param([System.IO.FileInfo]$Dump)
+    if (!$IncludeDumps) {
+        return
+    }
+    Copy-Item -LiteralPath $Dump.FullName -Destination (Join-Path $OutDir $Dump.Name)
+}
+
+function Write-FullDumpLine {
     $Local = Get-ItemProperty -LiteralPath $LocalDumpsKey -ErrorAction SilentlyContinue
-    if ($Local) {
-        Add-Line ('  full dumps   on for tru.exe (DumpType {0})' -f $Local.DumpType)
-    } else {
+    if (!$Local) {
         Add-Line '  full dumps   off (Windows keeps only small reports; -EnableCrashDumps -Apply turns them on)'
+        return
     }
-    $Since = (Get-Date).AddDays(-$Days)
-    $AppEvents = @(Get-WinEvent -FilterHashtable @{ LogName = 'Application'; Id = 1000, 1002; StartTime = $Since } -ErrorAction SilentlyContinue |
-            Where-Object { $_.Message -match 'tru\.exe' })
+    Add-Line ('  full dumps   on for tru.exe (DumpType {0})' -f $Local.DumpType)
+}
+
+function Get-EventFault {
+    param([System.Diagnostics.Eventing.Reader.EventRecord]$LogEvent)
+    $Fault = ''
+    if ($LogEvent.Message -match '(?m)(Faulting module name|Name des fehlerhaften Moduls):\s*([^,\r\n]+)') {
+        $Fault = ' module ' + $Matches[2].Trim()
+    }
+    if ($LogEvent.Message -match '(?m)(Exception code|Ausnahmecode):\s*(0x[0-9a-fA-F]+)') {
+        $Fault += ' code ' + $Matches[2]
+    }
+    return $Fault
+}
+
+function Write-AppEventLines {
+    param([datetime]$Since)
+    $Filter = @{ LogName = 'Application'; Id = 1000, 1002; StartTime = $Since }
+    $AppEvents = @(Get-WinEvent -FilterHashtable $Filter -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'tru\.exe' })
     Add-Line ('  tru.exe events (application error 1000 / hang 1002) in {0} days: {1}' -f $Days, $AppEvents.Count)
-    foreach ($Event in ($AppEvents | Select-Object -First 10)) {
-        $Module = ''
-        if ($Event.Message -match '(?m)(Faulting module name|Name des fehlerhaften Moduls):\s*([^,\r\n]+)') {
-            $Module = ' module ' + $Matches[2].Trim()
-        }
-        if ($Event.Message -match '(?m)(Exception code|Ausnahmecode):\s*(0x[0-9a-fA-F]+)') {
-            $Module += ' code ' + $Matches[2]
-        }
-        Add-Line ('    {0}  id {1}{2}' -f $Event.TimeCreated.ToString('yyyy-MM-dd HH:mm'), $Event.Id, $Module)
+    foreach ($LogEvent in ($AppEvents | Select-Object -First 10)) {
+        Add-Line ('    {0}  id {1}{2}' -f $LogEvent.TimeCreated.ToString('yyyy-MM-dd HH:mm'), $LogEvent.Id, (Get-EventFault $LogEvent))
     }
-    $DriverResets = @(Get-WinEvent -FilterHashtable @{ LogName = 'System'; Id = 4101; StartTime = $Since } -ErrorAction SilentlyContinue)
+}
+
+function Write-DriverResetLines {
+    param([datetime]$Since)
+    $Filter = @{ LogName = 'System'; Id = 4101; StartTime = $Since }
+    $DriverResets = @(Get-WinEvent -FilterHashtable $Filter -ErrorAction SilentlyContinue)
     Add-Line ('  display driver resets (event 4101) in {0} days: {1}' -f $Days, $DriverResets.Count)
-    foreach ($Event in ($DriverResets | Select-Object -First 5)) {
-        Add-Line ('    {0}' -f $Event.TimeCreated.ToString('yyyy-MM-dd HH:mm'))
+    foreach ($LogEvent in ($DriverResets | Select-Object -First 5)) {
+        Add-Line ('    {0}' -f $LogEvent.TimeCreated.ToString('yyyy-MM-dd HH:mm'))
     }
 }
 
@@ -343,44 +401,52 @@ function Invoke-FfmpegQuiet {
     return $ExitCode
 }
 
-function Write-FpsSection {
-    # bonus: the real frame rate from a short window capture (same method as tools/win_diag/fps_check.py)
+function Get-FpsBlocker {
     if ($SkipFps) {
-        Add-Line '  skipped (-SkipFps)'
-        return
+        return 'skipped (-SkipFps)'
     }
     if (!(Get-Process -Name 'tru' -ErrorAction SilentlyContinue)) {
-        Add-Line '  game not running - start it, load a level and run this again for a frame rate measurement'
-        return
+        return 'game not running - start it, load a level and run this again for a frame rate measurement'
     }
-    $Command = Get-Command 'ffmpeg' -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
-    if (!$Command) {
-        Add-Line '  ffmpeg not found (on PATH) - no frame rate measurement'
-        return
+    if (!(Get-Command 'ffmpeg' -CommandType Application -ErrorAction SilentlyContinue)) {
+        return 'ffmpeg not found (on PATH) - no frame rate measurement'
     }
-    Write-Host ("  recording the game window for $FpsSeconds s: switch to the game now and move the camera the whole time")
-    Start-Sleep -Seconds 5
+    return ''
+}
+
+function Measure-FrameCounts {
+    # gdigrab records the game window; mpdecimate drops every image equal to the one before, so what is left are the
+    # frames the game really showed
+    $Ffmpeg = (Get-Command 'ffmpeg' -CommandType Application | Select-Object -First 1).Source
     $Video = Join-Path $OutDir 'fps_check.mp4'
     $ProgressRecord = Join-Path $OutDir 'fps_check.record.txt'
     $ProgressCount = Join-Path $OutDir 'fps_check.count.txt'
-    $RecordExit = Invoke-FfmpegQuiet -Ffmpeg $Command.Source -Arguments @('-hide_banner', '-nostats', '-loglevel', 'error', '-y',
-        '-progress', $ProgressRecord, '-f', 'gdigrab', '-framerate', '60', '-t', "$FpsSeconds", '-i', 'title=Tomb Raider: Underworld',
+    $RecordExit = Invoke-FfmpegQuiet -Ffmpeg $Ffmpeg -Arguments @('-hide_banner', '-nostats', '-loglevel', 'error', '-y',
+        '-progress', $ProgressRecord, '-f', 'gdigrab', '-framerate', '60', '-t', [string]$FpsSeconds, '-i', 'title=Tomb Raider: Underworld',
         '-c:v', 'libx264', '-preset', 'ultrafast', '-crf', '12', '-pix_fmt', 'yuv420p', $Video)
-    if ($RecordExit -ne 0) {
-        Add-Line "  recording failed (ffmpeg exit $RecordExit, see the log)"
-        return
+    $CountExit = 1
+    if ($RecordExit -eq 0) {
+        $CountExit = Invoke-FfmpegQuiet -Ffmpeg $Ffmpeg -Arguments @('-hide_banner', '-nostats', '-loglevel', 'error', '-y',
+            '-progress', $ProgressCount, '-i', $Video, '-vf', 'mpdecimate', '-fps_mode', 'vfr', '-f', 'null', 'NUL')
     }
-    $CountExit = Invoke-FfmpegQuiet -Ffmpeg $Command.Source -Arguments @('-hide_banner', '-nostats', '-loglevel', 'error', '-y',
-        '-progress', $ProgressCount, '-i', $Video, '-vf', 'mpdecimate', '-fps_mode', 'vfr', '-f', 'null', 'NUL')
-    $Captured = Get-LastFrameCount -ProgressFile $ProgressRecord
-    $Distinct = Get-LastFrameCount -ProgressFile $ProgressCount
+    $Result = [pscustomobject]@{
+        RecordExit = $RecordExit
+        CountExit  = $CountExit
+        Captured   = Get-LastFrameCount -ProgressFile $ProgressRecord
+        Distinct   = Get-LastFrameCount -ProgressFile $ProgressCount
+    }
     Remove-Item -LiteralPath $Video, $ProgressRecord, $ProgressCount -ErrorAction SilentlyContinue
-    if ($CountExit -ne 0 -or $Captured -eq 0) {
-        Add-Line "  counting failed (ffmpeg exit $CountExit, captured $Captured)"
+    return $Result
+}
+
+function Write-FpsResult {
+    param([pscustomobject]$Counts)
+    if ($Counts.RecordExit -ne 0 -or $Counts.CountExit -ne 0 -or $Counts.Captured -eq 0) {
+        Add-Line ('  measurement failed (ffmpeg exit {0} / {1}, captured {2}; see the log)' -f $Counts.RecordExit, $Counts.CountExit, $Counts.Captured)
         return
     }
-    $CapturedPerSecond = $Captured / [double]$FpsSeconds
-    $DistinctPerSecond = $Distinct / [double]$FpsSeconds
+    $CapturedPerSecond = $Counts.Captured / [double]$FpsSeconds
+    $DistinctPerSecond = $Counts.Distinct / [double]$FpsSeconds
     Add-Line ('  captured     {0:N1} images per second (the limit of this measurement)' -f $CapturedPerSecond)
     Add-Line ('  distinct     {0:N1} per second = frames the game really showed' -f $DistinctPerSecond)
     if ($DistinctPerSecond / $CapturedPerSecond -ge 0.9) {
@@ -391,17 +457,47 @@ function Write-FpsSection {
     }
 }
 
+function Write-FpsSection {
+    $Blocker = Get-FpsBlocker
+    if ($Blocker) {
+        Add-Line ('  ' + $Blocker)
+        return
+    }
+    Write-Host ('  recording the game window for {0} s: switch to the game now and move the camera the whole time' -f $FpsSeconds)
+    Start-Sleep -Seconds 5
+    Write-FpsResult -Counts (Measure-FrameCounts)
+}
+
 function Test-Administrator {
     $Principal = New-Object Security.Principal.WindowsPrincipal ([Security.Principal.WindowsIdentity]::GetCurrent())
     return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
-function Set-CrashDumpSetting {
-    $Action = 'remove the key'
-    if ($EnableCrashDumps) {
-        $Action = 'DumpType 2, DumpCount 5, DumpFolder %LOCALAPPDATA%\CrashDumps'
+function Get-CrashDumpAction {
+    if ($DisableCrashDumps) {
+        return 'remove the key'
     }
-    Write-Host "Change: $LocalDumpsKey -> $Action"
+    return 'DumpType 2, DumpCount 5, DumpFolder %LOCALAPPDATA%\CrashDumps'
+}
+
+function Enable-CrashDump {
+    $null = New-Item -Path $LocalDumpsKey -Force
+    $null = New-ItemProperty -LiteralPath $LocalDumpsKey -Name DumpType -PropertyType DWord -Value 2 -Force
+    $null = New-ItemProperty -LiteralPath $LocalDumpsKey -Name DumpCount -PropertyType DWord -Value 5 -Force
+    $null = New-ItemProperty -LiteralPath $LocalDumpsKey -Name DumpFolder -PropertyType ExpandString -Value '%LOCALAPPDATA%\CrashDumps' -Force
+    Write-Log 'LocalDumps key for tru.exe written (DumpType 2)'
+    Write-Host 'Done: the next crash of tru.exe writes a full dump. Undo with -DisableCrashDumps -Apply.'
+}
+
+function Disable-CrashDump {
+    Remove-Item -LiteralPath $LocalDumpsKey -ErrorAction SilentlyContinue
+    Write-Log 'LocalDumps key for tru.exe removed'
+    Write-Host 'Done: full dumps for tru.exe are off.'
+}
+
+function Set-CrashDumpSetting {
+    $Action = Get-CrashDumpAction
+    Write-Host ('Change: {0} -> {1}' -f $LocalDumpsKey, $Action)
     if (!$Apply) {
         Write-Host 'Dry run: nothing changed. Add -Apply in an administrator PowerShell.'
         return 0
@@ -410,18 +506,14 @@ function Set-CrashDumpSetting {
         Write-Host 'Needs an administrator PowerShell (HKLM). Nothing changed.'
         return 1
     }
-    if ($DisableCrashDumps) {
-        Remove-Item -LiteralPath $LocalDumpsKey -ErrorAction SilentlyContinue
-        Write-Log 'LocalDumps key for tru.exe removed'
-        Write-Host 'Done: full dumps for tru.exe are off.'
+    if (!$PSCmdlet.ShouldProcess($LocalDumpsKey, $Action)) {
         return 0
     }
-    $null = New-Item -Path $LocalDumpsKey -Force
-    New-ItemProperty -LiteralPath $LocalDumpsKey -Name DumpType -PropertyType DWord -Value 2 -Force | Out-Null
-    New-ItemProperty -LiteralPath $LocalDumpsKey -Name DumpCount -PropertyType DWord -Value 5 -Force | Out-Null
-    New-ItemProperty -LiteralPath $LocalDumpsKey -Name DumpFolder -PropertyType ExpandString -Value '%LOCALAPPDATA%\CrashDumps' -Force | Out-Null
-    Write-Log 'LocalDumps key for tru.exe written (DumpType 2)'
-    Write-Host 'Done: the next crash of tru.exe writes a full dump. Undo with -DisableCrashDumps -Apply.'
+    if ($DisableCrashDumps) {
+        Disable-CrashDump
+        return 0
+    }
+    Enable-CrashDump
     return 0
 }
 
