@@ -708,6 +708,9 @@ function Copy-TruChainFile {
     param([string[]]$Arguments)
     if ($Arguments.Count -ne 2) { return [pscustomobject]@{ ExitCode = 1; Why = 'CopyFile needs two arguments: source, target' } }
     if (!(Test-Path -LiteralPath $Arguments[0] -PathType Leaf)) { return [pscustomobject]@{ ExitCode = 1; Why = ('not found: ' + $Arguments[0]) } }
+    # the rule above, enforced (KON5): only Install writes into the game folder
+    $WorkRoot = [IO.Path]::GetFullPath($Script:WorkDir).TrimEnd('\') + '\'
+    if (!([IO.Path]::GetFullPath($Arguments[1]).StartsWith($WorkRoot, [StringComparison]::OrdinalIgnoreCase))) { return [pscustomobject]@{ ExitCode = 1; Why = ('CopyFile writes only below the work folder {0}, not {1}' -f $WorkRoot, $Arguments[1]) } }
     New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Arguments[1]) | Out-Null
     Copy-Item -LiteralPath $Arguments[0] -Destination $Arguments[1] -Force
     (Get-Item -LiteralPath $Arguments[1]).LastWriteTime = Get-Date
@@ -816,6 +819,7 @@ function Install-TruDeliveries {
     if ($Refusal) { return [pscustomobject]@{ ExitCode = 1; Why = $Refusal } }
     $Question = 'Install {0} file(s) into the game folder {1} ({2})? Every replaced file is kept with a time suffix; -Restore undoes it.' -f $Deliveries.Count, $Game, (@($Deliveries | ForEach-Object { $_.To }) -join ', ')
     if (!(Confirm-TruChoice -Question $Question -DefaultYes $false -AllowAutoYes $true -MockKey 'install')) { return [pscustomobject]@{ ExitCode = 1; Why = 'not confirmed: the game folder was not changed' } }
+    if (!(Confirm-TruShouldProcess -Target $Game -Action ('install {0} file(s)' -f $Deliveries.Count))) { return [pscustomobject]@{ ExitCode = 1; Why = '-WhatIf: the game folder was not changed' } }
     $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
     $Record = New-TruInstallRecord -Stamp $Stamp
     Install-TruModsDeliveries -Game $Game -Deliveries @($Deliveries | Where-Object { $_.To -like 'mods\*' }) -Record $Record -Stamp $Stamp
@@ -832,6 +836,9 @@ function Get-TruInstallRefusal {
     # reasons not to touch the game folder at all
     param([string]$Game)
     if (!$Game -or !(Test-Path -LiteralPath (Join-Path $Game 'tru.exe') -PathType Leaf)) { return ('not a game folder (no tru.exe): {0}' -f $Game) }
+    # test mode (-TestMock): only test game folders (engine, Get-TruTestWriteRefusal)
+    $TestRefusal = Get-TruTestWriteRefusal -Path $Game
+    if ($TestRefusal) { return $TestRefusal }
     $Running = @(Get-Process -Name 'tru' -ErrorAction SilentlyContinue)
     if ($Running.Count) { return ('the game is running (tru.exe, PID {0}): close it first; the converter ends no process' -f (@($Running | ForEach-Object { $_.Id }) -join ', ')) }
     return ''
@@ -985,6 +992,7 @@ function Restore-TruInstall {
     $Refusal = Get-TruInstallRefusal -Game $Game
     if ($Refusal) { return [pscustomobject]@{ ExitCode = 1; Why = $Refusal } }
     if (!(Confirm-TruChoice -Question ('Restore the game folder {0} to the state before the install of {1}?' -f $Game, $Record.time) -DefaultYes $false -AllowAutoYes $true -MockKey 'restore')) { return [pscustomobject]@{ ExitCode = 1; Why = 'not confirmed: nothing was changed' } }
+    if (!(Confirm-TruShouldProcess -Target $Game -Action ('restore the state before the install of {0}' -f $Record.time))) { return [pscustomobject]@{ ExitCode = 1; Why = '-WhatIf: nothing was changed' } }
     $Stamp = Get-Date -Format 'yyyyMMdd_HHmmss'
     Restore-TruMods -Game $Game -Record $Record -Stamp $Stamp
     Restore-TruExe -Game $Game -Record $Record -Stamp $Stamp

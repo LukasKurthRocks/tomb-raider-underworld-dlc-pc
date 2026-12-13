@@ -10,6 +10,10 @@
     the search for the game at start) runs in its own background runspace, so the window never blocks; the engine
     hands log lines, rows and progress through a queue that a timer of the window reads.
 
+    Troubleshooting: the button runs the engine with -Diagnose (Get-TruDiagnosis.ps1, read only) in the background;
+    while the game runs it asks to move the camera (frame rate measurement); afterwards the summary shows the report
+    and zip paths and the button "Open folder" opens the report folder.
+
     Check changes nothing (like the terminal without -Apply). Apply installs missing tools after a confirmation, as
     chosen per tool row with the button "Install / Path" (install, use a path, skip, or ask during the run), runs the
     build steps in the work folder and writes into the game folder only after one more question (every replaced file
@@ -20,6 +24,12 @@
     Build steps: the list "Build steps" shows the steps of converter\steps.psd1 (the same file and reader as the
     engine, converter\TruConverterChain.ps1) with their state; a step's window text is the key Step.<id> of the
     language files, else the English title of the step file.
+
+    Extras: the group "Extras" lists the manifests extras\<id>\extra.json (the same reader as the engine,
+    converter\TruConverterExtras.ps1): one switch per extra with name, version, category, default and a status dot; the
+    tooltip shows what the manifest says was tested, the source and the files. The buttons run the engine with
+    -CheckExtras (the upstream gate tools/extras_check.py on the installed tru.exe), -Extras <chosen> -Install /
+    -Verify / -Restore - the same functions as the terminal. Install and remove ask again in the engine.
 
     Languages: every window text comes from lang\TruConverter.<code>.xml. The file marked reference="true" (English)
     is complete and decides which keys exist; a key missing in another language shows the reference text and writes
@@ -48,6 +58,8 @@
     Folder of the language files; default: lang next to this script (tests use other folders).
 .PARAMETER StepsFile
     The step file (default: converter\steps.psd1 next to this script); handed to the engine.
+.PARAMETER ExtrasDir
+    The extras folder (extras\<id>\extra.json); default: extras\ of the repository; handed to the engine.
 .PARAMETER AutoCheck
     Start "Check" when the window opens.
 .PARAMETER CheckLanguages
@@ -67,11 +79,15 @@
     Tests only: PNG path. The window is built but never shown (no window on the screen, no engine run): fields, tool
     rows and the build step list are laid out at 1100 x 980 and saved as an image, then the script ends.
 .PARAMETER TestState
-    Tests only, with -TestRender: a state.json of the engine; its build steps (chain.steps) fill the step list.
+    Tests only, with -TestRender: a state.json of the engine; its build steps (chain.steps) fill the step list, its
+    extras results (extras) the extras list.
 .PARAMETER Trace
     PowerShell line trace (Set-PSDebug -Trace 1) for the window and the engine.
 .PARAMETER NoWindow
     Only define functions and texts, no window (for tests).
+.PARAMETER WhatIf
+    Every run of the engine from this window only plans: nothing is installed, built or written into the game folder
+    (the engine's -WhatIf). The window log is written.
 
 .EXAMPLE
     powershell.exe -NoProfile -STA -File .\Show-TruConverter.ps1
@@ -80,7 +96,7 @@
 .EXAMPLE
     powershell.exe -NoProfile -File .\Show-TruConverter.ps1 -CheckLanguages
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$GameDir,
     [string]$DlcDir,
@@ -89,6 +105,7 @@ param(
     [ValidateSet('system', 'light', 'dark')][string]$Theme = 'system',
     [string]$LangDir,
     [string]$StepsFile,
+    [string]$ExtrasDir,
     [switch]$AutoCheck,
     [switch]$CheckLanguages,
     [string]$TestSnapshot,
@@ -109,6 +126,8 @@ $GuiScriptPath = $PSCommandPath
 $EnginePath = Join-Path $GuiDir 'Invoke-TruConverter.ps1'
 $ChainScriptPath = Join-Path $GuiDir 'converter\TruConverterChain.ps1'
 $StepsPath = if ($StepsFile) { [IO.Path]::GetFullPath($StepsFile) } else { Join-Path $GuiDir 'converter\steps.psd1' }
+$ExtrasScriptPath = Join-Path $GuiDir 'converter\TruConverterExtras.ps1'
+$ExtrasPath = if ($ExtrasDir) { [IO.Path]::GetFullPath($ExtrasDir) } else { Join-Path (Split-Path -Parent (Split-Path -Parent $GuiDir)) 'extras' }
 $LanguageFolder = if ($LangDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LangDir) } else { Join-Path $GuiDir 'lang' }
 $LanguageFilter = 'TruConverter.*.xml'
 $Script:GuiLogFile = $null
@@ -138,8 +157,20 @@ $ToolExeNames = @{ Python = 'python.exe'; Packages = 'python.exe'; Ffmpeg = 'ffm
 $GuiStates = @('ready', 'missing', 'warning', 'info', 'none')
 # states of a build step (engine: Set-TruChainResult) -> text key Chain.<state> and status colour
 $ChainStates = @{ pending = 'Gray'; running = 'DarkGreen'; done = 'Green'; failed = 'Red'; blocked = 'Red'; skipped = 'Gray'; planned = 'Gray'; todo = 'Yellow' }
+# states of an extra (engine: Set-TruExtraResult, Write-TruExtraBlock) -> text key ExtraState.<state>; categories of
+# the upstream manifests -> ExtraCategory.<category>
+$ExtraStates = @('none', 'released', 'blocked', 'unchecked', 'installed', 'notinstalled', 'removed', 'ok', 'changed', 'planned', 'todo', 'refused', 'broken')
+$ExtraCategories = @('parity', 'qol', 'cheat', 'enhancement')
+$Script:ExtraRows = [ordered]@{}
+$Script:ExtrasRead = $null
+$Script:CheatHeader = $null
+$Script:RunMode = ''
+$Script:DiagnosisReport = ''
+$Script:DiagnosisFolder = ''
 # the chain reader (functions only), shared with the engine: the step list comes from the same file and reader
 . $ChainScriptPath
+# the extras reader (functions only), shared with the engine: the extras list comes from the same manifests and reader
+. $ExtrasScriptPath
 
 # ---- colours (light / dark) -----------------------------------------------------------------------------------------
 # brushes of the window (DynamicResource keys in the XAML); the XAML holds the light values as a start
@@ -169,7 +200,8 @@ $StatusColors = @{
 function Write-GuiLog {
     param([string]$Message, [ValidateSet('INFO', 'VERBOSE', 'DEBUG', 'WARN', 'ERROR')][string]$Level = 'INFO')
     $Line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $Level, $Message
-    if ($Script:GuiLogFile) { Add-Content -LiteralPath $Script:GuiLogFile -Value $Line -Encoding UTF8 }
+    # -WhatIf:$false: the window log is written also with -WhatIf
+    if ($Script:GuiLogFile) { Add-Content -LiteralPath $Script:GuiLogFile -Value $Line -Encoding UTF8 -WhatIf:$false }
     switch ($Level) {
         'VERBOSE' { Write-Verbose $Message }
         'DEBUG' { Write-Debug $Message }
@@ -186,7 +218,7 @@ function Resolve-GuiWorkDir {
 
 function Open-GuiLog {
     $LogDir = Join-Path (Resolve-GuiWorkDir) 'logs'
-    New-Item -ItemType Directory -Force -Path $LogDir | Out-Null
+    New-Item -ItemType Directory -Force -Path $LogDir -WhatIf:$false | Out-Null
     $Script:GuiLogFile = Join-Path $LogDir ('Show-TruConverter_{0}.log' -f (Get-Date -Format 'yyyyMMdd_HHmmss'))
     Write-GuiLog ('window started: PowerShell {0}, {1}, engine {2}, languages {3}' -f $PSVersionTable.PSVersion, [System.Threading.Thread]::CurrentThread.GetApartmentState(), $EnginePath, $LanguageFolder)
 }
@@ -370,6 +402,8 @@ function Get-GuiCodeKeys {
     $Keys += @($ToolKeys | ForEach-Object { 'Tool.' + $_ })
     $Keys += @($ChainStates.Keys | ForEach-Object { 'Chain.' + $_ })
     $Keys += @(Get-GuiStepIds | ForEach-Object { 'Step.' + $_ })
+    $Keys += @($ExtraStates | ForEach-Object { 'ExtraState.' + $_ })
+    $Keys += @($ExtraCategories | ForEach-Object { 'ExtraCategory.' + $_ })
     return @($Keys | Sort-Object -Unique)
 }
 
@@ -714,6 +748,8 @@ $XamlText = @'
         <Button x:Name="RestoreButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
         <Button x:Name="VerifyButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
         <Button x:Name="CheckButton" DockPanel.Dock="Right" Style="{StaticResource Action}" IsDefault="True"/>
+        <Button x:Name="DiagnoseButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
+        <Button x:Name="DiagnoseOpenButton" DockPanel.Dock="Right" Style="{StaticResource Action}" Visibility="Collapsed"/>
         <TextBlock x:Name="VerdictText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
       </DockPanel>
 
@@ -722,7 +758,7 @@ $XamlText = @'
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
-          <RowDefinition Height="240"/>
+          <RowDefinition Height="270"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -814,23 +850,44 @@ $XamlText = @'
           <TextBlock x:Name="ProgressText" Foreground="{DynamicResource DetailText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
 
-        <GroupBox x:Name="StepsGroup" Grid.Row="3" Margin="0,10,0,0" Padding="4">
-          <ListView x:Name="StepList" FontSize="12">
-            <ListView.ItemContainerStyle>
-              <Style TargetType="ListViewItem">
-                <Setter Property="Foreground" Value="{Binding Brush}"/>
-                <Setter Property="ToolTip" Value="{Binding Detail}"/>
-              </Style>
-            </ListView.ItemContainerStyle>
-            <ListView.View>
-              <GridView>
-                <GridViewColumn Width="330" DisplayMemberBinding="{Binding Name}"/>
-                <GridViewColumn Width="110" DisplayMemberBinding="{Binding StateText}"/>
-                <GridViewColumn Width="900" DisplayMemberBinding="{Binding Detail}"/>
-              </GridView>
-            </ListView.View>
-          </ListView>
-        </GroupBox>
+        <Grid Grid.Row="3" Margin="0,10,0,0">
+          <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="5*"/>
+            <ColumnDefinition Width="4*"/>
+          </Grid.ColumnDefinitions>
+          <GroupBox x:Name="StepsGroup" Grid.Column="0" Margin="0,0,6,0" Padding="4">
+            <ListView x:Name="StepList" FontSize="12">
+              <ListView.ItemContainerStyle>
+                <Style TargetType="ListViewItem">
+                  <Setter Property="Foreground" Value="{Binding Brush}"/>
+                  <Setter Property="ToolTip" Value="{Binding Detail}"/>
+                </Style>
+              </ListView.ItemContainerStyle>
+              <ListView.View>
+                <GridView>
+                  <GridViewColumn Width="290" DisplayMemberBinding="{Binding Name}"/>
+                  <GridViewColumn Width="110" DisplayMemberBinding="{Binding StateText}"/>
+                  <GridViewColumn Width="900" DisplayMemberBinding="{Binding Detail}"/>
+                </GridView>
+              </ListView.View>
+            </ListView>
+          </GroupBox>
+          <!-- one row per extra (built in code from the manifests): switch, dot, category, default, state -->
+          <GroupBox x:Name="ExtrasGroup" Grid.Column="1" Margin="6,0,0,0" Padding="6">
+            <DockPanel>
+              <TextBlock x:Name="ExtrasHint" DockPanel.Dock="Top" Foreground="{DynamicResource SubText}" TextWrapping="Wrap" Margin="0,0,0,4" FontSize="12"/>
+              <WrapPanel DockPanel.Dock="Bottom" Margin="0,4,0,0">
+                <Button x:Name="ExtrasCheckButton" Style="{StaticResource Small}"/>
+                <Button x:Name="ExtrasInstallButton" Style="{StaticResource Small}"/>
+                <Button x:Name="ExtrasVerifyButton" Style="{StaticResource Small}"/>
+                <Button x:Name="ExtrasRemoveButton" Style="{StaticResource Small}"/>
+              </WrapPanel>
+              <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel x:Name="ExtrasPanel"/>
+              </ScrollViewer>
+            </DockPanel>
+          </GroupBox>
+        </Grid>
 
         <Grid Grid.Row="4" Margin="0,10,0,0">
           <Grid.ColumnDefinitions>
@@ -959,6 +1016,7 @@ function Update-GuiStatusBrushes {
     $Script:Controls.SummaryList.Items.Refresh()
     foreach ($Row in $Script:StepRows) { $Row.Brush = (Get-GuiBrush $ChainStates[$Row.State]).PSObject.BaseObject }
     $Script:Controls.StepList.Items.Refresh()
+    foreach ($Id in @($Script:ExtraRows.Keys)) { Update-GuiExtraRow -Id $Id }
     $Verdict = $Script:BoundTexts['VerdictText']
     if ($Verdict -and $Verdict.Color) { $Script:Controls.VerdictText.Foreground = Get-GuiBrush $Verdict.Color }
 }
@@ -1074,6 +1132,16 @@ function Set-GuiLanguage {
     $Controls.RestoreButton.Content = Get-GuiText 'Restore'
     $Controls.ApplyButton.Content = Get-GuiText 'Apply'
     $Controls.CloseButton.Content = Get-GuiText 'Close'
+    $Controls.DiagnoseButton.Content = Get-GuiText 'Diagnose'
+    $Controls.DiagnoseButton.ToolTip = Get-GuiText 'DiagnoseTip'
+    $Controls.DiagnoseOpenButton.Content = Get-GuiText 'DiagnoseOpen'
+    $Controls.ExtrasGroup.Header = Get-GuiText 'ExtrasHeader'
+    $Controls.ExtrasCheckButton.Content = Get-GuiText 'ExtrasCheck'
+    $Controls.ExtrasInstallButton.Content = Get-GuiText 'ExtrasInstall'
+    $Controls.ExtrasVerifyButton.Content = Get-GuiText 'ExtrasVerify'
+    $Controls.ExtrasRemoveButton.Content = Get-GuiText 'ExtrasRemove'
+    foreach ($Id in @($Script:ExtraRows.Keys)) { Update-GuiExtraRow -Id $Id }
+    if ($Script:CheatHeader) { $Script:CheatHeader.Text = Get-GuiText 'ExtrasCheatHeader' }
     foreach ($Key in $ToolKeys) { Update-GuiToolLabels -Key $Key }
     foreach ($Row in $Script:SummaryRows) { $Row.StateText = Get-GuiText ('State.' + $Row.State) }
     $Controls.SummaryList.Items.Refresh()
@@ -1311,6 +1379,189 @@ function Reset-GuiSteps {
     }
 }
 
+# ---- extras list ----------------------------------------------------------------------------------------------------
+function Initialize-GuiExtras {
+    # at start: the manifests of the extras folder (the same reader as the engine), one row each, nothing checked yet
+    $Read = Read-TruExtras -Folder $ExtrasPath
+    $Script:ExtrasRead = $Read
+    $Script:Controls.ExtrasPanel.Children.Clear()
+    $Script:ExtraRows = [ordered]@{}
+    $Script:CheatHeader = $null
+    foreach ($Extra in @($Read.Extras | Where-Object { !$_.IsCheat })) { Add-GuiExtraRow -Extra $Extra }
+    Add-GuiCheatRows -Cheats @($Read.Extras | Where-Object { $_.IsCheat })
+    $Problems = if ($Read.Problems.Count) { ' - ' + ($Read.Problems -join '; ') } else { '' }
+    Write-GuiLog ('extras folder {0}: {1} manifest(s){2}' -f $ExtrasPath, $Read.Extras.Count, $Problems)
+    foreach ($Extra in @($Read.Extras | Where-Object { !$_.Usable })) { Write-GuiLog ('extra {0}: {1}' -f $Extra.Id, ($Extra.Problems -join '; ')) -Level WARN }
+    if (!$Read.Extras.Count) {
+        Set-GuiBoundText -Control 'ExtrasHint' -Key 'ExtrasNone' -Values @($ExtrasPath)
+        return
+    }
+    Set-GuiBoundText -Control 'ExtrasHint' -Key 'ExtrasFound' -Values @($Read.Extras.Count)
+    $Script:Controls.ExtrasHint.ToolTip = $ExtrasPath
+}
+
+function Add-GuiCheatRows {
+    # cheats in a group of their own below the other extras, never ticked at start (extras/README.md a266bfc3)
+    param([object[]]$Cheats)
+    if (!$Cheats.Count) { return }
+    $Header = New-Object System.Windows.Controls.TextBlock
+    $Header.FontWeight = 'SemiBold'
+    $Header.Margin = New-Object System.Windows.Thickness(0, 8, 0, 2)
+    [void]$Script:Controls.ExtrasPanel.Children.Add($Header)
+    $Script:CheatHeader = $Header
+    $Header.Text = Get-GuiText 'ExtrasCheatHeader'
+    foreach ($Extra in $Cheats) { Add-GuiExtraRow -Extra $Extra }
+}
+
+function New-GuiGridColumn {
+    param([double]$Value, [System.Windows.GridUnitType]$Unit)
+    $Column = New-Object System.Windows.Controls.ColumnDefinition
+    $Column.Width = New-Object System.Windows.GridLength($Value, $Unit)
+    return $Column
+}
+
+function New-GuiExtraCell {
+    # a text cell of an extra row in the given column
+    param([System.Windows.Controls.Grid]$Grid, [int]$Column)
+    $Cell = New-Object System.Windows.Controls.TextBlock
+    $Cell.Style = $Script:Window.FindResource('Cell')
+    [System.Windows.Controls.Grid]::SetColumn($Cell, $Column)
+    [void]$Grid.Children.Add($Cell)
+    return $Cell
+}
+
+function New-GuiExtraCredits {
+    # second line of an extra row: authors and licence (the installer shows them next to each switch, a266bfc3)
+    param([System.Windows.Controls.Grid]$Grid)
+    foreach ($Count in 1, 2) { $Grid.RowDefinitions.Add((New-Object System.Windows.Controls.RowDefinition)) }
+    $Credits = New-Object System.Windows.Controls.TextBlock
+    $Credits.FontSize = 11
+    $Credits.Margin = New-Object System.Windows.Thickness(20, 0, 0, 0)
+    $Credits.TextTrimming = 'CharacterEllipsis'
+    $Credits.SetResourceReference([System.Windows.Controls.TextBlock]::ForegroundProperty, 'SubText')
+    [System.Windows.Controls.Grid]::SetRow($Credits, 1)
+    [System.Windows.Controls.Grid]::SetColumnSpan($Credits, 4)
+    [void]$Grid.Children.Add($Credits)
+    return $Credits
+}
+
+function Add-GuiExtraRow {
+    # one row: switch (name + version, ticked = default on of the manifest), dot, category, default, state
+    param([pscustomobject]$Extra)
+    $Grid = New-Object System.Windows.Controls.Grid
+    $Grid.Margin = New-Object System.Windows.Thickness(0, 2, 0, 2)
+    $Grid.ColumnDefinitions.Add((New-GuiGridColumn 1 'Star'))
+    $Grid.ColumnDefinitions.Add((New-GuiGridColumn 18 'Pixel'))
+    foreach ($Width in 85, 105) { $Grid.ColumnDefinitions.Add((New-GuiGridColumn $Width 'Pixel')) }
+    $Box = New-Object System.Windows.Controls.CheckBox
+    $Box.Content = '{0} {1}' -f $Extra.Name, $Extra.VersionShort
+    $Box.IsChecked = [bool]($Extra.Default -and $Extra.Usable)
+    $Box.IsEnabled = [bool]$Extra.Usable
+    $Box.VerticalAlignment = 'Center'
+    $Box.Margin = New-Object System.Windows.Thickness(0, 0, 8, 0)
+    [void]$Grid.Children.Add($Box)
+    $Dot = New-Object System.Windows.Shapes.Ellipse
+    $Dot.Width = 11
+    $Dot.Height = 11
+    [System.Windows.Controls.Grid]::SetColumn($Dot, 1)
+    [void]$Grid.Children.Add($Dot)
+    $State = if ($Extra.Usable) { 'none' } else { 'broken' }
+    $Row = [pscustomobject]@{ Extra = $Extra; Grid = $Grid; Box = $Box; Dot = $Dot; CategoryBlock = (New-GuiExtraCell $Grid 2); StateBlock = (New-GuiExtraCell $Grid 3); CreditsBlock = (New-GuiExtraCredits $Grid); State = $State; Color = $(if ($Extra.Usable) { 'Gray' } else { 'Red' }); Detail = '' }
+    $Script:ExtraRows[$Extra.Id] = $Row
+    [void]$Script:Controls.ExtrasPanel.Children.Add($Grid)
+    Update-GuiExtraRow -Id $Extra.Id
+}
+
+function Update-GuiExtraRow {
+    # texts (language), colours (mode) and tooltip of one extra row
+    param([string]$Id)
+    $Row = $Script:ExtraRows[$Id]
+    $Extra = $Row.Extra
+    $Brush = Get-GuiBrush $Row.Color
+    $Row.Dot.Fill = $Brush
+    $Row.StateBlock.Foreground = $Brush
+    $Row.StateBlock.Text = Get-GuiText ('ExtraState.' + $Row.State)
+    $Row.CategoryBlock.Text = if ($ExtraCategories -contains $Extra.Category) { Get-GuiText ('ExtraCategory.' + $Extra.Category) } else { $Extra.Category }
+    $DefaultText = if ($Extra.Default) { Get-GuiText 'ExtrasDefaultOn' } else { Get-GuiText 'ExtrasDefaultOff' }
+    $Row.CreditsBlock.Text = Format-GuiText 'ExtrasBy' @($(if ($Extra.AuthorsText) { $Extra.AuthorsText } else { '?' }), $(if ($Extra.License) { $Extra.License } else { '?' }), $DefaultText)
+    $Row.CreditsBlock.ToolTip = $Row.CreditsBlock.Text
+    $Row.Grid.ToolTip = Get-GuiExtraTooltip -Row $Row
+}
+
+function Get-GuiExtraTooltip {
+    # what the manifest says (tested, source, files; English, from the manifest) + the last result of the engine
+    param([pscustomobject]$Row)
+    $Extra = $Row.Extra
+    $Lines = New-Object System.Collections.Generic.List[string]
+    $Lines.Add(('{0} {1} ({2})' -f $Extra.Name, $Extra.Version, $Extra.Id))
+    foreach ($Author in $Extra.Authors) { $Lines.Add(('{0} {1} ({2}){3}' -f (Get-GuiText 'ExtrasTipAuthor'), $Author.Name, $Author.Role, $(if ($Author.GitHub) { ', github.com/' + $Author.GitHub } else { '' }))) }
+    $Lines.Add((Get-GuiText 'ExtrasTipTested'))
+    $Lines.Add((Get-TruExtraTestedText -Extra $Extra))
+    if ($Extra.SourceText) { $Lines.Add(('{0} {1}' -f (Get-GuiText 'ExtrasTipSource'), $Extra.SourceText)) }
+    $Lines.Add(('{0} {1}' -f (Get-GuiText 'ExtrasTipFiles'), ($Extra.Files -join ', ')))
+    $Lines.Add((Get-GuiText 'ExtrasTipPayload'))
+    foreach ($Problem in $Extra.Problems) { $Lines.Add('! ' + $Problem) }
+    if ($Row.Detail) { $Lines.Add(''); $Lines.Add($Row.Detail) }
+    return ($Lines -join "`n")
+}
+
+function Set-GuiExtraState {
+    # event "extra" of the engine: state, colour and detail of one extra
+    param([pscustomobject]$Data)
+    $Id = [string]$Data.Id
+    if (!$Script:ExtraRows.Contains($Id)) {
+        Write-GuiLog ('extra {0}: result of the engine, but no row (manifest not in {1}): {2} {3}' -f $Id, $ExtrasPath, $Data.State, $Data.Detail) -Level WARN
+        return
+    }
+    $Row = $Script:ExtraRows[$Id]
+    $Row.State = if ($ExtraStates -contains [string]$Data.State) { [string]$Data.State } else { 'none' }
+    $Row.Color = [string]$Data.Color
+    $Row.Detail = [string]$Data.Detail
+    Update-GuiExtraRow -Id $Id
+}
+
+function Get-GuiChosenExtras {
+    return @($Script:ExtraRows.Values | Where-Object { $_.Box.IsChecked -eq $true } | ForEach-Object { $_.Extra.Id })
+}
+
+function Start-GuiExtrasRun {
+    # extras-check (none ticked = all) / extras-install / extras-verify / extras-remove (these need a tick)
+    param([string]$Mode)
+    if ($Mode -ne 'extras-check' -and !@(Get-GuiChosenExtras).Count) {
+        Add-GuiLogLine (Get-GuiText 'ExtrasNoneSelected')
+        return
+    }
+    Start-GuiRun -Mode $Mode
+}
+
+# ---- troubleshooting (engine -Diagnose = Get-TruDiagnosis.ps1) ------------------------------------------------------
+function Set-GuiHint {
+    # event "hint" of the engine: a line for the person in front of the window (e.g. move the camera while the
+    # troubleshooting report records the game window)
+    param([pscustomobject]$Data)
+    if ([string]$Data.Key -ne 'DiagnoseCamera') { return }
+    Set-GuiBoundText -Control 'ProgressText' -Key 'DiagnoseCamera'
+    Add-GuiLogLine (Get-GuiText 'DiagnoseCamera')
+}
+
+function Set-GuiDiagnosis {
+    # event "diagnosis": the report is written; the button "Open folder" shows its folder
+    param([pscustomobject]$Data)
+    $Script:DiagnosisReport = [string]$Data.Report
+    $Script:DiagnosisFolder = [string]$Data.Folder
+    $Button = $Script:Controls.DiagnoseOpenButton
+    $Button.ToolTip = $Script:DiagnosisFolder
+    $Button.Visibility = 'Visible'
+    Write-GuiLog ('troubleshooting report {0}, zip "{1}"' -f $Data.Report, $Data.Zip)
+}
+
+function Open-GuiDiagnosisFolder {
+    # only on a click: opens the report folder in Explorer
+    if (!$Script:DiagnosisFolder -or !(Test-Path -LiteralPath $Script:DiagnosisFolder -PathType Container)) { return }
+    Write-GuiLog ('open folder {0}' -f $Script:DiagnosisFolder)
+    [void][System.Diagnostics.Process]::Start('explorer.exe', ('"{0}"' -f $Script:DiagnosisFolder))
+}
+
 # ---- folder and file dialogs ----------------------------------------------------------------------------------------
 function Select-GuiFolder {
     param([string]$Start)
@@ -1345,7 +1596,8 @@ $RunnerScript = {
             $Sync.Queue.Enqueue([pscustomobject]@{ Kind = 'games'; Data = $Found })
             return
         }
-        foreach ($Name in @($Options.Parameters.Keys)) { Set-Variable -Name $Name -Value $Options.Parameters[$Name] }
+        # -WhatIf:$false: WhatIfPreference may be one of the values and must not stop setting the others
+        foreach ($Name in @($Options.Parameters.Keys)) { Set-Variable -Name $Name -Value $Options.Parameters[$Name] -WhatIf:$false }
         $Script:Interactive = $false
         $Script:PresetAnswers = $Options.Answers
         if ($Options.UseWindowQuestions) {
@@ -1389,14 +1641,20 @@ function Start-GuiJob {
 }
 
 function Get-GuiRunOptions {
-    # Mode: check (changes nothing), apply (tools, build steps, game folder after a question), verify, restore
+    # Mode: check (changes nothing), apply (tools, build steps, game folder after a question), verify, restore;
+    # extras-check / extras-install / extras-verify / extras-remove = the engine's -CheckExtras / -Extras <ticked>
+    # with -Install / -Verify / -Restore
     param([string]$Mode)
     $Controls = $Script:Controls
     $Game = [string]$Controls.GameBox.Text
     $Confirmed = [bool]$Controls.GameConfirm.IsChecked -and $Game.Trim()
-    $Parameters = @{ GameDir = $(if ($Confirmed) { $Game.Trim() } else { '' }); DlcDir = ([string]$Controls.DlcBox.Text).Trim(); WorkDir = ([string]$Controls.WorkBox.Text).Trim(); Apply = ($Mode -eq 'apply'); Verify = ($Mode -eq 'verify'); Restore = ($Mode -eq 'restore'); StepsFile = $StepsPath; Yes = $false; GameSource = 'Any'; TestMock = $TestMock; Trace = [bool]$Trace }
+    $Chosen = if ($Mode -like 'extras-*') { @(Get-GuiChosenExtras) -join ',' } else { '' }
+    $Parameters = @{ GameDir = $(if ($Confirmed) { $Game.Trim() } else { '' }); DlcDir = ([string]$Controls.DlcBox.Text).Trim(); WorkDir = ([string]$Controls.WorkBox.Text).Trim(); Apply = ($Mode -eq 'apply'); Verify = ($Mode -eq 'verify' -or $Mode -eq 'extras-verify'); Restore = ($Mode -eq 'restore' -or $Mode -eq 'extras-remove'); StepsFile = $StepsPath; Yes = $false; GameSource = 'Any'; TestMock = $TestMock; Trace = [bool]$Trace }
+    $Parameters += @{ Install = ($Mode -eq 'extras-install'); CheckExtras = ($Mode -eq 'extras-check'); Extras = $Chosen; ExtrasDir = $ExtrasPath; Diagnose = ($Mode -eq 'diagnose') }
     if ($VerbosePreference -eq 'Continue') { $Parameters['VerbosePreference'] = 'Continue' }
     if ($DebugPreference -eq 'Continue') { $Parameters['DebugPreference'] = 'Continue' }
+    # -WhatIf of the window goes to every engine run: it plans and changes nothing (engine Confirm-TruShouldProcess)
+    if ($WhatIfPreference) { $Parameters['WhatIfPreference'] = $true }
     $Answers = @{}
     foreach ($Key in $Script:ToolChoices.Keys) { $Answers[$Key] = $Script:ToolChoices[$Key] }
     return @{ Parameters = $Parameters; Answers = $Answers; UseWindowQuestions = !$TestSnapshot }
@@ -1411,6 +1669,7 @@ function Start-GuiRun {
         return
     }
     if ($Mode -eq 'apply' -and !(Confirm-GuiApply)) { return }
+    $Script:RunMode = $Mode
     $Options = Get-GuiRunOptions -Mode $Mode
     Write-GuiLog ('run: mode {0}, game "{1}", dlc "{2}", work "{3}", steps "{4}", answers {5}' -f $Mode, $Options.Parameters.GameDir, $Options.Parameters.DlcDir, $Options.Parameters.WorkDir, $Options.Parameters.StepsFile, (($Options.Answers.GetEnumerator() | ForEach-Object { '{0}={1}' -f $_.Key, $_.Value }) -join ', '))
     $Script:SummaryRows.Clear()
@@ -1433,10 +1692,11 @@ function Confirm-GuiApply {
 
 function Set-GuiBusy {
     param([bool]$Busy)
-    foreach ($Name in 'CheckButton', 'VerifyButton', 'RestoreButton', 'ApplyButton', 'GameBrowse', 'DlcBrowse', 'WorkBrowse', 'GameBox', 'GameConfirm', 'DlcBox', 'WorkBox') {
+    foreach ($Name in 'CheckButton', 'VerifyButton', 'RestoreButton', 'ApplyButton', 'GameBrowse', 'DlcBrowse', 'WorkBrowse', 'GameBox', 'GameConfirm', 'DlcBox', 'WorkBox', 'DiagnoseButton', 'ExtrasCheckButton', 'ExtrasInstallButton', 'ExtrasVerifyButton', 'ExtrasRemoveButton') {
         $Script:Controls[$Name].IsEnabled = !$Busy
     }
     foreach ($Key in $ToolKeys) { $Script:Controls['ToolButton' + $Key].IsEnabled = !$Busy }
+    foreach ($Row in @($Script:ExtraRows.Values)) { $Row.Box.IsEnabled = !$Busy -and $Row.Extra.Usable }
 }
 
 # ---- events from the engine -----------------------------------------------------------------------------------------
@@ -1469,6 +1729,9 @@ function Invoke-GuiEvent {
         'summary' { Set-GuiSummary -Data $UiEvent.Data }
         'chainlist' { Set-GuiStepList -Steps @($UiEvent.Data.Steps) }
         'chain' { Set-GuiStepState -Data $UiEvent.Data }
+        'extra' { Set-GuiExtraState -Data $UiEvent.Data }
+        'hint' { Set-GuiHint -Data $UiEvent.Data }
+        'diagnosis' { Set-GuiDiagnosis -Data $UiEvent.Data }
         'games' { Set-GuiGames -Found @($UiEvent.Data) }
         'done' { $Script:LastExit = $UiEvent.Data.ExitCode }
         'failed' { Set-GuiFailed -Data $UiEvent.Data }
@@ -1589,6 +1852,7 @@ function Complete-GuiRunEnd {
     }
     $Script:Controls.Progress.Value = 100
     Set-GuiBoundText -Control 'ProgressText' -Key 'Finished' -Values @($Script:LastExit)
+    if ($Script:RunMode -eq 'diagnose' -and $Script:DiagnosisReport) { Set-GuiBoundText -Control 'ProgressText' -Key 'DiagnoseDone' -Values @($Script:DiagnosisReport) }
     if ($TestSnapshot -and !$Script:SnapshotDone) { Save-GuiSnapshotAndClose }
 }
 
@@ -1602,7 +1866,7 @@ function Save-GuiSnapshot {
     $Bitmap.Render($Root)
     $Encoder = New-Object System.Windows.Media.Imaging.PngBitmapEncoder
     $Encoder.Frames.Add([System.Windows.Media.Imaging.BitmapFrame]::Create($Bitmap))
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) | Out-Null
+    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Path) -WhatIf:$false | Out-Null
     $Stream = [IO.File]::Create($Path)
     try { $Encoder.Save($Stream) }
     finally { $Stream.Dispose() }
@@ -1666,6 +1930,12 @@ function Register-GuiEvents {
     $Controls.VerifyButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'verify' } })
     $Controls.RestoreButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'restore' } })
     $Controls.ApplyButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'apply' } })
+    $Controls.DiagnoseButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'diagnose' } })
+    $Controls.DiagnoseOpenButton.Add_Click({ Invoke-GuiSafe { Open-GuiDiagnosisFolder } })
+    $Controls.ExtrasCheckButton.Add_Click({ Invoke-GuiSafe { Start-GuiExtrasRun -Mode 'extras-check' } })
+    $Controls.ExtrasInstallButton.Add_Click({ Invoke-GuiSafe { Start-GuiExtrasRun -Mode 'extras-install' } })
+    $Controls.ExtrasVerifyButton.Add_Click({ Invoke-GuiSafe { Start-GuiExtrasRun -Mode 'extras-verify' } })
+    $Controls.ExtrasRemoveButton.Add_Click({ Invoke-GuiSafe { Start-GuiExtrasRun -Mode 'extras-remove' } })
     $Controls.CloseButton.Add_Click({ Invoke-GuiSafe { $Script:Window.Close() } })
     $Controls.GameBrowse.Add_Click({ Invoke-GuiSafe { Set-GuiFolderField -Field 'GameBox' -Confirm $true } })
     $Controls.DlcBrowse.Add_Click({ Invoke-GuiSafe { Set-GuiFolderField -Field 'DlcBox' -Confirm $false } })
@@ -1722,6 +1992,7 @@ function Invoke-GuiTestRender {
     Initialize-GuiFlagButtons
     Set-GuiTheme $Script:ThemeName
     Initialize-GuiSteps
+    Initialize-GuiExtras
     Set-GuiLanguage $Script:Lang
     Initialize-GuiFields
     Reset-GuiToolRows
@@ -1739,6 +2010,9 @@ function Use-GuiTestState {
     $State = [IO.File]::ReadAllText([IO.Path]::GetFullPath($Path)) | ConvertFrom-Json
     foreach ($Property in $State.chain.steps.PSObject.Properties) { Set-GuiStepState -Data ([pscustomobject]@{ Id = $Property.Name; Status = [string]$Property.Value.status; Detail = [string]$Property.Value.result }) }
     Write-GuiLog ('test state {0}: {1} steps' -f $Path, @($State.chain.steps.PSObject.Properties).Count)
+    if (!$State.PSObject.Properties['extras'] -or !$State.extras) { return }
+    foreach ($Property in $State.extras.PSObject.Properties) { Set-GuiExtraState -Data ([pscustomobject]@{ Id = $Property.Name; State = [string]$Property.Value.state; Color = (Get-TruExtraColor -State ([string]$Property.Value.state)); Detail = [string]$Property.Value.detail }) }
+    Write-GuiLog ('test state {0}: {1} extras' -f $Path, @($State.extras.PSObject.Properties).Count)
 }
 
 function Show-GuiStartError {
@@ -1781,6 +2055,7 @@ try {
     Initialize-GuiFlagButtons
     Set-GuiTheme $Script:ThemeName
     Initialize-GuiSteps
+    Initialize-GuiExtras
     Set-GuiLanguage $Script:Lang
     Initialize-GuiFields
     Reset-GuiToolRows

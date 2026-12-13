@@ -93,3 +93,54 @@ Replace the placeholder step with the same `Id` (remove its `Todo`) or add a new
    `Title`.
 5. Your own test chain: a step file anywhere, `-StepsFile <file>`; Python paths starting with `./` are next to that
    step file (small test scripts).
+
+## 5. Extras (optional features on top of the core)
+
+The converter reads the extras manifests of the upstream format (`extras/<id>/extra.json`, `extras/README.md`, issue
+#115; built against `extras-base` commit `a266bfc3`). Only `converter/TruConverterExtras.ps1` reads the JSON fields
+(`ConvertTo-TruExtra`); everything else uses the object it returns, so a format change is one change there. A manifest
+that `tools/extras_check.py` would reject (missing `authors` / `license`, `source.commit` not 40 hex characters,
+unknown category, ...) is listed with its problems and never handed to the gate. Unknown fields are an info only.
+
+The same functions run in the terminal and in the window (group "Extras": one switch per extra with name, version,
+category, authors and licence, default, a status dot and a tooltip with what the manifest says was tested; cheats in
+a group of their own, never ticked at start; buttons Check / Install / Verify / Remove).
+
+| Command | What it does |
+|---|---|
+| `-ListExtras [-GameDir <folder>]` | every manifest: category, default, authors, licence, pinned source, sites, files, tested, problems; with a game folder also what is installed |
+| `-CheckExtras [-Extras a,b]` | runs `tools/extras_check.py` on the installed `tru.exe`; released = every site `match`, no `overlap`, no `clash` with another chosen or installed extra (`near` = info); otherwise the tool's line is shown |
+| `-Extras a,b` | plan: the gate plus what would be installed |
+| `-Extras a,b -Install` | installs released extras after one question: the files next to `tru.exe`, a file already there is kept as `<file>.before_trudlcport_<time>`, record `trudlcport_extras.json`; `tru.exe` is hashed before and after |
+| `-Extras a,b -Verify` | the installed files of these extras against the record |
+| `-Extras a,b -Restore` | removes them: their files get `.removed_<time>`, files they replaced come back, then `tru.exe` is compared and the core record (if any) is verified |
+| `-ExtrasDir <folder>` | another extras folder (default `extras/` of this repository; the gate and the exe patch catalogue are taken from the same repository folder) |
+| `-FetchExtraSites` | lets the gate download site lists named by `source.sites_path` (`--fetch`) into `<work folder>\extras\cache`; without it only that cache is read and such an extra is `unresolved` |
+| `-WhatIf` | says what would change, changes nothing (also for the core) |
+
+Rules: an extra never changes a core file (`tru.exe` and its backups, `binkw32.dll`, the install records, any file of
+the core record are refused); an extra that is already installed is not installed again (remove it first); `-Extras
+all` installs no cheat (a cheat only by its id); in test mode (`-TestMock`) the converter writes only below the
+mock's `testGameRoots` and never into a found Steam / GOG install, and `-FetchExtraSites` is refused.
+
+Open (marked `# TODO:` in the code, "not built yet" in the run):
+
+- **Plugin files**: the manifest names the files and, once the author publishes a release, `source.asset {name,
+  sha256}`. Downloading that asset at the pinned commit and checking its SHA-256 is not built yet; until then only a
+  local folder `-ExtrasFilesDir <folder>\<id>\<file>` (an own build) can be installed, without a source sum.
+- **Registry values** of an extra (`registry`): not built yet (no manifest uses them so far).
+- Core and extras in one run (component selection of the RC1 plan): today two runs, `-Install` for the core and
+  `-Extras ... -Install` for the extras.
+
+## 6. One file for the player
+
+A player needs only one `.bat` or `.ps1` (the converter) - everything else (Python and its packages, ffmpeg,
+Steamless, the build steps, the extras) is fetched or checked by the installer. PowerShell is used because it comes
+with Windows (5.1 on every Windows 10 / 11); nothing has to be installed before the first start.
+
+## 7. Troubleshooting report
+
+`-Diagnose [-IncludeDumps] [-NoZip] [-SkipFps]` runs `scripts/windows/Get-TruDiagnosis.ps1` (read only: system, game
+folder, saves, crashes, frame rate while the game runs) with the game folder of `-GameDir` or of the last converter
+run, and prints the paths of the report and of the zip to send. The window has the same as the button
+"Troubleshooting" (with "Open folder" afterwards).

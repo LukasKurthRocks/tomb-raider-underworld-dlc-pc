@@ -1,10 +1,11 @@
 ﻿<#
 .SYNOPSIS
-    trudlcport converter for players, version 0.4: pre-check of tools, game, DLC files and disk space; with -Apply
+    trudlcport converter for players, version 0.5: pre-check of tools, game, DLC files and disk space; with -Apply
     missing tools are installed after a question per tool; the build steps of converter\steps.psd1 run in the work
     folder (-Build), their results go into the game folder only at the end, after a confirmation (-Install / -Apply),
-    with a backup of every replaced file (-Restore undoes it, -Verify checks it). Terminal face; the window
-    Show-TruConverter.ps1 runs the same functions (one engine, two faces).
+    with a backup of every replaced file (-Restore undoes it, -Verify checks it). Optional extras (upstream manifests
+    extras/<id>/extra.json): -ListExtras, -CheckExtras, -Extras <ids> with -Install / -Verify / -Restore. Terminal
+    face; the window Show-TruConverter.ps1 runs the same functions (one engine, two faces).
 
 .DESCRIPTION
     Working name, the converter frame is not final. Without -Apply / -Build / -Install nothing is changed (like 0.1):
@@ -22,6 +23,24 @@
     Modes: (none) = check + plan; -Build = run the build steps in the work folder; -Install = -Build + install into
     the game folder; -Apply = install missing tools + -Install; -Verify / -Restore = check / undo the last install;
     -CheckSteps = check the step file only.
+
+    Extras (0.5, frame for the upstream manifest format of #115, which may still change; built against extras-base
+    a266bfc3): converter\TruConverterExtras.ps1 reads extras\<id>\extra.json into one internal object per extra (only
+    that reader knows the JSON fields: authors, license, pinned source, category incl. cheat, sites or sites_path).
+    -ListExtras lists them; -CheckExtras runs the upstream gate tools/extras_check.py on the installed tru.exe (released
+    = every site "match", no "overlap", no "clash"); -Extras <id,id> -Install installs released extras next to tru.exe
+    (backup of a file already there, record trudlcport_extras.json, tru.exe hashed before and after: an extra never
+    changes a core file), -Extras <ids> -Verify checks their files, -Extras <ids> -Restore removes them and puts back
+    what they replaced. -Extras <ids> alone = plan; "all" never includes a cheat for an install. Not built yet:
+    downloading the plugin binary (source.asset; until then -ExtrasFilesDir gives a local folder), registry values.
+
+    Troubleshooting (-Diagnose): the read-only script Get-TruDiagnosis.ps1 next to this one runs as its own process
+    with live output (system, game folder, saves, crashes, frame rate while the game runs); the game folder comes from
+    -GameDir or from the last run of the converter (state.json "game"). The window has the same as a button.
+
+    Test mode (-TestMock): a safety catch refuses every write into a game folder that is not below a folder the mock
+    lists under "testGameRoots", and every found Steam / GOG install; winget, the GitHub API and downloads the mock does
+    not list are refused as before.
 
     Versions (rule of the owner, 2026-12-13): a minimum version only where a function needs it (Python 3.9, ffmpeg 3.0
     for the XMA1 decoder, Steamless 3.1.0.0 for Steamless.CLI.exe with --realign); RAD Video Tools by a function check
@@ -122,6 +141,42 @@
     Folder of an old release kit (manifest.json) for the optional step kit-check (install_dlc.py --check).
 .PARAMETER SkipSteps
     Step ids to skip, separated by commas (e.g. credits-dlc1,credits-dlc2).
+.PARAMETER ListExtras
+    List the extras of the extras folder (manifest fields, tested, problems); with -GameDir also which are installed.
+.PARAMETER CheckExtras
+    Run tools/extras_check.py on the installed tru.exe for the extras of -Extras (default: all); nothing is written
+    into the game folder.
+.PARAMETER Extras
+    Extra ids, separated by commas (e.g. qol,flashshadow; "all" = every manifest, with -Verify / -Restore every
+    installed extra). Alone = plan; with -Install / -Apply = install; -Verify = check the installed files; -Restore =
+    remove them.
+.PARAMETER ExtrasDir
+    The extras folder (extras\<id>\extra.json). Default: extras\ of the repository this script belongs to; the gate
+    tools\extras_check.py (and docs\data\exe_patches.json) is taken from the same repository folder.
+.PARAMETER ExtrasFilesDir
+    Not built yet in the final form: a local folder with the plugin files (<folder>\<id>\<file>, e.g. an own build);
+    the manifests name no binary. Files from here are not checked against a source SHA-256.
+.PARAMETER FetchExtraSites
+    With -CheckExtras / -Extras: let the gate download the site lists that manifests name with source.sites_path
+    (raw.githubusercontent.com at the pinned commit, tools/extras_check.py --fetch) into <work folder>\extras\cache.
+    Without it only that cache is read, and an extra whose list is not there fails as "unresolved". Refused in test
+    mode.
+.PARAMETER Diagnose
+    Troubleshooting report: runs Get-TruDiagnosis.ps1 (next to this script, read only: system, game folder, saves,
+    crashes, frame rate while the game runs) with the game folder of -GameDir or of the last converter run (state.json
+    of the work folder); prints the paths of the report and the zip. Changes nothing.
+.PARAMETER IncludeDumps
+    With -Diagnose: copy the newest crash dumps of tru.exe into the report (Get-TruDiagnosis.ps1 -IncludeDumps).
+.PARAMETER DiagnoseOutDir
+    With -Diagnose: the report folder. Default: <work folder>\diagnosis\TruDiagnosis_<time> (the zip goes next to it).
+.PARAMETER NoZip
+    With -Diagnose: no zip, the report folder only.
+.PARAMETER SkipFps
+    With -Diagnose: no frame rate measurement (otherwise it records the game window for 15 s while the game runs).
+.PARAMETER ExcludeName
+    With -Diagnose: one name pattern of plugin files not to list (e.g. '*Test*'); handed to Get-TruDiagnosis.ps1
+    -ExcludeName. One pattern only: Get-TruDiagnosis.ps1 runs as its own process with -File, which passes a list as
+    one text.
 .PARAMETER Fresh
     Ignore an existing state.json (start every step again).
 .PARAMETER Yes
@@ -131,6 +186,10 @@
     Tests only: a JSON file that replaces winget, the GitHub API, downloads and answers (see the KON2 findings).
 .PARAMETER Trace
     PowerShell line trace (Set-PSDebug -Trace 1).
+.PARAMETER WhatIf
+    Say what would change and change nothing: no tool is installed, the build steps only plan, nothing is written into
+    the game folder (core install / restore, extras install / remove). The log of the run is written. -Confirm asks
+    before every such change.
 .PARAMETER NoRun
     Only define functions and tables, run nothing (for dot-sourcing by the window Show-TruConverter.ps1 and tests).
 
@@ -146,8 +205,18 @@
     .\Invoke-TruConverter.ps1 -Verify
 .EXAMPLE
     .\Invoke-TruConverter.ps1 -CheckSteps -StepsFile '.\converter\steps.psd1'
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -ListExtras
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -CheckExtras -Extras 'qol,flashshadow'
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -Extras qol -Install -ExtrasFilesDir '..\my-builds'
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -Extras qol -Restore
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -Diagnose -IncludeDumps
 #>
-[CmdletBinding()]
+[CmdletBinding(SupportsShouldProcess)]
 param(
     [string]$GameDir,
     [ValidateSet('Any', 'Steam', 'GOG')][string]$GameSource = 'Any',
@@ -172,6 +241,18 @@ param(
     [string]$StepsFile,
     [string]$KitDir,
     [string]$SkipSteps,
+    [switch]$ListExtras,
+    [switch]$CheckExtras,
+    [string]$Extras,
+    [string]$ExtrasDir,
+    [string]$ExtrasFilesDir,
+    [switch]$FetchExtraSites,
+    [switch]$Diagnose,
+    [switch]$IncludeDumps,
+    [string]$DiagnoseOutDir,
+    [switch]$NoZip,
+    [switch]$SkipFps,
+    [string]$ExcludeName,
     [switch]$Fresh,
     [switch]$Yes,
     [string]$TestMock,
@@ -182,7 +263,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugPreference = 'Continue' }
 
-$ConverterVersion = '0.4'
+$ConverterVersion = '0.5'
 $ScriptDir = $PSScriptRoot
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 $LocalPrograms = [Environment]::GetFolderPath('LocalApplicationData')
@@ -218,6 +299,8 @@ $InstallOrder = @('Python', 'Packages', 'Ffmpeg', 'Steamless', 'ModLoader', 'Rad
 $DefaultStepsFile = Join-Path $ScriptDir 'converter\steps.psd1'
 # the chain machine (reads and runs converter\steps.psd1); functions only
 . (Join-Path $ScriptDir 'converter\TruConverterChain.ps1')
+# the optional extras (reads extras\<id>\extra.json, gate, install / verify / remove); functions only
+. (Join-Path $ScriptDir 'converter\TruConverterExtras.ps1')
 
 # ---- reference values ----------------------------------------------------------------------------------------------
 # tru.exe md5, originals only (decision of the owner 2026-12-12: no table of patched / custom builds).
@@ -333,7 +416,8 @@ $WingetAlreadyInstalled = -1978335189
 function Write-TruLog {
     param([string]$Message, [ValidateSet('INFO', 'VERBOSE', 'DEBUG', 'WARN', 'ERROR')][string]$Level = 'INFO', [string]$Color)
     $Line = '{0} [{1}] {2}' -f (Get-Date -Format 'yyyy-MM-dd HH:mm:ss.fff'), $Level, $Message
-    if ($Script:LogFile) { Add-Content -LiteralPath $Script:LogFile -Value $Line -Encoding UTF8 }
+    # -WhatIf:$false: the log of the run is written also with -WhatIf
+    if ($Script:LogFile) { Add-Content -LiteralPath $Script:LogFile -Value $Line -Encoding UTF8 -WhatIf:$false }
     Send-TruUiEvent -Kind 'log' -Data ([pscustomobject]@{ Level = $Level; Message = $Message; Color = $Color })
     switch ($Level) {
         'INFO' { if ($Color) { Write-Host $Message -ForegroundColor $Color } else { Write-Host $Message } }
@@ -364,6 +448,10 @@ function Write-TruBanner {
 }
 
 function Get-TruModeText {
+    $ExtrasModeText = @{ list = 'list the extras (-ListExtras)'; check = 'check the extras against the installed tru.exe (-CheckExtras), changes nothing'; plan = 'extras plan (-Extras), changes nothing'; install = 'install the chosen extras after a question (-Extras -Install)'; verify = 'check the installed extras (-Extras -Verify)'; remove = 'remove the chosen extras after a question (-Extras -Restore)' }
+    if ($Diagnose) { return 'troubleshooting report (-Diagnose, Get-TruDiagnosis.ps1), changes nothing' }
+    $ExtrasMode = Get-TruExtrasMode
+    if ($ExtrasMode) { return $ExtrasModeText[$ExtrasMode] }
     if ($Restore) { return 'undo the last install in the game folder (-Restore)' }
     if ($Verify) { return 'check the installed files (-Verify)' }
     if ($Apply) { return 'install tools after a question per tool, build steps, then the game folder after a question (-Apply)' }
@@ -373,7 +461,8 @@ function Get-TruModeText {
 }
 
 function Get-TruChainMode {
-    # plan (nothing runs), build (work folder) or install (work folder, then the game folder)
+    # plan (nothing runs), build (work folder) or install (work folder, then the game folder); -WhatIf = plan
+    if ($WhatIfPreference) { return 'plan' }
     if ($Apply -or $Install) { return 'install' }
     if ($Build) { return 'build' }
     return 'plan'
@@ -476,6 +565,20 @@ function Get-TruPrevExe {
     return $Empty
 }
 
+function Get-TruPrevGame {
+    # the game folder the last run used (kept for -Diagnose and the next run); '' when unknown
+    if (!$Script:Previous -or !$Script:Previous.PSObject.Properties['game']) { return '' }
+    return [string]$Script:Previous.game
+}
+
+function Set-TruGameState {
+    # remembers the game folder of this run in state.json ("game")
+    param([string]$Path)
+    if (!$Path -or !$Script:State) { return }
+    $Script:State.game = $Path
+    Save-TruState
+}
+
 function New-TruState {
     # check steps start as pending; install steps and build steps of an earlier run are kept (resume)
     $Steps = [ordered]@{}
@@ -493,8 +596,10 @@ function New-TruState {
         updated   = (Get-Date).ToString('s')
         log       = $Script:LogFile
         exe       = Get-TruPrevExe
+        game      = Get-TruPrevGame
         steps     = $Steps
         chain     = [ordered]@{ file = ''; steps = (Get-TruPrevChainSteps) }
+        extras    = [ordered]@{}
     }
     Save-TruState
 }
@@ -561,6 +666,23 @@ function Test-TruMockActive {
     return $true
 }
 
+function Get-TruTestWriteRefusal {
+    # safety catch of the test mode (KON5): with -TestMock the converter writes into a game folder only when that folder
+    # lies below a folder the mock lists under "testGameRoots" (relative to the mock file) and is not a Steam / GOG
+    # install found on this PC; returns the reason to refuse ('' = allowed). Without -TestMock: '' (players).
+    param([string]$Path)
+    if (!(Test-TruMockActive)) { return '' }
+    $Full = [IO.Path]::GetFullPath($Path).TrimEnd('\')
+    foreach ($Found in @(Get-TruGameCandidates)) {
+        if ([IO.Path]::GetFullPath($Found.Path).TrimEnd('\') -eq $Full) { return ('TEST MOCK safety catch: {0} is a real {1} install - nothing written' -f $Full, $Found.Source) }
+    }
+    foreach ($Root in @(Get-TruMockValue 'testGameRoots' | Where-Object { $_ })) {
+        $RootFull = (Resolve-TruMockPath ([string]$Root)).TrimEnd('\') + '\'
+        if (($Full + '\').StartsWith($RootFull, [StringComparison]::OrdinalIgnoreCase)) { return '' }
+    }
+    return ('TEST MOCK safety catch: {0} is not below a "testGameRoots" folder of the mock - nothing written' -f $Full)
+}
+
 function Resolve-TruMockPath {
     param([string]$Path)
     if ([IO.Path]::IsPathRooted($Path)) { return $Path }
@@ -575,6 +697,17 @@ function Test-TruMockAbort {
 }
 
 # ---- questions ------------------------------------------------------------------------------------------------------
+function Confirm-TruShouldProcess {
+    # -WhatIf / -Confirm (SupportsShouldProcess): every change of the PC or the game folder passes here, also after the
+    # converter's own question. -WhatIf = say what would happen, change nothing. In the window's background runspace
+    # there is no advanced caller: there $WhatIfPreference decides.
+    param([string]$Target, [string]$Action)
+    $Cmdlet = Get-Variable -Name 'PSCmdlet' -ValueOnly -ErrorAction SilentlyContinue
+    $Allowed = if ($Cmdlet) { $Cmdlet.ShouldProcess($Target, $Action) } else { !$WhatIfPreference }
+    if (!$Allowed) { Write-TruLog ('-WhatIf / not confirmed: {0} - {1}; nothing changed' -f $Action, $Target) }
+    return $Allowed
+}
+
 function Confirm-TruChoice {
     # Yes / No question. Non-interactive: the default answer; -Yes answers yes only where AllowAutoYes is set; a test
     # mock answer under "confirm" -> MockKey stands for the person in front of the screen.
@@ -2481,6 +2614,7 @@ function Invoke-TruInstallOne {
         Write-TruLog ('  plan {0}: ask Install / Use a path / Skip / Stop; Install = {1}' -f $Item, (Get-TruPlanText $Key))
         return $true
     }
+    if (!(Confirm-TruShouldProcess -Target $Item -Action ('install: ' + (Get-TruPlanText $Key)))) { return $true }
     $Choice = Read-TruInstallChoice -Key $Key -Item $Item
     switch ($Choice.Action) {
         'install' { Install-TruTool -Key $Key -StepName $StepName }
@@ -2567,7 +2701,7 @@ function Write-TruChanges {
 function Resolve-TruWorkDir {
     if (!$WorkDir) { $Script:WorkDir = Join-Path $ScriptDir 'trudlcport-work' }
     $Script:WorkDir = [IO.Path]::GetFullPath($Script:WorkDir)
-    New-Item -ItemType Directory -Force -Path (Join-Path $Script:WorkDir 'logs') | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $Script:WorkDir 'logs') -WhatIf:$false | Out-Null
 }
 
 function Invoke-TruChecks {
@@ -2578,6 +2712,7 @@ function Invoke-TruChecks {
     $Game = Test-TruGame
     $GameResult = if ($Game) { '{0} {1}, exe stage {2}' -f $Game.Source, $Game.Path, $Game.ExeStage } else { 'not found / not confirmed' }
     $GameOk = $Game -and $Game.ExeStage -ne 'none'
+    if ($Game -and $Game.Path) { Set-TruGameState -Path $Game.Path }
     Set-TruStepState -Step 'game' -Status $(if ($GameOk) { 'done' } else { 'failed' }) -Result $GameResult
 
     Show-TruStep -Number 4 -Title 'DLC files'
@@ -2706,6 +2841,7 @@ function Invoke-TruRecordMode {
     }
     Add-TruRow 'Game' 'ready' ('{0} ({1})' -f $Game.Path, $Game.Source)
     Set-TruStepState -Step 'game' -Status 'done' -Result $Game.Path
+    Set-TruGameState -Path $Game.Path
     $Title = if ($Restore) { 'Restore the game folder' } else { 'Verify the installed files' }
     Show-TruStep -Number 7 -Title $Title
     $Outcome = if ($Restore) { Restore-TruInstall -Game $Game.Path } else { Test-TruInstalledFiles -GameFolder $Game.Path }
@@ -2722,6 +2858,76 @@ function Complete-TruRecordMode {
     Set-TruStepState -Step 'summary' -Status 'done' -Result ('exit {0}: ready {1}, missing {2}, warning {3}' -f $ExitCode, $Summary.Ready, $Summary.Missing, $Summary.Warnings)
     Send-TruUiEvent -Kind 'summary' -Data ([pscustomobject]@{ ExitCode = $ExitCode; Ready = $Summary.Ready; Missing = $Summary.Missing; Warnings = $Summary.Warnings; Stopped = $false; RepairHint = ''; Changes = $Script:Changes.ToArray(); LogFile = $Script:LogFile })
     return $ExitCode
+}
+
+# ---- -Diagnose (Get-TruDiagnosis.ps1) -------------------------------------------------------------------------------
+function Resolve-TruDiagnoseGame {
+    # -GameDir, else the game folder of the last converter run (state.json "game"), else Get-TruDiagnosis.ps1 searches
+    if ($GameDir) { return [pscustomobject]@{ Path = [IO.Path]::GetFullPath($GameDir); From = '-GameDir' } }
+    $Previous = Get-TruPrevGame
+    if ($Previous -and (Test-Path -LiteralPath (Join-Path $Previous 'tru.exe') -PathType Leaf)) { return [pscustomobject]@{ Path = $Previous; From = 'the last converter run (state.json of the work folder)' } }
+    return [pscustomobject]@{ Path = ''; From = 'not known to the converter: Get-TruDiagnosis.ps1 searches Steam and GOG itself' }
+}
+
+function Get-TruDiagnoseArguments {
+    param([string]$DiagnosisScript, [string]$OutDir, [string]$Game)
+    $Arguments = @('-NoProfile', '-File', $DiagnosisScript, '-OutDir', $OutDir)
+    if ($Game) { $Arguments += @('-GameDir', $Game) }
+    if ($IncludeDumps) { $Arguments += '-IncludeDumps' }
+    if ($NoZip) { $Arguments += '-NoZip' }
+    if ($SkipFps) { $Arguments += '-SkipFps' }
+    if ($ExcludeName) { $Arguments += @('-ExcludeName', $ExcludeName) }
+    if ($Trace) { $Arguments += '-Trace' }
+    if ($VerbosePreference -eq 'Continue') { $Arguments += '-Verbose' }
+    return $Arguments
+}
+
+function Invoke-TruDiagnoseMode {
+    # -Diagnose: Get-TruDiagnosis.ps1 as its own process (live output, watchdog); rows with the report and zip paths;
+    # window event "diagnosis" (folder for the button "Open folder"); returns the exit code
+    Show-TruStep -Number 7 -Title 'Troubleshooting report (Get-TruDiagnosis.ps1)'
+    $DiagnosisScript = Join-Path $ScriptDir 'Get-TruDiagnosis.ps1'
+    if (!(Test-Path -LiteralPath $DiagnosisScript -PathType Leaf)) {
+        Add-TruRow 'Troubleshooting' 'missing' ('Get-TruDiagnosis.ps1 is missing next to this script: {0}' -f $DiagnosisScript)
+        return (Complete-TruRecordMode)
+    }
+    $Game = Resolve-TruDiagnoseGame
+    Write-TruLog ('game folder: {0} ({1})' -f $(if ($Game.Path) { $Game.Path } else { '-' }), $Game.From)
+    $OutDir = if ($DiagnoseOutDir) { [IO.Path]::GetFullPath($DiagnoseOutDir) } else { Join-Path $Script:WorkDir ('diagnosis\TruDiagnosis_' + (Get-Date -Format 'yyyyMMdd_HHmmss')) }
+    Send-TruDiagnoseHint
+    $Shell = (Get-Process -Id $PID).Path
+    $Run = Invoke-TruStreamProcess -FilePath $Shell -ArgumentList (Get-TruDiagnoseArguments -DiagnosisScript $DiagnosisScript -OutDir $OutDir -Game $Game.Path) -What 'Get-TruDiagnosis.ps1' -TimeoutSeconds 900
+    $Report = Get-TruDiagnoseLine -Lines $Run.Output -Pattern '^report: (.+)$'
+    $Zip = Get-TruDiagnoseLine -Lines $Run.Output -Pattern '^zip \(send this file\): (.+)$'
+    Add-TruDiagnoseRows -Run $Run -Report $Report -Zip $Zip
+    if ($Report) { Send-TruUiEvent -Kind 'diagnosis' -Data ([pscustomobject]@{ Report = $Report; Zip = $Zip; Folder = (Split-Path -Parent $Report) }) }
+    return (Complete-TruRecordMode)
+}
+
+function Send-TruDiagnoseHint {
+    # the frame rate part records the game window while the game runs: the person should move the camera
+    if ($SkipFps -or !@(Get-Process -Name 'tru' -ErrorAction SilentlyContinue).Count) { return }
+    Write-TruLog 'The game is running: after the first sections the report records the game window for 15 s - switch to the game and move the camera the whole time.' -Color Yellow
+    Send-TruUiEvent -Kind 'hint' -Data ([pscustomobject]@{ Key = 'DiagnoseCamera' })
+}
+
+function Get-TruDiagnoseLine {
+    param([string[]]$Lines, [string]$Pattern)
+    foreach ($Line in $Lines) { if ($Line -match $Pattern) { return $Matches[1].Trim() } }
+    return ''
+}
+
+function Add-TruDiagnoseRows {
+    param([pscustomobject]$Run, [string]$Report, [string]$Zip)
+    if ($Run.ExitCode -ne 0 -or !$Report) {
+        Add-TruRow 'Troubleshooting' 'missing' ('Get-TruDiagnosis.ps1 exit {0}: {1}' -f $Run.ExitCode, $Run.Why)
+        return
+    }
+    $Warnings = Get-TruDiagnoseLine -Lines $Run.Output -Pattern '^== Summary: (\d+) warning'
+    $WarningText = if ($Warnings) { '; {0} warning(s) in the report' -f $Warnings } else { '' }
+    Add-TruRow 'Troubleshooting report' 'ready' ('{0}{1}' -f $Report, $WarningText)
+    if ($Zip) { Add-TruRow 'Troubleshooting zip' 'ready' ('{0} (send this file)' -f $Zip) }
+    else { Add-TruRow 'Troubleshooting zip' 'info' 'no zip (-NoZip)' }
 }
 
 # ---- main -----------------------------------------------------------------------------------------------------------
@@ -2763,6 +2969,8 @@ function Invoke-TruConverterSteps {
     if ($CheckSteps) { return (Invoke-TruStepsFileCheck) }
     $Script:Previous = Read-TruPreviousState
     New-TruState
+    if ($Diagnose) { return (Invoke-TruDiagnoseMode) }
+    if (Get-TruExtrasMode) { return (Invoke-TruExtrasMode) }
     if ($Restore -or $Verify) { return (Invoke-TruRecordMode) }
 
     # @()[-1]: only the result object counts, even if a check should ever write something to the output
