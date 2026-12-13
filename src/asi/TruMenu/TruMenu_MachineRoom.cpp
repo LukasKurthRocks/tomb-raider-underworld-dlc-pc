@@ -610,7 +610,16 @@ MrWarp g_mrWarp = {};
 bool MrRideStart(int which, DWORD self) {
     const DWORD base = S5ScriptObject(kMrRevealScript), data = MrD(self + 0xc);
     BYTE run = 0;
-    if (!base || !data || !ReadByte(data + kMrRunning, &run) || run != 1 || !MrChainHas(self, base)) return false;
+    if (!base || !data || !ReadByte(data + kMrRunning, &run) || run != 1 || !MrChainHas(self, base)) {
+        static DWORD lastSelf = 0;           // 0.23.84 (CTL2 point 8): one line per script object
+        if (self != lastSelf) {
+            lastSelf = self;
+            Log(1, "[Camera] camera mode 8 (gamebase f%d) by script object 0x%08lx left alone: not a running reveal_object "
+                   "(3586) ride (%s)", which ? 53 : 52, self, !base ? "3586 not resident" : !data ? "no data" : run != 1 ?
+                   "+41 not 1" : "class chain without 3586");
+        }
+        return false;
+    }
     const DWORD owner = MrD(self + 0x20);
     const LONG intro = owner && MrD(owner + 0x60) == self ? static_cast<LONG>(MrD(owner + 0x58)) : 0;
     char unit[48] = "", why[160] = "", line[300];
@@ -629,6 +638,16 @@ bool MrRideStart(int which, DWORD self) {
     const bool skipped = !hide && g_mrSkipOn && run == 1;
     if (step >= 0 && (hide || skipped)) MrStepOpen(step, hide ? "never shown" : "skipped by cam.skiprides");
     if (hide && step < 0 && !room) g_mrGenericUntil = g_mrClock + 2.0;
+    // 0.23.84 (CTL2 point 8, live 2026-12-13 12:05:09 "start reveal" in dlc2_goo_room, a 17 s ride, no [Camera] line): a
+    // ride this hook does not hide got no line before - one line now with the reason (cam.skiprides, module Camera, ends
+    // it later from its game tick when SkipRides is on)
+    if (!hide && !why[0]) {
+        Out(line, sizeof(line), "ride %ld (unit %s) left alone: %s; cam.skiprides %d%s", intro, unit[0] ? unit : "-",
+            !room ? "not dlc2_machine_room and mr.norideall 0" : "mr.noride 0", g_mrSkipOn ? 1 : 0,
+            g_mrSkipOn ? " (module Camera skips it from its game tick)" : " - it plays in full (mr.norideall 1 or "
+            "cam.skiprides 1 would end it)");
+        Log(1, "[Camera] %s", line);
+    }
     if (!hide) return false;
     g_mrHid = {};
     g_mrHid.phase = 1;

@@ -5478,6 +5478,8 @@ KOPTS_CHANGES = (
     ('0.23.82', ('Costume:PoolGuardMode',), ()),   # (CRS3) anim pool guard around K1's request of the checkpoint costume
     ('0.23.83', ('Pad:ChainRewrap', 'Pad:LostFrameTicks', 'Cheat:BodyKeep', 'Cheat:FlightFallGuard', 'Cheat:GodFall',
                  'Control:GiveBack', 'Control:GiveBackSeconds'), ()),   # (CTL1) pad chain guard, body keep, fall guard, control
+    ('0.23.84', ('Pad:FlightInPresent', 'Cheat:BodyMark', 'Cheat:BodyPutAtFlightOff', 'Control:HudBack',
+                 'Unit:AfterTeleport'), ()),   # (CTL2) flight in Present, body mark / put at flight off, HUD back, unit after teleport
 )
 
 

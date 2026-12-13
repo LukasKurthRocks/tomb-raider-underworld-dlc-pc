@@ -3081,6 +3081,124 @@ def check_ctl1():
     return good
 
 
+def check_ctl2():
+    """0.23.84 (CTL2, workspace docs/Befund-CTL2-1213.md): landing damage in the flight fall guard, no false 'has not
+    returned', cheat.flight from a hook-called PadHook in Present, HUD back, body mark / put at flight off, unit after a
+    teleport, the hit record's object, the 'left alone' ride line."""
+    import os
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    mr = open(os.path.join(folder, 'TruMenu_MachineRoom.cpp'), encoding='utf-8').read()
+    ini = open(os.path.join(folder, 'TruMenu.ini'), encoding='utf-8').read().replace('\r\n', '\n')
+    cases = []
+
+    def fn_body(src, head):
+        i = src.find(head)
+        if i < 0:
+            return ''
+        m = re.search(r'\n\}\r?\n', src[i:])
+        return src[i:i + m.start()] if m else ''
+    fl = fn_body(core, 'void __cdecl FlHook(DWORD m) {')
+    cases.append(('FlHook: FfLandGuard + no-damage bit before the original, bit back after, FfLandEnd before the line cap',
+                  0 <= fl.find('const int guard = FfLandGuard();') < fl.find('FfNoDamageBit(true, &bitWas)') <
+                  fl.find('g_flOrig(m);') < fl.find('if (bitSet) FfNoDamageBit(false, &bitWas);') <
+                  fl.find('if (guard) FfLandEnd(') < fl.find('InterlockedIncrement(&g_flLines) > 400')))
+    catch = fn_body(core, 'bool FfCatch(')
+    end = fn_body(core, 'void FfLandEnd(int guard, bool bitSet, const char *via, float h, float hp0, float hp1) {')
+    cases.append(('FfCatch keeps the window open; FfLandEnd closes it for the flight guard (guard 1)',
+                  'g_ffOffAt = 0' not in catch and 'if (guard == 1) g_ffOffAt = 0;' in end))
+    bit = fn_body(core, 'bool FfNoDamageBit(bool on, bool *was) {')
+    cases.append(('FfNoDamageBit: clears only the word it wrote (a state entry inside the call wins)',
+                  'g_ffBitWord = v | kNoDamageBit;' in bit and 'else if (v == g_ffBitWord) {' in bit))
+
+    def land(window_open, godfull_bit, hp=2600.0, dmg=880.4):   # 0x703008: the bit skips 0x6f4f70
+        bit_now = godfull_bit or window_open
+        return hp if bit_now else hp - dmg
+    cases.append(('landing model (13:35:54): window open -> 2600 stays; closed -> 1719.6; godfull bit -> 2600',
+                  [land(True, False), round(land(False, False), 1), land(False, True)] == [2600.0, 1719.6, 2600.0]))
+    stuck = fn_body(core, 'void PcStuckCheck(')
+    cases.append(('PcStuckCheck: same entry stamp on two passes, signed age',
+                  'const bool same = at == g_pcStuckSeen;' in stuck and 'static_cast<LONG>(now - at) < 2000' in stuck))
+
+    def alarm(now, at, seen, signed=True):                      # True = the "has not returned" line
+        age = (now - at) & 0xffffffff
+        if signed and age >= 0x80000000:
+            age -= 0x100000000
+        return at == seen and age >= 2000
+    cases.append(('stuck model: stamp now+1 (old: 4294967295 >= 2000 -> line) none now; a 2.5 s old same stamp -> line',
+                  [alarm(1000, 1001, 0, signed=False) or ((1000 - 1001) & 0xffffffff) >= 2000, alarm(1000, 1001, 1001),
+                   alarm(3500, 1001, 1001)] == [True, False, True]))
+    pad = fn_body(core, 'DWORD WINAPI PadHook(')
+    cases.append(('PadHook: t_padViaHook = not the game and not frameOnly, restored at the end',
+                  't_padViaHook = !frameOnly && !CalledByGame(caller);' in pad and 't_padViaHook = viaOuter;' in pad))
+    cheat = fn_body(core, 'bool RunCheat(const char *arg, char *o, size_t n) {\n    if (!g_postOk')
+    cases.append(('RunCheat: FlDeferToPresent after the ifon early return, before the flight lock and message 12',
+                  0 <= cheat.find('flight already off - nothing done') < cheat.find('if (FlDeferToPresent(arg, o, n))') <
+                  cheat.find('FlgAllowFlight(o, n)') < cheat.find('kInstancePost')))
+    render = fn_body(core, 'void Render(IDirect3DDevice9 *device) {')
+    cases.append(('Render: FlDeferRun after PcPresentTick, before the queue; DrawBodyMark with the world labels',
+                  0 <= render.find('PcPresentTick(padIdle);') < render.find('FlDeferRun();') < render.find('RunPending();')
+                  and 'if (g_bodyMark) DrawBodyMark();' in render))
+
+    def chain(defer):                                           # game -> TruLink -> TSP -> PadHook; Story's flight off
+        state = {'cut': False, 'on_stack': False, 'pad': 0}
+
+        def trulink(nested=False):
+            if state['on_stack'] and nested:
+                state['cut'] = True                              # TruLink: same-thread re-entry -> XInput for good
+                return
+            if state['cut']:
+                return
+            state['on_stack'] = True
+            padhook()
+            state['on_stack'] = False
+
+        def padhook():
+            state['pad'] += 1
+            if state['pad'] == 2 and not defer:
+                trulink(nested=True)                             # message 12 polls the pad inside the tick part
+        for _ in range(5):
+            trulink()
+            if defer and state['pad'] == 2:
+                trulink(nested=True)                             # Present: TruLink is not on the stack
+        return state['pad'], state['cut']
+    cases.append(('chain model: flight off in the tick part cuts the chain (PadHook 2 of 5); deferred to Present: 5, no cut',
+                  chain(False) == (2, True) and chain(True)[0] >= 5 and not chain(True)[1]))
+    give = fn_body(core, 'bool CtlGiveBack(')
+    cases.append(('CtlGiveBack calls CtlHudBack; kHudChecks 5 rows (binder f14, f14, setter, f15, reader)',
+                  'CtlHudBack();' in give and core.count('"68500c7a00 6a0e"') == 1 and '"8a442404 a2dde8fa00 c3"' in core))
+    hit = fn_body(core, 'void __cdecl DhHitHook(')
+    death = fn_body(core, 'void DhDeathLine(')
+    rec = fn_body(core, 'bool DhRecObject(')
+    cases.append(('DhRecObject reads record +0x30 / +0x34 at the 3 hit-record sites; used in the hit and the death line',
+                  'src + 0x30' in rec and 'src + 0x34' in rec and '0x0071f7b1' in rec and 'DhRecObject(src, ret' in hit and
+                  'DhRecObject(h->src, h->ret' in death))
+    cases.append(('MachineRoom: a ride it does not hide gets one "left alone" line; a non-3586 mode 8 one line per object',
+                  'left alone: %s; cam.skiprides %d%s' in mr and 'left alone: not a running reveal_object' in mr))
+    b1 = fn_body(core, 'void B1Tick(DWORD now) {')
+    cases.append(('unit after teleport: player.goto / player.teleport / pos.portal / pos.go arm it, B1Tick runs it',
+                  all(s in core for s in ('UnAfterTeleport("player.goto", instUnit, nullptr);',
+                                          'UnAfterTeleport("player.teleport", 0, nullptr);',
+                                          'UnAfterTeleport("pos.portal", 0, unit);',
+                                          'UnAfterTeleport("pos.go", 0, r.unit);')) and 'UnTpTick(now, true);' in b1))
+    keep = fn_body(core, 'void BodyKeepTick() {')
+    off = fn_body(core, 'bool FbOffAllowed(char *o, size_t n) {')
+    cases.append(('body.offput: BodyKeepTick measures before BodyWrite; FbOffAllowed puts it once',
+                  0 <= keep.find('if (g_bodyOffPut) {') < keep.find('BodyWrite(bodyAt, to)') and
+                  '|| g_bodyOffPut) {' in off))
+    keys = all(k in ini for k in ('\nFlightInPresent=1\n', '\nBodyMark=0\n', '\nBodyPutAtFlightOff=0\n', '\nHudBack=1\n',
+                                  '\nAfterTeleport=1\n'))
+    cases.append(('TruMenu.ini: [Pad] FlightInPresent, [Cheat] BodyMark / BodyPutAtFlightOff, [Control] HudBack, [Unit] '
+                  'AfterTeleport', keys))
+    good = True
+    for name, ok in cases:
+        print('ctl2: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -6082,6 +6200,7 @@ def main():
                check_cht1(),                                                          # 0.23.81 (CHT1)
                check_crs3(),                                                          # 0.23.82 (CRS3)
                check_ctl1(),                                                          # 0.23.83 (CTL1)
+               check_ctl2(),                                                          # 0.23.84 (CTL2)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

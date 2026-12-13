@@ -2981,6 +2981,96 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.84 - CTL2: landing damage after a flight, flight off in Present, HUD back, body mark, unit after a teleport (2026-12-13)
+
+Built on 0.23.83 (workspace `docs\Befund-CTL2-1213.md`; inputs `docs\Befund-CTL1-1213.md` "Live-Ergebnisse" /
+"Offene Punkte", the live logs of 2026-12-13 13:22 - 16:11). Built into the workspace, not installed, not played.
+
+* **Landing damage after a flight off** (live 13:35:53, 0.23.83): `[Death] fall caught (FlightFallGuard, 1.2 s after the
+  flight off)` left out the hit-record hit (3000), but the landing 0.2 s later took 880.4 (`[Fall] land via=tick ...
+  h=2957 (10.20 m) ... hp 2600.0 -> 1719.6 ... type=8 hurt`). The height branch of the landing check 0x75d080 never calls
+  0x6f5030: 0x702fc0 -> 0x6f4f70(dmg, 1) directly, gated only by `[0xe7f144]` bit 0 and `[0xfada74]` & 0x20000
+  (0x702ffb / 0x703008). Now FlHook (the 0.22.59 wrap of 0x75d080) sets the no-damage bit 0x20000 for that one call
+  while the guard window is open (or `cheat.godfull` + GodFall), restores it right after (only when nobody rewrote the
+  word), and the window stays open until this landing check (not the first hit) or 15 s: `[Fall] landing damage left out
+  (FlightFallGuard, n s after the flight off): no-damage bit ... set for the landing check 0x75d080 (via=..., h=...) -
+  health a -> b`. The bit also lets the "survived" block run (soft landing, not lethal). No new switch: part of
+  `flight.fallguard` / `cheat.godfall`.
+* **False `[PadChain] PadHook entered 4294967295 ms ago ... has not returned`** every few seconds without a loss: PadHook
+  stores `GetTickCount() | 1`, an even tick read by the worker in the same millisecond gave -1 as an unsigned age. Signed
+  now, and only the same entry stamp on two worker passes (250 ms apart) counts as a hang.
+* **`[Pad] FlightInPresent=1`** (item `pad.flightpresent`, bar Game settings -> Controls -> "Pad: flight switch in the
+  Present hook"): the root of CTL1's chain loss - module Story's `cheat.flight 0 ifon` through `ItemRunNow` inside
+  PadHook's tick part while another pad hook called PadHook (message 12 polls the pad again, re-enters that hook, TruLink
+  drops the chain). PadHook marks its tick part `t_padViaHook` (not the game's poll, not the Present hook's frame-only
+  call); `cheat.flight` asked there waits (up to 4 calls, in order) and runs in the Present hook before the queue:
+  `[PadChain] cheat.flight <arg> inside PadHook called through <module> (return ...) - runs in the Present hook`,
+  `[PadChain] cheat.flight <arg> ran in the Present hook: ...`. Covers Story, MachineRoom (`mr.flight`) and every other
+  module call; the queue already ran in Present (0.21.2). The crash guard FlgTick's own flight off (FlightOffNow) stays
+  immediate (it prevents a crash at 0x71ec1d). TruLink is not changed.
+* **`[Control] HudBack=1`** (item `control.hud`, bar Character -> Movement / display -> "Control back: HUD too"): the
+  control give-back (watch and MachineRoom's `TmControlBack`) also does f8's `uigamedata f14(0)`: binder 0x7af0c0
+  registers f14 = 0x7a0c50 -> 0x77bbf0 = byte `0x00fae8dd` = arg (f15 0x7a0c70 -> 0x77bc20 reads it; the only other writer
+  is the level init 0x5de576). 5 byte checks `kHudChecks`; the `[Control]` lines name `HUD byte 0x00fae8dd n -> 0`.
+* **`[Cheat] BodyMark=0`** (item `body.mark`, bar Character -> Movement / display -> "Flight: show the collision body"):
+  the collision body (`[inst+0x288]` +0x718) as an 80-unit box in the picture, a yellow line to its place at Lara +
+  offset, the text "body: n u from its place, m u from Lara"; green up to 150 units, red above. Render thread, read only,
+  after the FL1 byte checks.
+* **`[Cheat] BodyPutAtFlightOff=0`** (item `body.offput`, bar Character -> Movement / display -> "Flight off: body to Lara
+  once"): the alternative to body.keep's every-frame correction - in flight the gap is only measured, at the flight off
+  the body is put at Lara + offset once (`[Body] flight off, once (body.offput): ...`, the sum line says "measured only").
+* **`[Unit] AfterTeleport=1`** (item `unit.afterteleport`, bar Character -> Movement / display -> "Unit switch after a
+  teleport"): a teleport writes the position only, the engine switches Lara's unit only when she crosses a portal of
+  her current unit, so after a jump the old unit and its neighbours stay (13:28 - 13:29: main unit `dlc2_machine_room`,
+  only trigger lines at the target). player.goto (the target instance's +0xe0), pos.portal / unit.go (the unit behind the
+  portal), pos.go (the saved unit, unless unit.posgo does it) and player.teleport (portal sides, unit.here) arm one
+  check; once Lara settled (+0xc0 = +0x20, at most 2 s) the target unit becomes hers through unit.enter's path
+  (0x5b3a20 with its guards; the game then makes it the main unit and loads its neighbours). Lines: `[Unit] after <item>:
+  <unit> becomes Lara's unit ...`, `... the target lies in the main unit ...`, `... the target's unit <unit> is not
+  loaded ... unit.go <unit> streams it in`, `... not entered: <guard>`.
+* **`[Death]` lines name the hit record's object**: at the three hit-record sites the source argument is the record
+  (caller 0x71f794: amount +0x4c, kind +0x50, after the damage `[esi+0x30]` goes to 0x6e6600); `[Death] hit ... by <name>
+  <intro> (unit ..., 0x...) (hit record +0x30)[, +0x34 = ...]` and the death line's `by` show it. The record dumps of
+  2026-12-13 held the hitting thrall at +0x30 / +0x34 - for the mill (9999) and the ball run (12345) the next line shows it.
+* **`[Camera] ... left alone`** (MachineRoom's hook at gamebase f52 / f53): a reveal ride the hook does not hide (not
+  `dlc2_machine_room` with `mr.norideall 0`, or `mr.noride 0`) now gets `ride <intro> (unit ...) left alone: <reason>;
+  cam.skiprides <0|1> ...`; a mode-8 switch of a script that is no running 3586 ride gets one line per script object. The
+  goo-room drive of 12:05:09 (17 s) was such a ride: not in the machine room, NeverShowAll 0, SkipRides 0, and PadHook
+  was lost since 11:47:54 (module Camera's game tick did not run).
+
+| Switch | INI | Item | Default |
+|---|---|---|---|
+| Game settings -> Controls -> Pad: flight switch in the Present hook | `[Pad] FlightInPresent` | `pad.flightpresent` | 1 |
+| Character -> Movement / display -> Control back: HUD too | `[Control] HudBack` | `control.hud` | 1 |
+| Character -> Movement / display -> Flight: show the collision body | `[Cheat] BodyMark` | `body.mark` | 0 |
+| Character -> Movement / display -> Flight off: body to Lara once | `[Cheat] BodyPutAtFlightOff` | `body.offput` | 0 |
+| Character -> Movement / display -> Unit switch after a teleport | `[Unit] AfterTeleport` | `unit.afterteleport` | 1 |
+
+| Module / plugin missing or off | Behaviour |
+|---|---|
+| `[Modules] Story=0` / `MachineRoom=0` | no caller of the deferred flight / no ride line; the rest as built |
+| `[Modules] Camera=0` | nothing changes (the ride line comes from MachineRoom) |
+| TruShadowPower / TruLink missing | PadHook is called by the game: nothing is deferred |
+| no Present hook | cheat.flight runs at once as before |
+| `kHudChecks` failed | one line at the first give-back, the HUD is left, control still given back |
+| 0x75d080 wrap failed (kFlChecks) | no landing guard (the existing `0.22.59 landing log` line says so); the hit guard stays |
+| FL1 checks failed | body.mark draws nothing (its item text says so), body.offput does nothing |
+| unit.enter byte checks failed | `[Unit] after ...` line with the guard's reason, no switch |
+
+Tests (0.23.84 installed; menu paths as on the bar):
+
+| # | How | Log |
+|---|---|---|
+| T1 | as CTL1 T5: flight off high over the shaft (`-7696 -2390 -14580`, god mode off) | `[Death] fall caught (FlightFallGuard ...)` and `[Fall] landing damage left out (FlightFallGuard ...)`, `[Fall] land ... hp 2600.0 -> 2600.0`, Lara lives |
+| T2 | play 5 minutes with TruLink loaded | no `PadHook entered ... has not returned` |
+| T3 | the 11:47 path (CTL1 T2: `story.go 2 45` with flight on) | `[PadChain] cheat.flight 0 ifon inside PadHook called through ... runs in the Present hook`, `... ran in the Present hook`, **no** `PadHook LOST` |
+| T4 | machine room, second visit, rides hidden (`mr.noride 1`); CTL1 T3 | `vt 60 posted`, `SetControlEnabledForReveal: true`; with a stuck ride `[Control] ... GIVEN BACK ... HUD byte 0x00fae8dd 1 -> 0`, HUD visible |
+| T5 | Character -> Movement / display -> Flight: show the collision body on, fly | a green box at the body, red when it falls behind |
+| T6 | Flight off: body to Lara once on, fly down through the column plate, flight off | `[Body] flight keep sum ... measured only`, `[Body] flight off, once (body.offput): ...`, no pull |
+| T7 | `player.goto` to an instance in another loaded unit / `unit.go dlc2_hall_goo_machine` | `[Unit] after player.goto: ... becomes Lara's unit` or a line why not; geometry at the target |
+| T8 | die by the mill / the ball run | `[Death] ... by <name> <intro> ... (hit record +0x30)` |
+| T9 | goo room, visit with the reveal at the stairs | `[Camera] ride ... left alone: not dlc2_machine_room and mr.norideall 0; cam.skiprides 0 ...` |
+
 ## 0.23.83 - CTL1: PadHook lost from the pad chain, Lara without control, the body in flight, falls (2026-12-13)
 
 Built on 0.23.82 (workspace `docs\Befund-CTL1-1213.md`; inputs `docs\Befund-N1-1213.md` "Spielstände",

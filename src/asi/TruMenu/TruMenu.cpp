@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.83 (build CTL1 2026-12-13, PadHook lost from the pad chain: the game-frame "
+const char *const kVersion = "TruMenu 0.23.84 (build CTL2 2026-12-13, the flight fall guard covers the landing damage "
+    "too (no-damage bit around the landing check 0x75d080); cheat.flight from a PadHook called through another pad hook "
+    "runs in the Present hook ([Pad] FlightInPresent); no false 'PadHook entered ... has not returned'; HUD back with the "
+    "control give-back ([Control] HudBack); the collision body as a box in the picture ([Cheat] BodyMark) and once at Lara "
+    "at the flight off instead of every frame ([Cheat] BodyPutAtFlightOff); the unit switch after a teleport ([Unit] "
+    "AfterTeleport); [Death] lines name the hit record's object; [Camera] 'left alone' lines for rides MachineRoom does not "
+    "hide; 0.23.83 CTL1: PadHook lost from the pad chain: the game-frame "
     "ticks (modules, flight body, control watch) run in the Present hook once per game frame ([Pad] LostFrameTicks), PadHook "
     "goes back on the pad pointer on top of the hook found there ([Pad] ChainRewrap), [PadChain] lines; the collision body "
     "stays with Lara in flight ([Cheat] BodyKeep); Lara without control and no reason gets it back ([Control] GiveBack / "
@@ -716,6 +722,9 @@ const OptDef kOpts[] = {
     {"Pad", "LostFrameTicks", "1", "0.23.83 (CTL1, pad.lostticks): 1 = while PadHook is lost, the Present hook runs "
                                    "TruMenu's game-frame ticks (modules, flight\nbody, control watch) once per game frame "
                                    "on the game thread; 0 = they wait for PadHook"},
+    {"Pad", "FlightInPresent", "1", "0.23.84 (CTL2, pad.flightpresent): 1 = cheat.flight asked inside a PadHook that another "
+                                    "pad hook called (a module tick,\nItemRunNow) runs in the Present hook - its message 12 "
+                                    "polls the pad again and would re-enter that hook; 0 = at once"},
     TRUMENU_MODULE_OPTS("Pad"),              // 0.23.5 (PAD1): [Pad] LogReal - TruMenu_Pad.cpp kPadOpts
     TRUMENU_MODULE_OPTS("Sound"),            // 0.23.10 (SND1): [SoundCompare] GapMs - TruMenu_Sound.cpp kSoundOpts
     TRUMENU_MODULE_OPTS("Story"),            // 0.23.35 (TRV1): [Story] (5 keys) - TruMenu_Story.cpp kStoryOpts
@@ -754,8 +763,15 @@ const OptDef kOpts[] = {
     {"Cheat", "BodyKeep", "1", "0.23.83 (CTL1, body.keep): 1 = in flight a collision body more than 150 units from Lara + "
                                "the offset is put there\nevery game frame (set, not pushed: also through floors), and "
                                "before a flight off - no pull; 0 = the game's own carry only"},
-    {"Cheat", "FlightFallGuard", "1", "0.23.83 (CTL1, flight.fallguard): 1 = the first fall damage (kind 8) within 15 s "
-                                      "after a flight off is left out\n(one [Death] fall caught line); 0 = as the game"},
+    {"Cheat", "FlightFallGuard", "1", "0.23.83 (CTL1, flight.fallguard): 1 = the fall damage (kind 8) after a flight off is "
+                                      "left out until the landing check\n(0x75d080, 0.23.84 CTL2: its damage too) or 15 s "
+                                      "([Death] fall caught / [Fall] landing damage left out); 0 = as the game"},
+    {"Cheat", "BodyMark", "0", "0.23.84 (CTL2, body.mark): 1 = Lara's collision body ([inst+0x288] +0x718) as a box in the "
+                               "picture, a line to its place at\nLara + offset and the gap in units (green up to 150, red "
+                               "above); 0 = not drawn"},
+    {"Cheat", "BodyPutAtFlightOff", "0", "0.23.84 (CTL2, body.offput): 1 = instead of body.keep's every-frame correction the "
+                                         "body is only measured in flight\nand put at Lara + offset once at the flight off; "
+                                         "0 = body.keep as set"},
     {"Cheat", "GodFall", "1", "0.23.83 (CTL1, cheat.godfall): 1 = while cheat.godfull is on, fall damage (kind 8) is left "
                               "out too (god mode and\nthe no-damage bit let it pass); 0 = as 0.23.82"},
     {"Control", "GiveBack", "1", "0.23.83 (CTL1, control.giveback): 1 = Lara without control for GiveBackSeconds in a "
@@ -763,6 +779,8 @@ const OptDef kOpts[] = {
                                  "one [Control] line and control back (byte 0x008ab4e6 = 1);\n0 = the line only"},
     {"Control", "GiveBackSeconds", "8", "0.23.83 (CTL1, control.seconds): seconds without control before [Control] "
                                         "GiveBack acts, 3 .. 60"},
+    {"Control", "HudBack", "1", "0.23.84 (CTL2, control.hud): 1 = with the control give-back the HUD comes back as at 3586 f8 "
+                                "(uigamedata f14(0):\nbyte 0x00fae8dd = 0); 0 = the HUD is left as it is"},
     {"Chapter", "UnitFresh", "0", "0.22.58 (chapter.unitfresh): the mid-chapter unit rows of page Kapitel - 0 = level.keep "
                                   "(level.load, the state stays;\nan intro's own unit gets the intro's played mark 0 first); "
                                   "1 = experimental: new game data (f27) and the played marks of\nthe loaded level-start "
@@ -1657,6 +1675,9 @@ const OptDef kOpts[] = {
                             "0 = only the game switches (walking)"},
     {"Unit", "AfterPosGo", "0", "0.22.76 (unit.posgo): 1 = after every pos.go one unit.here once Lara has settled (at most "
                                 "2 s); 0 = pos.go\nonly moves her"},
+    {"Unit", "AfterTeleport", "1", "0.23.84 (CTL2, unit.afterteleport): 1 = after player.goto / player.teleport / pos.portal "
+                                   "(unit.go) / pos.go the unit there\nbecomes Lara's unit once she has settled (unit.enter "
+                                   "when it is a loaded portal neighbour), else one [Unit] line why not;\n0 = as 0.23.83"},
     // 0.22.80 (M-0312 ER0): the achievement toast - every key is item toast.<key> (lower case), live; toast.save writes
     {"Toast", "Anchor", "tl", "0.22.80 achievement toast (toast.test / toast.show; toast.<key> live, toast.save writes "
                               "this section,\ntoast.reset = these defaults). Colours: RRGGBB AA (alpha hex) or RRGGBB "
@@ -2710,6 +2731,10 @@ int OnPad(DWORD index, bool connected, const PadState *state, BYTE source, WORD 
 // project chaining rule (TruShadowPower / TruLink / TruMenu share the slot 0x00a02b8c): hook once, re-hook only when
 // the slot points into the real XInputGetState again, and on re-entry on the same thread call the real one directly
 __declspec(thread) int t_padDepth = 0;
+// 0.23.84 (CTL2): PadHook's tick part runs for a poll that another pad hook passed on (not the game, not the Present
+// hook's frame-only call) - that hook is still on this thread's stack (cheat.flight waits for Present, FlDeferToPresent)
+__declspec(thread) bool t_padViaHook = false;
+__declspec(thread) const void *t_padCaller = nullptr;
 
 bool IsXInputModule(const void *address) {
     char owner[MAX_PATH];
@@ -3044,6 +3069,10 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
     g_padEnterThread = GetCurrentThreadId(); // 0.23.83 (CTL1): a PadHook call that does not return is logged (worker)
     g_padEnterTick = GetTickCount() | 1;
     const void *caller = _ReturnAddress();    // 0.21.2: the game (tru.exe) or another pad hook
+    const bool viaOuter = t_padViaHook;       // 0.23.84 (CTL2): restored at the end (a nested full PadHook pass)
+    const void *callerOuter = t_padCaller;
+    t_padViaHook = !frameOnly && !CalledByGame(caller);
+    t_padCaller = caller;
     LARGE_INTEGER pfIn, pfX0, pfX1;           // 0.23.59 (PERF1): TruMenu's own PadHook time (the real poll taken out)
     QueryPerformanceCounter(&pfIn);
     ++t_padDepth;
@@ -3177,6 +3206,8 @@ DWORD WINAPI PadHook(DWORD index, PadState *state) {
     }
     PF_PART("PadHook (rest)");
     g_padEnterTick = 0;                       // 0.23.83 (CTL1): returned
+    t_padViaHook = viaOuter;                  // 0.23.84 (CTL2)
+    t_padCaller = callerOuter;
     t_pfMark = 0;
     LARGE_INTEGER pfOut;                      // 0.23.59 (PERF1): own time = all - the real poll
     QueryPerformanceCounter(&pfOut);
@@ -4859,6 +4890,63 @@ void FlOffArm();                             // 0.22.84 (M-0412 FL1), section "0
 void FlOffDisarm(const char *why);           // 0.22.89 (F8 6), the same section
 void FbFlightOn();                           // 0.22.93 (FL1), section "0.22.93 (FL1)" before it
 bool FbOffAllowed(char *o, size_t n);        // 0.22.96, the same section
+// 0.23.84 (CTL2, workspace docs\Befund-CTL2-1213.md point 3; CTL1 point 0a): module Story ran "cheat.flight 0 ifon"
+// through ItemRunNow inside PadHook's once-per-game-frame block while PadHook was called by TruShadowPower (11:47:53.812);
+// message 12 polls the pad again through 0x00a02b8c, re-enters the outer hook on the same thread and TruLink drops the
+// chain for good (0.21.2). The 0.21.2 rule (queued items in Present) covers the queue only, not a module's ItemRunNow.
+// [Pad] FlightInPresent=1 (pad.flightpresent): a cheat.flight asked while t_padViaHook is set (PadHook's tick part for a
+// poll another pad hook passed on) is kept here and runs in the Present hook (same thread, between two polls, FlDeferRun
+// before RunPending); the caller gets "deferred" (true). Without a Present hook, with the switch off, or from the game's
+// own poll / the queue / the Present hook it runs at once as before. At most kFlDeferMax waiting calls (in order).
+volatile LONG g_flPresent = 1;               // [Pad] FlightInPresent
+const int kFlDeferMax = 4;
+char g_flDeferArg[kFlDeferMax][32];
+int g_flDeferN = 0;
+LONG g_flDeferTotal = 0, g_flDeferDropped = 0;
+bool FlDeferToPresent(const char *arg, char *o, size_t n) {   // RunCheat, game thread
+    if (!g_flPresent || !t_padViaHook || !g_presentOriginal) return false;
+    char owner[MAX_PATH] = "?";
+    ModuleOf(t_padCaller, owner, sizeof(owner));
+    const char *slash = strrchr(owner, '\\');
+    if (g_flDeferN >= kFlDeferMax) {
+        ++g_flDeferDropped;
+        Log(0, "[PadChain] cheat.flight %s inside PadHook (called through %s): %d calls wait for the Present hook already - "
+               "refused", arg ? arg : "", slash ? slash + 1 : owner, g_flDeferN);
+        Out(o, n, "cheat.flight %s refused: %d calls wait for the Present hook", arg ? arg : "", g_flDeferN);
+        return true;
+    }
+    strncpy_s(g_flDeferArg[g_flDeferN++], sizeof(g_flDeferArg[0]), arg ? arg : "", _TRUNCATE);
+    ++g_flDeferTotal;
+    Log(1, "[PadChain] cheat.flight %s inside PadHook called through %s (return 0x%08lx) - runs in the Present hook (0.23.84 "
+           "CTL2: its message 12 polls the pad again and would re-enter that hook; [Pad] FlightInPresent 1)", arg ? arg : "",
+        slash ? slash + 1 : owner, reinterpret_cast<DWORD>(t_padCaller));
+    Out(o, n, "cheat.flight %s deferred to the Present hook (PadHook was called through %s)", arg ? arg : "",
+        slash ? slash + 1 : owner);
+    return true;
+}
+bool RunCheat(const char *arg, char *o, size_t n);
+void FlDeferRun() {                          // Render (Present hook, game thread): the waiting cheat.flight calls in order
+    const int k = g_flDeferN;
+    if (!k) return;
+    char args[kFlDeferMax][32];
+    memcpy(args, g_flDeferArg, sizeof(args));
+    g_flDeferN = 0;
+    for (int i = 0; i < k; ++i) {
+        char res[200];
+        const bool ok = RunCheat(args[i], res, sizeof(res));
+        Log(ok ? 1 : 0, "[PadChain] cheat.flight %s ran in the Present hook: %s%.180s", args[i], ok ? "" : "FAILED: ", res);
+    }
+}
+void ValFlPresent(char *o, size_t n) {
+    Out(o, n, "%ld (%ld deferred, %ld refused)", static_cast<LONG>(g_flPresent), g_flDeferTotal, g_flDeferDropped);
+}
+bool RunFlPresent(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_flPresent != 0);
+    InterlockedExchange(&g_flPresent, on ? 1 : 0);
+    Log(1, "[PadChain] pad.flightpresent %d", on ? 1 : 0);
+    Out(o, n, "pad.flightpresent %d (%ld deferred so far)", on ? 1 : 0, g_flDeferTotal);
+    return true;
+}
 bool RunCheat(const char *arg, char *o, size_t n) {
     if (!g_postOk || !g_playerOk || !g_experimental) { Out(o, n, "INSTANCE_Post / player not verified / experimental off"); return false; }
     DWORD player = 0;
@@ -4872,6 +4960,7 @@ bool RunCheat(const char *arg, char *o, size_t n) {
         Out(o, n, "cheat.flight 0 ifon: flight already off - nothing done");
         return true;
     }
+    if (FlDeferToPresent(arg, o, n)) return true;   // 0.23.84 (CTL2): not inside a PadHook another pad hook called
     if (value && !FlgAllowFlight(o, n)) return false;   // 0.22.80 AB1a: lock handle not resolvable (log line either way)
     if (value) g_flgOrderLeft = 3;           // 0.22.80: three order lines (FlgOrderLine)
     if (value && !*cheat) FbFlightOn();      // 0.22.93 (FL1): where the collision body is when the flight starts
@@ -6030,12 +6119,16 @@ bool NeedPlayer(DWORD *player, char *o, size_t n) {
     }
     return true;
 }
+// 0.23.84 (CTL2 point 6): after a teleport the unit there becomes Lara's unit ([Unit] AfterTeleport, section "0.23.84
+// (CTL2)"); unitId / unitName = the target's unit when known (0 / nullptr = find it from Lara's place)
+void UnAfterTeleport(const char *what, DWORD unitId, const char *unitName);
 bool RunTeleport(const char *arg, char *o, size_t n) {
     DWORD player = 0;
     if (!NeedPlayer(&player, o, n)) return false;
     float p[3];
     if (!ParseFloats(arg, p, 3)) { Out(o, n, "usage: player.teleport <x> <y> <z>"); return false; }
     if (!SetPlayerPosition(player, p, "player.teleport")) { Out(o, n, "write failed"); return false; }
+    UnAfterTeleport("player.teleport", 0, nullptr);   // 0.23.84 (CTL2)
     Out(o, n, "player at %.1f %.1f %.1f (tip: cheat.flight on, so Lara does not fall)", p[0], p[1], p[2]);
     return true;
 }
@@ -6339,6 +6432,9 @@ bool RunGoto(const char *arg, char *o, size_t n) {
         return false;
     }
     if (rc) Log(1, "player.goto %s force: %s (unit %s) - jumped anyway", a, RkReason(rc, notDrawn), unit[0] ? unit : "?");
+    DWORD instUnit = 0;                       // 0.23.84 (CTL2): the target instance's own stream unit (+0xe0)
+    ReadDword(inst + 0xe0, &instUnit);
+    UnAfterTeleport("player.goto", instUnit, nullptr);
     Out(o, n, "player at instance 0x%08lx (%.1f %.1f %.1f)%s%s", inst, p[0], p[1], p[2], rc ? " - forced: " : "",
         rc ? RkReason(rc, notDrawn) : "");
     return true;
@@ -39920,6 +40016,7 @@ void BodyKeepReset();                        // 0.23.83 (CTL1), section "0.22.98
 void BodyKeepSum(const char *why);
 void BodyKeepAt(const float *lara, const char *why);
 extern volatile LONG g_bodyKeep;
+volatile LONG g_bodyOffPut = 0;              // 0.23.84 (CTL2): [Cheat] BodyPutAtFlightOff (body.offput)
 void FbFlightOn() {                          // RunCheat, game thread: cheat.flight 0 -> 1
     float r[3];
     DWORD inst = 0, object = 0, body = 0;
@@ -39956,8 +40053,10 @@ bool FbOffAllowed(char *o, size_t n) {
     DWORD inst = 0, object = 0, bodyPtr = 0;
     if (!FbCheck() || !g_fbOnSet || !ReadLara(lara, r, &inst) || !FbBody(body, &object, &bodyPtr)) return true;
     float gap = FbGap(lara, body);
-    if (gap > 150.0f && g_bodyKeep) {        // 0.23.83 (CTL1): body.keep puts the body at Lara first - no pull, no refusal
-        BodyKeepAt(lara, "flight off");
+    // 0.23.83 (CTL1): body.keep puts the body at Lara first - no pull, no refusal; 0.23.84 (CTL2): body.offput puts it
+    // there once here whatever the gap (its only correction of the flight)
+    if ((gap > 150.0f && g_bodyKeep) || g_bodyOffPut) {
+        BodyKeepAt(lara, g_bodyOffPut ? "flight off, once" : "flight off");
         if (FbBody(body, &object, &bodyPtr)) gap = FbGap(lara, body);
     }
     if (gap <= 150.0f) { g_fbWarnTick = 0; return true; }
@@ -40161,8 +40260,10 @@ void BodyKeepLine(DWORD body, float gap, const float *to, const char *src) {
         static_cast<double>(to[0]), static_cast<double>(to[1]), static_cast<double>(to[2]), g_bkFixes, g_bkFrames,
         static_cast<double>(g_bkMax));
 }
+extern volatile LONG g_bodyMark;              // 0.23.84 (CTL2), section "0.23.84 (CTL2)"
 void BodyKeepTick() {
-    if (!g_bodyKeep || !g_playerOk) return;
+    if (g_bodyMark && g_fbOk < 0) FbCheck();  // 0.23.84 (CTL2): body.mark draws only after the check (game thread)
+    if ((!g_bodyKeep && !g_bodyOffPut) || !g_playerOk) return;   // 0.23.84 (CTL2): body.offput measures only
     BYTE mode = 0;
     if (!ReadByte(kCheatMode, &mode) || !(mode & 1) || !FbCheck()) return;
     float lara[3], r[3], body[3], off[3], to[3];
@@ -40174,6 +40275,10 @@ void BodyKeepTick() {
     const float d[3] = {body[0] - to[0], body[1] - to[1], body[2] - to[2]};
     const float gap = FbLen(d);
     if (gap <= kBkGap) return;
+    if (g_bodyOffPut) {                      // 0.23.84 (CTL2): no correction in flight - the flight off puts it once
+        if (gap > g_bkMax) g_bkMax = gap;
+        return;
+    }
     if (!BodyWrite(bodyAt, to)) {
         Log(0, "[Body] flight keep: WRITE FAILED at body 0x%08lx (gap %.0f units)", bodyAt, static_cast<double>(gap));
         return;
@@ -40190,14 +40295,15 @@ void BodyKeepAt(const float *lara, const char *why) {   // FbOffAllowed: before 
     for (int i = 0; i < 3; ++i) to[i] = lara[i] + off[i];
     const float d[3] = {body[0] - to[0], body[1] - to[1], body[2] - to[2]};
     const bool ok = BodyWrite(bodyAt, to);
-    Log(ok ? 1 : 0, "[Body] %s (body.keep): collision body 0x%08lx was %.0f units from Lara + offset (%s) - %s", why, bodyAt,
+    Log(ok ? 1 : 0, "[Body] %s (%s): collision body 0x%08lx was %.0f units from Lara + offset (%s) - %s", why,
+        g_bodyOffPut ? "body.offput" : "body.keep", bodyAt,
         static_cast<double>(FbLen(d)), src, ok ? "put there, no pull" : "WRITE FAILED");
 }
 void BodyKeepSum(const char *why) {          // FbArm (flight off) - one line per flight with frames checked
     if (!g_bkFrames) return;
     Log(1, "[Body] flight keep sum (%s): %ld frame(s) checked, %ld correction(s), largest gap %.0f units (limit %.0f)%s",
         why, g_bkFrames, g_bkFixes, static_cast<double>(g_bkMax), static_cast<double>(kBkGap),
-        g_bodyKeep ? "" : " - body.keep is off");
+        g_bodyOffPut ? " - body.offput: measured only, put once at the flight off" : g_bodyKeep ? "" : " - body.keep is off");
     BodyKeepReset();
 }
 void ValBodyKeep(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_bodyKeep)); }
@@ -52213,6 +52319,14 @@ void ValGodFall(char *o, size_t n);
 bool RunGodFall(const char *arg, char *o, size_t n);
 extern volatile LONG g_ctlSeconds;
 extern const LONG kCtlSteps[8];
+void ValControlHud(char *o, size_t n);       // 0.23.84 (CTL2), sections "0.23.83 (CTL1)" / "0.23.84 (CTL2)" before Render
+bool RunControlHud(const char *arg, char *o, size_t n);
+void ValBodyMark(char *o, size_t n);
+bool RunBodyMark(const char *arg, char *o, size_t n);
+void ValBodyOffPut(char *o, size_t n);
+bool RunBodyOffPut(const char *arg, char *o, size_t n);
+void ValUnitAfterTp(char *o, size_t n);
+bool RunUnitAfterTp(const char *arg, char *o, size_t n);
 // 0.22.97 (GS4), section "0.22.97 reward.goto" after RunCpJump
 bool RunRewardGoto(const char *arg, char *o, size_t n);
 // 0.22.98 (GS6), sections "weapon.take", "reward.reset", "[DLC2] DPad" after the golden shotgun's former place
@@ -53615,6 +53729,22 @@ const Item kItems[] = {
      ValPadLostTicks, RunPadLostTicks, kTmSet, "Pad:LostFrameTicks"},
     {"pad.chain", "info", "0.23.83 (CTL1): the pad chain - pointer 0x00a02b8c and its module, PadHook's last call, losses, "
                           "re-wraps, re-entries (read only)", false, ValPadChain, nullptr},
+    {"pad.flightpresent", "bool", "0.23.84 (CTL2) [Pad] FlightInPresent: 1 = cheat.flight asked inside a PadHook another pad "
+                                  "hook called runs in the Present hook (its message 12 would re-enter that hook)", false,
+     ValFlPresent, RunFlPresent, kTmSet, "Pad:FlightInPresent"},
+    {"control.hud", "bool", "0.23.84 (CTL2) [Control] HudBack: 1 = the control give-back shows the HUD again as 3586 f8 "
+                            "(uigamedata f14(0), byte 0x00fae8dd = 0)", false, ValControlHud, RunControlHud, kTmSet,
+     "Control:HudBack"},
+    {"body.mark", "bool", "0.23.84 (CTL2) [Cheat] BodyMark: 1 = Lara's collision body as a box in the picture, a line to its "
+                          "place at Lara + offset, the gaps in units (green <= 150, red above)", true, ValBodyMark,
+     RunBodyMark, kTmSet, "Cheat:BodyMark"},
+    {"body.offput", "bool", "0.23.84 (CTL2) [Cheat] BodyPutAtFlightOff: 1 = in flight the body is only measured and put at "
+                            "Lara + offset once at the flight off (instead of body.keep's every frame)", false, ValBodyOffPut,
+     RunBodyOffPut, kTmSet, "Cheat:BodyPutAtFlightOff"},
+    {"unit.afterteleport", "bool", "0.23.84 (CTL2) [Unit] AfterTeleport: 1 = after player.goto / player.teleport / pos.portal "
+                                   "(unit.go) / pos.go the unit there becomes Lara's unit once she has settled (unit.enter "
+                                   "path), else one [Unit] line why not", false, ValUnitAfterTp, RunUnitAfterTp, kTmSet,
+     "Unit:AfterTeleport"},
     {"dlc2.dpadlock", "bool", "0.23.4 [DLC2] DPadLock: 1 = D-pad lock as on the Xbox (gate 0x71fa40: no weapon switch, no "
                               "golden shotgun for the doppelganger); 0 (default) = D-pad as on the PC plus the HUD weapon "
                               "display (generalbank 8:37 +0x5908, memory only)", false, ValDpadLock, RunDpadLock},
@@ -58844,6 +58974,9 @@ const QbRow kQbSettings[] = {
      kQcNone, 0, kQbPlayer, 0},
     {"Pad: Bild-Takt ohne Pad-Abfrage", "Pad: frame ticks without the pad poll", "pad.lostticks", "", kQbBool, -1,
      kQcNone, 0, kQbPlayer, 0},
+    // 0.23.84 (CTL2): [Pad] FlightInPresent, default on
+    {"Pad: Fliegen-Schalter im Present", "Pad: flight switch in the Present hook", "pad.flightpresent", "", kQbBool, -1,
+     kQcNone, 0, kQbPlayer, 0},
     {"Vibration-St\303\244rke (TruMenu)", "Rumble strength (TruMenu)", "cam.rumble", "", kQbValue, -1, kQcNone, kQvRumble,
      kQbPhobia, 0},
     {"Maus-Empfindlichkeit", "Mouse sensitivity", "game.mouse", "", kQbValue, -1, kQcNone, kQvMouse, kQbPlayer, 0},
@@ -58896,6 +59029,13 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
      -1, kQcNone, 0, kQbPlayer, 0},
     {"Steuerung zur\303\274ck nach (s)", "Control back after (s)", "control.seconds", "", kQbValue, -1, kQcNone,
      kQvCtlSeconds, kQbPlayer, 0},
+    // 0.23.84 (CTL2): [Control] HudBack (default on), [Cheat] BodyMark / BodyPutAtFlightOff (default off)
+    {"Steuerung zur\303\274ck: HUD auch", "Control back: HUD too", "control.hud", "", kQbBool, -1, kQcNone, 0, kQbPlayer,
+     0},
+    {"Fliegen: K\303\266rper anzeigen", "Flight: show the collision body", "body.mark", "", kQbBool, -1, kQcNone, 0,
+     kQbPlayer, 0},
+    {"Fliegen aus: K\303\266rper einmal zu Lara", "Flight off: body to Lara once", "body.offput", "", kQbBool, -1, kQcNone,
+     0, kQbPlayer, 0},
     // 0.22.99 (GS7, plan 5.1b A9): [Hints] NoFreeze, repo default off (original), the owner's INI on
     {"Hinweise ohne Anhalten", "Hints without stopping the game", "hints.nofreeze", "", kQbBool, -1, kQcNone, 0, kQbPlayer,
      0},
@@ -58924,6 +59064,9 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     {"Abschnitt nachladen", "Reload area (unit here)", "unit.here", "", kQbAction, -1, kQcNone, 0, kQbCheat, 0},
     {"Einheit folgt Lara", "Unit follows Lara", "unit.follow", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
     {"Nach pos.go Einheit wechseln", "Unit switch after pos.go", "unit.posgo", "", kQbBool, -1, kQcNone, 0, kQbCheat, 0},
+    // 0.23.84 (CTL2): [Unit] AfterTeleport, default on
+    {"Nach Sprung Einheit wechseln", "Unit switch after a teleport", "unit.afterteleport", "", kQbBool, -1, kQcNone, 0,
+     kQbCheat, 0},
     // 0.22.71 (B6 M12): the shadow power values live (box top right) + [Power] lines
     {"Schattenkraft-Box ([Power])", "Shadow power box ([Power])", "power.box", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     // 0.22.82 (LL1): Lara as a lamp (her flashlight on, its point light recoloured)
@@ -60845,6 +60988,14 @@ const QbHelp kQbHelp[] = {
                        "pad chain"},
     {"pad.lostticks", "", "Ohne Pad-Abfrage laufen TruMenus Bild-Takte im Present|Without the pad poll TruMenu's frame "
                           "ticks run in Present"},
+    {"pad.flightpresent", "", "Fliegen an / aus aus einem Modul-Takt erst im Present|Flight on / off from a module tick "
+                              "runs in Present"},
+    {"control.hud", "", "Mit der Steuerung kommt auch das HUD zur\303\274ck|The HUD comes back with the control"},
+    {"body.mark", "", "Kollisionsk\303\266rper als Kasten mit Abstand|Collision body as a box with its gap"},
+    {"body.offput", "", "Im Flug nur messen, beim Fliegen aus einmal zu Lara|In flight measure only, put at Lara at "
+                        "flight off"},
+    {"unit.afterteleport", "*", "Nach einem Sprung wird der Abschnitt dort Laras|After a teleport the unit there becomes "
+                                "Lara's"},
     // 0.23.4 (GR2): the row is dlc2.dpadlock now (on = the Xbox lock)
     {"dlc2.dpadlock", "", "An: wie Xbox, Doppelg\303\244ngerin ohne Waffenwahl / Goldene|On: as Xbox, doppelganger: no "
                           "weapon switch / golden"},
@@ -65780,6 +65931,7 @@ bool RunPosGo(const char *arg, char *o, size_t n) {
     Out(o, n, "pos.go %s: Lara at %.0f %.0f %.0f (%s)%s%s%s", r.name, target[0], target[1], target[2], r.unit, flightNote,
         camNote, g_unAfterPosGo ? " - unit.posgo: unit.here follows" : "");
     UnAfterPosGo(r.name);                    // 0.22.76 (B1): unit.posgo - unit.here once she has settled
+    if (!g_unAfterPosGo) UnAfterTeleport("pos.go", 0, r.unit);   // 0.23.84 (CTL2): the saved position's unit
     return true;
 }
 void ValPos(char *o, size_t n) {
@@ -66034,6 +66186,7 @@ bool RunPosPortal(const char *arg, char *o, size_t n) {
     if (!SetPlayerPosition(player, centre, "pos.portal")) { Out(o, n, "write failed"); return false; }
     Log(1, "pos.portal %s: Lara to the portal of %s at %.1f %.1f %.1f (src=%s)", unit, from, centre[0], centre[1], centre[2],
         ShotSource("pos.portal"));
+    UnAfterTeleport("pos.portal", 0, unit);   // 0.23.84 (CTL2): the unit behind the portal becomes Lara's unit
     Out(o, n, "pos.portal %s: Lara at the portal of %s (%.0f %.0f %.0f)", unit, from, centre[0], centre[1], centre[2]);
     return true;
 }
@@ -72337,6 +72490,9 @@ bool g_flTried = false;
 volatile LONG g_flLines = 0;
 struct FlNext { volatile LONG on; DWORD m, rec, tick; };
 FlNext g_flNext = {};
+int FfLandGuard();                            // 0.23.84 (CTL2 point 1), section "B1 5a [Death]" (after FfCatch)
+void FfLandEnd(int guard, bool bitSet, const char *via, float h, float hp0, float hp1);
+bool FfNoDamageBit(bool on, bool *was);
 void __cdecl FlHook(DWORD m) {
     DWORD t = 0, p = 0, inst = 0, mark = 0, over = 0, rec = 0;
     float z0 = 0.0f, off = 0.0f, z = 0.0f, mk = 0.0f, a = 0.0f, b = 0.0f, c = 0.0f, vz = 0.0f, hp0 = 0.0f, mx = 0.0f, tin = 0.0f;
@@ -72370,7 +72526,14 @@ void __cdecl FlHook(DWORD m) {
         InterlockedIncrement(&g_ownExceptions);
         ok = false;
     }
+    // 0.23.84 (CTL2 point 1): within the flight fall guard's window (or cheat.godfull + GodFall) the landing check runs
+    // with the no-damage bit [0xfada74] & 0x20000 - its height branch (0x702fc0 -> 0x703008) then skips 0x6f4f70 and the
+    // "survived" block runs (soft landing, not lethal); the bit goes back to its old value right after the call
+    const int guard = FfLandGuard();
+    bool bitWas = false;
+    const bool bitSet = guard && FfNoDamageBit(true, &bitWas) && !bitWas;
     g_flOrig(m);
+    if (bitSet) FfNoDamageBit(false, &bitWas);
     float hp1 = 0.0f;
     DWORD type = 0;
     __try {
@@ -72381,8 +72544,9 @@ void __cdecl FlHook(DWORD m) {
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         ok = false;
     }
-    if (InterlockedIncrement(&g_flLines) > 400) return;
     const char *via = ret == 0x0075d27a ? "enter" : ret == 0x0075d2db ? "tick" : ret == 0x0075d306 ? "exit" : "other";
+    if (guard) FfLandEnd(guard, bitSet, via, ok ? z0 + off - z + mk : 0.0f, hp0, hp1);   // 0.23.84 (CTL2): line, window
+    if (InterlockedIncrement(&g_flLines) > 400) return;
     if (!ok) { Log(1, "[Fall] land via=%s (caller 0x%08lx): fields not readable (caught)", via, ret); return; }
     const float h = z0 + off - z + mk;
     char rt[64] = "?";                        // m+0x510 is the record pointer: its index + state ids (as the fall watch)
@@ -75203,6 +75367,36 @@ void DhSrcText(DWORD src, char *o, size_t n) {
         Out(o, n, "0x%08lx (no instance)", src);
     }
 }
+// 0.23.84 (CTL2 point 7): the object behind a hit-record hit. tools/pe_dis.py on tru.exe ba0568fb, caller 0x71f794 ..
+// 0x71f7d4: esi = the hit record (= the source argument), amount = [esi+0x4c], kind = [esi+0x50], call 0x6f5030, then
+// [esi+0x30] goes to 0x6e6600 on tracker [0xfadb58]+0x504. The record dumps of 2026-12-13 00:45 / 01:20 / 02:53 / 04:19
+// (TruMenu_copy_goo_death.log) hold viking_thrall_dlc2_ 11632 at +0x30 and +0x34 for its sword hits (amount 200 / 300 =
+// +0x4c) - so +0x30 is the hitting instance ✅ for thralls; for the mill (9999) and the ball run (12345) 🔶 until the
+// next [Death] line names it. Text: "<name> <intro> (unit <unit>, 0x<inst>) [+0x34 = ... when different]".
+void TmInstUnit(DWORD inst, char *out, size_t n);   // module API (TruMenu_Module.h)
+bool DhIsInstance(DWORD p);
+void DhInstText(DWORD inst, char *o, size_t n) {
+    char nm[48], unit[48] = "";
+    tlobj::InstName(inst, nm, sizeof(nm));
+    TmInstUnit(inst, unit, sizeof(unit));
+    Out(o, n, "%s %lu (unit %s, 0x%08lx)", nm, tlobj::D(inst + 0x58), unit[0] ? unit : "-", inst);
+}
+bool DhRecObject(DWORD src, DWORD ret, char *o, size_t n) {   // false = not a hit-record site or no instance there
+    o[0] = 0;
+    if (!src || (ret != 0x0071f7b1 && ret != 0x00741406 && ret != 0x0075a113)) return false;
+    DWORD a = 0, b = 0;
+    if (!ReadDword(src + 0x30, &a) || !ReadDword(src + 0x34, &b)) return false;
+    const bool ia = a >= 0x00400000 && DhIsInstance(a), ib = b != a && b >= 0x00400000 && DhIsInstance(b);
+    if (!ia && !ib) {
+        Out(o, n, "record +0x30 0x%08lx / +0x34 0x%08lx: no instance", a, b);
+        return false;
+    }
+    char ta[160] = "", tb[160] = "";
+    if (ia) DhInstText(a, ta, sizeof(ta));
+    if (ib) DhInstText(b, tb, sizeof(tb));
+    Out(o, n, "%s%s%s%s", ia ? ta : "", ia ? " (hit record +0x30)" : "", ib ? (ia ? ", +0x34 = " : "+0x34 = ") : "", ib ? tb : "");
+    return true;
+}
 void DhDumpOnce(const DhHit &h) {            // the hit record of a hit-record caller, once per site: the attacker field?
     const int slot = h.ret == 0x0071f7b1 ? 0 : h.ret == 0x00741406 ? 1 : h.ret == 0x0075a113 ? 2 : -1;
     if (slot < 0 || g_dhDumped[slot] || !h.src) return;
@@ -75230,12 +75424,14 @@ void DhDeathLine(const char *cause, const DhHit *h) {
     InterlockedIncrement(&g_dhDeaths);
     DWORD t = 0, m = 0, rec = 0, player = 0;
     float pos[3] = {0.0f, 0.0f, 0.0f};
-    char unit[64], rt[64] = "?", src[96] = "-", last[420];
+    char unit[64], rt[64] = "?", src[360] = "-", last[420];   // 0.23.84 (CTL2): src holds the record's instance too
     CurrentUnit(unit, sizeof(unit));
     if (ReadDword(kPlayerPtr, &player) && player) ReadFloats(player + kInstancePosition, pos, 3);
     if (ReadDword(0x00fadb58, &t) && t && ReadDword(t + 0xf10, &m) && m && ReadDword(m + 0x510, &rec) && rec && FwCheck())
         FwRecordText(rec, B1RecIdx(m, rec), rt, sizeof(rt));
     if (h) DhSrcText(h->src, src, sizeof(src));
+    char obj[360] = "";                      // 0.23.84 (CTL2 point 7): the hit record's instance
+    if (h && DhRecObject(h->src, h->ret, obj, sizeof(obj))) Out(src, sizeof(src), "%s", obj);
     size_t used = 0;
     last[0] = 0;
     const DWORD now = GetTickCount();
@@ -75251,8 +75447,8 @@ void DhDeathLine(const char *cause, const DhHit *h) {
 // 0.23.83 (CTL1 point 4, live 2026-12-13 12:22:19 - 20, TruMenu_copy_neustart3.log): flight off over a drop, Lara fell
 // and "[Death] hit Falling (kind 8) amount 3000.0 health 2600.0 -> -400.0" with cheat.god 1 - god mode and the no-damage
 // bit of cheat.godfull let kind 8 pass (RunCheatGod's own note). Here, in front of the game's 0x6f5030, a kind-8 hit is
-// left out (health stays, one line) when [Cheat] FlightFallGuard=1 and a flight ended less than kFfWindowMs ago (the
-// first such hit closes the window), or when [Cheat] GodFall=1 and cheat.godfull is on. Instant deaths (0x6f55a0) are
+// left out (health stays, one line) when [Cheat] FlightFallGuard=1 and a flight ended less than kFfWindowMs ago (0.23.84
+// CTL2: the landing check closes the window, FfLandEnd), or when [Cheat] GodFall=1 and cheat.godfull is on. Instant deaths (0x6f55a0) are
 // not touched. Game thread (the game's damage call).
 volatile LONG g_ffGuard = 1, g_godFall = 1;   // [Cheat] FlightFallGuard / GodFall
 const DWORD kFfWindowMs = 15000;
@@ -75264,7 +75460,8 @@ bool FfCatch(float amount, int kind, DWORD ret, float hp) {
     const bool flight = g_ffGuard && off && now - off < kFfWindowMs;
     const bool god = g_godFall && g_godFull;
     if (!flight && !god) return false;
-    if (flight) g_ffOffAt = 0;
+    // 0.23.84 (CTL2 point 1): the window stays open until the landing check (FfLandEnd) - live 13:35:54 the first hit
+    // (hit record, 54.417) closed it and the landing 0.2 s later (54.609) took 880.4
     ++g_ffCaught;
     char when[48] = "cheat.godfull on";
     if (flight) Out(when, sizeof(when), "%.1f s after the flight off", (now - off) / 1000.0);
@@ -75272,6 +75469,50 @@ bool FfCatch(float amount, int kind, DWORD ret, float hp) {
            "(catch %ld)", flight ? "FlightFallGuard" : "GodFall", when, static_cast<double>(amount), ret, DhSite(ret),
         static_cast<double>(hp), g_ffCaught);
     return true;
+}
+// 0.23.84 (CTL2 point 1, live 2026-12-13 13:35:53 - 54, TruMenu_copy_t56b.log): after "[Death] fall caught
+// (FlightFallGuard, 1.2 s after the flight off)" the landing "[Fall] land via=tick ... h=2957 (10.20 m) ... hp 2600.0 ->
+// 1719.6 (dmg 880.4) type=8 hurt" came through: the height branch of the landing check 0x75d080 does not call 0x6f5030
+// (DhHitHook) but 0x702fc0 -> 0x6f4f70(dmg, 1) directly, gated only by [0xe7f144] bit 0 and [0xfada74] & 0x20000
+// (0x702ffb / 0x703008, tools/pe_dis.py on tru.exe ba0568fb; ENGINE "Player fall damage (R2)"); the speed branch goes
+// through 0x6f5030 (kind 8, FfCatch). FlHook (the 0.22.59 wrap of 0x75d080) asks FfLandGuard before the original: 1 =
+// the flight window is open, 2 = cheat.godfull with GodFall; then the no-damage bit is set for that one call and the
+// window closes after it (the landing ends the fall).
+int FfLandGuard() {                          // FlHook, game thread
+    const DWORD off = g_ffOffAt;
+    if (g_ffGuard && off && GetTickCount() - off < kFfWindowMs) return 1;
+    if (g_godFall && g_godFull) return 2;
+    return 0;
+}
+DWORD g_ffBitWord = 0;                       // the word FfNoDamageBit(true) wrote
+bool FfNoDamageBit(bool on, bool *was) {     // [0xfada74] & 0x20000 (the bit NoDamageTick keeps for cheat.godfull)
+    __try {
+        volatile DWORD *w = reinterpret_cast<volatile DWORD *>(kPlayerModeFlags);
+        const DWORD v = *w;
+        *was = (v & kNoDamageBit) != 0;
+        if (on) {
+            g_ffBitWord = v | kNoDamageBit;
+            *w = g_ffBitWord;
+        } else if (v == g_ffBitWord) {
+            *w = v & ~kNoDamageBit;          // a state entry inside the call rewrote the word: left as it wrote it
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+    return true;
+}
+void FfLandEnd(int guard, bool bitSet, const char *via, float h, float hp0, float hp1) {   // FlHook, after the original
+    const DWORD now = GetTickCount(), off = g_ffOffAt;
+    if (guard == 1) g_ffOffAt = 0;           // the landing ends the fall: the window closes
+    if (!bitSet && guard == 2) return;       // cheat.godfull's own bit was set already - nothing of ours, no line
+    ++g_ffCaught;
+    char when[48] = "cheat.godfull on";
+    if (guard == 1) Out(when, sizeof(when), "%.1f s after the flight off", (now - off) / 1000.0);
+    Log(1, "[Fall] landing damage left out (%s, %s): no-damage bit [0x00fada74] & 0x20000 %s for the landing check 0x75d080 "
+           "(via=%s, h=%.0f = %.2f m) - health %.1f -> %.1f%s (catch %ld)", guard == 1 ? "FlightFallGuard" : "GodFall", when,
+        bitSet ? "set" : "already set", via, static_cast<double>(h), static_cast<double>(h / kUnitsPerMetre),
+        static_cast<double>(hp0), static_cast<double>(hp1), hp1 < hp0 ? " - DAMAGE STILL TAKEN" : "", g_ffCaught);
 }
 void ValFlightFallGuard(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ffGuard)); }
 bool RunFlightFallGuard(const char *arg, char *o, size_t n) {
@@ -75311,10 +75552,14 @@ void __cdecl DhHitHook(float amount, int kind, DWORD src) {
         g_dhRing[g_dhAt] = h;
         g_dhAt = (g_dhAt + 1) % kDhRing;
         if (g_dhN < kDhRing) ++g_dhN;
-        if (InterlockedIncrement(&g_dhLines) <= 2000)
+        if (InterlockedIncrement(&g_dhLines) <= 2000) {
+            char obj[360] = "";              // 0.23.84 (CTL2 point 7): the hit record's instance (+0x30 / +0x34)
+            const bool named = DhRecObject(src, ret, obj, sizeof(obj));
             Log(2, "[Death] hit %s (kind %d) amount %.1f health %.1f -> %.1f, +0x63c %d, cooldown +0x638 %.2f, source 0x%08lx via "
-                "0x%08lx (%s)", DhKindName(kind), kind, static_cast<double>(amount), static_cast<double>(hp0),
-                static_cast<double>(h.hp1), h.kindAfter, static_cast<double>(h.cool), src, ret, DhSite(ret));
+                "0x%08lx (%s)%s%s", DhKindName(kind), kind, static_cast<double>(amount), static_cast<double>(hp0),
+                static_cast<double>(h.hp1), h.kindAfter, static_cast<double>(h.cool), src, ret, DhSite(ret),
+                obj[0] ? (named ? " by " : " - ") : "", obj);
+        }
         DhDumpOnce(h);
         if (hp0 > 0.0f && h.hp1 <= 0.0f) {
             char cause[64];
@@ -83548,6 +83793,7 @@ void UnFollowTick(DWORD now) {
 }
 void UcTick(DWORD now);
 void CwTick(DWORD now);                       // 0.23.56 (KOB1): uber.cobrawatch
+void UnTpTick(DWORD now, bool inLevel);       // 0.23.84 (CTL2): [Unit] AfterTeleport, section "0.23.84 (CTL2)"
 void B1Tick(DWORD now) {                      // game thread (B5Tick)
     if (!g_b1Chk[0]) B1Check();
     CwTick(now);                              // before UcTick: it may keep the uber.cmdlog window open
@@ -83557,10 +83803,12 @@ void B1Tick(DWORD now) {                      // game thread (B5Tick)
         if (g_unOv[g_unOvCur].ok) UnOvStore(none);
         g_unPend.on = false;
         g_unPosGoAt = 0;
+        UnTpTick(now, false);                 // 0.23.84 (CTL2): a waiting teleport check ends
         return;
     }
     UnPendTick(now);
     UnPosGoTick(now);
+    UnTpTick(now, true);                      // 0.23.84 (CTL2)
     UnFollowTick(now);
 }
 // the overlay's unit line (render thread): "unit <main>" and, when Lara stands in another unit, "(here: <unit>)" in orange
@@ -88537,10 +88785,18 @@ void PcPresentTick(bool padIdle) {           // Render (Present hook), every fra
     if (!g_padLost) PcDetect(now);
     if (g_padLost) PcLostTick(clock);
 }
+// 0.23.84 (CTL2 point 2, live 2026-12-13 13:22:42 ff., TruMenu_copy_t2g.log): "PadHook entered 4294967295 ms ago ... has
+// not returned" every few seconds with PadHook running: PadHook stores GetTickCount() | 1, so an even tick read by the
+// worker in the same millisecond gave now - at = -1 as an unsigned 4294967295 >= 2000. Signed now; and a hang needs the
+// SAME entry seen on two worker passes (PadHook runs about 30 times a second: a new entry is a new stamp)
+DWORD g_pcStuckSeen = 0;                     // the entry stamp seen on the worker's last pass
 void PcStuckCheck(DWORD now) {               // worker: a PadHook call that has not returned
     const DWORD at = g_padEnterTick;
-    if (!at) { g_pcStuckLogged = false; return; }
-    if (g_pcStuckLogged || now - at < 2000) return;
+    if (!at) { g_pcStuckLogged = false; g_pcStuckSeen = 0; return; }
+    const bool same = at == g_pcStuckSeen;
+    g_pcStuckSeen = at;
+    if (!same) { g_pcStuckLogged = false; return; }
+    if (g_pcStuckLogged || static_cast<LONG>(now - at) < 2000) return;
     g_pcStuckLogged = true;
     Log(0, "[PadChain] PadHook entered %lu ms ago on thread %lu and has not returned (item now: %s) - a hook above it keeps "
            "its re-entry flag set meanwhile", now - at, static_cast<DWORD>(g_padEnterThread),
@@ -88651,6 +88907,58 @@ const char *CtlExcuse() {                    // why control may be off now; null
     if (ps && ReadFloats(ps + 0x628, &health, 1) && health <= 0.0f) return "Lara dead";
     return nullptr;
 }
+// 0.23.84 (CTL2 point 4, CTL1 // TODO:): 3586 f8 ends with uigamedata f14(0). tools/pe_dis.py on tru.exe ba0568fb: the
+// uigamedata binder 0x7af0c0 registers f14 = 0x7a0c50 (0x7af191 push 0x7a0c50, push 0xe); 0x7a0c50 passes its first
+// argument as a bool to 0x77bbf0, which stores it in byte 0x00fae8dd and returns; f15 0x7a0c70 -> 0x77bc20 reads it back
+// (tools/pe_callers.py: 0x77bbf0 is called from f14 and once at the level init 0x5de576, 0xfae8dd has no other reader
+// or writer in the code). So f14(0) = byte 0xfae8dd = 0. [Control] HudBack=1 (control.hud): the give-back writes the 0
+// too (what f8 leaves); 🔶 that the HUD script reads it through f15 and shows the HUD again - the [Control] line names the
+// byte before / after, the live test shows the HUD.
+const DvCheck kHudChecks[] = {
+    {0x007af191, "68500c7a00 6a0e"},                          // binder: f14 = 0x7a0c50
+    {0x007a0c50, "8b44240c 803800 0f95c1 51 e890affdff"},     // f14: bool arg -> 0x77bbf0
+    {0x0077bbf0, "8a442404 a2dde8fa00 c3"},                   // byte [0xfae8dd] = arg
+    {0x007a0c70, "e8abaffdff"},                               // f15 -> 0x77bc20 (the reader)
+    {0x0077bc20, "a0dde8fa00 c3"},
+};
+const DWORD kHudHidden = 0x00fae8dd;
+volatile LONG g_ctlHud = 1;                  // [Control] HudBack
+int g_hudOk = -1;                            // kHudChecks: -1 not run, 0 failed, 1 ok
+char g_ctlHudText[64] = "";                  // the last HUD write, for the [Control] lines
+bool CtlHudBack() {                          // game thread: uigamedata f14(0) as 3586 f8 - true = written
+    g_ctlHudText[0] = 0;
+    if (!g_ctlHud) { Out(g_ctlHudText, sizeof(g_ctlHudText), "HUD left ([Control] HudBack 0)"); return false; }
+    if (g_hudOk < 0) {
+        DWORD at = 0;
+        g_hudOk = DvChecks(kHudChecks, _countof(kHudChecks), &at) ? 1 : 0;
+        Log(g_hudOk ? 1 : 0, "0.23.84 control HUD back (CTL2): %s", g_hudOk ? "5 byte checks ok (uigamedata f14 = byte "
+            "0x00fae8dd)" : "byte check FAILED - the HUD is left as it is");
+    }
+    if (g_hudOk != 1) { Out(g_ctlHudText, sizeof(g_ctlHudText), "HUD left (byte checks failed)"); return false; }
+    BYTE was = 0;
+    if (!ReadByte(kHudHidden, &was)) return false;
+    __try {
+        *reinterpret_cast<volatile BYTE *>(kHudHidden) = 0;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        InterlockedIncrement(&g_ownExceptions);
+        return false;
+    }
+    Out(g_ctlHudText, sizeof(g_ctlHudText), "HUD byte 0x00fae8dd %u -> 0 (uigamedata f14(0))", static_cast<unsigned>(was));
+    return true;
+}
+void ValControlHud(char *o, size_t n) {
+    BYTE b = 0;
+    const bool r = ReadByte(kHudHidden, &b);
+    Out(o, n, "%ld (byte 0x00fae8dd %s%u, checks %s)", static_cast<LONG>(g_ctlHud), r ? "" : "? ", static_cast<unsigned>(b),
+        g_hudOk == 1 ? "ok" : g_hudOk == 0 ? "FAILED" : "not run yet");
+}
+bool RunControlHud(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_ctlHud != 0);
+    InterlockedExchange(&g_ctlHud, on ? 1 : 0);
+    Log(1, "[Control] control.hud %d", on ? 1 : 0);
+    Out(o, n, "control.hud %d", on ? 1 : 0);
+    return true;
+}
 bool CtlGiveBack(const char *why) {          // byte 0x008ab4e6 = 1 (also TmControlBack for the modules)
     if (!g_controlOk) return false;
     volatile BYTE *b = reinterpret_cast<volatile BYTE *>(kPlayerControl);
@@ -88661,7 +88969,8 @@ bool CtlGiveBack(const char *why) {          // byte 0x008ab4e6 = 1 (also TmCont
         return false;
     }
     ++g_ctlGiven;
-    Out(g_ctlLast, sizeof(g_ctlLast), "given back (%s)", why);
+    CtlHudBack();                            // 0.23.84 (CTL2): the HUD as f8 leaves it ([Control] HudBack)
+    Out(g_ctlLast, sizeof(g_ctlLast), "given back (%s; %s)", why, g_ctlHudText);
     return true;
 }
 void CtlWatchTick() {                        // PadHook's once-per-game-frame block (game thread)
@@ -88681,16 +88990,17 @@ void CtlWatchTick() {                        // PadHook's once-per-game-frame bl
     Out(g_ctlLast, sizeof(g_ctlLast), "%.1f s without control in %s (%s) - %s", (now - g_ctlOffAt) / 1000.0, unit, reveal,
         give ? "given back" : "left");
     Log(0, "[Control] Lara without control for %.1f s in unit %s - no cinematic, pause, ride camera, photo mode, ring freeze "
-           "or TruMenu menu; %s; PadHook %s - %s", (now - g_ctlOffAt) / 1000.0, unit[0] ? unit : "-", reveal,
-        g_padLost ? "LOST" : "called", give ? "GIVEN BACK: byte 0x008ab4e6 = 1 (as 3586 f8's script205 vt 58(1); the HUD is "
-        "left as it is)" : g_ctlGive ? "give back FAILED (byte check)" : "left as it is ([Control] GiveBack 0)");
+           "or TruMenu menu; %s; PadHook %s - %s%s%s", (now - g_ctlOffAt) / 1000.0, unit[0] ? unit : "-", reveal,
+        g_padLost ? "LOST" : "called", give ? "GIVEN BACK: byte 0x008ab4e6 = 1 (as 3586 f8's script205 vt 58(1)); " :
+        g_ctlGive ? "give back FAILED (byte check)" : "left as it is ([Control] GiveBack 0)", give ? g_ctlHudText : "",
+        give ? " (0.23.84 CTL2)" : "");
 }
 bool TmControlBack(const char *why) {        // TruMenu_Module.h: a module's last resort (MachineRoom: a hidden ride's end)
     BYTE c = 1;
     if (!g_ctlGive || !g_controlOk || !ReadByte(kPlayerControl, &c) || c) return false;
     const bool ok = CtlGiveBack(why);
-    Log(ok ? 1 : 0, "[Control] %s: Lara's control %s (byte 0x008ab4e6 = 1, as 3586 f8's script205 vt 58(1); the HUD is left)",
-        why, ok ? "given back" : "NOT given back (write failed)");
+    Log(ok ? 1 : 0, "[Control] %s: Lara's control %s (byte 0x008ab4e6 = 1, as 3586 f8's script205 vt 58(1); %s)", why,
+        ok ? "given back" : "NOT given back (write failed)", ok ? g_ctlHudText : "HUD left");
     return ok;
 }
 void ValControlGive(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_ctlGive)); }
@@ -88719,6 +89029,7 @@ void ValControlState(char *o, size_t n) {    // control.state (read only)
         "yes" : "no", ex ? " - reason: " : "", ex ? ex : "", static_cast<LONG>(g_ctlGive), static_cast<LONG>(g_ctlSeconds),
         g_ctlSeen, g_ctlGiven, g_ctlLast);
 }
+void Ctl2ReadOptions(const char *ini);       // 0.23.84 (CTL2), section "0.23.84 (CTL2)" below
 void CtlReadOptions(const char *ini) {
     InterlockedExchange(&g_ctlGive, OptInt(ini, "Control", "GiveBack") != 0 ? 1 : 0);
     const LONG s = OptInt(ini, "Control", "GiveBackSeconds");
@@ -88728,8 +89039,184 @@ void CtlReadOptions(const char *ini) {
     InterlockedExchange(&g_bodyKeep, OptInt(ini, "Cheat", "BodyKeep") != 0 ? 1 : 0);
     InterlockedExchange(&g_ffGuard, OptInt(ini, "Cheat", "FlightFallGuard") != 0 ? 1 : 0);
     InterlockedExchange(&g_godFall, OptInt(ini, "Cheat", "GodFall") != 0 ? 1 : 0);
+    Ctl2ReadOptions(ini);                    // 0.23.84 (CTL2)
 }
 // ---- end of 0.23.83 (CTL1) ----
+
+// ---- 0.23.84 (CTL2, workspace docs\Befund-CTL2-1213.md): body mark, body put at the flight off, unit after a teleport ----
+// Point 5 (owner 2026-12-13 12:57: "see the body"): [Cheat] BodyMark=1 (body.mark) draws Lara's collision body
+// ([inst+0x288] +0x718, FbBody - the field body.keep / body.follow write) as a box of kBmHalf units around its point,
+// a line to its place at Lara + offset (BodyOffset) and the gaps to that place and to Lara in units; green while the
+// gap is at most kBkGap (150, the pull limit), red above. Render thread, reads only; only after the FL1 byte checks
+// (g_fbOk 1, run on the game thread by BodyKeepTick / body.mark). [Cheat] BodyPutAtFlightOff=1 (body.offput): no
+// correction in flight (BodyKeepTick measures the largest gap only), FbOffAllowed puts the body at Lara + offset once at
+// the flight off - the alternative to body.keep's every-frame correction (default 0 = body.keep as before).
+volatile LONG g_bodyMark = 0;                // [Cheat] BodyMark
+const float kBmHalf = 40.0f;
+bool BmProject(const DvCam &c, const float *p, ImVec2 *at) {
+    float q[3];
+    DvToCam(c, p, q);
+    return DvCamToScreen(c, q, at);
+}
+void BmBox(ImDrawList *dl, const DvCam &c, const float *centre, ImU32 col) {
+    ImVec2 s[8];
+    bool ok[8];
+    for (int i = 0; i < 8; ++i) {
+        const float p[3] = {centre[0] + ((i & 1) ? kBmHalf : -kBmHalf), centre[1] + ((i & 2) ? kBmHalf : -kBmHalf),
+                            centre[2] + ((i & 4) ? kBmHalf : -kBmHalf)};
+        ok[i] = BmProject(c, p, &s[i]);
+    }
+    for (int i = 0; i < 8; ++i) {
+        for (int bit = 1; bit < 8; bit <<= 1) {
+            const int j = i | bit;
+            if (j == i || !ok[i] || !ok[j]) continue;
+            dl->AddLine(s[i], s[j], col, 2.0f);
+        }
+    }
+}
+void DrawBodyMark() {                        // render thread (Render, with the other world labels)
+    if (g_fbOk != 1 || !InLevel()) return;
+    char why[160];
+    if (!LabelWorldReady(why, sizeof(why))) return;
+    float lara[3], r[3], body[3], off[3], to[3];
+    DWORD inst = 0, object = 0, bodyAt = 0;
+    if (!ReadLara(lara, r, &inst) || !FbBody(body, &object, &bodyAt) || !DvFinite(body, 3)) return;
+    BodyOffset(off);
+    for (int i = 0; i < 3; ++i) to[i] = lara[i] + off[i];
+    const float d[3] = {body[0] - to[0], body[1] - to[1], body[2] - to[2]};
+    const float l[3] = {body[0] - lara[0], body[1] - lara[1], body[2] - lara[2]};
+    const float gap = FbLen(d), fromLara = FbLen(l);
+    ImGuiIO &io = ImGui::GetIO();
+    DvCam c;
+    if (!DvCamRead(&c, io.DisplaySize.x, io.DisplaySize.y)) return;
+    ImDrawList *dl = ImGui::GetBackgroundDrawList();
+    const ImU32 col = gap <= kBkGap ? IM_COL32(80, 230, 120, 230) : IM_COL32(240, 70, 60, 240);
+    BmBox(dl, c, body, col);
+    ImVec2 atBody, atPlace;
+    const bool bodyOn = BmProject(c, body, &atBody), placeOn = BmProject(c, to, &atPlace);
+    if (bodyOn && placeOn && gap > 1.0f) dl->AddLine(atBody, atPlace, IM_COL32(255, 220, 60, 220), 1.5f);
+    if (placeOn) dl->AddCircle(atPlace, 5.0f, IM_COL32(255, 220, 60, 220), 12, 1.5f);
+    if (!bodyOn) return;
+    char text[120];
+    Out(text, sizeof(text), g_qbLang == 0 ? "K\303\266rper: %.0f u vom Platz, %.0f u von Lara" :
+        "body: %.0f u from its place, %.0f u from Lara", static_cast<double>(gap), static_cast<double>(fromLara));
+    const ImVec2 at(atBody.x + 8.0f, atBody.y - 18.0f);
+    const ImVec2 size = ImGui::CalcTextSize(text);
+    dl->AddRectFilled(ImVec2(at.x - 3.0f, at.y - 1.0f), ImVec2(at.x + size.x + 3.0f, at.y + size.y + 1.0f),
+                      IM_COL32(0, 0, 0, 160), 3.0f);
+    dl->AddText(at, col, text);
+}
+void ValBodyMark(char *o, size_t n) {
+    Out(o, n, "%ld (flight body checks %s)", static_cast<LONG>(g_bodyMark), g_fbOk == 1 ? "ok" : g_fbOk == 0 ? "FAILED" :
+        "not run yet");
+}
+bool RunBodyMark(const char *arg, char *o, size_t n) {   // game thread (queued)
+    const bool on = BoolArg(arg, g_bodyMark != 0);
+    if (on) FbCheck();
+    InterlockedExchange(&g_bodyMark, on ? 1 : 0);
+    Log(1, "[Body] body.mark %d (flight body checks %s)", on ? 1 : 0, g_fbOk == 1 ? "ok" : "FAILED - nothing drawn");
+    Out(o, n, "body.mark %d%s", on ? 1 : 0, on && g_fbOk != 1 ? " - flight body byte checks failed, nothing is drawn" : "");
+    return true;
+}
+void ValBodyOffPut(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_bodyOffPut)); }
+bool RunBodyOffPut(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_bodyOffPut != 0);
+    InterlockedExchange(&g_bodyOffPut, on ? 1 : 0);
+    Log(1, "[Body] body.offput %d (%s)", on ? 1 : 0, on ? "measured in flight, put at Lara once at the flight off" :
+        "body.keep as set");
+    Out(o, n, "body.offput %d", on ? 1 : 0);
+    return true;
+}
+
+// Point 6 (owner 2026-12-13 13:4x; live 13:28:10 pos.portal dlc2_hall_goo_machine and 13:29:09 player.goto to an instance
+// 23000 units away: the main unit stayed dlc2_machine_room, at the target only trigger lines). A teleport writes Lara's
+// position only; the engine switches her unit only when her segment +0xc0 -> +0x20 crosses a portal signal of the unit
+// she is in (workspace docs\Befund-Unit-Streaming-0611.md, rows 1 / 5), so after a jump she stays in the old unit and its
+// neighbours stay as they were. [Unit] AfterTeleport=1 (unit.afterteleport): player.goto (target instance +0xe0 = its
+// stream unit), pos.portal / unit.go (the unit behind the portal), pos.go (the saved unit, unless unit.posgo does it)
+// and player.teleport (no unit known: unit.here's portal sides) arm one check; once Lara has settled (+0xc0 = +0x20, at
+// most 2 s) the target unit becomes her unit through unit.enter's path (UnStartEnter: the game's 0x5b3a20, its guards) -
+// the game then makes it the main unit and requests its neighbours (STREAM_LevelLoadAdjacentUnits). A target unit that
+// is not loaded, or no portal neighbour of the main unit, gets one [Unit] line with the reason (unit.go loads it).
+volatile LONG g_unAfterTp = 1;               // [Unit] AfterTeleport
+struct UnTp { DWORD at, id; char what[24], name[48]; };
+UnTp g_unTp = {};
+LONG g_unTpN = 0;
+void UnAfterTeleport(const char *what, DWORD unitId, const char *unitName) {   // the teleport items (game thread)
+    if (!g_unAfterTp) return;
+    g_unTp = {};
+    g_unTp.id = unitId;
+    strncpy_s(g_unTp.what, sizeof(g_unTp.what), what ? what : "?", _TRUNCATE);
+    if (unitName) strncpy_s(g_unTp.name, sizeof(g_unTp.name), unitName, _TRUNCATE);
+    DvTrim(g_unTp.name);
+    g_unTp.at = GetTickCount() | 1;
+}
+void UnTpTarget(const UnTp &t, DWORD mainId, const char *mainName) {
+    UnSlot to;
+    char label[64], why[64], o[240];
+    if (t.name[0]) Out(label, sizeof(label), "%s", t.name);
+    else Out(label, sizeof(label), "id %lu", t.id);
+    const bool loaded = t.name[0] ? UnFind(0, t.name, &to) : UnFind(t.id, nullptr, &to);
+    if (loaded && to.id == mainId) {
+        Log(1, "[Unit] after %s: the target lies in the main unit %s - nothing to switch", t.what, mainName);
+        return;
+    }
+    if (!loaded) {
+        Log(0, "[Unit] after %s: the target's unit %s is not loaded (main unit %s; only it and its portal neighbours are) - "
+               "no geometry there; unit.go %s streams it in", t.what, label, mainName, label);
+        return;
+    }
+    Out(why, sizeof(why), "after %s", t.what);
+    if (UnStartEnter(to, why, o, sizeof(o)))
+        Log(1, "[Unit] after %s: %s becomes Lara's unit (unit.enter path; main unit was %s)", t.what, to.name, mainName);
+    else Log(1, "[Unit] after %s: %s not entered: %.200s", t.what, to.name, o);
+}
+void UnTpTick(DWORD now, bool inLevel) {     // B1Tick (game thread)
+    if (!g_unTp.at) return;
+    if (!inLevel) { g_unTp.at = 0; return; }
+    DWORD player = 0;
+    float pos[3], old[3];
+    const bool settled = ReadDword(kPlayerPtr, &player) && player && ReadFloats(player + kInstancePosition, pos, 3) &&
+                         ReadFloats(player + 0xc0, old, 3) &&
+                         fabsf(old[0] - pos[0]) + fabsf(old[1] - pos[1]) + fabsf(old[2] - pos[2]) < 0.5f;
+    if (!settled && now - g_unTp.at < 2000) return;
+    const UnTp t = g_unTp;
+    g_unTp.at = 0;
+    ++g_unTpN;
+    DWORD mainId = 0;
+    ReadDword(kUnitId, &mainId);
+    UnSlot m;
+    const char *mainName = UnFind(mainId, nullptr, &m) ? m.name : "?";
+    if (t.id || t.name[0]) { UnTpTarget(t, mainId, mainName); return; }
+    static UnHere h;
+    char why[64], o[240];
+    if (!UnFindHere(&h)) { Log(0, "[Unit] after %s: unit.here failed (%s)", t.what, h.why); return; }
+    if (h.best < 0) {
+        Log(1, "[Unit] after %s: Lara stays in the main unit %s (no loaded neighbour's side reached; a place in a unit that "
+               "is not loaded has no geometry - unit.go <unit> loads it)", t.what, h.main.name);
+        return;
+    }
+    Out(why, sizeof(why), "after %s", t.what);
+    UnStartEnter(h.here, why, o, sizeof(o));
+}
+void ValUnitAfterTp(char *o, size_t n) {
+    Out(o, n, "%ld (%ld check(s) this session%s)", static_cast<LONG>(g_unAfterTp), g_unTpN, g_unTp.at ? ", one waits" : "");
+}
+bool RunUnitAfterTp(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_unAfterTp != 0);
+    InterlockedExchange(&g_unAfterTp, on ? 1 : 0);
+    Log(1, "[Unit] unit.afterteleport %d", on ? 1 : 0);
+    Out(o, n, "unit.afterteleport %d", on ? 1 : 0);
+    return true;
+}
+void Ctl2ReadOptions(const char *ini) {      // CtlReadOptions (ReadOptions)
+    InterlockedExchange(&g_flPresent, OptInt(ini, "Pad", "FlightInPresent") != 0 ? 1 : 0);
+    InterlockedExchange(&g_ctlHud, OptInt(ini, "Control", "HudBack") != 0 ? 1 : 0);
+    InterlockedExchange(&g_bodyMark, OptInt(ini, "Cheat", "BodyMark") != 0 ? 1 : 0);
+    InterlockedExchange(&g_bodyOffPut, OptInt(ini, "Cheat", "BodyPutAtFlightOff") != 0 ? 1 : 0);
+    InterlockedExchange(&g_unAfterTp, OptInt(ini, "Unit", "AfterTeleport") != 0 ? 1 : 0);
+}
+// ---- end of 0.23.84 (CTL2) ----
 
 void Render(IDirect3DDevice9 *device) {
     FtFrame();                                   // 0.22.96: frame time (one log line a minute, frame.now)
@@ -88748,6 +89235,7 @@ void Render(IDirect3DDevice9 *device) {
         Log(2, padIdle ? "pad: slot not polled - reading the pad in Present" : "pad: slot polled again");
     }
     PcPresentTick(padIdle);                      // 0.23.83 (CTL1): PadHook lost -> lines, the game-frame ticks here
+    FlDeferRun();                                // 0.23.84 (CTL2): cheat.flight asked inside a PadHook another hook called
     // 0.21.2: also an item PadHook left here because another pad hook sat outside it (DeferPending)
     if ((InterlockedExchange(&g_reqDeferred, 0) || padIdle) && g_reqPending) RunPending();
     ChTick();                                    // 0.22.56: stale camera hints on the loading screen (P3 fix 1)
@@ -88875,6 +89363,7 @@ void Render(IDirect3DDevice9 *device) {
         if (g_lcLabels) DrawLightCut();          // 0.22.10 light cut: summary line + labels at dropped lights
         if (g_epOn) DrawEnemyPanel();            // 0.22.11 Gegneranzeige (right edge)
         if (g_fbOn) DrawFallBox();               // 0.22.59 (R1 point 7b) fall height box (bottom left)
+        if (g_bodyMark) DrawBodyMark();          // 0.23.84 (CTL2): the collision body as a box ([Cheat] BodyMark)
         if (g_pbOn) DrawPowerBox();              // 0.22.71 (B6 M12) shadow power box (top right)
         if (b7Draw) DrawB7();                    // 0.22.72 (B7 M21 / M24) input overlay (bottom left), guard notice
         if (g_nlOn) DrawNavLabels();             // 0.21.7 navmesh labels (areas of the drawn layers + legend)
