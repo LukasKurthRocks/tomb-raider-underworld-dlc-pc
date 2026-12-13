@@ -341,7 +341,6 @@ void Wp8Tick();                              // 0.23.49 (GS8b 4, B5): PDA invent
 void LmTick();                               // 0.23.26 (GS8 B6): loading-screen weapon menu 8:6
 void LsWatchTick();                          // 0.23.26 (GS8 B6): loading-screen instance watch (read only)
 void LiApply(DWORD data, bool listOurs);     // 0.23.50 (GS8c): picture of loading-screen entry 6 (words)
-void LiPictureTick();                        // 0.23.50 (GS8c): texture 7036 per new loading screen
 void GrNotePause();                         // 0.23.2 (GR1), section "golden.reset" below
 void GrAfterReload(DWORD now);
 bool UstOpen(const char *why);               // 0.23.3 (UX2), section "sub-module UnlockStyle" below
@@ -390,7 +389,7 @@ void GoldenTick() {
     Wp8Tick();                               // 0.23.49 (GS8b 4, B5): [Golden] PdaPage2, once a second, PDA closed
     LmTick();                                // 0.23.26 (GS8 B6): [Golden] LoadMenu / LoadMenuRows6, once a second
     LsWatchTick();                           // 0.23.26 (GS8 B6): one line per loading-screen instance
-    LiPictureTick();                         // 0.23.50 (GS8c): [Golden] LoadoutImage 1, texture 7036 per new screen
+    // 0.23.80 (TMB3 GSF1): LiPictureTick (texture 7036 per new screen) removed - it never took (GSI1 2.1)
     if (!g_goldenOn || !g_weaponOk || !g_slotsOk || !g_p5Ok) return;
     const DWORD now = GetTickCount();
     DWORD player = 0;
@@ -1283,15 +1282,25 @@ void LsWatchTick() {
 // Unlock, golden.loadimage / [Golden] LoadoutImage: the item operand of both m59 blocks becomes m55 (0x0f000218 ->
 // 0x0f0001f8) and the picture name pointer of m70 (init +0xf41c) points to m67's name loading_shotgun (+0x11200), so
 // the golden entry fades in its own bitmap m70 with the shotgun picture (the fallback); mode 1 then sets m70's texture
-// to 7036 (the HUD symbol of the golden shotgun, 128 x 64) when it is in the texture hash, size 0.2 x 0.1 (2 : 1 as the
+// (0.23.80: replaced by the picture name pda_gold_shotgun, see below) to 7036 (the HUD symbol of the golden shotgun, 128 x 64) when it is in the texture hash, size 0.2 x 0.1 (2 : 1 as the
 // texture). Memory only, every word and context word checked, written only while no loading screen is open (the name
 // is read when the instance is built). 0 = off (the original words), 2 = the shotgun picture only.
 const DWORD kLiF13Item = 0x12fc, kLiF14Item = 0x1ae0, kLiName70 = 0xf41c, kLiNameShotgun = 0x11200,
             kLiNameRifle2 = 0x11240;
 const DWORD kLiItemM59 = 0x0f000218, kLiItemM55 = 0x0f0001f8;
-const DWORD kLiPicTexture = 7036;            // the golden HUD symbol (workspace docs\Befund-GSU1b-0912.md)
-const DWORD kLiPicMembers[6] = {608, 616, 624, 632, 640, 648};   // m66 .. m71; index 4 = m70 (+640)
-const int kLiPicGolden = 4;
+// 0.23.80 (TMB3 GSF1; workspace docs\Befund-GSI1-1213.md 2.3, docs\Befund-TMB3-1213.md): mode 1 = the golden shotgun's own
+// picture. m70's name pointer (+0xf41c) -> TruMenu's string kLiGoldName "pda_gold_shotgun" (an absolute pointer; the
+// PDA picture of pack10, 480 x 185, the only picture of the golden shotgun in any source - GSI1 imgrecords), m70's size
+// (init words +0xf408 / +0xf40c, 0.2 / 0.2 as the five other pictures) -> [Golden] LoadoutImageSizeX / SizeY in
+// thousandths (default 240 x 165 = 480 : 185 in the same box; 0 = keep 0.2). Guard ([Golden] LoadoutImageFileCheck=1):
+// the file mods\image\pda_gold_shotgun.raw next to tru.exe (tools/dlc_media_build.py copies image\ of all packs into the
+// mods tree), else the shotgun's picture with one log line. The pointer leads into TruMenu.asi: every way out writes the
+// original words back (mode 0, list back to 5, DLL unload in GoldenShutdown). The 0.23.50 texture 7036 way is gone - it
+// never took (no six bitmaps at [handle+0xc], GSI1 2.1). TODO: not seen live yet - that the game finds the file while
+// the loading screen is built from the main menu / another part, and the size values (log lines below show both).
+const char kLiGoldName[] = "pda_gold_shotgun";
+const DWORD kLiSizeX = 0xf408, kLiSizeY = 0xf40c, kLiSizeOrig = 0x3e4ccccd;   // 0.2f
+const char kLiGoldFile[] = "mods\\image\\pda_gold_shotgun.raw";
 struct LiWord { DWORD at, value; };
 // context words of the two m59 blocks (op09 / op65 / op06 / op64 around the item, the timeline operand) and of the
 // pictures: both timelines of m59 drive m70 (path [380, 305]), the two name strings
@@ -1305,32 +1314,98 @@ const LiWord kLiContext[] = {
     {0x11240, 0x64616f6c}, {0x11244, 0x5f676e69}, {0x11248, 0x6c666972}, {0x1124c, 0x00000065},   // loading_rifle
 };
 volatile LONG g_liMode = 1, g_liOn = 0;      // [Golden] LoadoutImage; words ours (1) / original (0) / refused (-1)
-DWORD g_liData = 0, g_liPicHandle = 0;
-int g_liPicTries = 0, g_liRefused = 0;
-char g_liPicNote[96] = "";
+volatile LONG g_liSizeX = 240, g_liSizeY = 165, g_liFileCheck = 1;   // 0.23.80 (GSF1): [Golden] LoadoutImageSize* / FileCheck
+DWORD g_liData = 0;
+int g_liRefused = 0, g_liGoldFile = -1;      // 0.23.80: the file - -1 not looked, 0 missing, 1 there
+char g_liPicNote[120] = "";                  // 0.23.80: the last write (name, size)
 bool LiContextOk(DWORD data) {
     for (const LiWord &k : kLiContext) {
         if (!LmWordIs(data + k.at, k.value)) return false;
     }
     return LmWordIs(data + 0xf418, data + 0x116e0) && LmWordIs(data + 0xf420, data + 0x10ed0);
 }
-// 1 = ours, 0 = original, -1 = other words
+DWORD LiGoldPtr() { return reinterpret_cast<DWORD>(kLiGoldName); }
+// 1 = ours (m55 operands, m70 = loading_shotgun or TruMenu's golden name), 0 = original, -1 = other words
 int LiState(DWORD data) {
     if (!LiContextOk(data)) return -1;
     const bool orig = LmWordIs(data + kLiF13Item, kLiItemM59) && LmWordIs(data + kLiF14Item, kLiItemM59) &&
                       LmWordIs(data + kLiName70, data + kLiNameRifle2);
     const bool ours = LmWordIs(data + kLiF13Item, kLiItemM55) && LmWordIs(data + kLiF14Item, kLiItemM55) &&
-                      LmWordIs(data + kLiName70, data + kLiNameShotgun);
+                      (LmWordIs(data + kLiName70, data + kLiNameShotgun) || LmWordIs(data + kLiName70, LiGoldPtr()));
     return ours ? 1 : (orig ? 0 : -1);
 }
-bool LiWrite(DWORD data, bool on) {
-    const DWORD item = on ? kLiItemM55 : kLiItemM59, name = data + (on ? kLiNameShotgun : kLiNameRifle2);
-    return WriteBytes(data + kLiName70, &name, 4) && WriteBytes(data + kLiF13Item, &item, 4) &&
+// 0.23.80 (GSF1): the golden picture file next to tru.exe, looked once per start ([Golden] LoadoutImageFileCheck=0: trusted)
+bool LiGoldOk() {
+    if (!g_liFileCheck) return true;
+    if (g_liGoldFile < 0) {
+        char path[MAX_PATH] = "";
+        TmGameFile(kLiGoldFile, path, sizeof(path));
+        const DWORD a = path[0] ? GetFileAttributesA(path) : INVALID_FILE_ATTRIBUTES;
+        g_liGoldFile = (a != INVALID_FILE_ATTRIBUTES && !(a & FILE_ATTRIBUTE_DIRECTORY)) ? 1 : 0;
+        Log(g_liGoldFile ? 1 : 0, "[Golden] loading-screen picture (GSF1): %s %s - mode 1 %s", kLiGoldFile,
+            g_liGoldFile ? "found" : "MISSING", g_liGoldFile ? "shows the golden shotgun's picture (pda_gold_shotgun)"
+                                                             : "falls back to the shotgun's picture (loading_shotgun)");
+    }
+    return g_liGoldFile == 1;
+}
+DWORD LiFloatWord(LONG thousandths) {
+    const float f = static_cast<float>(thousandths) / 1000.0f;
+    DWORD w = 0;
+    memcpy(&w, &f, 4);
+    return w;
+}
+// the words wanted now: on (the m55 operands), the m70 name pointer, the m70 size (0.2 unless the golden picture is sized)
+struct LiWant { bool on, gold; DWORD name, sx, sy; };
+LiWant LiWanted(DWORD data, bool listOurs) {
+    LiWant w = {};
+    w.on = g_liMode != 0 && listOurs;
+    w.gold = w.on && g_liMode == 1 && LiGoldOk();
+    w.name = !w.on ? data + kLiNameRifle2 : (w.gold ? LiGoldPtr() : data + kLiNameShotgun);
+    const bool sized = w.gold && g_liSizeX > 0 && g_liSizeY > 0;
+    w.sx = sized ? LiFloatWord(g_liSizeX) : kLiSizeOrig;
+    w.sy = sized ? LiFloatWord(g_liSizeY) : kLiSizeOrig;
+    return w;
+}
+// the size words may be written only while they hold the original 0.2 or the value this module wrote last
+DWORD g_liSizeOurs[2] = {kLiSizeOrig, kLiSizeOrig};
+bool LiSizeOk(DWORD data) {
+    DWORD x = 0, y = 0;
+    return ReadDword(data + kLiSizeX, &x) && ReadDword(data + kLiSizeY, &y) &&
+           (x == kLiSizeOrig || x == g_liSizeOurs[0]) && (y == kLiSizeOrig || y == g_liSizeOurs[1]);
+}
+bool LiIs(DWORD data, const LiWant &w, bool sizeToo) {
+    const DWORD item = w.on ? kLiItemM55 : kLiItemM59;
+    const bool words = LmWordIs(data + kLiName70, w.name) && LmWordIs(data + kLiF13Item, item) &&
+                       LmWordIs(data + kLiF14Item, item);
+    return words && (!sizeToo || (LmWordIs(data + kLiSizeX, w.sx) && LmWordIs(data + kLiSizeY, w.sy)));
+}
+// sized = the size words were written (else they hold other words and stay)
+bool LiWrite(DWORD data, const LiWant &w, bool *sized) {
+    const DWORD item = w.on ? kLiItemM55 : kLiItemM59;
+    *sized = LiSizeOk(data);
+    if (*sized) {
+        if (!WriteBytes(data + kLiSizeX, &w.sx, 4) || !WriteBytes(data + kLiSizeY, &w.sy, 4)) return false;
+        g_liSizeOurs[0] = w.sx;
+        g_liSizeOurs[1] = w.sy;
+    }
+    return WriteBytes(data + kLiName70, &w.name, 4) && WriteBytes(data + kLiF13Item, &item, 4) &&
            WriteBytes(data + kLiF14Item, &item, 4);
 }
-// game thread, from LmTick (once a second): the words follow the mode and the golden list (ours = 6 entries)
+void LiNote(const LiWant &w, bool sized) {
+    if (!w.on) Out(g_liPicNote, sizeof(g_liPicNote), "original words (m59 block, m70 loading_rifle, size 0.2 x 0.2)");
+    else if (w.gold && w.sx != kLiSizeOrig)
+        Out(g_liPicNote, sizeof(g_liPicNote), "entry 6 fades in m70 = pda_gold_shotgun, size %.3f x %.3f%s",
+            g_liSizeX / 1000.0, g_liSizeY / 1000.0, sized ? "" : " (size words not ours - kept)");
+    else Out(g_liPicNote, sizeof(g_liPicNote), "entry 6 fades in m70 = %s, size 0.2 x 0.2%s",
+             w.gold ? "pda_gold_shotgun" : "loading_shotgun", sized ? "" : " (size words not ours - kept)");
+}
+// game thread, from LmTick (once a second, also from pollTick): the words follow the mode and the golden list
 void LiApply(DWORD data, bool listOurs) {
-    if (data != g_liData) { g_liData = data; g_liRefused = 0; }
+    if (data != g_liData) {                  // a new section copy holds the file's words
+        g_liData = data;
+        g_liRefused = 0;
+        g_liSizeOurs[0] = g_liSizeOurs[1] = kLiSizeOrig;
+    }
     const int st = LiState(data);
     if (st < 0) {
         InterlockedExchange(&g_liOn, -1);
@@ -1340,54 +1415,33 @@ void LiApply(DWORD data, bool listOurs) {
         return;
     }
     InterlockedExchange(&g_liOn, st);
-    const bool want = g_liMode != 0 && listOurs;
-    if ((st == 1) == want || g_lsHandle) return;   // a loading screen open: its pictures are built, wait for the close
-    if (!LiWrite(data, want)) { Log(0, "[Golden] loading-screen picture: write failed (GS8c)"); return; }
-    InterlockedExchange(&g_liOn, want ? 1 : 0);
-    Log(1, "[Golden] loading-screen picture (8:6 f13 +0x12fc, f14 +0x1ae0, m70 name +0xf41c): %s (GS8c)", want ?
-        "entry 6 fades in m70 = loading_shotgun (item m59 block -> m55); mode 1 sets texture 7036 per new screen" :
-        "back to the original words (m59 block, m70 loading_rifle)");
+    const LiWant w = LiWanted(data, listOurs);
+    if (LiIs(data, w, LiSizeOk(data)) || g_lsHandle) return;   // a loading screen open: its pictures are built, wait
+    bool sized = false;
+    if (!LiWrite(data, w, &sized)) { Log(0, "[Golden] loading-screen picture: write failed (GSF1)"); return; }
+    InterlockedExchange(&g_liOn, w.on ? 1 : 0);
+    LiNote(w, sized);
+    Log(1, "[Golden] loading-screen picture (8:6 f13 +0x12fc, f14 +0x1ae0, m70 name +0xf41c, size +0xf408 / +0xf40c): %s "
+           "(GSF1, mode %ld)", g_liPicNote, static_cast<LONG>(g_liMode));
 }
-void LiPicDone(DWORD handle, const char *note) {
-    g_liPicHandle = handle;
-    g_liPicTries = 0;
-    Out(g_liPicNote, sizeof(g_liPicNote), "%s", note);
-    Log(1, "[Golden] loading screen 0x%08lx: picture of entry 6 - %s (GS8c)", handle, note);
-}
-// game thread, every frame from LsWatchTick: mode 1, a new loading screen with our words - m70's texture becomes 7036
-// (when loaded), checked on the six weapon bitmaps of the instance data [handle+0xc]; up to 120 looks per instance
-void LiPictureTick() {
-    const DWORD handle = g_lsHandle;
-    if (!handle) { g_liPicTries = 0; return; }
-    if (handle == g_liPicHandle) return;
-    if (g_liMode != 1 || g_liOn != 1) return;
-    DWORD data = 0, bmp[6] = {}, old = 0;
-    char err[96] = "";
-    bool all = ReadDword(handle + 0xc, &data) && data;
-    for (int k = 0; all && k < 6; ++k) all = (bmp[k] = RgBitmap(data, kLiPicMembers[k])) != 0;
-    if (!all) {
-        if (++g_liPicTries >= 120) LiPicDone(handle, "no six weapon bitmaps at [handle+0xc] - shotgun picture stays");
-        return;
-    }
-    if (!TexLoaded(kLiPicTexture, err, sizeof(err))) { LiPicDone(handle, "7036 not loaded - shotgun picture"); return; }
-    const DWORD pic = bmp[kLiPicGolden];
-    if (!BitmapTexture(pic, kLiPicTexture, &old, err, sizeof(err))) { LiPicDone(handle, err); return; }
-    float xyz[3] = {};
-    const bool sized = BitmapScaleRead(pic, xyz) && xyz[0] > 0.0f;
-    if (sized) {
-        xyz[1] = xyz[0] * 0.5f;
-        BitmapScaleSet(pic, xyz, err, sizeof(err));
-    }
-    char note[96] = "";
-    Out(note, sizeof(note), "m70 texture %lu -> 7036%s", old, sized ? ", size w x w/2" : ", size kept");
-    LiPicDone(handle, note);
+// 0.23.80 (GSF1): DLL unload - m70's name may point into TruMenu.asi: the original words back (loading screen open or not)
+void LiRestore(const char *why) {
+    const DWORD data = g_liData;
+    if (!data || LiState(data) != 1) return;
+    LiWant w = {};
+    w.name = data + kLiNameRifle2;
+    w.sx = w.sy = kLiSizeOrig;
+    bool sized = false;
+    const bool ok = LiWrite(data, w, &sized);
+    Log(ok ? 1 : 0, "[Golden] loading-screen picture: original words back (%s)%s", why, ok ? "" : " - write FAILED");
 }
 void ValGoldenLoadImage(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_liMode)); }
 bool RunGoldenLoadImage(const char *arg, char *o, size_t n) {   // 0.23.50 (GS8c)
     if (!arg || !arg[0]) {
-        Out(o, n, "golden.loadimage %ld (0 off, 1 golden picture 7036 if loaded else the shotgun picture, 2 the shotgun "
-            "picture); words %s, last screen: %s", static_cast<LONG>(g_liMode), g_liOn == 1 ? "ours" : (g_liOn < 0 ?
-            "refused" : "original"), g_liPicNote[0] ? g_liPicNote : "-");
+        Out(o, n, "golden.loadimage %ld (0 off, 1 the golden shotgun's picture pda_gold_shotgun if %s is there else the "
+            "shotgun's, 2 the shotgun's picture); file %s; words %s, last write: %s", static_cast<LONG>(g_liMode),
+            kLiGoldFile, g_liGoldFile < 0 ? "not looked yet" : (g_liGoldFile ? "there" : "missing"), g_liOn == 1 ? "ours" :
+            (g_liOn < 0 ? "refused" : "original"), g_liPicNote[0] ? g_liPicNote : "-");
         return true;
     }
     LONG mode = atol(arg);
@@ -1395,8 +1449,66 @@ bool RunGoldenLoadImage(const char *arg, char *o, size_t n) {   // 0.23.50 (GS8c
     InterlockedExchange(&g_liMode, mode);
     IniKeepInt("Golden", "LoadoutImage", mode);
     Log(1, "[Golden] golden.loadimage %ld ([Golden] LoadoutImage written)", mode);
-    Out(o, n, "golden.loadimage %ld (0 off, 1 golden picture 7036 if loaded else the shotgun picture, 2 the shotgun "
-        "picture; the next new loading screen; [Golden] LoadoutImage written to TruMenu.ini)", mode);
+    Out(o, n, "golden.loadimage %ld (0 off, 1 the golden shotgun's picture if the file is there else the shotgun's, 2 the "
+        "shotgun's picture; written within a second while no loading screen is open, the next one shows it)", mode);
+    return true;
+}
+// 0.23.80 (GSF1): size of the golden picture (thousandths of the screen; 0 = 0.2 as the other pictures)
+void ValGoldenLoadImgSize(char *o, size_t n) {
+    Out(o, n, "%ld %ld", static_cast<LONG>(g_liSizeX), static_cast<LONG>(g_liSizeY));
+}
+LONG LiClampSize(LONG v) { return v < 0 ? 0 : (v > 1000 ? 1000 : v); }
+bool RunGoldenLoadImgSize(const char *arg, char *o, size_t n) {
+    if (!arg || !arg[0]) {
+        Out(o, n, "golden.loadimgsize %ld %ld (thousandths, x y; 0 = 0.2 as the other pictures; the picture is 480 x 185)",
+            static_cast<LONG>(g_liSizeX), static_cast<LONG>(g_liSizeY));
+        return true;
+    }
+    char *end = nullptr;
+    const LONG x = LiClampSize(strtol(arg, &end, 10));
+    const LONG y = (end && *end) ? LiClampSize(strtol(end, nullptr, 10)) : x;
+    InterlockedExchange(&g_liSizeX, x);
+    InterlockedExchange(&g_liSizeY, y);
+    IniKeepInt("Golden", "LoadoutImageSizeX", x);
+    IniKeepInt("Golden", "LoadoutImageSizeY", y);
+    Log(1, "[Golden] golden.loadimgsize %ld %ld ([Golden] LoadoutImageSizeX / SizeY)", x, y);
+    Out(o, n, "golden.loadimgsize %ld %ld (written within a second while no loading screen is open; the next one shows it)",
+        x, y);
+    return true;
+}
+void ValGoldenLoadImgCheck(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_liFileCheck)); }
+bool RunGoldenLoadImgCheck(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_liFileCheck != 0);
+    InterlockedExchange(&g_liFileCheck, on ? 1 : 0);
+    g_liGoldFile = -1;                       // look again
+    IniKeepInt("Golden", "LoadoutImageFileCheck", on ? 1 : 0);
+    Out(o, n, "golden.loadimgcheck %d (1 = the golden picture only when %s is there, 0 = trust that the game finds it)",
+        on ? 1 : 0, kLiGoldFile);
+    return true;
+}
+// 0.23.80 (TMB3 GSF1 / GSW1, workspace docs\Befund-GSI1-1213.md 3.3): while the world stands (main menu, loading screen,
+// pause) the core calls pollTick instead of GoldenTick - LmTick / LsWatchTick run from there too, so the 6-entry list is
+// in the section before the first loading screen after the main menu (GSW1: level.start from the main menu offered 5
+// entries; the first Golden line came after the loading screen). [Golden] LoadMenuPoll=0 = only from GoldenTick (0.23.79).
+volatile LONG g_lpWant = 1;
+bool g_lpLogged = false;
+void GoldenPollTick() {
+    if (!g_lpWant) return;
+    const LONG was = g_lmOn;
+    LmTick();
+    LsWatchTick();
+    if (g_lpLogged || was == 1 || g_lmOn != 1) return;
+    g_lpLogged = true;
+    Log(1, "[Golden] loading-screen menu written from pollTick (world stands: main menu / loading screen / pause) - GSW1, "
+           "line once per start");
+}
+void ValGoldenLoadPoll(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_lpWant)); }
+bool RunGoldenLoadPoll(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_lpWant != 0);
+    InterlockedExchange(&g_lpWant, on ? 1 : 0);
+    IniKeepInt("Golden", "LoadMenuPoll", on ? 1 : 0);
+    Out(o, n, "golden.loadpoll %d (1 = the loading-screen list / picture words are kept also while the world stands - main "
+        "menu, loading screen; 0 = only while the game runs, as 0.23.79)", on ? 1 : 0);
     return true;
 }
 void ValGoldenLoadMenu(char *o, size_t n) { Out(o, n, "%ld", static_cast<LONG>(g_lmWant)); }
@@ -3274,6 +3386,7 @@ bool UstIsItem(const char *id) {
     return !_strnicmp(id, "golden.style", 12) || !_stricmp(id, "golden.hold") || !_strnicmp(id, "golden.box.", 11);
 }
 void GoldenShutdown() {
+    LiRestore("shutdown");                   // 0.23.80 (GSF1): m70's name may point into TruMenu.asi
     UstModeRestore("shutdown");
     HbModeRestore("shutdown");               // 0.23.27 (HB2)
     HbColourBack("shutdown");                // 0.23.28b (HN5)
@@ -3396,6 +3509,11 @@ void GoldenReadOptions(const char *ini) {
         const int mode = OptInt(ini, "Golden", "LoadoutImage");
         InterlockedExchange(&g_liMode, mode < 0 ? 0 : (mode > 2 ? 2 : mode));
     }
+    InterlockedExchange(&g_liSizeX, LiClampSize(OptInt(ini, "Golden", "LoadoutImageSizeX")));   // 0.23.80 (GSF1)
+    InterlockedExchange(&g_liSizeY, LiClampSize(OptInt(ini, "Golden", "LoadoutImageSizeY")));
+    InterlockedExchange(&g_liFileCheck, OptInt(ini, "Golden", "LoadoutImageFileCheck") != 0 ? 1 : 0);
+    g_liGoldFile = -1;
+    InterlockedExchange(&g_lpWant, OptInt(ini, "Golden", "LoadMenuPoll") != 0 ? 1 : 0);        // 0.23.80 (GSF1 / GSW1)
     UstReadOptions(ini);                                                                       // 0.23.3 (UX2)
     g_unlockOwner = UstOwner;                // the core's [Hints] pause / auto-hide walk asks the sub-module
     g_qbRowNote = GoldenRowNote;             // 0.23.4 (GR2): the state beside the switch rows, the status row
@@ -3409,7 +3527,9 @@ void GoldenWeaponNote(const char *name, bool given) {
 bool GoldenIsPort(const char *id) { return !_stricmp(id, "golden.hud"); }
 // 0.23.26 (GS8 B6): both loading-screen items (Unlock golden.loadmenu, Port golden.loadrows) need the 9 byte checks
 bool GoldenIsLoadMenu(const char *id) {
-    return !_stricmp(id, "golden.loadmenu") || !_stricmp(id, "golden.loadrows") || !_stricmp(id, "golden.loadimage");
+    return !_stricmp(id, "golden.loadmenu") || !_stricmp(id, "golden.loadrows") || !_stricmp(id, "golden.loadimage") ||
+           !_stricmp(id, "golden.loadimgsize") || !_stricmp(id, "golden.loadimgcheck") ||
+           !_stricmp(id, "golden.loadpoll");   // 0.23.80 (GSF1)
 }
 const char *GoldenUnlockWhy() {
     if (!g_weaponOk) return "Unlock: byte check of WM::GiveWeaponByName / main state failed (TruMenu.log '0.3 checks')";
@@ -3501,10 +3621,24 @@ const OptDef kGoldenOpts[] = {   TRUMENU_MODULE_TABLE(Golden, OPTS)
                                 "entries as the original"},
     // 0.23.50 (GS8c): the picture of loading-screen entry 6
     {"Golden", "LoadoutImage", "1", "0.23.50 (GS8c, golden.loadimage): the picture of the golden shotgun in the loading "
-                                    "screen's weapon menu (8:6 entry 6) - 0 = none\n(original), 1 = texture 7036 (the HUD "
-                                    "symbol) when loaded, else the shotgun's picture, 2 = the shotgun's picture;\nmemory "
-                                    "only (8:6 f13 / f14 item operand, m70 picture name), words checked, written while no "
-                                    "loading screen is\nopen"},
+                                    "screen's weapon menu (8:6 entry 6) - 0 = none\n(original), 1 = the golden shotgun's "
+                                    "picture pda_gold_shotgun (0.23.80 GSF1; the PDA picture, when the file is there)\nelse "
+                                    "the shotgun's picture, 2 = the shotgun's picture; memory only (8:6 f13 / f14 item "
+                                    "operand, m70 picture name\nand size), words checked, written while no loading screen "
+                                    "is open"},
+    // 0.23.80 (TMB3 GSF1 / GSW1)
+    {"Golden", "LoadoutImageSizeX", "240", "0.23.80 (GSF1, golden.loadimgsize): width of the golden picture in the loading "
+                                           "screen, thousandths of the screen\n(the other pictures 200; the picture is 480 x "
+                                           "185); 0 = 200 as the others"},
+    {"Golden", "LoadoutImageSizeY", "165", "0.23.80 (GSF1, golden.loadimgsize): height of the golden picture, thousandths of "
+                                           "the screen (the others 200); 0 = 200"},
+    {"Golden", "LoadoutImageFileCheck", "1", "0.23.80 (GSF1, golden.loadimgcheck): 1 = the golden picture only when "
+                                             "mods\\image\\pda_gold_shotgun.raw is next to tru.exe,\nelse the shotgun's "
+                                             "picture; 0 = trust that the game finds it"},
+    {"Golden", "LoadMenuPoll", "1", "0.23.80 (GSF1 / GSW1, golden.loadpoll): 1 = the loading-screen list (6 entries) and "
+                                    "the picture words are kept also while\nthe world stands (main menu, loading screen, "
+                                    "pause: pollTick) - the list is there for a mission started from the\nmain menu; 0 = "
+                                    "only while the game runs (as 0.23.79)"},
     // 0.23.3 (UX2): sub-module UnlockStyle
     {"Golden", "UnlockStyle", "0", "0.23.3 (UX2, golden.style): the look of the unlock message - 0 = screen 23339 corrected "
                                    "(weapon name above the sentence, both\ncentred), 1 = like the DLC 2 hint (the game's "
@@ -3602,9 +3736,19 @@ const Item kGoldenItems[] = {   TRUMENU_MODULE_TABLE(Golden, ITEMS)
      ValGoldenPda2, RunGoldenPda2, kTmSet, "Golden:PdaPage2"},
     // 0.23.50 (GS8c)
     {"golden.loadimage", "action", "0.23.50 [Golden] LoadoutImage <0 .. 2>: picture of loading-screen entry 6 (8:6) - 0 "
-                                   "none, 1 texture 7036 when loaded else the shotgun's picture, 2 the shotgun's picture "
-                                   "(memory only, words checked, the next new loading screen)", false, ValGoldenLoadImage,
-     RunGoldenLoadImage},
+                                   "none, 1 the golden shotgun's picture pda_gold_shotgun when its file is there (0.23.80) "
+                                   "else the shotgun's picture, 2 the shotgun's picture (memory only, words checked, the "
+                                   "next new loading screen)", false, ValGoldenLoadImage, RunGoldenLoadImage},
+    // 0.23.80 (TMB3 GSF1 / GSW1)
+    {"golden.loadimgsize", "action", "0.23.80 [Golden] LoadoutImageSizeX / SizeY '<x> [<y>]': size of the golden picture "
+                                     "in the loading screen, thousandths (240 165; 0 = 200 as the others)", false,
+     ValGoldenLoadImgSize, RunGoldenLoadImgSize},
+    {"golden.loadimgcheck", "bool", "0.23.80 [Golden] LoadoutImageFileCheck: 1 = the golden picture only when "
+                                    "mods\\image\\pda_gold_shotgun.raw is there, else the shotgun's", false,
+     ValGoldenLoadImgCheck, RunGoldenLoadImgCheck},
+    {"golden.loadpoll", "bool", "0.23.80 [Golden] LoadMenuPoll: 1 = loading-screen list / picture also while the world "
+                                "stands (main menu: a mission start offers the golden shotgun)", false, ValGoldenLoadPoll,
+     RunGoldenLoadPoll},
     {"golden.loadstate", "info", "0.23.26: loading-screen menu 8:6 - byte checks, section, entries, rows, label binding, "
                                  "manager handle, instances built, [0xe7f204] (884 = golden shotgun chosen)", false,
      ValGoldenLoadState, nullptr},
@@ -3767,6 +3911,13 @@ const QbRow kGoldenRows[] = {   TRUMENU_MODULE_TABLE(Golden, ROWS)
     // 0.23.50 (GS8c)
     {"Ladebildschirm: Bild der Goldenen (0 - 2)", "Loading screen: golden shotgun picture (0 - 2)",
      "golden.loadimage", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    // 0.23.80 (TMB3 GSF1 / GSW1)
+    {"Ladebildschirm: Gr\303\266\303\237e des Bilds (x y, Tausendstel)", "Loading screen: picture size (x y, thousandths)",
+     "golden.loadimgsize", "", kQbAction, -1, kQcNone, 0, kQbWhite, kQfLine},
+    {"Ladebildschirm: Bild nur, wenn die Datei da ist", "Loading screen: picture only when its file is there",
+     "golden.loadimgcheck", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
+    {"Ladebildschirm: Liste auch im Hauptmen\303\274 schreiben", "Loading screen: write the list also in the main menu",
+     "golden.loadpoll", "", kQbBool, -1, kQcNone, 0, kQbWhite, 0},
     {"Ladebildschirm-Men\303\274: Stand", "Loading-screen menu: state", "golden.loadstate", "", kQbInfo, -1, kQcNone, 0,
      kQbWhite, 0},
     // 0.23.27 (HB2): sub-module HintBench - inside the module's group (a group of its own needs a [Quick] Closed slot
@@ -3835,8 +3986,11 @@ const QbHelp kGoldenHelp[] = {   TRUMENU_MODULE_TABLE(Golden, HELP)
     {"golden.loadrows", "", "Zeilen-Wort 6 wie die TU (Port-Fix); aus = Datei|Rows word 6 as the TU (port fix); off = "
                             "file"},
     // 0.23.50 (GS8c)
-    {"golden.loadimage", "", "0 aus, 1 Bild 7036 sonst Schrotflinte, 2 Schrotflinte|0 off, 1 picture 7036 else shotgun, "
-                             "2 shotgun"},
+    {"golden.loadimage", "", "0 aus, 1 Bild der Goldenen, 2 Schrotflinte|0 off, 1 golden picture, 2 shotgun picture"},
+    // 0.23.80 (TMB3 GSF1 / GSW1)
+    {"golden.loadimgsize", "", "Breite H\303\266he in Tausendstel, z. B. 240 165|Width height in thousandths, e.g. 240 165"},
+    {"golden.loadimgcheck", "", "Aus = Datei nicht pr\303\274fen|Off = do not check the file"},
+    {"golden.loadpoll", "", "Liste schon im Hauptmen\303\274 (Missionsstart)|List already in the main menu (mission start)"},
     // 0.23.27 (HB2): sub-module HintBench (at most 60 characters per language)
     {"hint.show", "", "Text [1 modal, 2 oben rechts] [Sekunden]|Text [1 modal, 2 top right] [seconds]"},
     {"hint.text", "", "Neuer Text f\303\274r den offenen Hinweis|New text for the open hint"},
@@ -3862,6 +4016,8 @@ const TmModule kGoldenModule = {
     kGoldenRows, static_cast<int>(_countof(kGoldenRows)),
     kGoldenHelp, static_cast<int>(_countof(kGoldenHelp)),
     GoldenReadOptions, nullptr, GoldenTick, GoldenShutdown, GoldenWeaponNote, GoldenItemWhy, GoldenModuleState,
+    nullptr, nullptr,                        // beforeRestart, liveRepair
+    GoldenPollTick,                          // 0.23.80 (TMB3 GSF1 / GSW1): the loading-screen list while the world stands
 };
 TmRegistrar g_goldenRegistrar(kGoldenModule);
 

@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.79 (build MRB2 2026-12-13, module MachineRoom: one camera path per Solve "
+const char *const kVersion = "TruMenu 0.23.80 (build TMB3 2026-12-13, stage padshadow: upstream #104 (the chain's stage 47, "
+    "ps_held 0x1242f80) recognised next to #47 - padshadow=1 (#104); new module ExeStage: switches on page Exe patches for "
+    "the bits of the exe stages hit / mission (.tucmb mask bits 16 .. 20, only with the part proven, [ExeStage] -1 = as "
+    "built), bit 19 = DLC 2 from the game without the outfit / weapon selection; module Golden: the loading screen's "
+    "golden entry shows the golden shotgun's picture pda_gold_shotgun (file guard, size 240 x 165, 7036 way removed), "
+    "pollTick keeps the 6-entry list also in the main menu (mission start); before: "
+    "0.23.79 MRB2 2026-12-13, module MachineRoom: one camera path per Solve "
     "(mr.camkind corkscrew / circle above / tower / elevator, shaky as an extra switch, never below the room's floor), "
     "the camera's photo.on accepts the carry's flight (0.23.78: refused - the Solve camera never played), landing without "
     "a hop, the carry one frame ahead of the column, mr.clean = view.clean while Solve runs; core: [Pool] guard releases "
@@ -697,6 +703,7 @@ const OptDef kOpts[] = {
     TRUMENU_MODULE_OPTS("Loading"),          // 0.23.41 (LDB1): [Loading] (5 keys) - TruMenu_Loading.cpp kLoadingOpts
     TRUMENU_MODULE_OPTS("Camera"),           // 0.23.47 (CAM2b): [CamScene] Log / Repair - TruMenu_Camera.cpp kCameraOpts
     TRUMENU_MODULE_OPTS("MachineRoom"),      // 0.23.78 (MRB1): [MachineRoom] - TruMenu_MachineRoom.cpp kMachineRoomOpts
+    TRUMENU_MODULE_OPTS("ExeStage"),         // 0.23.80 (TMB3 EXT1): [ExeStage] - TruMenu_ExeStage.cpp kExeStageOpts
     // 0.23.79 (MRB2, CRS1 crash 13.12.2026 00:58): the instance pool guard (section "0.23.79 instance pool guard")
     {"Pool", "Guard", "1", "0.23.79 (MRB2, pool.guard): 1 = while TruMenu's world pause stands (streamFlags bit 0x1000: "
                            "time.pause, photo mode,\nthe open menu / ring) the instance count [0xd98d50] is read once a "
@@ -36230,6 +36237,13 @@ const PadShadowSite kPadShadowSites[] = {
     {0x0123df5c, "e8ccfcffff0fb6d8", "e8af4d00000fb6d8", "shadow_update: call sh_held -> call ps_held"},
     {0x01242d10, "00000000000000000000000000000000", "e818afffff84c0755d803de6b48a0000", "head of ps_held"},
 };
+// 0.23.80 (TMB3 PSD1): upstream PR #104 padshadow - the chain's stage 47 since 2026-12-12 (exes 7c2b414c / dbea1eb7 /
+// 817b2ddc): the same call site leads to ps_held at 0x1242f80 (67 bytes, `test byte` record reads, no window test).
+// Checked first; kPadShadowSites (#47, the draft's other_stages entry) stays as the second form.
+const PadShadowSite kPadShadow104Sites[] = {
+    {0x0123df5c, "e8ccfcffff0fb6d8", "e81f5000000fb6d8", "shadow_update: call sh_held -> call ps_held (#104)"},
+    {0x01242f80, "00000000000000000000000000000000", "e8a8acffff84c07531803de6b48a0000", "head of ps_held (#104)"},
+};
 int g_tucf[3] = {};                              // per part a / b / c: kTucfUnchecked .. kTucfUnknown
 char g_tucfWhy[3][160] = {"", "", ""};           // unknown: the first differing site and the bytes found there
 bool g_tucfChecked = false;
@@ -36237,6 +36251,7 @@ bool g_tucfForeign = false;                      // 0.22.91: a hook leads into .
 char g_tucfForeignWhy[120] = "";
 int g_padShadow = 0;                             // 0.22.91: 1 = every padshadow site holds that stage's bytes
 char g_padShadowWhy[120] = "";                   // 0 with a site that holds neither side's bytes
+int g_padShadowPr = 0;                           // 0.23.80 (TMB3 PSD1): the form found - 104 / 47, 0 = none
 DWORD g_tucfOtherSeen = 0, g_tucfLastPoll = 0;
 
 // the bytes at an address against a hex string of any length (HexBytesAt holds 64 bytes, the caves are longer)
@@ -36327,8 +36342,21 @@ void TucfDropForeign() {
         g_tucf[part] = kTucfUnknown;
     }
 }
-// 0.22.91: the upstream stage padshadow, read only: 1 = both sites hold its bytes
+// 0.23.80 (TMB3 PSD1): upstream #104's padshadow - true = both of its sites hold its bytes
+bool PadShadow104Found() {
+    for (const PadShadowSite &s : kPadShadow104Sites)
+        if (!TucfBytesAt(s.at, s.stage)) return false;
+    return true;
+}
+// 0.22.91: the upstream stage padshadow, read only: 1 = both sites hold its bytes. 0.23.80 (TMB3 PSD1): #104 (the
+// chain's stage 47) first, then #47's rows (the draft's other_stages entry) as the second form
 void PadShadowDetect() {
+    if (PadShadow104Found()) {
+        g_padShadow = 1;
+        g_padShadowPr = 104;
+        g_padShadowWhy[0] = 0;
+        return;
+    }
     bool stage = true, orig = true;
     const PadShadowSite *bad = nullptr;
     for (const PadShadowSite &s : kPadShadowSites) {
@@ -36338,6 +36366,7 @@ void PadShadowDetect() {
         if (!bad && !isStage && !isOrig) bad = &s;
     }
     g_padShadow = stage ? 1 : 0;
+    g_padShadowPr = stage ? 47 : 0;
     g_padShadowWhy[0] = 0;
     if (stage || orig) return;
     if (!bad) {
@@ -36364,8 +36393,11 @@ void TucfDetect() {
     Log(1, "[Saves] stage tucf: a=%s b=%s c=%s (a 0x5d4ac2 DLC marker, b 0x7804e0 Continue filter, c 0x78b164 / 0x78adc3 "
            "autosave name; %d sites read, nothing written)", TucfStateName(g_tucf[kTucfA]), TucfStateName(g_tucf[kTucfB]),
         TucfStateName(g_tucf[kTucfC]), static_cast<int>(sizeof(kTucfSites) / sizeof(kTucfSites[0])));
-    Log(1, "[Saves] stage padshadow: %d%s%s (upstream stage: call site 0x0123df5c, code 0x01242d10; %d sites read, nothing "
-           "written)", g_padShadow, g_padShadowWhy[0] ? " - " : "", g_padShadowWhy,
+    Log(1, "[Saves] stage padshadow: %d%s%s (upstream stage, %s: call site 0x0123df5c, code %s; %d + %d sites read, "
+           "nothing written)", g_padShadow, g_padShadowWhy[0] ? " - " : "", g_padShadowWhy,
+        g_padShadowPr == 104 ? "#104 = chain stage 47" : g_padShadowPr == 47 ? "#47" : "neither #104 nor #47",
+        g_padShadowPr == 47 ? "0x01242d10" : "0x01242f80 (#104) / 0x01242d10 (#47)",
+        static_cast<int>(sizeof(kPadShadow104Sites) / sizeof(kPadShadow104Sites[0])),
         static_cast<int>(sizeof(kPadShadowSites) / sizeof(kPadShadowSites[0])));
     if (g_tucfForeign)
         Log(0, "[Saves] stage tucf: unknown layout, no stage mode - %s (block of this build 0x%08lx .. 0x%08lx); TruMenu's "
@@ -36401,6 +36433,7 @@ void TucfText(char *o, size_t n) {
     LabelAdd(o, n, &used, "stage tucf: a=%s b=%s c=%s", TucfStateName(g_tucf[kTucfA]), TucfStateName(g_tucf[kTucfB]),
              TucfStateName(g_tucf[kTucfC]));
     LabelAdd(o, n, &used, ", padshadow=%d", g_padShadow);            // 0.22.91: the upstream stage next to it
+    if (g_padShadowPr) LabelAdd(o, n, &used, " (#%d)", g_padShadowPr);   // 0.23.80 (TMB3 PSD1): which form
     if (g_padShadowWhy[0]) LabelAdd(o, n, &used, " (%s)", g_padShadowWhy);
     if (g_tucfForeign) LabelAdd(o, n, &used, ", unknown layout, no stage mode (%s)", g_tucfForeignWhy);
     if (TucfIs(kTucfC, kTucfStage)) {
@@ -52251,6 +52284,8 @@ const Item kItems[] = {
     TRUMENU_MODULE_ITEMS("Mem"),
     // 0.23.78 (MRB1): mr.* (machine room: rides never shown, checkpoint hold, stages, solve) - TruMenu_MachineRoom.cpp
     TRUMENU_MODULE_ITEMS("MachineRoom"),
+    // 0.23.80 (TMB3 EXT1): exestage.* (bits of the exe stages hit / mission) - TruMenu_ExeStage.cpp kExeStageItems
+    TRUMENU_MODULE_ITEMS("ExeStage"),
     // 0.23.41 (LDB1): loading.bar / .style / .files / .filelog / .last / .state - TruMenu_Loading.cpp kLoadingItems
     TRUMENU_MODULE_ITEMS("Loading"),
     // 0.23.47 (CAM2b): cam.scene.log / .repair / .state - TruMenu_Camera.cpp kCameraItems
@@ -60162,6 +60197,11 @@ const QbRow kQbTm[] = {
 const QbRow kQbStory[] = {
     TRUMENU_MODULE_ROWS("Story"),
 };
+// 0.23.80 (TMB3 EXT1, owner 2026-12-12 ~18:47 "Kommt in den Exe-Reiter im TruMenu"): page Exe patches - module ExeStage's
+// rows (switches for the bits of the exe stages hit / mission) above the catalogue rows of the page
+const QbRow kQbExePatches[] = {
+    TRUMENU_MODULE_ROWS("ExeStage"),
+};
 #define QB_PAGE(de, en, rows, special) {de, en, rows, static_cast<int>(sizeof(rows) / sizeof(rows[0])), special}
 const QbPage kQbPages[] = {
     {"Favoriten / Zuletzt", "Favourites / recent", nullptr, 0, kQsFav},   // 0.21.1 page 0 (TODO 0.21.1 item 4)
@@ -60178,7 +60218,8 @@ const QbPage kQbPages[] = {
     QB_PAGE("Zeit / Ablauf", "Time / flow", kQbTimeTest, kQsNone),
     QB_PAGE("Tests", "Tests", kQbTests, kQsTests),                 // 0.21.1
     {"Fixes", "Fixes", nullptr, 0, kQsSwitches},                   // 0.21.5 plugin INI switches (TruMenu.switches.txt)
-    {"Exe-Patches", "Exe patches", nullptr, 0, kQsExePatches},     // 0.22.74 (M1b M36): the exe patch catalogue in memory
+    // 0.22.74 (M1b M36): the exe patch catalogue in memory; 0.23.80 (TMB3 EXT1): + module ExeStage's rows above it
+    QB_PAGE("Exe-Patches", "Exe patches", kQbExePatches, kQsExePatches),
     {"Checkpoints", "Checkpoints", nullptr, 0, kQsCheckpoints},
     QB_PAGE("Saves", "Saves", kQbSaves, kQsSaves),                 // 0.22.79: + group Autosaves above the list
     // 0.21.7: + units per chapter; 0.22.48 (owner 2026-11-14: it works): the name without "(debug)"
@@ -60590,6 +60631,7 @@ const QbHelp kQbHelp[] = {
     TRUMENU_MODULE_HELP("Graphics"),         // 0.23.65 (GFX2): gfx.ab.*, gfx.dofguard - TruMenu_Graphics.cpp kGraphicsHelp
     TRUMENU_MODULE_HELP("Pda"),              // 0.23.74 (PD5): pda.unify* - TruMenu_Pda.cpp kPdaHelp
     TRUMENU_MODULE_HELP("MachineRoom"),      // 0.23.78 (MRB1): mr.* - TruMenu_MachineRoom.cpp kMachineRoomHelp
+    TRUMENU_MODULE_HELP("ExeStage"),         // 0.23.80 (TMB3 EXT1): exestage.* - TruMenu_ExeStage.cpp kExeStageHelp
     {"ammo.fill", "", "Alle Reserven auf das Maximum (Magazine bleiben)|Every reserve to the maximum (clips unchanged)"},
     // 0.21.11 lights (page Render-Details)
     {"light.list", "", "Lichter der Szene + Schatten-Felder ins Log|Scene lights + shadow fields into the log"},
@@ -60637,6 +60679,8 @@ const TmKnown kTmKnown[] = {
                                                    // tips 26427), Controls (row 3 = 26428); pda.basepda stays a core item
     {"MachineRoom", "mr.", "TruMenu_MachineRoom.cpp"},   // 0.23.78 (MRB1): sub-modules Rides (never shown), Hold
                                                          // (checkpoint F2), Stages (unit 25393 f7), Solve (chain, carry, camera)
+    {"ExeStage", "exestage.", "TruMenu_ExeStage.cpp"},   // 0.23.80 (TMB3 EXT1): sub-module Bits (exe stages hit / mission,
+                                                         // .tucmb mask bits 16 .. 20 on page Exe patches)
 };
 const int kTmMax = 16;
 const TmModule *g_tmReg[kTmMax] = {};        // ModuleRegister (static init of the modules, before DllMain)

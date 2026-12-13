@@ -2981,6 +2981,63 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.80 - TMB3: #104 padshadow recognised, exe stage switches (module ExeStage), golden picture in the loading screen, list in the main menu (2026-12-13)
+
+Built on 0.23.79 (workspace `docs\Befund-TMB3-1213.md`; inputs `docs\Befund-Spieltest-1212-Abend.md` block D,
+`docs\Befund-REN1-1212.md` section 3, `docs\Befund-GSI1-1213.md`).
+
+* **Stage padshadow (PSD1)**: the chain's padshadow is upstream PR #104 (stage 47 since 2026-12-12; hit / mission are
+  48 / 49): the call 0x123df5c leads to `ps_held` at **0x1242f80** (`e8 1f 50 00 00`, head `e8 a8 ac ff ff 84 c0 75 31
+  80 3d e6 b4 8a 00 00`). 0.23.79 knew only #47's rows (0x1242d10) and showed `padshadow=0 - neither side's bytes` on the
+  stage 49 exe. New table `kPadShadow104Sites`, checked first; #47's rows (`kPadShadowSites`, the draft's other_stages
+  entry) stay as the second form. Start line `[Saves] stage padshadow: 1 (upstream stage, #104 = chain stage 47: ...)`,
+  row **Saves -> Autosaves -> "Exe stage tucf: state"** `padshadow=1 (#104)`. Read only, as before.
+* **New module ExeStage (EXT1)** (`TruMenu_ExeStage.cpp`, `[ExeStage]`, items `exestage.*`): bar page **Exe patches**,
+  group **Exe stages hit / mission (mask bits)** above the catalogue rows - **State**, **hit: selector with companion
+  hit records (bit 16)**, **hit: knockback force from the record (bit 17)**, **hit: knockback flag (bit 18)**, **DLC 2
+  from the game: no outfit / weapon selection (bit 19)**, **mission: render hold after case 8 (bit 20)**. Each row
+  switches one bit of the `.tucmb` mask byte 0x1243002 live (the exe tests it at every use; live 2026-12-12 block A
+  with TruLink writes). A row is usable only when its part is proven in this exe: every call / jmp site of the part
+  (as TruShadowCombat 0.6.29 / TruDlc2Player 0.12) leads to an entry `test byte [0x1243002], <bit>` and the marker
+  `CMB1` is at 0x1243004 - else grey with the reason, nothing written (our exe, older chain exes). `[ExeStage] <Key>`
+  = -1 (default) leaves the exe's bit, 0 / 1 is written at the start. The outfit and the weapon selection are one
+  screen (main state 9, f27's second argument) - bit 19 switches both; a weapon-only switch is not built (no place in
+  the game's code known). Our exe: DLC 2 without the selection stays TruDlc2Player's `[Mission] DialogStart`.
+* **Golden picture in the loading screen (GSF1)**: `golden.loadimage 1` (default) now shows the golden shotgun's own
+  picture: m70's name pointer -> TruMenu's string `pda_gold_shotgun` (the PDA picture of pack10, 480 x 185; the TU has
+  no picture of the golden shotgun in this menu), m70's size (8:6 init +0xf408 / +0xf40c, 0.2 x 0.2) -> `[Golden]
+  LoadoutImageSizeX / SizeY` (thousandths, 240 x 165 = 480 : 185 on 16:9; `golden.loadimgsize x y`). Guard `[Golden]
+  LoadoutImageFileCheck=1` (`golden.loadimgcheck`): only when `mods\image\pda_gold_shotgun.raw` is next to tru.exe,
+  else the shotgun's picture with one line. The size words are written only while they hold 0.2 or our value. Every
+  way out writes the original words back (mode 0, list back to 5, DLL unload - the pointer leads into TruMenu.asi).
+  The texture 7036 way of 0.23.50 (`LiPictureTick`) is removed - it never took. Mode 2 = the shotgun's picture.
+* **List in the main menu (GSF1 / GSW1)**: module Golden has a **pollTick** (`GoldenPollTick`: `LmTick`,
+  `LsWatchTick`) - with the world standing (main menu, loading screen, pause) the 6-entry list and the picture words are
+  written within a second, so a mission started from the main menu (`level.start`, Continue) offers the golden shotgun.
+  `[Golden] LoadMenuPoll` (`golden.loadpoll`, default 1; 0 = only while the game runs, as 0.23.79). One line per start
+  `[Golden] loading-screen menu written from pollTick (world stands ...)`.
+* New rows on page **Level data -> Golden shotgun**: **Loading screen: picture size (x y, thousandths)**, **Loading
+  screen: picture only when its file is there**, **Loading screen: write the list also in the main menu**.
+
+| Module / plugin missing | behaviour |
+|---|---|
+| `[Modules] ExeStage=0` | the group's rows grey ("module ExeStage off"), nothing read or written, page Exe patches as before |
+| exe without the stages (our exe) | ExeStage: one line `0 of 5 stage parts proven`, rows grey with the reason, nothing written |
+| `[Modules] Golden=0` | no pollTick, no picture words (as every Golden part) |
+| no `mods\image\pda_gold_shotgun.raw` | one line `... MISSING - mode 1 falls back to the shotgun's picture` |
+
+### TO TEST 0.23.80
+
+| # | Test (workspace `docs\Befund-TMB3-1213.md` section 5) | expected |
+|---|---|---|
+| TMB3 T1 | start on the chain exe 49 | `[Saves] stage padshadow: 1 (upstream stage, #104 = chain stage 47 ...)`; `[ExeStage] (EXT1) 5 of 5 stage parts proven (hit = stage 48, mission = stage 49, #104 padshadow in front)` |
+| TMB3 T2 | page Exe patches, **DLC 2 from the game: no outfit / weapon selection (bit 19)** off, in DLC 1 Pause -> DLC -> DLC 2 | the selection comes; `[ExeStage] stage 49 mission bit 19 (...): off - mask byte 0x01243002 0x1f -> 0x17 (switch)`; on again = no selection |
+| TMB3 T3 | **hit: selector ... (bit 16)** off, combo on a thrall | no fall / fly (as block A `write 0x01243002 18`) |
+| TMB3 T4 | restart, main menu 2 s, `menu level.start dlc2_machine_room` | `[Golden] loading-screen menu written from pollTick ...` before the level.start line; 6 entries in the weapon selection |
+| TMB3 T5 | in the selection focus entry 6 | the golden shotgun's picture in a wide box; `[Golden] loading-screen picture ...: entry 6 fades in m70 = pda_gold_shotgun, size 0.240 x 0.165` |
+| TMB3 T6 | `menu golden.loadimage 2`, next loading screen | the shotgun's picture again |
+| TMB3 T7 | our exe, page Exe patches | the group's rows grey with "no stage hit part in this exe" |
+
 ## 0.23.79 - MRB2: one Solve camera (four kinds + shaky), carry ahead, landing without a hop, clean capture, pool guard, save.contgo (2026-12-13)
 
 Built on 0.23.78 (workspace `docs\Befund-MRB2-1213.md`, live test 13.12. 00:43 - 00:59 in `docs\Befund-MRB1-1212.md`,

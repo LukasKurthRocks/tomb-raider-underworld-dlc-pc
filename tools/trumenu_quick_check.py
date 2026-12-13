@@ -2720,6 +2720,84 @@ def check_mrb2():
     return good
 
 
+# ---- 0.23.80 (TMB3) #104 padshadow recognised, module ExeStage (mask bits 16..20), golden picture + pollTick ----
+def tmb3_mask(byte, bit, on):
+    """EsWrite: one bit of the byte 0x1243002 set / cleared, the others untouched"""
+    return (byte | bit) if on else (byte & ~bit & 0xff)
+
+
+def tmb3_float_word(thousandths):
+    import struct
+    return struct.unpack('<I', struct.pack('<f', thousandths / 1000.0))[0]
+
+
+def check_tmb3():
+    import os
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    es = open(os.path.join(folder, 'TruMenu_ExeStage.cpp'), encoding='utf-8').read()
+    golden = open(os.path.join(folder, 'TruMenu_Golden.cpp'), encoding='utf-8').read()
+    cases = []
+    need_core = ('{0x0123df5c, "e8ccfcffff0fb6d8", "e81f5000000fb6d8", "shadow_update: call sh_held -> call ps_held (#104)"},',
+                 '{0x01242f80, "00000000000000000000000000000000", "e8a8acffff84c07531803de6b48a0000", "head of ps_held (#104)"},',
+                 'void PadShadowDetect() {\n    if (PadShadow104Found()) {', 'g_padShadowPr = stage ? 47 : 0;',
+                 'if (g_padShadowPr) LabelAdd(o, n, &used, " (#%d)", g_padShadowPr);',
+                 '{"ExeStage", "exestage.", "TruMenu_ExeStage.cpp"},',
+                 'QB_PAGE("Exe-Patches", "Exe patches", kQbExePatches, kQsExePatches),')
+    miss = [n for n in need_core if n not in core]
+    cases.append(('TruMenu.cpp: #104 rows (call e81f500000 -> 0x1242f80, head of ps_held) checked before #47, form in the '
+                  'text, module ExeStage known, page Exe patches with its rows%s' % ('' if not miss else ' - missing: ' +
+                  ' | '.join(miss)), not miss))
+    # the exe bytes behind the #104 rows: rel32 of the call = 0x1242f80, ps_held's own call = sh_held 0x123dc2d
+    call_to = (0x0123df5c + 5 + 0x501f) & 0xffffffff
+    head_to = (0x01242f80 + 5 + int.from_bytes(bytes.fromhex('a8acffff'), 'little', signed=True)) & 0xffffffff
+    cases.append(('#104 call 0x123df5c -> 0x%08x (ps_held), ps_held 0x1242f80 calls 0x%08x (sh_held)' % (call_to, head_to),
+                  call_to == 0x01242f80 and head_to == 0x0123dc2d))
+    parts = [('"exestage.hitsel", "HitSelector"', '16, 0x01, false', '{0x00623429, 0x0063b157, 0x0064f338}, 3'),
+             ('"exestage.hitforce", "HitKnockForce"', '17, 0x02, false', '{0x00620940, 0x00620971, 0}, 2'),
+             ('"exestage.hitflag", "HitKnockFlag"', '18, 0x04, false', '{0x00620983, 0, 0}, 1'),
+             ('"exestage.misrule", "MissionNoSelection"', '19, 0x08, true', '{0x0077e8c7, 0, 0}, 1'),
+             ('"exestage.mishold", "MissionRenderHold"', '20, 0x10, true', '{0x0077e8f9, 0, 0}, 1')]
+    bad = [p[0] for p in parts if not all(x in es for x in p)]
+    for _key, bits, _sites in parts:
+        bit, b = int(bits.split(',')[0]), int(bits.split(',')[1], 16)
+        if 1 << (bit - 16) != b:
+            bad.append('bit %d byte 0x%02x' % (bit, b))
+    cases.append(('ExeStage parts: 5 items / keys, bit n = byte bit 1 << (n - 16), the TSC 0.6.29 / TDP 0.12 sites%s' %
+                  ('' if not bad else ' - ' + ' | '.join(bad)), not bad))
+    need_es = ('return e[0] == 0xf6 && e[1] == 0x05 && at == kEsMaskByte && e[6] == b;', 'HexBytesAt(kEsMarker, "434d4231")',
+               'if (!g_esFound[i]) {\n        Out(o, n, "%s: no stage %s part in this exe', 'if (want >= 0 && !EsWrite(',
+               'IniKeepInt("ExeStage", p.key, on ? 1 : 0);', '{"ExeStage", "HitSelector", "-1",')
+    miss = [n for n in need_es if n not in es]
+    cases.append(('ExeStage: entry `test byte [0x1243002], b` + marker CMB1 before a part counts, no write without proof, '
+                  '-1 = as built%s' % ('' if not miss else ' - missing: ' + ' | '.join(miss)), not miss))
+    m = 0x1f
+    steps = [tmb3_mask(m, 0x08, False), tmb3_mask(tmb3_mask(m, 0x08, False), 0x08, True), tmb3_mask(m, 0x01, False),
+             tmb3_mask(0x00, 0x10, True)]
+    cases.append(('mask byte model 0x1f: bit 19 off 0x%02x, on again 0x%02x, bit 16 off 0x%02x; 0x00 bit 20 on 0x%02x' %
+                  tuple(steps), steps == [0x17, 0x1f, 0x1e, 0x10]))
+    need_g = ('const char kLiGoldName[] = "pda_gold_shotgun";', 'kLiSizeOrig = 0x3e4ccccd;',
+              'const char kLiGoldFile[] = "mods\\\\image\\\\pda_gold_shotgun.raw";', 'LiRestore("shutdown");',
+              'GoldenPollTick,', '{"Golden", "LoadoutImageSizeX", "240",', '{"Golden", "LoadoutImageSizeY", "165",',
+              '{"Golden", "LoadMenuPoll", "1",', 'if (LiIs(data, w, LiSizeOk(data)) || g_lsHandle) return;')
+    miss = [n for n in need_g if n not in golden]
+    gone = 'void LiPictureTick(' in golden or 'TexLoaded(kLiPic' in golden
+    cases.append(('Golden: own name pda_gold_shotgun, file guard, size words checked (0.2 = 0x3e4ccccd), restore at unload, '
+                  'pollTick, texture 7036 way gone%s' % ('' if not miss and not gone else ' - missing: ' + ' | '.join(miss) +
+                  (' | LiPictureTick still there' if gone else '')), not miss and not gone))
+    w02, wx, wy = tmb3_float_word(200), tmb3_float_word(240), tmb3_float_word(165)
+    aspect = (0.240 * 16) / (0.165 * 9)
+    cases.append(('size words: 200 -> 0x%08x (= the original 0.2), 240 x 165 -> 0x%08x / 0x%08x; on 16:9 %.3f : 1 (the '
+                  'picture 480 x 185 = %.3f : 1)' % (w02, wx, wy, aspect, 480 / 185.0),
+                  w02 == 0x3e4ccccd and abs(aspect - 480 / 185.0) < 0.05))
+    good = True
+    for name, ok in cases:
+        print('tmb3: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5717,6 +5795,7 @@ def main():
                check_cam6(),                                                          # 0.23.77 (CAM6)
                check_mrb1(),                                                          # 0.23.78 (MRB1)
                check_mrb2(),                                                          # 0.23.79 (MRB2)
+               check_tmb3(),                                                          # 0.23.80 (TMB3)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

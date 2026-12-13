@@ -273,7 +273,8 @@ QB_TABLES = ('kQbSettings', 'kQbRescue', 'kQbLara', 'kQbEnemies', 'kQbLevel', 'k
              'kQbCoop',                                                          # 0.21 Koop (planned rows only)
              'kQbSaves',                                                         # 0.22.79 page Saves: group Autosaves
              'kQbTm',                                                            # 0.23.12 (TMS1) page TruMenu
-             'kQbStory')                                                         # 0.23.35 (TRV1) page Story (module)
+             'kQbStory',                                                         # 0.23.35 (TRV1) page Story (module)
+             'kQbExePatches')                                                    # 0.23.80 (TMB3 EXT1) page Exe patches (module)
 QB_VALUE_ITEMS = ('dbg.depth', 'dbg.alpha', 'dbg.bright', 'dbg.enclosing', 'cheat.speed', 'dbg.flatpasses', 'quick.lang',
                   'time.scale', 'ai.mode',                                       # 0.19 ai.mode
                   'snd.pos', 'snd.lines', 'snd.sort',                            # 0.20.1 sound list
@@ -5465,6 +5466,9 @@ KOPTS_CHANGES = (
                  'MachineRoom:LiftRadius', 'MachineRoom:LiftHeight', 'MachineRoom:LiftTurns', 'MachineRoom:LiftFromDeg',
                  'MachineRoom:CamFloor', 'MachineRoom:LandHoldS', 'Pool:Guard', 'Pool:GuardAt', 'Pool:WarnAt'),
      ('MachineRoom:CamCircle', 'MachineRoom:CamKeepMoving')),   # (MRB2) camera kinds, carry ahead, clean capture; core pool guard
+    ('0.23.80', ('ExeStage:HitSelector', 'ExeStage:HitKnockForce', 'ExeStage:HitKnockFlag', 'ExeStage:MissionNoSelection',
+                 'ExeStage:MissionRenderHold', 'Golden:LoadoutImageSizeX', 'Golden:LoadoutImageSizeY',
+                 'Golden:LoadoutImageFileCheck', 'Golden:LoadMenuPoll'), ()),   # (TMB3) module ExeStage; golden picture / pollTick
 )
 
 
@@ -8117,7 +8121,9 @@ def check_02274():
         problems.append('TruExePatches.h differs from docs/data/exe_patches.json (../bin/pyt tools/exe_patches_header.py write)')
     if '#include "TruExePatches.h"' not in src:
         problems.append('TruMenu.cpp: #include "TruExePatches.h" missing')
-    if '{"Exe-Patches", "Exe patches", nullptr, 0, kQsExePatches},' not in src or \
+    # 0.23.80 (TMB3 EXT1): the page may carry static rows (module ExeStage) above the catalogue rows
+    if ('{"Exe-Patches", "Exe patches", nullptr, 0, kQsExePatches},' not in src and
+            'QB_PAGE("Exe-Patches", "Exe patches", kQbExePatches, kQsExePatches),' not in src) or \
             'else if (special == kQsExePatches) n = QbExeRows(' not in fn_body(src, 'int QbSpecialBuild('):
         problems.append('TruMenu.cpp: page Exe patches (kQsExePatches, QbExeRows) missing')
     if '{"exe.list", "info",' not in src or not re.search(r'\{"exe\.set", "action",[^}]*true, nullptr, RunExeSet\}', src):
@@ -14128,17 +14134,24 @@ def check_02350():
                  '{"golden.loadimage", "action", ', '"golden.loadimage", "", kQbAction', '{"golden.loadimage", "", '):
         if need not in golden: problems.append('TruMenu_Golden.cpp: %r missing (GS8c)' % need[:60])
     apply = fn_body(golden, 'void LiApply(')
-    if not 0 <= apply.find('LiState(data)') < apply.find('g_lsHandle) return;') < apply.find('LiWrite(data, want)'):
+    write = apply.find('LiWrite(data, want)') if 'LiWrite(data, want)' in apply else apply.find('LiWrite(data, w, &sized)')
+    if not 0 <= apply.find('LiState(data)') < apply.find('g_lsHandle) return;') < write:   # 0.23.80 (GSF1): LiWant w
         problems.append('TruMenu_Golden.cpp: LiApply must check the words and wait for a closed loading screen first')
     if 'LiApply(data, st == 1);' not in fn_body(golden, 'void LmTick('):
         problems.append('TruMenu_Golden.cpp: LmTick must call LiApply')
-    pic = fn_body(golden, 'void LiPictureTick(')
-    if not 0 <= pic.find('g_liMode != 1 || g_liOn != 1') < pic.find('RgBitmap(') < pic.find('TexLoaded(') < \
-            pic.find('BitmapTexture('):
-        problems.append('TruMenu_Golden.cpp: LiPictureTick must check mode, words, bitmaps and TexLoaded before the write')
-    tick = fn_body(golden, 'void GoldenTick(')
-    if not 0 <= tick.find('LiPictureTick();') < tick.find('if (!g_goldenOn'):
-        problems.append('TruMenu_Golden.cpp: GoldenTick must run LiPictureTick before the relic part returns')
+    # 0.23.80 (TMB3 GSF1): the texture 7036 way (LiPictureTick) is removed - it never took (workspace Befund-GSI1-1213 2.1)
+    removed = '0.23.80 (build TMB3' in ver or '; 0.23.80 TMB3: ' in ver
+    if removed:
+        if 'void LiPictureTick(' in golden or 'LiPictureTick();' in fn_body(golden, 'void GoldenTick('):
+            problems.append('TruMenu_Golden.cpp: 0.23.80 removes LiPictureTick (texture 7036) - still there')
+    else:
+        pic = fn_body(golden, 'void LiPictureTick(')
+        if not 0 <= pic.find('g_liMode != 1 || g_liOn != 1') < pic.find('RgBitmap(') < pic.find('TexLoaded(') < \
+                pic.find('BitmapTexture('):
+            problems.append('TruMenu_Golden.cpp: LiPictureTick must check mode, words, bitmaps and TexLoaded before the write')
+        tick = fn_body(golden, 'void GoldenTick(')
+        if not 0 <= tick.find('LiPictureTick();') < tick.find('if (!g_goldenOn'):
+            problems.append('TruMenu_Golden.cpp: GoldenTick must run LiPictureTick before the relic part returns')
     got = {k for v, add, _ in KOPTS_CHANGES if v == '0.23.50' for k in add}
     if got != {'Golden:LoadoutImage'}:
         problems.append('KOPTS_CHANGES: 0.23.50 must add Golden:LoadoutImage (has %s)' % sorted(got))
