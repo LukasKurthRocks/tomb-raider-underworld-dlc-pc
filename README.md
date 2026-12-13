@@ -19,6 +19,12 @@ trigger volume, spawn generator), measured against the Xbox 360 original in an e
 > **This is a personal fork, not the original project.** For installing the DLC port, releases and reporting
 > problems, use the original: **[andrearicci93/trudlcport](https://github.com/andrearicci93/trudlcport)**.
 
+> [!IMPORTANT]
+> **Status (December 2026): the port work on this branch is parked.** Fixes for the DLC port now go straight to the
+> original project as pull requests, so they land in one place for its first release candidate. This branch stays my
+> workbench; what is not part of the port itself (the in-game menu TruMenu, TruLink, the other plugins and tools, the
+> converter / installer front end) will be collected and published here.
+
 > [!NOTE]
 > **Built with AI assistance.** The changes on branch `windows` (scripts, tools, documentation) were written with
 > [Claude Code](https://claude.com/claude-code) (Anthropic's AI assistant), directed and checked by me, and tested on
