@@ -74,7 +74,13 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(HWND hWnd, UINT msg
 // declarations of TruMenu_Module.h, which needs the core's names with external linkage
 namespace trumenu {
 
-const char *const kVersion = "TruMenu 0.23.80 (build TMB3 2026-12-13, stage padshadow: upstream #104 (the chain's stage 47, "
+const char *const kVersion = "TruMenu 0.23.81 (build CHT1 2026-12-13, one start line for the test tools on this exe "
+    "(ai.remove / ai.kill / fix.hall02 / thrall.scriptval / cam.shake*: ok, in the exe (<upstream form>) or MISSING) for "
+    "the stage regression - the chain forms of 0.23.57 re-checked on stages 47 / 48 / 49; switch rows TruShadowPower "
+    "[Meter] InfiniteLook / [ShadowPower] Key; CRS2 F1 / D1: in a DLC 2 unit the reload after a switch to a Lara costume "
+    "only with room in the anim pool for doppelganger_casual (costume.poolcheck, default 1), pool fill lines around the "
+    "switch; 0.23.80 TMB3: "
+    "2026-12-13, stage padshadow: upstream #104 (the chain's stage 47, "
     "ps_held 0x1242f80) recognised next to #47 - padshadow=1 (#104); new module ExeStage: switches on page Exe patches for "
     "the bits of the exe stages hit / mission (.tucmb mask bits 16 .. 20, only with the part proven, [ExeStage] -1 = as "
     "built), bit 19 = DLC 2 from the game without the outfit / weapon selection; module Golden: the loading screen's "
@@ -6451,6 +6457,7 @@ bool CosBlocked(int id, bool de, char *o, size_t n) {
 // option B state (game thread: SwitchCostume, WeaponsTick)
 void K1AfterSwitch(const char *what);        // 0.22.67 (B1 K1), section "0.22.67 B1" (after the [Perch] log)
 void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReload, char *note, size_t nn);   // 0.22.70 (B5 P1)
+void B5PoolLine(const char *when);           // 0.23.81 (CRS2 D1): anim pool fill around a costume switch (section B5)
 struct DgLive { int phase; int frames; DWORD prev; int target; };   // phase 1 = before message 35, 2 = slot-0 check
 DgLive g_dg = {0, 0, 0, 0};
 // 0.23.62 (CST2): a switch in a DLC 2 unit to a body that is not doppelganger_casual - as on the TU no shadow power (its
@@ -6531,6 +6538,7 @@ bool SwitchCostume(int id, char *o, size_t n) {
     ReadDword(kPlayerPtr, &oldPlayer);
     DWORD oldSo = 0;
     if (oldPlayer) ReadDword(oldPlayer + 0x60, &oldSo);
+    B5PoolLine("before the switch");         // 0.23.81 (CRS2 D1)
     *reinterpret_cast<volatile DWORD *>(kAltPlayerObject) = static_cast<DWORD>(id);
     reinterpret_cast<VoidFn>(kCostumeSwitch)();
     InterlockedExchange(&g_weaponsPending, 2);   // INSTANCE_Post(player, 35, 0) two game frames later
@@ -42354,6 +42362,14 @@ void M214Check() {
                                                                         : "script / instance code differs at 0x%08lx", at);
     Log(g_h2Ok ? 1 : 0, "0.21.4: hall02 counter %s (%d checks): fix.hall02 (rescue for saves whose checkpoint 11258 "
         "holds tutorial thralls), thrall.scriptval", g_h2Why, static_cast<int>(sizeof(kH2Checks) / sizeof(kH2Checks[0])));
+    // 0.23.81 (CHT1, project doc Befund-CHT1-1213.md; REG1 F3, KET1 L14 / L15): the test tools in one line for the
+    // stage regression. Their checks run above (M21Check / M211Check / this one); on the upstream chain exe ai.remove and
+    // the camera shake count only with the exe's own form recognised byte for byte (0.23.57 kAdExeForms / kCsExeForms,
+    // offline equal on stages 39 / 47 / 48 / 49), ai.kill / fix.hall02 / thrall.scriptval follow from ai.remove.
+    const bool all = g_adOk && g_akOk && g_h2Ok && g_csOk;
+    Log(all ? 1 : 0, "0.23.81 test tools (CHT1): ai.remove %s; ai.kill %s; fix.hall02 / thrall.scriptval %s; cam.shake / "
+        "cam.shakescale %s - %s", g_adWhy, g_akWhy, g_h2Why, g_csWhy,
+        all ? "all usable on this exe" : "a MISSING tool is greyed with this reason");
 }
 // ---- end of 0.21.4 hall02 counter ----
 
@@ -52182,6 +52198,8 @@ void UnAfterPosGo(const char *name);         // RunPosGo: unit.posgo
 extern volatile LONG g_unFollow, g_unAfterPosGo;
 void ValCosLive(char *o, size_t n);         // 0.22.70 (B5), section "0.22.70 B5"
 bool RunCosLive(const char *arg, char *o, size_t n);
+void ValCosPool(char *o, size_t n);         // 0.23.81 (CRS2 F1), section "0.22.70 B5"
+bool RunCosPool(const char *arg, char *o, size_t n);
 void ValLedgeTu(char *o, size_t n);
 bool RunLedgeTu(const char *arg, char *o, size_t n);
 extern bool g_b5LimInExe;                   // 0.22.73 (M1a): B274 already in the exe (B5Check row 0 holds the TU value)
@@ -53015,6 +53033,10 @@ const Item kItems[] = {
     {"costume.live", "bool", "0.22.70 (B5 P1): 1 = the live costume switch alone (experimental: scripts that kept the old "
                              "Lara may crash, tru+0xa465d); 0 = every switch writes the costume into +0x20c of both game "
                              "blocks and reloads the last checkpoint (session only, default 0)", true, ValCosLive, RunCosLive},
+    {"costume.poolcheck", "bool", "0.23.81 (CRS2 F1): 1 = in a DLC 2 unit the checkpoint reload after a switch to a Lara "
+                                  "costume is armed only with room in the anim pool (3000) for doppelganger_casual's anims "
+                                  "+ 100 (else the live switch stays: a full pool crashed 2026-12-13); 0 = no test "
+                                  "(session only, default 1)", true, ValCosPool, RunCosPool},
     {"ledge.tu", "bool", "0.22.70 (B5 P4, upstream B274): Ledge floor limit as TU - 0x85e4ac -628.9395 -> -616.2975 (TU "
                          "0x824201d8), written only over the old bytes, back over the new ones (session only, default off); "
                          "0.22.73: an exe that already holds the TU value shows 'in exe' and nothing is written; "
@@ -58812,6 +58834,9 @@ const QbRow kQbLara[] = {                    // + the saved positions and the tw
     // 0.22.70 (B5 P1): a switch reloads the last checkpoint by default; this row = the old live switch alone
     {"Kost\303\274m nur live (ohne Neuladen, exp.)", "Live costume only (no reload, exp.)", "costume.live", "", kQbBool, -1,
      kQcNone, 0, kQbRed, 0},
+    // 0.23.81 (CRS2 F1): the anim pool test before the reload in DLC 2 (default on)
+    {"Kost\303\274m: Anim-Pool pr\303\274fen (DLC 2)", "Costume: check the anim pool (DLC 2)", "costume.poolcheck", "",
+     kQbBool, -1, kQcNone, 0, kQbPlayer, 0},
     TRUMENU_MODULE_ROWS("Costume"),          // 0.23.53 (CS2): fix 4.1 / live repair - TruMenu_Costume.cpp kCostumeRows
     {"Objekte spawnen (Rad-Stufe R2)", "Spawn objects (ring stage R2)", "-", "obj_spawn", kQbGroup, -1, kQcNone, 0,
      kQbPlayer, 0},
@@ -75457,6 +75482,76 @@ bool B5CosWrite(int id, char *why, size_t wn) {
     if (!ok || g1 != id || s1 != id) { Out(why, wn, "the write of +0x20c did not hold"); return false; }
     return true;
 }
+// ---- 0.23.81 (CRS2 F1 / D1, workspace docs\Befund-CRS2-1213.md): the anim pool around a costume switch ----
+// Crash 2026-12-13 03:40 after costume.set dlc_costume_b in DLC 2: the anim pool 0x8c1240 (3000 entries {u16 refs, u16 id,
+// ptr}) was full - 0x433fb0 has no overflow test and wrote 1087 entries past the table, 0x434050 found no slot (-1), the
+// anim section reader 0x54dc90 copied to [0x8c123c] = 0 (AV in memcpy). Numbers of the dump: the Lara costume
+// dlc_costume_b 1744 anims + unit / enemies / weapons 982 + doppelganger_casual 1361 = 4087 > 3000; the two bodies share
+// no anim id. The checkpoint reload that B5 arms after a switch loaded doppelganger_casual again while the costume stayed
+// loaded. F1: in a DLC 2 unit, for a body that is not doppelganger_casual / its clone, the reload is armed only when
+// doppelganger_casual is resident (its anims are in the pool) or the pool has its anim count + 100 free (as arena.load's
+// Q83 test, kQlChecks: 0x433fb0 bound 3000, pool layout 0x4340b0); else the live switch stays with a clear line. The
+// anim count is read from the object (+0x3c) while it is resident (cached for the session), never a fixed number.
+// costume.poolcheck 0 (session) switches the test off. D1: the pool fill before / after the switch and after the reload.
+// TODO: (CRS2 F2) a guard in the pool itself (0x433fb0: fatal text instead of writing past the table, a [Pool] warning
+// from 2900 used) is not built - only this test before TruMenu's own reload; other loads can still overflow.
+// TODO: (CRS2 open) who requests doppelganger_casual during the reload is not proven - D1's lines give the tracker
+// status of 857 at each point.
+volatile LONG g_b5PoolCheck = 1;             // costume.poolcheck (session, default 1)
+int g_b5DoppelAnims = 0;                     // doppelganger_casual's anim count, read while it was resident (0 = unknown)
+LONG g_b5PoolRefusals = 0;
+// tracker status of an object (0 = no entry) and, when resident, its anim count (object +0x3c)
+WORD B5ObjState(int id, int *anims) {
+    *anims = 0;
+    if (id <= 0) return 0;
+    int freeCount = 0;
+    const int e = TrackerScan(id, &freeCount);
+    if (e < 0) return 0;
+    const DWORD entry = kObjectTable + static_cast<DWORD>(e) * 0x24;
+    WORD status = 0, count = 0;
+    DWORD object = 0;
+    if (!ReadWord(entry + 0xe, &status)) return 0;
+    if (status == 2 && ReadDword(entry + 8, &object) && object && ReadWord(object + 0x3c, &count)) *anims = count;
+    return status;
+}
+void B5PoolLine(const char *when) {
+    if (!CosDoppelUnit()) return;            // only DLC 2 units (the doppelganger shares the pool with a costume there)
+    if (!QlCheck()) { Log(1, "[Costume] anim pool %s: not read (%s)", when, g_qlWhy); return; }
+    const int freeNow = QlAnimFree();
+    int anims = 0;
+    const WORD st = B5ObjState(ObjectId("doppelganger_casual"), &anims);
+    if (st == 2 && anims > 0) g_b5DoppelAnims = anims;
+    DWORD cur = 0;
+    ReadDword(kCostumeNow, &cur);
+    int curAnims = 0;
+    B5ObjState(static_cast<int>(cur), &curAnims);
+    Log(1, "[Costume] anim pool %s (CRS2 D1): %d / %lu used, %d free; doppelganger_casual tracker status %u (%s, %d anims "
+        "known); worn costume %lu with %d anims", when, static_cast<int>(kQlAnimPoolCount) - freeNow, kQlAnimPoolCount,
+        freeNow, static_cast<unsigned>(st), st == 2 ? "resident" : st == 1 ? "loading" : st ? "other" : "not loaded",
+        g_b5DoppelAnims, cur, curAnims);
+}
+// true = the reload may be armed; false = why (the live switch stays)
+bool B5PoolRoom(DWORD cur, char *why, size_t wn) {
+    if (!g_b5PoolCheck || !CosDoppelUnit()) return true;
+    const int dop = ObjectId("doppelganger_casual");
+    if (dop <= 0 || CosIsDoppel(static_cast<int>(cur)) || static_cast<int>(cur) == CosDoppelClone()) return true;
+    if (!QlCheck()) { Out(why, wn, "anim pool not verified (%s)", g_qlWhy); return false; }
+    int anims = 0;
+    const WORD st = B5ObjState(dop, &anims);
+    if (st == 2) {
+        if (anims > 0) g_b5DoppelAnims = anims;
+        return true;                         // its anims are in the pool already (CRS2 rule; not live-proven)
+    }
+    if (g_b5DoppelAnims <= 0) {
+        Out(why, wn, "doppelganger_casual's anim count unknown (not resident since the start) - anim pool not checkable");
+        return false;
+    }
+    const int freeNow = QlAnimFree();
+    if (freeNow >= g_b5DoppelAnims + 100) return true;
+    Out(why, wn, "anim pool %d free of %lu, doppelganger_casual needs %d + 100 (CRS2: the reload would overflow it)", freeNow,
+        kQlAnimPoolCount, g_b5DoppelAnims);
+    return false;
+}
 // SwitchCostume / DgSlotCheck right after 0x6f0a90 and K1AfterSwitch (game thread)
 void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReload, char *note, size_t nn) {
     DWORD player = 0, cur = 0;
@@ -75464,6 +75559,7 @@ void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReloa
     ReadDword(kCostumeNow, &cur);
     const DWORD so = player ? tlobj::ScriptObj(player) : 0;
     B5StaleLine("after the live switch", oldPlayer, oldSo, 0);
+    B5PoolLine("after the live switch");     // 0.23.81 (CRS2 D1)
     if (!mayReload || g_b5CosLive || !K1Ok() || !CrOk()) {
         const char *why = !mayReload ? "doppelganger costume / way back: live only (its reload is untested)"
                         : g_b5CosLive ? "costume.live 1 (experimental live switch)" : "byte checks (K1 / cp.reload) failed";
@@ -75475,6 +75571,13 @@ void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReloa
     // 0.23.53 (CS2, A17 way a): module Costume re-points the stale script slots (costume.repair 1); true = no reload
     if (ModulesLiveRepair(what, oldPlayer, oldSo, player, so, note, nn)) return;
     char why[160];
+    if (!B5PoolRoom(cur, why, sizeof(why))) {   // 0.23.81 (CRS2 F1): before +0x20c is written
+        const LONG k = InterlockedIncrement(&g_b5PoolRefusals);
+        Log(0, "[Costume] %s: reload not armed - %s; the live switch stays (no reload, no death / cp.reload while this "
+            "costume is worn; costume.poolcheck 0 = no test; refusal %ld)", what, why, k);
+        if (note) Out(note, nn, "; reload not armed: %s - live only", why);
+        return;
+    }
     if (!B5CosWrite(static_cast<int>(cur), why, sizeof(why))) {
         Log(0, "[Costume] %s: reload not armed - %s; the live switch stays", what, why);
         if (note) Out(note, nn, "; reload not armed: %s", why);
@@ -75522,6 +75625,15 @@ void B5CosTick(DWORD now) {
     if (c.phase == 1) {
         if (now < c.next || g_weaponsPending || g_dg.phase) return;
         if (now - c.at < 200) return;        // a few frames after message 35
+        char pw[160];
+        if (!B5PoolRoom(static_cast<DWORD>(c.id), pw, sizeof(pw))) {   // 0.23.81 (CRS2 F1): again right before the reload
+            InterlockedIncrement(&g_b5PoolRefusals);
+            // TODO: +0x20c keeps the new costume here - a later death / cp.reload would reload with it (not reset)
+            Log(0, "[Costume] reload after the switch to %d NOT started - %s; the live switch stays (+0x20c holds costume "
+                "%d: no death / cp.reload while it is worn)", c.id, pw, c.id);
+            c.phase = 0;
+            return;
+        }
         char o[300];
         const bool ok = RunCpReload(nullptr, o, sizeof(o));
         if (ok) {
@@ -75550,6 +75662,7 @@ void B5CosTick(DWORD now) {
             player, cur, cur == static_cast<DWORD>(c.id) ? "kept" : "LOST (not the chosen one)");
         CosReloadFlagLine(player, cur);      // 0.23.62 (CST2)
         B5StaleLine("after the reload", c.oldPlayer, c.oldSo, c.swSo);
+        B5PoolLine("after the reload");      // 0.23.81 (CRS2 D1)
         c.phase = 0;
     } else if (now - c.at > 30000) {
         Log(0, "[Costume] after the reload: no new Lara within 30 s (main state %lu)", state);
@@ -75566,6 +75679,21 @@ bool RunCosLive(const char *arg, char *o, size_t n) {
     Log(1, "costume.live %d (src=%s): %s", on ? 1 : 0, ShotSource("costume.live"), on ? "live switch only (experimental: "
         "scripts may keep the old Lara)" : "every costume switch is followed by the checkpoint reload");
     Out(o, n, "costume.live %d", on ? 1 : 0);
+    return true;
+}
+// 0.23.81 (CRS2 F1): costume.poolcheck (session, default 1)
+void ValCosPool(char *o, size_t n) {
+    Out(o, n, "%ld (%s; doppelganger anims known %d, %ld reload(s) refused)", static_cast<LONG>(g_b5PoolCheck),
+        g_b5PoolCheck ? "DLC 2: reload only with room in the anim pool" : "no anim pool test", g_b5DoppelAnims,
+        g_b5PoolRefusals);
+}
+bool RunCosPool(const char *arg, char *o, size_t n) {
+    const bool on = BoolArg(arg, g_b5PoolCheck != 0);
+    InterlockedExchange(&g_b5PoolCheck, on ? 1 : 0);
+    Log(1, "costume.poolcheck %d (src=%s): %s", on ? 1 : 0, ShotSource("costume.poolcheck"), on
+        ? "in a DLC 2 unit the reload after a costume switch needs room in the anim pool (3000) for doppelganger_casual"
+        : "no anim pool test (CRS2: a Lara costume + doppelganger_casual can overflow the pool and crash)");
+    Out(o, n, "costume.poolcheck %d", on ? 1 : 0);
     return true;
 }
 

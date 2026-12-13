@@ -2798,6 +2798,99 @@ def check_tmb3():
     return good
 
 
+# ---- 0.23.81 CHT1 (2026-12-13, workspace Befund-CHT1-1213.md): test tools on the chain exe, start line, switch rows ----
+def check_cht1():
+    import os
+    import re
+    here = os.path.dirname(os.path.abspath(__file__))
+    folder = os.path.join(here, '..', 'src', 'asi', 'TruMenu')
+    core = open(os.path.join(folder, 'TruMenu.cpp'), encoding='utf-8').read()
+    switches = open(os.path.join(folder, 'TruMenu.switches.txt'), encoding='utf-8').read()
+    tsp = open(os.path.join(here, '..', 'src', 'asi', 'TruShadowPower', 'TruShadowPower.cpp'), encoding='utf-8').read()
+    cases = []
+
+    def fn_body(head):                       # a definition (head ends with '{') up to its closing brace at column 0
+        i = core.find(head)
+        if i < 0:
+            return ''
+        m = re.search(r'\n\}\r?\n', core[i:])
+        return core[i:i + m.start()] if m else ''
+    body = fn_body('void M214Check() {')
+    need = ('g_h2Ok = g_akOk && g_stOk && g_unitOk', 'const bool all = g_adOk && g_akOk && g_h2Ok && g_csOk;',
+            '"0.23.81 test tools (CHT1): ai.remove %s; ai.kill %s; fix.hall02 / thrall.scriptval %s; cam.shake / "',
+            'g_adWhy, g_akWhy, g_h2Why, g_csWhy')
+    miss = [n for n in need if n not in body]
+    order = body.find('g_h2Ok = ') < body.find('test tools (CHT1)')
+    cases.append(('M214Check: one CHT1 line after the last of the checks (ai.remove / ai.kill / hall02 / camera shake)%s' %
+                  ('' if not miss and order else ' - missing: ' + ' | '.join(miss)), not miss and order))
+    # the exe forms of 0.23.57 still in use and differing from the PC rows only where the chain changed the code
+    pc_ad = re.search(r'\{0x0071dcb0, "([0-9a-f ]+)"\},', core)
+    ex_ad = re.search(r'\{0x0071dcb0, "([0-9a-f ]+)", 0,', core)
+    ok_ad = bool(pc_ad and ex_ad)
+    if ok_ad:
+        a, b = bytes.fromhex(pc_ad.group(1).replace(' ', '')), bytes.fromhex(ex_ad.group(1).replace(' ', ''))
+        diff = [i for i in range(min(len(a), len(b))) if a[i] != b[i]]
+        ok_ad = len(a) == len(b) and len(diff) == 1 and a[diff[0]] == 0x07 and b[diff[0]] == 0x0a
+    cases.append(('ai.remove exe form 0x71dcb0: same bytes as the PC row but the loop bound 7 -> 10 (up.s4.tm10)',
+                  ok_ad))
+    used = ('g_adOk = g_aiOk && DvChecksExe(kAdChecks,' in core and 'g_csOk = DvChecksExe(kCsChecks,' in core and
+            'g_akOk = g_aiOk && g_adOk && DvChecks(kAkChecks,' in core)
+    cases.append(('ai.remove / camera shake checked with their exe forms, ai.kill follows ai.remove', used))
+    rows = {}
+    for line in switches.splitlines():
+        p = [x.strip() for x in line.split('|')]
+        if len(p) >= 9 and p[0] == 'TruShadowPower' and (p[1], p[2]) in (('Meter', 'InfiniteLook'), ('ShadowPower', 'Key')):
+            rows[(p[1], p[2])] = p
+    bad = []
+    look, key = rows.get(('Meter', 'InfiniteLook')), rows.get(('ShadowPower', 'Key'))
+    if not look or look[3] != 'bool' or look[6] != 'live' or look[7] != '1':
+        bad.append('InfiniteLook row')
+    if not key or not key[3].startswith('choice:') or '16' not in key[3][7:].split(',') or \
+            '0' not in key[3][7:].split(',') or key[6] != 'restart' or key[7] != '16':
+        bad.append('Key row')
+    for r in (look, key):
+        if r and any(len(h.strip()) > 60 for h in r[8].split('//')):
+            bad.append('hint over 60 characters: ' + r[2])
+    if 'GetPrivateProfileIntA("Meter", "InfiniteLook", 1, ini)' not in tsp:
+        bad.append('TruShadowPower default InfiniteLook 1')
+    if 'GetPrivateProfileIntA("ShadowPower", "Key", 0x10, ini)' not in tsp:
+        bad.append('TruShadowPower default Key 0x10')
+    cases.append(('switch rows TruShadowPower [Meter] InfiniteLook (bool, live, 1) / [ShadowPower] Key (choice with 16 '
+                  'and 0, restart, 16) = the plugin defaults, hints <= 60%s' % ('' if not bad else ' - ' +
+                  ' | '.join(bad)), not bad))
+    # CRS2 F1 / D1 (crash 2026-12-13 03:40): the anim pool test before TruMenu's own reload after a costume switch
+    after = fn_body('void B5AfterSwitch(const char *what, DWORD oldPlayer, DWORD oldSo, bool mayReload, char *note, size_t nn) {')
+    tick = fn_body('void B5CosTick(DWORD now) {')
+    order = 0 <= after.find('B5PoolRoom(cur, why') < after.find('B5CosWrite(static_cast<int>(cur)') and \
+        0 <= tick.find('B5PoolRoom(static_cast<DWORD>(c.id)') < tick.find('RunCpReload(')
+    lines = all(x in core for x in ('B5PoolLine("before the switch");', 'B5PoolLine("after the live switch");',
+                                    'B5PoolLine("after the reload");'))
+    cases.append(('CRS2: pool test before +0x20c is written and again before the reload; pool lines before / after the '
+                  'switch and after the reload', order and lines))
+    room = fn_body('bool B5PoolRoom(DWORD cur, char *why, size_t wn) {')
+    need_room = ('if (!g_b5PoolCheck || !CosDoppelUnit()) return true;', 'if (!QlCheck())',
+                 'if (freeNow >= g_b5DoppelAnims + 100) return true;', 'if (g_b5DoppelAnims <= 0) {')
+    miss = [x for x in need_room if x not in room]
+    item = '{"costume.poolcheck", "bool",' in core and '"costume.poolcheck", "",\n     kQbBool' in core
+    cases.append(('CRS2: only DLC 2 units, byte checks of the pool first, need = known anims + 100, unknown count refuses, '
+                  'item + bar row costume.poolcheck%s' % ('' if not miss and item else ' - missing: ' + ' | '.join(miss) +
+                                                          ('' if item else ' | item / row')), not miss and item))
+
+    def pool_ok(free, anims, resident=False, check=True, dlc2=True, doppel_body=False):   # model of B5PoolRoom
+        if not check or not dlc2 or doppel_body or resident:
+            return True
+        return anims > 0 and free >= anims + 100
+    model = [pool_ok(274, 1361), pool_ok(1461, 1361), pool_ok(1460, 1361), pool_ok(274, 1361, resident=True),
+             pool_ok(274, 0), pool_ok(274, 1361, check=False), pool_ok(10, 1361, dlc2=False), pool_ok(10, 1361, doppel_body=True)]
+    cases.append(('CRS2 model: dump 274 free / 1361 -> refused, 1461 ok, 1460 refused, resident ok, unknown refused, '
+                  'off / not DLC 2 / doppel body ok', model == [False, True, False, True, False, True, True, True]))
+    good = True
+    for name, ok in cases:
+        print('cht1: %-112s %s' % (name, 'ok' if ok else 'FAIL'))
+        good &= bool(ok)
+    return good
+
+
 # ---- 0.21.3 X / Y in the quick bar, the sound list width (2026-11-07, docs/Befund-TruMenu-0213-0711.md) ----
 B_LEFT, B_RIGHT, B_X, B_Y = 0x0004, 0x0008, 0x4000, 0x8000
 
@@ -5796,6 +5889,7 @@ def main():
                check_mrb1(),                                                          # 0.23.78 (MRB1)
                check_mrb2(),                                                          # 0.23.79 (MRB2)
                check_tmb3(),                                                          # 0.23.80 (TMB3)
+               check_cht1(),                                                          # 0.23.81 (CHT1)
                check_xyfav(), check_xyexec(), check_footer(), check_sndwidth(),       # 0.21.3
                check_h2drift(), check_fixhall02(), check_scriptval(rng),              # 0.21.4
                check_switches(), check_swfold(), check_ringparity(),                  # 0.21.5

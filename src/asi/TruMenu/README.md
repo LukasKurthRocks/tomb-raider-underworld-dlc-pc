@@ -2981,6 +2981,42 @@ a second build waits with a line every 10 s (`-LockWaitSeconds`, default 600), a
 (default 30) or of a process that is gone is moved aside to `Build-TruAsi.lock.stale_<time>` and logged.
 The module plan (topics, sub-modules, today's sections and lines) is in the workspace (`docs\Plan-TruMenu-Module.md`).
 
+## 0.23.81 - CHT1: test tools on the chain exe - one start line, re-checked on stages 47 / 48 / 49 (2026-12-13)
+
+Built on 0.23.80 (workspace `docs\Befund-CHT1-1213.md`; inputs `docs\Befund-KET1-1012.md` L14 / L15,
+`docs\Befund-REG1-1012.md` F3, `docs\Befund-CHB-1012.md`). Built into the workspace, not installed, not played.
+
+* `ai.remove` / `ai.kill` / `fix.hall02` / `thrall.scriptval` and the camera shake (`cam.shake`, `cam.shakelist`,
+  `cam.shakescale`) work on the upstream chain exe since 0.23.57 (exe forms `up.s4.tm10` remove loop over 10 targeters,
+  `up.cs` guard of the shake list, recognised byte for byte). Re-checked offline on stages 47 `7c2b414c`, 48 `dbea1eb7`,
+  49 `817b2ddc` (workspace tools `tmp_chb_dvchecks.py`, `tmp_chb_forms.py`): of 97 check tables only `kCsChecks`,
+  `kAdChecks`, `kPhChecks` differ, one row each, all three covered by the exe forms; `kAkChecks`, `kH2Checks`,
+  `kStChecks` equal. No code change was needed for the chain.
+* New start line for the stage regression (REG1 models only the check tables, not the exe forms):
+  `0.23.81 test tools (CHT1): ai.remove ok, in the exe (up.s4.tm10 remove loop over 10 targeters); ai.kill ok;
+  fix.hall02 / thrall.scriptval ok; cam.shake / cam.shakescale ok, in the exe (up.cs camerashakes guard at 0x83df90) -
+  all usable on this exe` (our exe: `ok` everywhere); a missing tool: `MISSING - ...` and level 0.
+* Switch rows (page Fixes) for TruShadowPower 0.27.11: `[Meter] InfiniteLook` (Infinite power: keep the blur, live,
+  default 1) and `[ShadowPower] Key` (Power key keyboard, 16 Shift / 160 / 161 / 17 / 18 / 20 / 0 off, restart).
+* **Anim pool test before the costume reload in DLC 2** (workspace `docs\Befund-CRS2-1213.md`; crash 2026-12-13 03:40
+  after `costume.set dlc_costume_b` in DLC 2): the anim pool 0x8c1240 holds 3000 entries and 0x433fb0 has no overflow
+  test; the costume (1744 anims) + the unit (982) + doppelganger_casual (1361) = 4087 overflowed it during B5's checkpoint
+  reload (memcpy to 0). Now `B5AfterSwitch` arms the reload in a DLC 2 unit, for a body that is not doppelganger_casual /
+  its clone, only when doppelganger_casual is resident or the pool has its anim count + 100 free (count read from the
+  object +0x3c while resident, kept for the session; arena.load's pool checks kQlChecks first); the same test again right
+  before the reload. Else: `[Costume] costume switch: reload not armed - anim pool 274 free of 3000, doppelganger_casual
+  needs 1361 + 100 ... the live switch stays` (the switch stays live, as `costume.live 1`). Lines `[Costume] anim pool
+  before the switch / after the live switch / after the reload (CRS2 D1): n / 3000 used, ...` with the tracker status
+  of doppelganger_casual and the worn costume's anim count. Session item `costume.poolcheck` (default 1; bar page
+  Character -> Costume -> "Costume: check the anim pool (DLC 2)"). Not built: a guard in the pool itself (CRS2 F2, `TODO`).
+
+| # | TO TEST 0.23.81 | expected |
+|---|---|---|
+| T1 | chain exe 49, start | `0.23.81 test tools (CHT1): ... all usable on this exe` |
+| T2 | chain exe, `menu ai.spawn viking_thrall_tutorial_dlc2_ 1 front`, then `menu ai.kill all` | the thrall dies; no `disabled: pre-check failed` |
+| T3 | chain exe, `menu cam.shakescale 30`, `menu cam.shake 0` | weaker shake; `cam.shakescale now 30 % (stub patched)` |
+| T4 | DLC 2 goo room, `menu costume.set dlc_costume_b` | no crash; `[Costume] anim pool before the switch ...`, then `reload not armed - anim pool ... free ... - the live switch stays` |
+
 ## 0.23.80 - TMB3: #104 padshadow recognised, exe stage switches (module ExeStage), golden picture in the loading screen, list in the main menu (2026-12-13)
 
 Built on 0.23.79 (workspace `docs\Befund-TMB3-1213.md`; inputs `docs\Befund-Spieltest-1212-Abend.md` block D,

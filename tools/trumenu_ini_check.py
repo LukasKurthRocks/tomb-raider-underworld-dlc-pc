@@ -1873,6 +1873,7 @@ SW_LIVE = {
     ('TruShadowPower', 'Reticle', 'TranslateRequest'): 'void ReticleReadSwitch(',   # 0.22 (K-5, 2026-11-10)
     ('TruShadowPower', 'Reticle', 'TranslateRefill'): 'void ReticleReadSwitch(',
     ('TruShadowPower', 'Meter', 'Infinite'): 'void InfiniteReadSwitch(',             # 0.23 (N2, 2026-11-10)
+    ('TruShadowPower', 'Meter', 'InfiniteLook'): 'void InfiniteReadSwitch(',         # 0.27.11 (CHT1, 2026-12-13)
     ('TruShadowPower', 'Camera', 'Trace'): 'void CamTraceReadSwitch(',               # 0.25 (camera trace, 2026-11-11)
     ('TruShadowPower', 'Camera', 'TraceInterval'): 'void CamTraceReadSwitch(',
     ('TruRockVein', 'LedgeProbe', 'Translate'): 'void ProbeLiveRead(',             # 0.13 (Q62, 2026-11-11)
