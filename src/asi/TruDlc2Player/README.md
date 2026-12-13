@@ -5,6 +5,22 @@ DLC 2 *Lara's Shadow*: the doppelganger as the player object, as the Xbox title 
 addresses; the findings are in docs/WINDOWS_REBUILD.md (finding 43) and the workspace notes (Befund-Felsrinne,
 Befund-TU-Funktionen L4, Befund-Kostuem-Reset-DLC1).
 
+## 0.13: stage number in the log from the chain (TMB3 PSD1, 2026-12-13)
+
+Built 2026-12-13 into the workspace folder `local_results\tmb3_1213\build`, not installed, not played. **Texts only**:
+upstream PR #104 padshadow came in as chain stage 47 on 2026-12-12, so `mission` is stage 49 on the exe `817b2ddc` and
+48 on the first build `7f088e9d` (live block D 2026-12-12 said "stage 48" on the stage 49 exe). `MissionStageNo` = 49
+when the call 0x123df5c leads to ps_held 0x1242f80 and ps_held begins with #104's bytes, else 48. The verdicts say `in
+the exe (stage 49, bit 19, on)`, the counter line `level load n: exe stage 49 mission counters ...`, a new line `0.13
+stage number of mission: 49 (upstream #104 padshadow is stage 47 of this exe, hit 48)`; texts that named the stage
+before it say "the mission stage" / "as without the mission stage". Recognition and behaviour unchanged.
+
+| # | TO TEST TMB3 (0.13) | expected log line |
+|---|---|---|
+| 1 | start on stage 49 `817b2ddc` | `0.13 stage number of mission: 49 (...)`, `dialog start: ... in the exe (stage 49, bit 19, on)` |
+| 2 | start on the old stage 48 `7f088e9d` | `0.13 stage number of mission: 48 (no #104 padshadow in this exe, hit 47)` |
+| 3 | our exe | no `0.13` line (no stage), behaviour as 0.11 |
+
 ## 0.12: exe stage 48 `mission` recognised per part, steps back only with proof (TDP1, 2026-12-12)
 
 Built 2026-12-12 into the workspace folder `local_results\tdp1_1212\build_dlc2p`, not installed, not played. The rest of

@@ -218,6 +218,11 @@
 // parts = one MISSING line, nothing placed at case 8. Without the stage everything is as 0.11. The stage's counters
 // 0x124308c (case-8 starts through the rule), 0x1243090 (of them without the selection), 0x1243094 (render-hold
 // clears) are logged at each level load when they changed (read only).
+//
+// 0.13 (2026-12-13, TMB3 PSD1, workspace docs\Befund-TMB3-1213.md; texts only): the stage number in the log follows the
+// chain of this exe - upstream PR #104 padshadow came in as chain stage 47 on 2026-12-12 (proof: the call 0x123df5c ->
+// ps_held 0x1242f80 and its first bytes), so `mission` is stage 49 there (exe 817b2ddc) and 48 without it (7f088e9d);
+// MissionStageNo, one line "0.13 stage number of mission: n (...)". Recognition and behaviour unchanged.
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -561,11 +566,25 @@ bool IsStage48Entry(DWORD fn, BYTE bit) {
     return BytesAt(fn, entry, sizeof(entry)) && HexBytesAt(kStageMask + 4, "434d4231");
 }
 
-// "in the exe (stage 48, bit n, on / off)" - the mask read now (a live change counts)
+// 0.13 (TMB3 PSD1): the stage NUMBER of `mission` in log texts comes from the chain this exe holds. Upstream PR #104
+// padshadow came in as chain stage 47 on 2026-12-12 and hit / mission became 48 / 49 (exes dbea1eb7 / 817b2ddc); the
+// first builds on stage 46 (6b81833c / 7f088e9d) had them as 47 / 48. Positive proof of #104: shadow_update 0x123df5c
+// calls ps_held 0x1242f80 and ps_held begins with its bytes. Only the number in texts follows it - recognition and
+// behaviour stay on the entries (identifiers keep "48").
+const DWORD kPad104Call = 0x0123df5c, kPad104Code = 0x01242f80;
+int MissionStageNo() {
+    static int no = 0;
+    if (!no)
+        no = HexBytesAt(kPad104Call, "e81f500000 0fb6d8") && HexBytesAt(kPad104Code, "e8a8acffff 84c0 7531 803de6b48a0000")
+                 ? 49 : 48;
+    return no;
+}
+
+// "in the exe (stage 48 / 49, bit n, on / off)" - the mask read now (a live change counts)
 void Stage48Verdict(BYTE bit, char *out, size_t size) {
     BYTE tested = 0;
     ReadByteAt(kStageMaskTested, &tested);
-    _snprintf_s(out, size, _TRUNCATE, "in the exe (stage 48, bit %d, %s)", bit == kS48Start ? 19 : 20,
+    _snprintf_s(out, size, _TRUNCATE, "in the exe (stage %d, bit %d, %s)", MissionStageNo(), bit == kS48Start ? 19 : 20,
                 (tested & bit) ? "on" : "off");
 }
 
@@ -586,9 +605,9 @@ void Stage48Counters(LONG call) {
     if (c[0] == g_s48Shown[0] && c[1] == g_s48Shown[1] && c[2] == g_s48Shown[2]) return;
     BYTE tested = 0;
     ReadByteAt(kStageMaskTested, &tested);
-    Log(1, "level load %ld: exe stage 48 mission counters - case-8 starts through the TU rule %lu (%+ld), of them without "
+    Log(1, "level load %ld: exe stage %d mission counters - case-8 starts through the TU rule %lu (%+ld), of them without "
            "the outfit selection %lu (%+ld), render-hold clears %lu (%+ld) (0x%08lx..; bit 19 %s, bit 20 %s)", call,
-        c[0], static_cast<long>(c[0] - g_s48Shown[0]), c[1], static_cast<long>(c[1] - g_s48Shown[1]), c[2],
+        MissionStageNo(), c[0], static_cast<long>(c[0] - g_s48Shown[0]), c[1], static_cast<long>(c[1] - g_s48Shown[1]), c[2],
         static_cast<long>(c[2] - g_s48Shown[2]), kS48Counters, OnOff(tested, kS48Start), OnOff(tested, kS48Hold));
     memcpy(g_s48Shown, c, sizeof(c));
 }
@@ -1329,7 +1348,8 @@ void Stage48Case8() {
                "0, 1) as the TU 0x8247f3c8..0x8247f510: %s - jump 0x%08lx -> 0x%08lx goes into .tucmb, this plugin steps "
                "back and writes nothing into stage code (the exe's mask bit is the switch, not the .ini; [Mission] "
                "DialogStart %d)%s", v, kCase8SiteRest, BranchTarget(kCase8SiteRest, 0xe9), g_dialogStart,
-            (tested & kS48Start) ? "" : "; bit clear = the exe keeps the PC path (outfit selection, as stage 47)");
+            (tested & kS48Start) ? "" : "; bit clear = the exe keeps the PC path (outfit selection, as without the "
+                                        "mission stage)");
     }
     if (g_s48Hold) {
         Stage48Verdict(kS48Hold, v, sizeof(v));
@@ -1340,15 +1360,15 @@ void Stage48Case8() {
         Log(1, "dialog difficulty: player tailoring reset to Medium (TU 0x8247f2d8..0x8247f3a0): %s", g_stageDif
                ? ((mask & kStageBit) ? "in the exe (stage 42, bit 7, on)"
                                      : "in the exe (stage 42, bit 7, off) - the exe keeps the tailoring (PC path); this "
-                                       "plugin has no detour there on stage 48")
-               : "MISSING - stage 42 not recognised in front of stage 48; this plugin places no reset (its reset needs "
-                 "the DialogStart detour, which would sit in stage 48 code)");
+                                       "plugin has no detour there on the mission stage")
+               : "MISSING - stage 42 not recognised in front of the mission stage; this plugin places no reset (its "
+                 "reset needs the DialogStart detour, which would sit in mission stage code)");
     }
     if (!g_s48Start || !g_s48Hold)
-        Log(0, "dialog start: MISSING - %s - the exe holds only one of the two stage 48 parts (bit %d); this plugin "
+        Log(0, "dialog start: MISSING - %s - the exe holds only one of the two stage %d parts (bit %d); this plugin "
                "places neither DialogStart nor DialogDifficulty at case 8", g_s48Start
                ? "render hold after the tail (bit 20, call 0x0077e8f9)"
-               : "case-8 rule + UILoadLevel (bit 19, jump 0x0077e8c7)", g_s48Start ? 19 : 20);
+               : "case-8 rule + UILoadLevel (bit 19, jump 0x0077e8c7)", MissionStageNo(), g_s48Start ? 19 : 20);
     DWORD c[3] = {0, 0, 0};
     for (int i = 0; i < 3; ++i) ReadDword(kS48Counters + 4 * i, &c[i]);
     memcpy(g_s48Shown, c, sizeof(c));
@@ -1547,7 +1567,7 @@ void Start(HMODULE self) {
     dir[len] = 0;
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruDlc2Player.log", dir);
     ReadOptions(dir);
-    Log(1, "TruDlc2Player 0.12 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
+    Log(1, "TruDlc2Player 0.13 loaded (enabled %d, log level %d, costume %d, type record %d, flag reset %d, costume "
            "reset %d, costume reset into DLC 2 %d, tracker flag %d, [Costume] TU mapping %d, [Mission] dialog start %d, "
            "dialog difficulty %d, dialog hold clear %d)",
         g_enabled, g_logLevel, g_costume, g_typeRecord, g_flagReset, g_costumeReset, g_costumeResetDlc2, g_trackerFlag,
@@ -1588,12 +1608,14 @@ void Start(HMODULE self) {
         Log(1, "dialog difficulty: case-8 tailoring reset in the exe (stage 42 difmedium: site 0x%08lx -> cave 0x%08lx, "
                "mask 0x%08lx = 0x%02x, bit 7 %s) - %s", kCase8Site, kStageCave, kStageMask, mask,
             (mask & kStageBit) ? "on" : "off",
-            g_s48Start ? "its cave returns into stage 48 at 0x0077e8c7 (see the stage 48 lines)"
+            g_s48Start ? "its cave returns into the mission stage at 0x0077e8c7 (see the mission stage lines)"
             : (mask & kStageBit) ? "this plugin steps back from the reset while bit 7 is set (its own reset only with "
                                    "bit 7 clear and DialogDifficulty=1)"
                                  : "the exe skips it; this plugin resets with DialogDifficulty=1");
     }
     if (g_s48Start || g_s48Hold) {
+        Log(1, "0.13 stage number of mission: %d (%s)", MissionStageNo(), MissionStageNo() == 49
+            ? "upstream #104 padshadow is stage 47 of this exe, hit 48" : "no #104 padshadow in this exe, hit 47");
         Stage48Case8();                    // 0.12: nothing written at case 8 (the cases 4 / 6 hold clear stays below)
     } else {
         StartCase8Patches();
@@ -1617,7 +1639,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported: plugin identification, and the TU's gameTracker+0x1244 for other plugins (1 after DoppelgangerInit)
 extern "C" __declspec(dllexport) const char *TruDlc2PlayerVersion() {
-    return "TruDlc2Player 0.12 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
+    return "TruDlc2Player 0.13 (DLC 2 doppelganger player object, flag reset with every new game tracker, chosen-costume "
            "reset outside DLC 2, game tracker +0x1244 as the TU, [Costume] TuMapping 857 <-> 11 in save / load / "
            "spawns, [Mission] DialogStart: DLC 2 from the game without the outfit selection as the TU, [Mission] "
            "DialogDifficulty: that start also resets the player tailoring to Medium as the TU, [Mission] "
@@ -1626,7 +1648,8 @@ extern "C" __declspec(dllexport) const char *TruDlc2PlayerVersion() {
            "upstream chain exe's own record / substitution recognised and wrapped, export also reads +0x1244; 0.11: "
            "DialogDifficulty default 1 (TU), exe stage 42 difmedium recognised - its case-8 reset in the exe; 0.12: exe "
            "stage 48 mission recognised per part (case-8 rule + UILoadLevel bit 19, render hold bit 20) - the plugin "
-           "steps back with proof and writes nothing into stage code, the stage's counters in the log)";
+           "steps back with proof and writes nothing into stage code, the stage's counters in the log; 0.13: the "
+           "stage number in the log from the chain - mission 49 behind upstream #104 padshadow, else 48)";
 }
 
 // 0.10: the plugin flag OR the game tracker byte (an exe stage that stores +0x1244 itself counts as well)
