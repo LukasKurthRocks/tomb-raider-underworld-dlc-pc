@@ -158,6 +158,17 @@
 // "exe pad: MISSING" on the stage 49 exe (live 2026-12-12 block D) - it wrote nothing then, so only the log was wrong.
 // Now: #104's 62 bytes behind `call sh_held` = "in the exe (#104 padshadow)", the record reads in any of the three forms
 // = "other bytes"; the plugin steps back as before. #47's exact form stays as the second form. Section "0.27.7".
+// 0.27.11 (2026-12-13, project doc Befund-CHT1-1213.md; analysis Befund-M10c-1213.md): (1) [Meter] InfiniteLook (default
+// 1, live): with [Meter] Infinite=1 and the power on, the shadow-power blur (Lara's type-0x85 instance effect, material
+// 20744, record 14 of doppelganger_casual, hold 0xffff) is held - the game starts its fade-out on every "stop effects
+// with id 0" player event (object events 0x05 / 0x51, anim lists; tru+0x13d070 -> tru+0x12f580 sets +0x24 = +0x20),
+// nobody creates it anew while the power stays on (event 0x32 only at the start). InfiniteLookHold sets +0x24 back to -1
+// (no fade, no delete) and fires event 0x32 again at most every 2 s when the effect is gone. Both meter paths (own meter
+// and the chain exe's S'). Not a TU feature (the Xbox fades the same way; its 5 s meter hides it). (2) KEY1 [ShadowPower]
+// Key (default 16 = VK_SHIFT as upstream's sh_held, 0 = off): this plugin's own meter (our exe) also holds the power
+// while that key is down, under sh_held's gates (input enabled byte 0x8ab4e6, the game window in front) plus the world
+// pause. The chain exe keeps its own Shift (sh_held); Key does not change it. (3) CHT1: one start line per test tool
+// (infinite meter / look / key) for the stage regression. Section "0.27.11".
 //
 // 0.27.4 (2026-12-10, project doc Befund-PLG1-1012.md, KET1 L11): [Camera] DoppelgangerSettings and the camera trace
 // accept an upstream exe's jump at the section lookup tru+0x14df80 (chain B289 and later: bound test id < 0x8000, then
@@ -444,6 +455,8 @@ int g_infinite = 0;                     // 0.23 [Meter] Infinite: the meter stay
 LONG g_infDrains = 0;                   // 0.23: drain calls held at max while Infinite is on (log only)
 double g_infHeld = 0.0;                 // 0.23: their amounts (meter units not taken, log only)
 LONG g_infFills = 0;                    // 0.23: tick fills to max while Infinite is on (log only)
+int g_infiniteLook = 1;                 // 0.27.11 [Meter] InfiniteLook: hold the blur with Infinite (read again at run time)
+int g_key = 0x10;                       // 0.27.11 (KEY1) [ShadowPower] Key: virtual-key code for the own meter, 0 = off
 
 char g_logPath[MAX_PATH];
 char g_iniPath[MAX_PATH];                     // 0.18: for the run-time reads of the ini ([Adrenaline] Translate, ...)
@@ -837,6 +850,88 @@ void ScreenEffectPoll() {
     int n = ScreenEffectCheck();
     if (n != 0) { g_fxPending = 0; return; }
     if (--g_fxPending == 0) Log(2, "look screen effect: no type-0x85 effect of the player within 30 frames of event 0x32");
+}
+
+// ---- 0.27.11 (M10c fix, project docs Befund-M10c-1213.md / Befund-CHT1-1213.md): [Meter] InfiniteLook ----
+// The blur of the power is Lara's type-0x85 instance effect with material 20744 (record 14 of doppelganger_casual,
+// DTP 20134: id 0, hold 0xffff; PC and Xbox data equal). Created by event 0x32 (tru+0x135cc0: hold 0xffff -> +0x24 = -1),
+// the step tru+0x135c00 deletes it only when +0x24 != -1 and age +0x2c / 16 >= +0x28, the draw tru+0x1469a0 fades it out
+// only when +0x24 != -1. tru+0x12f580 (from the "stop effects of id 0 / all" player-event records, tru+0x13d070) starts
+// that fade for type 0x85: +0x24 = +0x20, age = +0x20 << 4 (bytes 0x52f62b checked by tmp_cht1_probe.py on our exe and
+// the chain exes 39 / 47 / 48 / 49). With [Meter] Infinite=1 the power can stay on for minutes and any such event (object
+// events 0x05 / 0x51, 14 anim lists) ends the blur while the power stays - here: +0x24 back to -1 at once (the draw shows
+// it full again, the step does not delete it); when the effect is gone (deleted, type byte 0xc5 = dead) after it was seen
+// in this power period, event 0x32 again at most every 2 s (it also brings back the hand glow - unproven whether the glow
+// doubles: look in the test). Not with Infinite=0 (TU behaviour), not with [Look] ScreenEffect=0 / Enabled=0, not without the effect list
+// check (g_fxOk). The material is the one of record 14 (a data id, not a game-data table).
+// TODO: not seen live - which trigger ends the blur in the goo room (event 5, 0x51 or an anim list; the log line's time
+// shows it), whether the refired 0x32 doubles the hand glow, and how long the fade runs before the hold catches it
+// (one tick after the fade began; the age in the line).
+const DWORD kBlurMaterial = 20744;
+bool g_ilPowerOn = false;               // power on at the last call (edge: a new power period)
+bool g_ilSeen = false;                  // the blur was seen in this power period
+DWORD g_ilLastFire = 0;                 // GetTickCount of the last event 0x32 from here
+LONG g_ilHolds = 0, g_ilFires = 0;
+int g_ilLastAge = 0;
+
+// 1 = the blur is there (held if its fade-out had begun), 0 = no blur of the player, -1 = list not readable
+int BlurHold(void *player) {
+    int state = 0;
+    __try {
+        BYTE *e = *reinterpret_cast<BYTE *const *>(kEffectHead);
+        for (int guard = 0; e && guard < 8192; ++guard) {
+            BYTE *next = *reinterpret_cast<BYTE *const *>(e);
+            if (e[0x10] == 0x85 && *reinterpret_cast<void *const *>(e + 8) == player &&
+                *reinterpret_cast<const DWORD *>(e + 0x4c) == kBlurMaterial) {
+                LONG *hold = reinterpret_cast<LONG *>(e + 0x24);
+                if (*hold != -1) {
+                    g_ilLastAge = *reinterpret_cast<const int *>(e + 0x2c);
+                    *hold = -1;
+                    state = 2;
+                } else if (!state) {
+                    state = 1;
+                }
+            }
+            e = next;
+        }
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return -1;
+    }
+    return state;
+}
+
+// game thread (MeterTick), after the meter of this tick is known (own meter or the S' mirror)
+void InfiniteLookHold() {
+    const bool on = (g_meter.flags & 1) != 0;
+    if (on != g_ilPowerOn) {
+        g_ilPowerOn = on;
+        g_ilSeen = false;
+    }
+    if (!on || !g_infinite || !g_infiniteLook || !g_fxOk || !g_lookScreen || !g_lookEnabled || !Doppelganger()) return;
+    void *player = *reinterpret_cast<void *const *>(0x00e7f094);
+    if (!player) return;
+    const int state = BlurHold(player);
+    if (state < 0) {
+        static bool faultLogged = false;
+        if (!faultLogged) Log(0, "0.27.11 infinite look: access fault in the effect list - skipped this tick");
+        faultLogged = true;
+        return;
+    }
+    if (state == 2) {
+        const LONG n = ++g_ilHolds;
+        Log(n == 1 ? 1 : 2, "0.27.11 infinite look: screen effect fade-out began at age %d while the power is on - held "
+            "(+0x24 back to -1; n %ld)", g_ilLastAge, n);
+    }
+    if (state) { g_ilSeen = true; return; }
+    if (!g_ilSeen) return;              // not yet created after the start (the anim event may come a frame later)
+    const DWORD now = GetTickCount();
+    if (g_ilLastFire && now - g_ilLastFire < 2000) return;
+    g_ilLastFire = now;
+    const bool fired = FireEvent(0x32);
+    if (fired) g_fxPending = 30;        // ScreenEffectPoll reports the new effect
+    const LONG n = ++g_ilFires;
+    Log(n == 1 ? 1 : 2, "0.27.11 infinite look: screen effect gone while the power is on - event 0x32 %s (n %ld; at most "
+        "every 2 s)", fired ? "again" : "NOT fired (no player / look off)", n);
 }
 
 // 0.9, defined below: the TU's start gates (cinematic / 0x829ca6da / health) and the flag-0x40 clear 0x823d9438
@@ -2996,6 +3091,90 @@ void CheckExePad() {
                                                                   : "pad poll");
 }
 
+// ---- 0.27.11 (KEY1, project doc Befund-CHT1-1213.md): a keyboard key for this plugin's own meter (our exe) ----
+// Up to 0.27.10 the own meter read only the pad mask [ShadowPower] Buttons, so keyboard players had no key on our exe
+// (the chain exe's S' reads Shift itself through sh_held 0x123dc2d). [ShadowPower] Key = a virtual-key code (default 16 =
+// VK_SHIFT as upstream's sh_held, 0 = off) held = the same as the pad buttons held, ORed in MeterTick's button block, so
+// every TU gate after it (GtxFlag, CanStart, flags 0x90, cinematic) stays. The key is read with GetAsyncKeyState (system
+// wide), so sh_held's two gates come first: the input-enabled byte 0x8ab4e6 (TU 0x8275422a; retail code reads it 45 times
+// and writes it at 0x5d5f45 / 0x5d5f60 - tmp_cht1_probe.py on our exe; checked here at those two sites) and the game
+// window in front (GetForegroundWindow's process = this process); plus the world pause (streamFlags 0xe7f0b8 bit 0x1000,
+// TruMenu's photo pause / pause menu). Not used on the chain exe (S' = the exe's meter; its Shift is sh_held's).
+// TODO: (1) not checked whether the game binds Shift to an action of its own on PC (the key is then shared; Key can be
+// changed); (2) TruMenu has no keyboard counterpart of TruMenuPadBlock - a key typed into an open TruMenu window counts
+// while the world runs; (3) chain exe: a Key other than Shift is not given to S' (would need ExePadHeld, not built).
+const DWORD kKeyInputCheck = 0x005dbfd9;         // cmp byte [0x8ab4e6], 0 (a retail reader)
+const char *const kKeyInputCheckHex = "803de6b48a0000";
+const DWORD kKeyInputWrite = 0x005d5f45;         // mov byte [0x8ab4e6], imm (a retail writer)
+const char *const kKeyInputWriteHex = "c605e6b48a00";
+bool g_keyOk = false;                            // input byte proven on this exe, Key != 0
+bool g_keyLast = false;                          // last answer (log on change)
+int g_keyGateLast = 0;
+volatile LONG g_keyEdges = 0, g_keyBlocks = 0;
+
+// 0 = the key may hold the power, else 1 input disabled, 2 game window not in front, 3 world paused
+int KeyGate() {
+    __try {
+        if (!*reinterpret_cast<const volatile BYTE *>(kInputEnabledVar)) return 1;
+        if (*reinterpret_cast<const volatile DWORD *>(kStreamFlagsVar) & 0x1000) return 3;
+    } __except (EXCEPTION_EXECUTE_HANDLER) {
+        return 1;
+    }
+    HWND front = GetForegroundWindow();
+    DWORD pid = 0;
+    if (!front || !GetWindowThreadProcessId(front, &pid) || pid != GetCurrentProcessId()) return 2;
+    return 0;
+}
+
+bool KeyHeld() {
+    if (!g_keyOk) return false;
+    const bool down = (GetAsyncKeyState(g_key) & 0x8000) != 0;
+    const int gate = down ? KeyGate() : 0;
+    const bool on = down && !gate;
+    if (on != g_keyLast) {
+        g_keyLast = on;
+        const LONG n = ++g_keyEdges;
+        if (n <= kExePadLog || g_logLevel >= 2)
+            Log(n <= kExePadLog ? 1 : 2, "0.27.11 key: [ShadowPower] Key %d %s - own meter %.1f, flags 0x%03lx (edge %ld%s)",
+                g_key, on ? "held" : "released", g_meter.value, g_meter.flags, n,
+                n == kExePadLog ? ", later edges at LogLevel 2" : "");
+    }
+    if (gate != g_keyGateLast) {
+        g_keyGateLast = gate;
+        if (gate) {
+            const LONG n = ++g_keyBlocks;
+            if (n <= kExePadLog || g_logLevel >= 2)
+                Log(n <= kExePadLog ? 1 : 2, "0.27.11 key: Key %d down but %s - not counted (sh_held's gates; block %ld)",
+                    g_key, ExePadGateText(gate), n);
+        }
+    }
+    return on;
+}
+
+void CheckKey() {
+    if (!g_key) { Log(1, "0.27.11 key: off ([ShadowPower] Key=0) - the own meter reads only the pad (Buttons)"); return; }
+    if (g_key < 1 || g_key > 254) {
+        Log(0, "0.27.11 key: [ShadowPower] Key=%d is not a virtual-key code (1 - 254) - off", g_key);
+        return;
+    }
+    if (g_exeMeter) {
+        Log(1, "0.27.11 key: not used on this exe - its own meter S' reads Shift itself (sh_held 0x0123dc2d)%s",
+            g_key == 0x10 ? "" : "; [ShadowPower] Key other than 16 has no effect here");
+        return;
+    }
+    if (g_legacyPadStart) { Log(1, "0.27.11 key: off with LegacyPadStart=1 (the 0.8 tick reads only the pad)"); return; }
+    if (!HexBytesAt(kKeyInputCheck, kKeyInputCheckHex) || !HexBytesAt(kKeyInputWrite, kKeyInputWriteHex)) {
+        Log(0, "0.27.11 key: MISSING - the input-enabled byte 0x008ab4e6 is not read at 0x%08lx / written at 0x%08lx as in "
+               "the retail exe - key off (pad only)", kKeyInputCheck, kKeyInputWrite);
+        return;
+    }
+    g_keyOk = true;
+    Log(1, "0.27.11 key (KEY1): [ShadowPower] Key %d%s holds the power like the pad buttons 0x%04x - gates: input enabled "
+           "[0x008ab4e6] (read at 0x%08lx, written at 0x%08lx), game window in front, world not paused; the TU gates of "
+           "the tick stay", g_key, g_key == 0x10 ? " (Shift, as upstream's sh_held)" : "", g_buttons, kKeyInputCheck,
+        kKeyInputWrite);
+}
+
 // ---- the TU tick 0x823d7a10 ----
 int g_lastDg = -1;
 bool g_lastPadHeld = false;
@@ -3039,12 +3218,14 @@ void MeterTick(bool padHeld) {
     if (g_exeMeter) {                            // 0.27.5: the exe's S' is the meter - mirror it, no second meter
         g_tuning = FindTuning();
         ExeMeterTick();
+        InfiniteLookHold();                      // 0.27.11: [Meter] InfiniteLook - S' flags bit 0 = power on
         return;
     }
     const BYTE *tuning = FindTuning();
     g_tuning = tuning;
     InitHudTail(tuning);                         // 0.27.2: HUD store of the meter init 0x823d7700 (once per init)
     InfiniteHold(tuning);                        // 0.23: [Meter] Infinite=1 - meter at max before the TU block
+    InfiniteLookHold();                          // 0.27.11: [Meter] InfiniteLook - the blur stays while the power is on
     float frames = *kFrameTime;
     if (!(frames >= 0.0f && frames < 30.0f)) frames = 0.0f;
     // 0x823d7a30..0x823d7a9c: a running cinematic or 0x829ca6da -> print "ADRENALINE: Process(): stopping
@@ -3080,6 +3261,7 @@ void MeterTick(bool padHeld) {
             DWORD lb = 0, rb = 0;
             buttons = (InputWord(0x1a70, &lb) && (lb & 4) == 4) || (InputWord(0x1b30, &rb) && (rb & 4) == 4);
         }
+        if (KeyHeld()) buttons = true;                                      // 0.27.11 (KEY1): [ShadowPower] Key
         if (buttons && !GtxFlag()) {
             if (!g_meter.latch && CanStart(tuning)) {
                 StartPower(tuning);
@@ -5877,6 +6059,12 @@ void InfiniteReadSwitch() {
     const DWORD now = GetTickCount();
     if (now - g_infSwitchTick < 1000) return;
     g_infSwitchTick = now;
+    const int look = GetPrivateProfileIntA("Meter", "InfiniteLook", g_infiniteLook, g_iniPath) ? 1 : 0;   // 0.27.11
+    if (look != g_infiniteLook) {
+        Log(1, "0.27.11 switch: [Meter] InfiniteLook %d -> %d (read again from TruShadowPower.ini) - %s", g_infiniteLook,
+            look, look ? "with Infinite=1 the blur is held while the power is on" : "the blur fades as the game does it");
+        g_infiniteLook = look;
+    }
     const int v = GetPrivateProfileIntA("Meter", "Infinite", g_infinite, g_iniPath) ? 1 : 0;
     if (v == g_infinite) return;
     if (v) {
@@ -5992,6 +6180,8 @@ void ReadOptions(const char *dir) {
     g_retRefill = GetPrivateProfileIntA("Reticle", "TranslateRefill", 1, ini) ? 1 : 0;     // 0.22 (K-5), default 1
     g_retLog = GetPrivateProfileIntA("Reticle", "Log", 1, ini) ? 1 : 0;
     g_infinite = GetPrivateProfileIntA("Meter", "Infinite", 0, ini) ? 1 : 0;          // 0.23 (N2), default 0, live
+    g_infiniteLook = GetPrivateProfileIntA("Meter", "InfiniteLook", 1, ini) ? 1 : 0;  // 0.27.11 (M10c), default 1, live
+    g_key = GetPrivateProfileIntA("ShadowPower", "Key", 0x10, ini);                   // 0.27.11 (KEY1), default Shift
     // 0.24 (N6), default 0; 0.25: key CameraTuTimeStep, the old name TuTimeStep is read when the new key is missing
     g_camTimeStep = GetPrivateProfileIntA("Camera", "CameraTuTimeStep",
                                           GetPrivateProfileIntA("Camera", "TuTimeStep", 0, ini), ini) ? 1 : 0;
@@ -6014,14 +6204,14 @@ void Start(HMODULE self) {
     _snprintf_s(g_logPath, sizeof(g_logPath), _TRUNCATE, "%sTruShadowPower.log", dir);
     ReadOptions(dir);
     InitFileTuning();
-    Log(1, "TruShadowPower 0.27.10 loaded (enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
+    Log(1, "TruShadowPower 0.27.11 loaded (key %d, infinite look %d; enabled %d, buttons 0x%04x, exe pad %d, HUD bar %d, fallback %d, conditions %d, states %d, "
         "condition 1046 %d, condition 1055 %d, look %d, legacy pad start %d, game input %d, adrenaline mode %d, "
         "screen effect %d, GlobalParams7 %d, cinematic param %d, state 2102 %d; 0.14: loop sound %d, move events %d, "
         "camera flag %d, strike look %d; 0.15: cloth TU time step %d; 0.17: menu input %d; 0.18: adrenaline K11 %d, "
         "log %d; 0.21: time-scale slot 6 %d; 0.22: reticle request %d, refill %d, log %d; 0.23: infinite meter %d; "
         "0.24: camera TU time step %d; 0.25: camera trace %d (%d ms), doppelganger camera settings %d; 0.27: shake TU "
         "time step %d, player TU time step %d)",
-        g_enabled, g_buttons, g_exePad, g_hudFeed, g_fallback, g_condEnabled, g_statesEnabled, g_cond1046, g_cond1055,
+        g_key, g_infiniteLook, g_enabled, g_buttons, g_exePad, g_hudFeed, g_fallback, g_condEnabled, g_statesEnabled, g_cond1046, g_cond1055,
         g_lookEnabled, g_legacyPadStart, g_gameInput, g_adrenalineMode, g_lookScreen, g_gp7Enabled, g_cineParamEnabled,
         g_state2102Enabled, g_loopSound, g_moveEvents, g_cameraFlag, g_strikeLook, g_clothTimeStep, g_menuInput, g_k11,
         g_k11Log, g_slot6, g_retRequest, g_retRefill, g_retLog, g_infinite, g_camTimeStep, g_camTrace, g_camTraceMs,
@@ -6141,6 +6331,7 @@ void Start(HMODULE self) {
     CheckTickGate();                    // 0.16: main state / level change tests of the tick (player tests always on)
     CheckPadPoll();                     // 0.17: [ShadowPower] MenuInput (before the hook thread reads g_menuInputOk)
     CheckExePad();                      // 0.27.7: chain exe S' gets the pad (after CheckExeMeter / GameInput / MenuInput)
+    CheckKey();                         // 0.27.11 (KEY1): [ShadowPower] Key for the own meter (after CheckExeMeter)
     PatchK11();                         // 0.18: K11 - adrenaline tick / bar skipped in doppelganger mode as the TU
     PatchSlot6();                       // 0.21: gamebase natives 23 / 24 -> request slot 6 in doppelganger mode as the TU
     PatchReticle();                     // 0.22: ring request / adrenaline refill by the meter flags in doppelganger mode
@@ -6153,6 +6344,17 @@ void Start(HMODULE self) {
            "(no game code patched)", g_infinite,
         g_infinite ? "the meter is held at max (tick fill + drain at max), power use as with a full meter"
                    : "the meter drains / refills with the TU rates");
+    // 0.27.11 (CHT1): one line per test tool for the stage regression (which meter Infinite fills on this exe, whether
+    // the blur hold and the key can work) - the parts are decided above, this line only sums them up
+    Log(1, "0.27.11 test tools (CHT1): infinite meter -> %s; infinite look %s; key %s", g_exeMeter
+            ? "the exe's S' (address from its stage code: condition 1046 cave -> getter -> sptr, see \"exe meter\")"
+            : "this plugin's own meter",
+        !g_infiniteLook ? "off ([Meter] InfiniteLook=0)"
+        : !g_fxOk ? "MISSING (effect list code not verified, see \"look screen effect\")"
+        : !g_lookOk ? "MISSING (player event walker not verified)"
+        : !g_lookEnabled || !g_lookScreen ? "off ([Look] Enabled / ScreenEffect = 0)"
+                                          : "ready (holds the blur with Infinite=1 while the power is on)",
+        g_keyOk ? "ready" : g_exeMeter ? "the exe's Shift (sh_held)" : "off / MISSING (see \"0.27.11 key\")");
     HANDLE thread = CreateThread(nullptr, 0, HookThread, nullptr, 0, nullptr);
     if (thread) CloseHandle(thread);
     else Log(0, "CreateThread failed (%lu) - not hooked", GetLastError());
@@ -6173,7 +6375,7 @@ BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
 
 // exported so the loader / tools can identify the plugin (the Ultimate ASI Loader needs no particular export)
 extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
-    return "TruShadowPower 0.27.9 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
+    return "TruShadowPower 0.27.11 (translated TU meter with the TU tick gates, tick only with a player in a level, LB / RB "
            "only as the game gets them (TruMenu's TruMenuPadBlock + a second pad read, no re-wrap of the pad chain, "
            "withheld buttons ignored until released; 0.27.9: TruMenu's simulated buttons through TruMenuPadSim), "
            "CombatManager::Update skips the adrenaline tick / bar in doppelganger mode as the TU (K11), Lara "
@@ -6190,7 +6392,8 @@ extern "C" __declspec(dllexport) const char *TruShadowPowerVersion() {
            "(read only); 0.27.1: dated log lines; 0.27.2: HUD store of the meter init 0x823d7700; 0.27.5: the upstream "
            "chain exe's meter S' recognised, mirrored and held full by [Meter] Infinite; 0.27.7: its shadow_update gets the "
            "pad (Buttons) besides Shift, steps back for upstream #47 padshadow; 0.27.8: that pad path without a window "
-           "gate, export TruShadowPowerExeMeter)";
+           "gate, export TruShadowPowerExeMeter; 0.27.10: #104 padshadow recognised; 0.27.11: [Meter] InfiniteLook holds "
+           "the blur with Infinite, [ShadowPower] Key for the own meter)";
 }
 
 // 0.27.8 (CHF1): 1 while this plugin recognised the exe's own meter S' (upstream chain exe) and mirrors it into the

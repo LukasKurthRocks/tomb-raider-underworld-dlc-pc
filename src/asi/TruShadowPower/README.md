@@ -43,6 +43,40 @@ Not covered: the
 meter's one-shot sounds of refill / drain (0x7c..0x86), rock veins (TruRockVein.asi), the shadow strike target states
 and the combat conditions (0.5 gaps below; TruShadowCombat.asi).
 
+## 0.27.11: the blur stays with infinite power, a keyboard key for the own meter, test-tool start line (CHT1, 2026-12-13)
+
+Built into the workspace (`local_results\cht1_1213\build`), not installed, not played; workspace
+`docs\Befund-CHT1-1213.md` (analysis of the blur: `docs\Befund-M10c-1213.md`).
+
+**`[Meter] InfiniteLook`** (default 1, read again at run time; only with `[Meter] Infinite=1`). Why (the owner,
+2026-11-28 our exe and 2026-12-12 chain exe, goo room / veins): with infinite power the blur ended while the power
+stayed on. The blur is Lara's instance effect of type 0x85 (material 20744, record 14 of `doppelganger_casual`, hold
+0xffff = never fades by itself). Player events that stop her effects of id 0 (object events 0x05 / 0x51, 14 anim event
+lists) start its fade (tru+0x12f580: +0x24 = +0x20), and nothing makes it again while the power is on (event 0x32 only
+at the start). Same data and code on the Xbox; with the real meter (about 5 s) it is rarely seen there. Fix:
+`InfiniteLookHold` after the meter of each tick (own meter and the chain exe's S' mirror): fade begun -> +0x24 back to -1
+(the draw shows it full again, the step does not delete it); gone after it was seen in this power period -> event 0x32
+again, at most every 2 s. Nothing with Infinite=0, `[Look] Enabled=0` / `ScreenEffect=0` or without the effect list
+check.
+
+**`[ShadowPower] Key`** (KEY1, default 16 = Shift as upstream's `sh_held`; 160 / 161 left / right Shift, 17 Ctrl, 18
+Alt, 20 Caps Lock, 0 = off; read at the start). The own meter (our exe) read only the pad mask `Buttons`, so keyboard
+players had no key. The key counts like the pad buttons in the tick (all TU gates after it stay) while the game takes
+input (byte 0x8ab4e6, checked at a retail reader 0x5dbfd9 and writer 0x5d5f45), its window is in front and the world is
+not paused. Not used on the chain exe: its S' reads Shift itself.
+
+Lines: `0.27.11 infinite look: screen effect fade-out began at age <n> while the power is on - held (...)`, `0.27.11
+infinite look: screen effect gone while the power is on - event 0x32 again (...)`, `0.27.11 key (KEY1): [ShadowPower]
+Key 16 (Shift, as upstream's sh_held) holds the power ...`, `0.27.11 key: [ShadowPower] Key 16 held / released ...`,
+and one summary `0.27.11 test tools (CHT1): infinite meter -> the exe's S' (...) | this plugin's own meter; infinite
+look ready | off | MISSING; key ready | the exe's Shift (sh_held) | off / MISSING`.
+
+| # | TO TEST CHT1 (TruShadowPower 0.27.11) | expected log line |
+|---|---|---|
+| C1 | any exe, start | `0.27.11 test tools (CHT1): ...` (chain: `infinite meter -> the exe's S'`, `key the exe's Shift`; ours: `own meter`, `key ready`) |
+| C2 | DLC 2 goo room, `[Meter] Infinite=1`, power held 30 s, run through goo / to the veins | blur stays; `0.27.11 infinite look: ... fade-out began at age ... - held` (the time shows the trigger) |
+| C3 | our exe, DLC 2, hold Shift (game window in front) | power on as with LB / RB; `0.27.11 key: [ShadowPower] Key 16 held`; with the window in the background: `... down but game window not in front` |
+
 ## 0.27.10: the exe pad check knows upstream PR #104 padshadow (TMB3 PSD1, 2026-12-13)
 
 Built into the workspace (`local_results\tmb3_1213\build`), not installed, not played; workspace
