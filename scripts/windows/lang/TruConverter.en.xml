@@ -7,12 +7,14 @@
   Placeholders {0}, {1}, ... must stay the same in every language. A line break is written as &#10;.
   Flag: <flag stripes="horizontal|vertical" colors="#RRGGBB #RRGGBB ..."/> or <flag pattern="union-jack"/>; without a
   flag the button shows the language code.
+  Build steps: one key Step.<id> per step id of converter\steps.psd1 (a step without it shows the English title of the
+  step file); Chain.<state> are the states of a step.
   Check all files against this one: powershell -NoProfile -File Show-TruConverter.ps1 -CheckLanguages
 -->
 <language code="en" name="English" reference="true">
   <flag pattern="union-jack"/>
   <text key="Title">trudlcport converter</text>
-  <text key="Subtitle">Xbox 360 DLCs for Tomb Raider: Underworld on PC - check and set up the tools (working name)</text>
+  <text key="Subtitle">Xbox 360 DLCs for Tomb Raider: Underworld on PC - check, set up the tools, build and install (working name)</text>
   <text key="GameLabel">Game folder</text>
   <text key="GameConfirm">confirmed</text>
   <text key="DlcLabel">DLC folder</text>
@@ -25,8 +27,40 @@
   <text key="ColState">State</text>
   <text key="ColDetail">Detail</text>
   <text key="Check">Check</text>
+  <text key="Verify">Verify install</text>
+  <text key="Restore">Restore</text>
   <text key="Apply">Apply</text>
   <text key="Close">Close</text>
+  <text key="StepsHeader">Build steps</text>
+  <text key="ColStep">Step</text>
+  <text key="Chain.pending">waiting</text>
+  <text key="Chain.running">running</text>
+  <text key="Chain.done">done</text>
+  <text key="Chain.failed">failed</text>
+  <text key="Chain.blocked">blocked</text>
+  <text key="Chain.skipped">skipped</text>
+  <text key="Chain.planned">planned</text>
+  <text key="Chain.todo">not built yet</text>
+  <text key="Step.dlc-files">DLC packages: md5 of pack10 / pack11</text>
+  <text key="Step.game-files">PC game files: sizes</text>
+  <text key="Step.exe-source">tru.exe: copy the original</text>
+  <text key="Step.exe-steamless">tru.exe: Steamless (Steam)</text>
+  <text key="Step.exe-gog">tru.exe: GOG exe normalised</text>
+  <text key="Step.exe-unpacked">tru.exe: Steamless output found</text>
+  <text key="Step.exe-port">tru.exe: port exe (LAA + crash guards)</text>
+  <text key="Step.exe-title-update">tru.exe: DLC 2 title-update code</text>
+  <text key="Step.dlc-pc-copy">DLC files: parts from the PC archives</text>
+  <text key="Step.dlc-audio">DLC files: audio</text>
+  <text key="Step.dlc-anim-mesh">DLC files: animations and meshes</text>
+  <text key="Step.dlc-menu-images">DLC files: menu images</text>
+  <text key="Step.dlc-shaders">DLC files: shader libraries</text>
+  <text key="Step.dlc-assemble">DLC files: build mods\</text>
+  <text key="Step.kit-check">Old release kit: check</text>
+  <text key="Step.credits-dlc1">End credits DLC 1</text>
+  <text key="Step.credits-dlc2">End credits DLC 2</text>
+  <text key="Step.install">Install into the game folder</text>
+  <text key="Step.install-verify">Check the installed files</text>
+  <text key="Step.install-verify-upstream">Check with install_dlc.py --verify</text>
   <text key="ToolButton">Install / Path</text>
   <text key="MenuInstall">Install (on Apply)</text>
   <text key="MenuPath">Use a path...</text>
@@ -58,7 +92,7 @@
   <text key="GameFound">found: {0}</text>
   <text key="GameNone">no Steam or GOG install found - choose the folder</text>
   <text key="GameUnconfirmed">Game folder not confirmed: the converter asks during the run.</text>
-  <text key="ApplyConfirm">Apply installs missing tools as chosen per row (winget, GitHub release, Python packages into a venv in the work folder). The game folder is not changed. Go on?</text>
+  <text key="ApplyConfirm">Apply installs missing tools as chosen per row (winget, GitHub release, Python packages into a venv in the work folder) and runs the build steps in the work folder. Before anything goes into the game folder you are asked again; every replaced file is kept with a time suffix, "Restore" undoes it. Go on?</text>
   <text key="ChoiceQuestion">{0} is missing.&#10;&#10;Yes = install, No = skip, Cancel = stop.&#10;(Choose a path before Apply with the button of the row.)</text>
   <text key="QuestionTitle">Question of the converter</text>
   <text key="CloseBusy">A run is still active. Close anyway? Running installs (winget, pip) are not ended.</text>

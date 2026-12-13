@@ -11,9 +11,15 @@
     hands log lines, rows and progress through a queue that a timer of the window reads.
 
     Check changes nothing (like the terminal without -Apply). Apply installs missing tools after a confirmation, as
-    chosen per tool row with the button "Install / Path" (install, use a path, skip, or ask during the run).
-    Questions of the engine (e.g. a SHA-256 that differs from the source) appear as a dialog. The game folder is never
-    written (0.3 converts nothing).
+    chosen per tool row with the button "Install / Path" (install, use a path, skip, or ask during the run), runs the
+    build steps in the work folder and writes into the game folder only after one more question (every replaced file
+    is kept with a time suffix). Verify checks the installed files against the install record, Restore undoes the
+    last install after a question. Questions of the engine (e.g. a SHA-256 that differs from the source) appear as a
+    dialog.
+
+    Build steps: the list "Build steps" shows the steps of converter\steps.psd1 (the same file and reader as the
+    engine, converter\TruConverterChain.ps1) with their state; a step's window text is the key Step.<id> of the
+    language files, else the English title of the step file.
 
     Languages: every window text comes from lang\TruConverter.<code>.xml. The file marked reference="true" (English)
     is complete and decides which keys exist; a key missing in another language shows the reference text and writes
@@ -40,6 +46,8 @@
     system (default: the Windows app mode), light or dark. Not saved.
 .PARAMETER LangDir
     Folder of the language files; default: lang next to this script (tests use other folders).
+.PARAMETER StepsFile
+    The step file (default: converter\steps.psd1 next to this script); handed to the engine.
 .PARAMETER AutoCheck
     Start "Check" when the window opens.
 .PARAMETER CheckLanguages
@@ -55,6 +63,11 @@
     button and the next flag do) and save a second image <name>_toggled.png.
 .PARAMETER TestMock
     Tests only: handed to the engine (see Invoke-TruConverter.ps1).
+.PARAMETER TestRender
+    Tests only: PNG path. The window is built but never shown (no window on the screen, no engine run): fields, tool
+    rows and the build step list are laid out at 1100 x 980 and saved as an image, then the script ends.
+.PARAMETER TestState
+    Tests only, with -TestRender: a state.json of the engine; its build steps (chain.steps) fill the step list.
 .PARAMETER Trace
     PowerShell line trace (Set-PSDebug -Trace 1) for the window and the engine.
 .PARAMETER NoWindow
@@ -75,11 +88,14 @@ param(
     [string]$Language = '',
     [ValidateSet('system', 'light', 'dark')][string]$Theme = 'system',
     [string]$LangDir,
+    [string]$StepsFile,
     [switch]$AutoCheck,
     [switch]$CheckLanguages,
     [string]$TestSnapshot,
     [switch]$TestToggle,
     [string]$TestMock,
+    [string]$TestRender,
+    [string]$TestState,
     [switch]$Trace,
     [switch]$NoWindow
 )
@@ -91,6 +107,8 @@ Add-Type -AssemblyName PresentationFramework, PresentationCore, WindowsBase, Sys
 $GuiDir = $PSScriptRoot
 $GuiScriptPath = $PSCommandPath
 $EnginePath = Join-Path $GuiDir 'Invoke-TruConverter.ps1'
+$ChainScriptPath = Join-Path $GuiDir 'converter\TruConverterChain.ps1'
+$StepsPath = if ($StepsFile) { [IO.Path]::GetFullPath($StepsFile) } else { Join-Path $GuiDir 'converter\steps.psd1' }
 $LanguageFolder = if ($LangDir) { $ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($LangDir) } else { Join-Path $GuiDir 'lang' }
 $LanguageFilter = 'TruConverter.*.xml'
 $Script:GuiLogFile = $null
@@ -109,6 +127,8 @@ $Script:ToolChoices = @{}
 $Script:ToolStates = @{}
 $Script:ToolColors = @{}
 $Script:SummaryRows = New-Object 'System.Collections.ObjectModel.ObservableCollection[object]'
+$Script:StepRows = New-Object 'System.Collections.ObjectModel.ObservableCollection[object]'
+$Script:StepTitles = @{}
 $Script:StepPercent = 0
 $Script:StepSpan = 0
 $Script:LastExit = $null
@@ -116,6 +136,10 @@ $Script:SnapshotDone = $false
 $ToolKeys = @('Python', 'Packages', 'Ffmpeg', 'Steamless', 'RadVideo', 'ModLoader')
 $ToolExeNames = @{ Python = 'python.exe'; Packages = 'python.exe'; Ffmpeg = 'ffmpeg.exe'; Steamless = 'Steamless.CLI.exe'; RadVideo = 'radvideo64.exe'; ModLoader = 'ModLoader.asi' }
 $GuiStates = @('ready', 'missing', 'warning', 'info', 'none')
+# states of a build step (engine: Set-TruChainResult) -> text key Chain.<state> and status colour
+$ChainStates = @{ pending = 'Gray'; running = 'DarkGreen'; done = 'Green'; failed = 'Red'; blocked = 'Red'; skipped = 'Gray'; planned = 'Gray'; todo = 'Yellow' }
+# the chain reader (functions only), shared with the engine: the step list comes from the same file and reader
+. $ChainScriptPath
 
 # ---- colours (light / dark) -----------------------------------------------------------------------------------------
 # brushes of the window (DynamicResource keys in the XAML); the XAML holds the light values as a start
@@ -344,7 +368,15 @@ function Get-GuiCodeKeys {
     $Keys = @([regex]::Matches($Source, "(?:(?:Get|Format)-GuiText\s+|-(?:Suffix)?Key\s+|\`$SuffixKey\s*=\s*)'([A-Za-z][\w.]*)'") | ForEach-Object { $_.Groups[1].Value })
     $Keys += @($GuiStates | ForEach-Object { 'State.' + $_ })
     $Keys += @($ToolKeys | ForEach-Object { 'Tool.' + $_ })
+    $Keys += @($ChainStates.Keys | ForEach-Object { 'Chain.' + $_ })
+    $Keys += @(Get-GuiStepIds | ForEach-Object { 'Step.' + $_ })
     return @($Keys | Sort-Object -Unique)
+}
+
+function Get-GuiStepIds {
+    # the step ids of the step file: each one wants a window text Step.<id> in the reference language
+    $Chain = Read-TruChainFile -Path $StepsPath
+    return @($Chain.Steps | ForEach-Object { $_.Id })
 }
 
 function Write-GuiCheckLine {
@@ -405,7 +437,7 @@ function Write-GuiLanguageResult {
 $XamlText = @'
 <Window xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="trudlcport converter" Width="1100" Height="860" MinWidth="860" MinHeight="640"
+        Title="trudlcport converter" Width="1100" Height="980" MinWidth="860" MinHeight="720"
         Background="{DynamicResource WindowBg}" Foreground="{DynamicResource Text}"
         WindowStartupLocation="CenterScreen" FontFamily="Segoe UI" FontSize="13">
   <Window.Resources>
@@ -679,6 +711,8 @@ $XamlText = @'
       <DockPanel DockPanel.Dock="Bottom" Margin="0,12,0,0" LastChildFill="True">
         <Button x:Name="CloseButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
         <Button x:Name="ApplyButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
+        <Button x:Name="RestoreButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
+        <Button x:Name="VerifyButton" DockPanel.Dock="Right" Style="{StaticResource Action}"/>
         <Button x:Name="CheckButton" DockPanel.Dock="Right" Style="{StaticResource Action}" IsDefault="True"/>
         <TextBlock x:Name="VerdictText" VerticalAlignment="Center" FontWeight="SemiBold" TextWrapping="Wrap"/>
       </DockPanel>
@@ -688,6 +722,7 @@ $XamlText = @'
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
           <RowDefinition Height="Auto"/>
+          <RowDefinition Height="240"/>
           <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
@@ -779,7 +814,25 @@ $XamlText = @'
           <TextBlock x:Name="ProgressText" Foreground="{DynamicResource DetailText}" Margin="0,4,0,0" TextTrimming="CharacterEllipsis"/>
         </StackPanel>
 
-        <Grid Grid.Row="3" Margin="0,10,0,0">
+        <GroupBox x:Name="StepsGroup" Grid.Row="3" Margin="0,10,0,0" Padding="4">
+          <ListView x:Name="StepList" FontSize="12">
+            <ListView.ItemContainerStyle>
+              <Style TargetType="ListViewItem">
+                <Setter Property="Foreground" Value="{Binding Brush}"/>
+                <Setter Property="ToolTip" Value="{Binding Detail}"/>
+              </Style>
+            </ListView.ItemContainerStyle>
+            <ListView.View>
+              <GridView>
+                <GridViewColumn Width="330" DisplayMemberBinding="{Binding Name}"/>
+                <GridViewColumn Width="110" DisplayMemberBinding="{Binding StateText}"/>
+                <GridViewColumn Width="900" DisplayMemberBinding="{Binding Detail}"/>
+              </GridView>
+            </ListView.View>
+          </ListView>
+        </GroupBox>
+
+        <Grid Grid.Row="4" Margin="0,10,0,0">
           <Grid.ColumnDefinitions>
             <ColumnDefinition Width="5*"/>
             <ColumnDefinition Width="6*"/>
@@ -834,6 +887,7 @@ function New-GuiWindow {
         $Script:Controls[$Name] = $Window.FindName($Name)
     }
     $Script:Controls.SummaryList.ItemsSource = $Script:SummaryRows
+    $Script:Controls.StepList.ItemsSource = $Script:StepRows
     return $Window
 }
 
@@ -903,6 +957,8 @@ function Update-GuiStatusBrushes {
     }
     foreach ($Row in $Script:SummaryRows) { $Row.Brush = (Get-GuiBrush $Row.Color).PSObject.BaseObject }
     $Script:Controls.SummaryList.Items.Refresh()
+    foreach ($Row in $Script:StepRows) { $Row.Brush = (Get-GuiBrush $ChainStates[$Row.State]).PSObject.BaseObject }
+    $Script:Controls.StepList.Items.Refresh()
     $Verdict = $Script:BoundTexts['VerdictText']
     if ($Verdict -and $Verdict.Color) { $Script:Controls.VerdictText.Foreground = Get-GuiBrush $Verdict.Color }
 }
@@ -1008,12 +1064,20 @@ function Set-GuiLanguage {
     $Columns[0].Header = Get-GuiText 'ColItem'
     $Columns[1].Header = Get-GuiText 'ColState'
     $Columns[2].Header = Get-GuiText 'ColDetail'
+    $Controls.StepsGroup.Header = Get-GuiText 'StepsHeader'
+    $StepColumns = $Controls.StepList.View.Columns
+    $StepColumns[0].Header = Get-GuiText 'ColStep'
+    $StepColumns[1].Header = Get-GuiText 'ColState'
+    $StepColumns[2].Header = Get-GuiText 'ColDetail'
     $Controls.CheckButton.Content = Get-GuiText 'Check'
+    $Controls.VerifyButton.Content = Get-GuiText 'Verify'
+    $Controls.RestoreButton.Content = Get-GuiText 'Restore'
     $Controls.ApplyButton.Content = Get-GuiText 'Apply'
     $Controls.CloseButton.Content = Get-GuiText 'Close'
     foreach ($Key in $ToolKeys) { Update-GuiToolLabels -Key $Key }
     foreach ($Row in $Script:SummaryRows) { $Row.StateText = Get-GuiText ('State.' + $Row.State) }
     $Controls.SummaryList.Items.Refresh()
+    Update-GuiStepTexts
     Update-GuiBoundTexts
     Update-GuiFlags
     Update-GuiThemeButton
@@ -1170,6 +1234,83 @@ function Set-GuiToolChoice {
     Update-GuiToolLabels -Key $Key
 }
 
+# ---- build step list ------------------------------------------------------------------------------------------------
+function Initialize-GuiSteps {
+    # at start: the steps of the step file (the same reader as the engine), not run yet
+    $Chain = Read-TruChainFile -Path $StepsPath
+    foreach ($Problem in $Chain.Problems) { Write-GuiLog ('step file: ' + $Problem) -Level WARN }
+    Set-GuiStepList -Steps @($Chain.Steps | ForEach-Object { [pscustomobject]@{ Id = $_.Id; Title = $_.Title; Todo = $_.Todo } })
+    Write-GuiLog ('step file {0}: {1} steps, {2} problem(s)' -f $Chain.Path, $Chain.Steps.Count, $Chain.Problems.Count)
+}
+
+function Set-GuiStepList {
+    # rebuilds the list (at start and when the engine announces the chain it runs); a placeholder shows "todo" at once
+    param([object[]]$Steps)
+    $Script:StepRows.Clear()
+    $Script:StepTitles = @{}
+    foreach ($Step in $Steps) {
+        $Script:StepTitles[$Step.Id] = $Step.Title
+        $State = if ($Step.Todo) { 'todo' } else { 'pending' }
+        $Script:StepRows.Add((New-GuiStepRow -Id $Step.Id -State $State -Detail ([string]$Step.Todo)))
+    }
+}
+
+function New-GuiStepRow {
+    param([string]$Id, [string]$State, [string]$Detail)
+    $Color = if ($ChainStates.ContainsKey($State)) { $ChainStates[$State] } else { 'Gray' }
+    return [pscustomobject]@{ Id = $Id; Name = (Get-GuiStepName -Id $Id); State = $State; StateText = (Get-GuiText ('Chain.' + $State)); Detail = $Detail; Brush = (Get-GuiBrush $Color).PSObject.BaseObject }
+}
+
+function Get-GuiStepName {
+    # window text Step.<id> of the current language, else of the reference language, else the English title of the
+    # step file (a new step without window text still shows, with one log line)
+    param([string]$Id)
+    $Key = 'Step.' + $Id
+    $Current = $Script:Languages[$Script:Lang]
+    if ($Current -and $Current.Texts.Contains($Key)) { return $Current.Texts[$Key] }
+    $Reference = $Script:Languages[$Script:RefLang]
+    if ($Reference -and $Reference.Texts.Contains($Key)) { return (Get-GuiText -Key $Key) }
+    Write-GuiStepTitleUsed -Id $Id
+    return [string]$Script:StepTitles[$Id]
+}
+
+function Write-GuiStepTitleUsed {
+    # once per step: no window text in any language file
+    param([string]$Id)
+    $SeenKey = 'title|' + $Id
+    if ($Script:MissingSeen.ContainsKey($SeenKey)) { return }
+    $Script:MissingSeen[$SeenKey] = $true
+    Write-GuiLog ('step {0}: no text Step.{0} in the reference language {1} - the title of the step file is shown (add it to the language files, -CheckLanguages lists it)' -f $Id, $Script:RefLang) -Level WARN
+}
+
+function Set-GuiStepState {
+    # event "chain" of the engine: the state and detail of one step
+    param([pscustomobject]$Data)
+    for ($Position = 0; $Position -lt $Script:StepRows.Count; $Position++) {
+        if ($Script:StepRows[$Position].Id -ne $Data.Id) { continue }
+        $Script:StepRows[$Position] = New-GuiStepRow -Id $Data.Id -State $Data.Status -Detail $Data.Detail
+        $Script:Controls.StepList.ScrollIntoView($Script:StepRows[$Position])
+        return
+    }
+}
+
+function Update-GuiStepTexts {
+    foreach ($Row in $Script:StepRows) {
+        $Row.Name = Get-GuiStepName -Id $Row.Id
+        $Row.StateText = Get-GuiText ('Chain.' + $Row.State)
+    }
+    $Script:Controls.StepList.Items.Refresh()
+}
+
+function Reset-GuiSteps {
+    # before a run: every step back to "pending", placeholders stay "todo"
+    for ($Position = 0; $Position -lt $Script:StepRows.Count; $Position++) {
+        $Row = $Script:StepRows[$Position]
+        if ($Row.State -eq 'todo') { continue }
+        $Script:StepRows[$Position] = New-GuiStepRow -Id $Row.Id -State 'pending' -Detail ''
+    }
+}
+
 # ---- folder and file dialogs ----------------------------------------------------------------------------------------
 function Select-GuiFolder {
     param([string]$Start)
@@ -1248,11 +1389,12 @@ function Start-GuiJob {
 }
 
 function Get-GuiRunOptions {
-    param([bool]$ApplyRun)
+    # Mode: check (changes nothing), apply (tools, build steps, game folder after a question), verify, restore
+    param([string]$Mode)
     $Controls = $Script:Controls
     $Game = [string]$Controls.GameBox.Text
     $Confirmed = [bool]$Controls.GameConfirm.IsChecked -and $Game.Trim()
-    $Parameters = @{ GameDir = $(if ($Confirmed) { $Game.Trim() } else { '' }); DlcDir = ([string]$Controls.DlcBox.Text).Trim(); WorkDir = ([string]$Controls.WorkBox.Text).Trim(); Apply = $ApplyRun; Yes = $false; GameSource = 'Any'; TestMock = $TestMock; Trace = [bool]$Trace }
+    $Parameters = @{ GameDir = $(if ($Confirmed) { $Game.Trim() } else { '' }); DlcDir = ([string]$Controls.DlcBox.Text).Trim(); WorkDir = ([string]$Controls.WorkBox.Text).Trim(); Apply = ($Mode -eq 'apply'); Verify = ($Mode -eq 'verify'); Restore = ($Mode -eq 'restore'); StepsFile = $StepsPath; Yes = $false; GameSource = 'Any'; TestMock = $TestMock; Trace = [bool]$Trace }
     if ($VerbosePreference -eq 'Continue') { $Parameters['VerbosePreference'] = 'Continue' }
     if ($DebugPreference -eq 'Continue') { $Parameters['DebugPreference'] = 'Continue' }
     $Answers = @{}
@@ -1261,17 +1403,19 @@ function Get-GuiRunOptions {
 }
 
 function Start-GuiRun {
-    param([bool]$ApplyRun)
+    # Mode check / apply / verify / restore; Restore and the game folder part of Apply ask again in the engine
+    param([string]$Mode)
     if ($Script:Job) { return }
-    if ($ApplyRun -and $TestSnapshot) {
-        Write-GuiLog 'test snapshot: Apply is refused (tests only check)' -Level WARN
+    if ($Mode -ne 'check' -and $TestSnapshot) {
+        Write-GuiLog ('test snapshot: {0} is refused (tests only check)' -f $Mode) -Level WARN
         return
     }
-    if ($ApplyRun -and !(Confirm-GuiApply)) { return }
-    $Options = Get-GuiRunOptions -ApplyRun $ApplyRun
-    Write-GuiLog ('run: apply {0}, game "{1}", dlc "{2}", work "{3}", answers {4}' -f $ApplyRun, $Options.Parameters.GameDir, $Options.Parameters.DlcDir, $Options.Parameters.WorkDir, (($Options.Answers.GetEnumerator() | ForEach-Object { '{0}={1}' -f $_.Key, $_.Value }) -join ', '))
+    if ($Mode -eq 'apply' -and !(Confirm-GuiApply)) { return }
+    $Options = Get-GuiRunOptions -Mode $Mode
+    Write-GuiLog ('run: mode {0}, game "{1}", dlc "{2}", work "{3}", steps "{4}", answers {5}' -f $Mode, $Options.Parameters.GameDir, $Options.Parameters.DlcDir, $Options.Parameters.WorkDir, $Options.Parameters.StepsFile, (($Options.Answers.GetEnumerator() | ForEach-Object { '{0}={1}' -f $_.Key, $_.Value }) -join ', '))
     $Script:SummaryRows.Clear()
     Reset-GuiToolRows
+    Reset-GuiSteps
     $Script:Controls.LogBox.Clear()
     if (!$Options.Parameters.GameDir) { Add-GuiLogLine (Get-GuiText 'GameUnconfirmed') }
     Clear-GuiBoundText -Control 'VerdictText'
@@ -1289,7 +1433,7 @@ function Confirm-GuiApply {
 
 function Set-GuiBusy {
     param([bool]$Busy)
-    foreach ($Name in 'CheckButton', 'ApplyButton', 'GameBrowse', 'DlcBrowse', 'WorkBrowse', 'GameBox', 'GameConfirm', 'DlcBox', 'WorkBox') {
+    foreach ($Name in 'CheckButton', 'VerifyButton', 'RestoreButton', 'ApplyButton', 'GameBrowse', 'DlcBrowse', 'WorkBrowse', 'GameBox', 'GameConfirm', 'DlcBox', 'WorkBox') {
         $Script:Controls[$Name].IsEnabled = !$Busy
     }
     foreach ($Key in $ToolKeys) { $Script:Controls['ToolButton' + $Key].IsEnabled = !$Busy }
@@ -1323,6 +1467,8 @@ function Invoke-GuiEvent {
         'step' { Set-GuiStep -Data $UiEvent.Data }
         'progress' { Set-GuiSubProgress -Data $UiEvent.Data }
         'summary' { Set-GuiSummary -Data $UiEvent.Data }
+        'chainlist' { Set-GuiStepList -Steps @($UiEvent.Data.Steps) }
+        'chain' { Set-GuiStepState -Data $UiEvent.Data }
         'games' { Set-GuiGames -Found @($UiEvent.Data) }
         'done' { $Script:LastExit = $UiEvent.Data.ExitCode }
         'failed' { Set-GuiFailed -Data $UiEvent.Data }
@@ -1438,7 +1584,7 @@ function Complete-GuiRunEnd {
     param([string]$Mode)
     if ($Mode -eq 'discover') {
         Set-GuiBoundText -Control 'ProgressText' -Key 'Idle'
-        if ($AutoCheck) { Start-GuiRun -ApplyRun $false }
+        if ($AutoCheck) { Start-GuiRun -Mode 'check' }
         return
     }
     $Script:Controls.Progress.Value = 100
@@ -1516,8 +1662,10 @@ function Confirm-GuiCloseBusy {
 function Register-GuiEvents {
     $Controls = $Script:Controls
     $Controls.ThemeButton.Add_Click({ Invoke-GuiSafe { Switch-GuiTheme } })
-    $Controls.CheckButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -ApplyRun $false } })
-    $Controls.ApplyButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -ApplyRun $true } })
+    $Controls.CheckButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'check' } })
+    $Controls.VerifyButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'verify' } })
+    $Controls.RestoreButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'restore' } })
+    $Controls.ApplyButton.Add_Click({ Invoke-GuiSafe { Start-GuiRun -Mode 'apply' } })
     $Controls.CloseButton.Add_Click({ Invoke-GuiSafe { $Script:Window.Close() } })
     $Controls.GameBrowse.Add_Click({ Invoke-GuiSafe { Set-GuiFolderField -Field 'GameBox' -Confirm $true } })
     $Controls.DlcBrowse.Add_Click({ Invoke-GuiSafe { Set-GuiFolderField -Field 'DlcBox' -Confirm $false } })
@@ -1565,6 +1713,34 @@ function Start-GuiTimers {
     $Script:GuardTimer = $Guard
 }
 
+function Invoke-GuiTestRender {
+    # -TestRender: the window content laid out and saved as an image without showing a window; returns the exit code
+    Open-GuiLog
+    if (!(Initialize-GuiLanguages)) { return 1 }
+    $Script:Window = New-GuiWindow
+    $Script:ThemeName = Resolve-GuiTheme
+    Initialize-GuiFlagButtons
+    Set-GuiTheme $Script:ThemeName
+    Initialize-GuiSteps
+    Set-GuiLanguage $Script:Lang
+    Initialize-GuiFields
+    Reset-GuiToolRows
+    if ($TestState) { Use-GuiTestState -Path $TestState }
+    $Root = $Script:Controls.RootBorder
+    $Root.Measure((New-Object System.Windows.Size 1084, 941))
+    $Root.Arrange((New-Object System.Windows.Rect 0, 0, 1084, 941))
+    Save-GuiSnapshot -Path ([IO.Path]::GetFullPath($TestRender))
+    return 0
+}
+
+function Use-GuiTestState {
+    # the build steps of a state.json as engine events (tests: the list with real states, without a run)
+    param([string]$Path)
+    $State = [IO.File]::ReadAllText([IO.Path]::GetFullPath($Path)) | ConvertFrom-Json
+    foreach ($Property in $State.chain.steps.PSObject.Properties) { Set-GuiStepState -Data ([pscustomobject]@{ Id = $Property.Name; Status = [string]$Property.Value.status; Detail = [string]$Property.Value.result }) }
+    Write-GuiLog ('test state {0}: {1} steps' -f $Path, @($State.chain.steps.PSObject.Properties).Count)
+}
+
 function Show-GuiStartError {
     # before the language files are read there is no text table: one fixed two-language message
     param([string]$Message)
@@ -1578,6 +1754,11 @@ if ($CheckLanguages) {
     $CheckExit = Invoke-GuiLanguageCheck
     Write-Host ('Log: {0}' -f $Script:GuiLogFile)
     exit $CheckExit
+}
+if ($TestRender) {
+    $RenderExit = Invoke-GuiTestRender
+    Write-Host ('Log: {0}' -f $Script:GuiLogFile)
+    exit $RenderExit
 }
 if ($NoWindow) { return }
 if ($Trace) { Set-PSDebug -Trace 1 }
@@ -1599,6 +1780,7 @@ try {
     $Script:ThemeName = Resolve-GuiTheme
     Initialize-GuiFlagButtons
     Set-GuiTheme $Script:ThemeName
+    Initialize-GuiSteps
     Set-GuiLanguage $Script:Lang
     Initialize-GuiFields
     Reset-GuiToolRows

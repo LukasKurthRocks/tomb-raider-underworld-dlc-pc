@@ -3,7 +3,7 @@
 <language code="de" name="Deutsch">
   <flag stripes="horizontal" colors="#000000 #DD0000 #FFCE00"/>
   <text key="Title">trudlcport Konverter</text>
-  <text key="Subtitle">Xbox-360-DLCs für Tomb Raider: Underworld auf dem PC - prüfen und Werkzeuge einrichten (Arbeitsname)</text>
+  <text key="Subtitle">Xbox-360-DLCs für Tomb Raider: Underworld auf dem PC - prüfen, Werkzeuge einrichten, bauen und einspielen (Arbeitsname)</text>
   <text key="GameLabel">Spielordner</text>
   <text key="GameConfirm">bestätigt</text>
   <text key="DlcLabel">DLC-Ordner</text>
@@ -16,8 +16,40 @@
   <text key="ColState">Status</text>
   <text key="ColDetail">Einzelheiten</text>
   <text key="Check">Prüfen</text>
+  <text key="Verify">Einspielung prüfen</text>
+  <text key="Restore">Zurücksetzen</text>
   <text key="Apply">Anwenden</text>
   <text key="Close">Schließen</text>
+  <text key="StepsHeader">Bauschritte</text>
+  <text key="ColStep">Schritt</text>
+  <text key="Chain.pending">wartet</text>
+  <text key="Chain.running">läuft</text>
+  <text key="Chain.done">fertig</text>
+  <text key="Chain.failed">fehlgeschlagen</text>
+  <text key="Chain.blocked">blockiert</text>
+  <text key="Chain.skipped">übersprungen</text>
+  <text key="Chain.planned">geplant</text>
+  <text key="Chain.todo">noch nicht gebaut</text>
+  <text key="Step.dlc-files">DLC-Pakete: md5 von pack10 / pack11</text>
+  <text key="Step.game-files">PC-Spieldateien: Größen</text>
+  <text key="Step.exe-source">tru.exe: Original kopieren</text>
+  <text key="Step.exe-steamless">tru.exe: Steamless (Steam)</text>
+  <text key="Step.exe-gog">tru.exe: GOG-Exe angeglichen</text>
+  <text key="Step.exe-unpacked">tru.exe: Steamless-Ausgabe gefunden</text>
+  <text key="Step.exe-port">tru.exe: Port-Exe (LAA + Absturzwächter)</text>
+  <text key="Step.exe-title-update">tru.exe: Title-Update-Code für DLC 2</text>
+  <text key="Step.dlc-pc-copy">DLC-Dateien: Teile aus den PC-Archiven</text>
+  <text key="Step.dlc-audio">DLC-Dateien: Ton</text>
+  <text key="Step.dlc-anim-mesh">DLC-Dateien: Animationen und Modelle</text>
+  <text key="Step.dlc-menu-images">DLC-Dateien: Menübilder</text>
+  <text key="Step.dlc-shaders">DLC-Dateien: Shader-Bibliotheken</text>
+  <text key="Step.dlc-assemble">DLC-Dateien: mods\ bauen</text>
+  <text key="Step.kit-check">Altes Release-Kit: prüfen</text>
+  <text key="Step.credits-dlc1">Abspann DLC 1</text>
+  <text key="Step.credits-dlc2">Abspann DLC 2</text>
+  <text key="Step.install">In den Spielordner einspielen</text>
+  <text key="Step.install-verify">Eingespielte Dateien prüfen</text>
+  <text key="Step.install-verify-upstream">Prüfen mit install_dlc.py --verify</text>
   <text key="ToolButton">Install / Pfad</text>
   <text key="MenuInstall">Installieren (bei Anwenden)</text>
   <text key="MenuPath">Pfad angeben...</text>
@@ -49,7 +81,7 @@
   <text key="GameFound">gefunden: {0}</text>
   <text key="GameNone">kein Steam- oder GOG-Spiel gefunden - Ordner auswählen</text>
   <text key="GameUnconfirmed">Spielordner nicht bestätigt: der Konverter fragt beim Lauf nach.</text>
-  <text key="ApplyConfirm">Anwenden installiert fehlende Werkzeuge so, wie je Zeile gewählt (winget, GitHub-Release, Python-Pakete in eine venv im Arbeitsordner). Der Spielordner wird nicht verändert. Weiter?</text>
+  <text key="ApplyConfirm">Anwenden installiert fehlende Werkzeuge so, wie je Zeile gewählt (winget, GitHub-Release, Python-Pakete in eine venv im Arbeitsordner), und führt die Bauschritte im Arbeitsordner aus. Bevor etwas in den Spielordner kommt, wirst du noch einmal gefragt; jede ersetzte Datei bleibt mit Zeitstempel erhalten, "Zurücksetzen" macht es rückgängig. Weiter?</text>
   <text key="ChoiceQuestion">{0} fehlt.&#10;&#10;Ja = installieren, Nein = überspringen, Abbrechen = stoppen.&#10;(Einen Pfad wählst du vor dem Anwenden mit dem Knopf der Zeile.)</text>
   <text key="QuestionTitle">Frage des Konverters</text>
   <text key="CloseBusy">Ein Lauf ist noch aktiv. Trotzdem schließen? Laufende Installationen (winget, pip) werden nicht beendet.</text>

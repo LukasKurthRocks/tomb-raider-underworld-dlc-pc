@@ -1,15 +1,27 @@
 ﻿<#
 .SYNOPSIS
-    trudlcport converter for players, version 0.3: pre-check of tools, game, DLC files and disk space; with -Apply
-    missing tools are installed after a question per tool. Terminal face; the window Show-TruConverter.ps1 runs the
-    same functions (one engine, two faces).
+    trudlcport converter for players, version 0.4: pre-check of tools, game, DLC files and disk space; with -Apply
+    missing tools are installed after a question per tool; the build steps of converter\steps.psd1 run in the work
+    folder (-Build), their results go into the game folder only at the end, after a confirmation (-Install / -Apply),
+    with a backup of every replaced file (-Restore undoes it, -Verify checks it). Terminal face; the window
+    Show-TruConverter.ps1 runs the same functions (one engine, two faces).
 
 .DESCRIPTION
-    Working name, the converter frame is not final. Without -Apply nothing is changed (like 0.1): every check runs and
-    the plan says what -Apply would do. With -Apply every missing tool gets the question
-    "Install / Use a path / Skip / Stop". Nothing is ever written into the game folder (0.3 converts nothing).
+    Working name, the converter frame is not final. Without -Apply / -Build / -Install nothing is changed (like 0.1):
+    every check runs and the plan says what would happen, step by step. With -Apply every missing tool gets the
+    question "Install / Use a path / Skip / Stop".
     -NoRun only defines the functions and tables (dot-source: . .\Invoke-TruConverter.ps1 -NoRun), for the window and
     for tests.
+
+    Build steps (0.4): the steps are data, not code - converter\steps.psd1 lists them (id, title, commands with
+    placeholders for the game / DLC / work folder, outputs, md5 / exit code / gate checks, dependencies, optional,
+    files for the game folder). converter\TruConverterChain.ps1 reads, checks and runs them; how to add a step:
+    docs/CONVERTER_STEPS.md. A step is done only when its checks pass; state.json keeps every step, a later run skips
+    done steps whose definition, inputs and outputs are unchanged. Parts that are not built yet (issue #106) are
+    placeholder steps that say "not built yet". The game folder is written only by the step Install at the end.
+    Modes: (none) = check + plan; -Build = run the build steps in the work folder; -Install = -Build + install into
+    the game folder; -Apply = install missing tools + -Install; -Verify / -Restore = check / undo the last install;
+    -CheckSteps = check the step file only.
 
     Versions (rule of the owner, 2026-12-13): a minimum version only where a function needs it (Python 3.9, ffmpeg 3.0
     for the XMA1 decoder, Steamless 3.1.0.0 for Steamless.CLI.exe with --realign); RAD Video Tools by a function check
@@ -40,7 +52,9 @@
          command lines. Another version than the tested one is an info only.
          Steamless is offered as Steamless.CLI.exe --quiet --realign <exe>; only that call gives the Steamless output
          56d1ce2d... (without --realign the output is 2d3d469f..., reported in yellow).
-      7. Summary: one row per item, ready / missing / warning; exit code 0 = ready, 1 = something is missing,
+      7. Build steps (plan without -Build / -Install / -Apply): the steps of converter\steps.psd1 in their order; with
+         -Install / -Apply the install steps at the end copy the results into the game folder after one question.
+      8. Summary: one row per item, ready / missing / warning; exit code 0 = ready, 1 = something is missing,
          2 = error.
 
     SHA-256 rule (never a hard stop):
@@ -90,7 +104,24 @@
     Minutes after which a still running winget / pip / download is reported and no longer waited for (default 30).
     The process is not ended.
 .PARAMETER Apply
-    Install missing tools after a question per tool. Without it nothing is changed.
+    Install missing tools after a question per tool, then -Install. Without it no tool is installed.
+.PARAMETER Build
+    Run the build steps in the work folder (no tool is installed, the game folder is not touched).
+.PARAMETER Install
+    -Build, then the install steps: the results go into the game folder after one confirmation; every replaced file
+    is kept with a time suffix, the record is trudlcport_install.json (format of scripts/install_dlc.py).
+.PARAMETER Restore
+    Undo the last install in the game folder (needs -GameDir or the found game); nothing is deleted.
+.PARAMETER Verify
+    Check the installed files of the game folder against its install record.
+.PARAMETER CheckSteps
+    Only read and check the step file (fields, ids, dependencies, placeholders); exit 0 = good, 1 = problems.
+.PARAMETER StepsFile
+    The step file. Default: converter\steps.psd1 next to this script (tests use their own files).
+.PARAMETER KitDir
+    Folder of an old release kit (manifest.json) for the optional step kit-check (install_dlc.py --check).
+.PARAMETER SkipSteps
+    Step ids to skip, separated by commas (e.g. credits-dlc1,credits-dlc2).
 .PARAMETER Fresh
     Ignore an existing state.json (start every step again).
 .PARAMETER Yes
@@ -109,6 +140,12 @@
     .\Invoke-TruConverter.ps1 -DlcDir '..\xbox-content' -Apply
 .EXAMPLE
     .\Invoke-TruConverter.ps1 -GameSource GOG -DlcDir '..\xbox-content' -WorkDir '..\trudlcport-work' -Yes -Verbose
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -DlcDir '..\xbox-content' -Build -SkipSteps 'credits-dlc1,credits-dlc2'
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -Verify
+.EXAMPLE
+    .\Invoke-TruConverter.ps1 -CheckSteps -StepsFile '.\converter\steps.psd1'
 #>
 [CmdletBinding()]
 param(
@@ -127,6 +164,14 @@ param(
     [ValidateRange(5, 3600)][int]$WatchdogSeconds = 30,
     [ValidateRange(1, 600)][int]$InstallTimeoutMinutes = 30,
     [switch]$Apply,
+    [switch]$Build,
+    [switch]$Install,
+    [switch]$Restore,
+    [switch]$Verify,
+    [switch]$CheckSteps,
+    [string]$StepsFile,
+    [string]$KitDir,
+    [string]$SkipSteps,
     [switch]$Fresh,
     [switch]$Yes,
     [string]$TestMock,
@@ -137,7 +182,7 @@ param(
 $ErrorActionPreference = 'Stop'
 if ($PSBoundParameters.ContainsKey('Debug')) { $DebugPreference = 'Continue' }
 
-$ConverterVersion = '0.3'
+$ConverterVersion = '0.4'
 $ScriptDir = $PSScriptRoot
 $RepoRoot = Split-Path -Parent (Split-Path -Parent $ScriptDir)
 $LocalPrograms = [Environment]::GetFolderPath('LocalApplicationData')
@@ -165,8 +210,14 @@ $Script:Interactive = [Environment]::UserInteractive -and ![Console]::IsInputRed
 $Script:UiQueue = $null
 $Script:AskHandler = $null
 $Script:PresetAnswers = @{}
-$StepNames = @('tools', 'game', 'dlc', 'space', 'install', 'summary')
+# build steps (0.4): tool paths for the placeholders, the md5 cache of the chain
+$Script:ToolPaths = @{}
+$Script:ChainMd5Cache = @{}
+$StepNames = @('tools', 'game', 'dlc', 'space', 'install', 'build', 'summary')
 $InstallOrder = @('Python', 'Packages', 'Ffmpeg', 'Steamless', 'ModLoader', 'RadVideo')
+$DefaultStepsFile = Join-Path $ScriptDir 'converter\steps.psd1'
+# the chain machine (reads and runs converter\steps.psd1); functions only
+. (Join-Path $ScriptDir 'converter\TruConverterChain.ps1')
 
 # ---- reference values ----------------------------------------------------------------------------------------------
 # tru.exe md5, originals only (decision of the owner 2026-12-12: no table of patched / custom builds).
@@ -313,8 +364,24 @@ function Write-TruBanner {
 }
 
 function Get-TruModeText {
-    if ($Apply) { return 'install after a question per tool (-Apply)' }
-    return 'check only, changes nothing (-Apply installs)'
+    if ($Restore) { return 'undo the last install in the game folder (-Restore)' }
+    if ($Verify) { return 'check the installed files (-Verify)' }
+    if ($Apply) { return 'install tools after a question per tool, build steps, then the game folder after a question (-Apply)' }
+    if ($Install) { return 'build steps, then the game folder after a question (-Install); no tool is installed' }
+    if ($Build) { return 'build steps in the work folder (-Build); no tool is installed, the game folder is not touched' }
+    return 'check only, changes nothing (-Build / -Install / -Apply change things)'
+}
+
+function Get-TruChainMode {
+    # plan (nothing runs), build (work folder) or install (work folder, then the game folder)
+    if ($Apply -or $Install) { return 'install' }
+    if ($Build) { return 'build' }
+    return 'plan'
+}
+
+function Test-TruChanges {
+    # $true when this run may change something (tools, work folder build, game folder)
+    return ($Apply -or $Build -or $Install -or $Restore)
 }
 
 function Show-TruStep {
@@ -398,8 +465,9 @@ function Get-TruPrevStep {
 }
 
 function Get-TruPrevExe {
-    # the exe record (stage 2): md5 the converter wrote and the backup it used; empty in 0.2 unless a test sets it
-    $Empty = [ordered]@{ written_md5 = $null; backup_path = $null; written_at = $null; note = 'prepared in 0.2: the converter writes no exe yet' }
+    # the exe record (stage 2): md5 the converter wrote into the game folder (install step) and the backup of the exe
+    # it replaced; empty until an install wrote tru.exe
+    $Empty = [ordered]@{ written_md5 = $null; backup_path = $null; written_at = $null; note = 'no tru.exe written by the converter yet' }
     if (!$Script:Previous -or !$Script:Previous.PSObject.Properties['exe'] -or !$Script:Previous.exe) { return $Empty }
     $Old = $Script:Previous.exe
     foreach ($Name in @('written_md5', 'backup_path', 'written_at', 'note')) {
@@ -409,7 +477,7 @@ function Get-TruPrevExe {
 }
 
 function New-TruState {
-    # check steps start as pending; install steps of an earlier run are kept (resume)
+    # check steps start as pending; install steps and build steps of an earlier run are kept (resume)
     $Steps = [ordered]@{}
     foreach ($StepName in $StepNames) { $Steps[$StepName] = [ordered]@{ status = 'pending'; time = $null; result = '' } }
     foreach ($Key in $InstallOrder) {
@@ -426,8 +494,25 @@ function New-TruState {
         log       = $Script:LogFile
         exe       = Get-TruPrevExe
         steps     = $Steps
+        chain     = [ordered]@{ file = ''; steps = (Get-TruPrevChainSteps) }
     }
     Save-TruState
+}
+
+function Get-TruPrevChainSteps {
+    # the build steps of an earlier run, kept as they were until this run touches them
+    $Steps = [ordered]@{}
+    $Old = Get-TruPrevChain
+    if (!$Old) { return $Steps }
+    foreach ($Property in $Old.PSObject.Properties) { $Steps[$Property.Name] = $Property.Value }
+    return $Steps
+}
+
+function Get-TruPrevChain {
+    # chain.steps of state.json from an earlier run (object) or $null
+    if (!$Script:Previous -or !$Script:Previous.PSObject.Properties['chain'] -or !$Script:Previous.chain) { return $null }
+    if (!$Script:Previous.chain.PSObject.Properties['steps']) { return $null }
+    return $Script:Previous.chain.steps
 }
 
 function Save-TruState {
@@ -650,10 +735,11 @@ function Split-TruLines {
 }
 
 function New-TruStartInfo {
-    param([string]$FilePath, [string[]]$ArgumentList)
+    param([string]$FilePath, [string[]]$ArgumentList, [string]$WorkingDirectory)
     $StartInfo = New-Object System.Diagnostics.ProcessStartInfo
     $StartInfo.FileName = $FilePath
     $StartInfo.Arguments = ConvertTo-TruArgumentLine $ArgumentList
+    if ($WorkingDirectory) { $StartInfo.WorkingDirectory = $WorkingDirectory }
     $StartInfo.UseShellExecute = $false
     $StartInfo.CreateNoWindow = $true
     $StartInfo.RedirectStandardOutput = $true
@@ -749,9 +835,11 @@ function Write-TruSilenceNote {
 
 function Invoke-TruStreamProcess {
     # runs a long tool without a window; every output line goes to the screen and the log at once; silence longer
-    # than WatchdogSeconds is reported; after InstallTimeoutMinutes the converter stops waiting (process NOT ended)
-    param([string]$FilePath, [string[]]$ArgumentList, [string]$What)
-    $StartInfo = New-TruStartInfo -FilePath $FilePath -ArgumentList $ArgumentList
+    # than WatchdogSeconds is reported; after TimeoutSeconds (default InstallTimeoutMinutes) the converter stops
+    # waiting (process NOT ended)
+    param([string]$FilePath, [string[]]$ArgumentList, [string]$What, [int]$TimeoutSeconds = 0, [string]$WorkingDirectory)
+    if ($TimeoutSeconds -le 0) { $TimeoutSeconds = $InstallTimeoutMinutes * 60 }
+    $StartInfo = New-TruStartInfo -FilePath $FilePath -ArgumentList $ArgumentList -WorkingDirectory $WorkingDirectory
     Write-TruLog ('run "{0}" {1}' -f $FilePath, $StartInfo.Arguments)
     try { $Process = [System.Diagnostics.Process]::Start($StartInfo) }
     catch { return [pscustomobject]@{ ExitCode = $null; Output = @(); Why = $_.Exception.Message; Hung = $false; Seconds = 0 } }
@@ -767,8 +855,8 @@ function Invoke-TruStreamProcess {
         $Elapsed = ((Get-Date) - $Started).TotalSeconds
         Write-Progress -Id 2 -ParentId 1 -Activity $What -Status ('{0:N0} s; {1}' -f $Elapsed, $(if ($Run.LastProgress) { $Run.LastProgress } else { $Run.LastLine }))
         Write-TruSilenceNote -Run $Run -What $What -ProcessId $Process.Id
-        if ($Elapsed -ge $InstallTimeoutMinutes * 60) {
-            $Why = 'still running after {0} min (PID {1}); not ended by the converter - let it finish or end it yourself, then start again' -f $InstallTimeoutMinutes, $Process.Id
+        if ($Elapsed -ge $TimeoutSeconds) {
+            $Why = 'still running after {0:N0} s (PID {1}); not ended by the converter - let it finish or end it yourself, then start again' -f $TimeoutSeconds, $Process.Id
             Write-TruLog ('Watchdog: {0} {1}' -f $What, $Why) -Level WARN
             return [pscustomobject]@{ ExitCode = $null; Output = $Run.Lines.ToArray(); Why = $Why; Hung = $true; Seconds = $Elapsed }
         }
@@ -1284,7 +1372,30 @@ function Test-TruTools {
     $Rad = Find-TruRadVideo -ParamPath $RadVideoPath
     $RadVersion = if ($Rad.Path) { Get-TruFileVersion $Rad.Path } else { '' }
     Add-TruToolRow -Item $ToolOrigins.RadVideo.Item -Key 'RadVideo' -Hit $Rad -Version $RadVersion
+    Set-TruToolPaths -Ffmpeg $Ffmpeg.Path -Rad $Rad.Path
     return ('{0}; ffmpeg {1}; Steamless {2}; RAD {3}' -f $PythonResult, (Get-TruToolStateWord -Key 'Ffmpeg' -Path $Ffmpeg.Path), $(if ($Script:Steamless.Path) { 'found' } else { 'missing' }), (Get-TruToolStateWord -Key 'RadVideo' -Path $Rad.Path))
+}
+
+function Set-TruToolPaths {
+    # the paths the build steps get as {Ffmpeg} {Ffprobe} {Steamless} {Rad}; a tool that is not usable stays empty
+    param([string]$Ffmpeg, [string]$Rad)
+    $Paths = @{ Ffmpeg = ''; Ffprobe = ''; Steamless = ''; Rad = '' }
+    if ($Ffmpeg -and !(Get-TruNeed 'Ffmpeg')) {
+        $Paths.Ffmpeg = $Ffmpeg
+        $Probe = Join-Path (Split-Path -Parent $Ffmpeg) 'ffprobe.exe'
+        if (Test-Path -LiteralPath $Probe -PathType Leaf) { $Paths.Ffprobe = $Probe }
+    }
+    if ($Script:Steamless.Path) { $Paths.Steamless = $Script:Steamless.Path }
+    if ($Rad -and !(Get-TruNeed 'RadVideo')) { $Paths.Rad = $Rad }
+    $Script:ToolPaths = $Paths
+}
+
+function Get-TruChainPython {
+    # the Python of the build steps: the venv of the work folder (has the packages), else the Python the check chose
+    $Venv = Join-Path $WorkDir 'venv\Scripts\python.exe'
+    if (Test-Path -LiteralPath $Venv -PathType Leaf) { return $Venv }
+    if ($Script:PythonPick -and [version]$Script:PythonPick.Report.python -ge $MinPythonVersion) { return $Script:PythonPick.Path }
+    return ''
 }
 
 function Get-TruToolStateWord {
@@ -1574,6 +1685,9 @@ function Test-TruGame {
     $Stage = Add-TruExeRows -Game $Game -Inventory $Inventory
     Add-TruModLoaderRow -Folder $Game.Path
     $Game | Add-Member -NotePropertyName ExeStage -NotePropertyValue $Stage.Stage
+    # the original the build steps start from ({ExeSource}) and its kind (When.ExeSourceKind)
+    $Game | Add-Member -NotePropertyName ExeSourcePath -NotePropertyValue $(if ($Stage.Source) { $Stage.Source.Path } else { '' })
+    $Game | Add-Member -NotePropertyName ExeSourceKind -NotePropertyValue $(if ($Stage.Source -and $Stage.Source.IsOriginal) { $Stage.Source.Kind } else { '' })
     return $Game
 }
 
@@ -1607,6 +1721,14 @@ function Get-TruFileStamp {
     return $File.LastWriteTimeUtc.ToString('o')
 }
 
+function ConvertTo-TruStampText {
+    # a stamp read back from state.json: PowerShell 7 turns ISO date texts into [datetime] (ConvertFrom-Json), Windows
+    # PowerShell 5.1 keeps the text; both give the text of Get-TruFileStamp again
+    param([object]$Value)
+    if ($Value -is [datetime]) { return $Value.ToUniversalTime().ToString('o') }
+    return [string]$Value
+}
+
 function Find-TruVerifiedEarlier {
     # an md5 that an earlier run verified for this file, if path, size and time are unchanged (state.json dlc.data)
     param([System.IO.FileInfo]$File, [hashtable]$Spec)
@@ -1614,7 +1736,7 @@ function Find-TruVerifiedEarlier {
     if (!$Old -or !$Old.PSObject.Properties['data'] -or !$Old.data) { return $null }
     foreach ($Entry in @($Old.data.files)) {
         if ($Entry.path -ne $File.FullName -or [long]$Entry.size -ne $File.Length) { continue }
-        if ($Entry.stamp -ne (Get-TruFileStamp $File) -or $Entry.md5 -ne $Spec.Md5) { continue }
+        if ((ConvertTo-TruStampText $Entry.stamp) -ne (Get-TruFileStamp $File) -or $Entry.md5 -ne $Spec.Md5) { continue }
         return $Entry
     }
     return $null
@@ -1681,7 +1803,7 @@ function Test-TruDlc {
     }
     $Text = '{0} of {1} DLC files ok' -f $Ready, $DlcFiles.Count
     if ($Script:DlcMismatch) { $Text += '; a file does not match - stop' }
-    return [pscustomobject]@{ Text = $Text; Ok = ($Ready -eq $DlcFiles.Count); Files = $Verified.ToArray() }
+    return [pscustomobject]@{ Text = $Text; Ok = ($Ready -eq $DlcFiles.Count); Files = $Verified.ToArray(); Root = (Resolve-Path -LiteralPath $Root).Path }
 }
 
 # ---- space ----------------------------------------------------------------------------------------------------------
@@ -2251,7 +2373,9 @@ function Complete-TruInstall {
     }
     $Info = Get-TruTestedInfo -Key $Key -Version $Version -Check (Test-TruTestedSum -Path $Hit.Path)
     $State = 'ready'
-    $Note = if ($Key -eq 'ModLoader') { '; staged in the work folder - the install step copies it into the game folder (not part of 0.3)' } else { '' }
+    # TODO: ModLoader into the game folder as a build step with Deliver (ModLoader.asi + binkw32.dll proxy): waits for
+    # the owner's decision (open since KON1: may the converter write the loader into the game folder?)
+    $Note = if ($Key -eq 'ModLoader') { '; staged in the work folder - copying it into the game folder is not a build step yet (open decision)' } else { '' }
     $HitInfo = if ($Hit.PSObject.Properties['Info']) { [string]$Hit.Info } else { '' }
     if ($HitInfo) { $Note += '; ' + $HitInfo }
     $HitWarning = if ($Hit.PSObject.Properties['Warning']) { [string]$Hit.Warning } else { '' }
@@ -2428,12 +2552,12 @@ function Write-TruSummary {
 }
 
 function Write-TruChanges {
-    if (!$Apply) {
-        Write-TruLog 'Nothing was changed (check only; -Apply installs after a question per tool). Only state.json and the log were written.'
+    if (!(Test-TruChanges)) {
+        Write-TruLog 'Nothing was changed (check only; -Build / -Install / -Apply change things). Only state.json and the log were written.'
         return
     }
     if (!$Script:Changes.Count) {
-        Write-TruLog 'Nothing was installed in this run.'
+        Write-TruLog 'Nothing was installed or written into the game folder in this run (build results, if any: <work folder>\chain).'
         return
     }
     Write-TruLog 'Changed in this run:'
@@ -2463,6 +2587,141 @@ function Invoke-TruChecks {
     Show-TruStep -Number 5 -Title 'Space'
     Set-TruStepState -Step 'space' -Status 'done' -Result (Test-TruSpace -Game $Game)
     Test-TruVerifyRequest
+    return [pscustomobject]@{ Game = $Game; Dlc = $Dlc }
+}
+
+# ---- build steps (converter\steps.psd1) -----------------------------------------------------------------------------
+function Resolve-TruStepsFile {
+    if ($StepsFile) { return [IO.Path]::GetFullPath($StepsFile) }
+    return $DefaultStepsFile
+}
+
+function New-TruChainContext {
+    # the placeholder values and conditions of this run, from the checks
+    param([pscustomobject]$Checks)
+    $Game = $Checks.Game
+    $Dlc = $Checks.Dlc
+    $Values = @{ Repo = $RepoRoot; Work = $Script:WorkDir; Game = ''; Dlc = ''; Kit = ''; Python = (Get-TruChainPython); ExeSource = '' }
+    foreach ($Key in $Script:ToolPaths.Keys) { $Values[$Key] = $Script:ToolPaths[$Key] }
+    if ($Game -and $Game.Path) {
+        $Values.Game = $Game.Path
+        $Values.ExeSource = $Game.ExeSourcePath
+    }
+    if ($KitDir -and (Test-Path -LiteralPath $KitDir -PathType Container)) { $Values.Kit = (Resolve-Path -LiteralPath $KitDir).Path }
+    if ($Dlc -and $Dlc.PSObject.Properties['Root']) { $Values.Dlc = $Dlc.Root }
+    $Known = @{}
+    foreach ($File in @($Dlc.Files)) { Add-TruDlcValue -Values $Values -Known $Known -File $File }
+    $Kind = if ($Game -and $Game.PSObject.Properties['ExeSourceKind']) { $Game.ExeSourceKind } else { '' }
+    $Skip = @(([string]$SkipSteps) -split '[,;\s]+' | Where-Object { $_ })
+    return @{ Mode = (Get-TruChainMode); Values = $Values; ExeSourceKind = $Kind; SkipSteps = $Skip; Previous = (Get-TruPrevChain); KnownMd5 = $Known }
+}
+
+function Add-TruDlcValue {
+    # {Pack10} {Pack11} {CreditsWmv1} {CreditsWmv2} and their verified md5 (not hashed again by the chain)
+    param([hashtable]$Values, [hashtable]$Known, [object]$File)
+    $Names = @{ 'pack10.000' = 'Pack10'; 'pack11.000' = 'Pack11'; 'credits_dlc1.wmv' = 'CreditsWmv1'; 'credits_dlc2.wmv' = 'CreditsWmv2' }
+    $Name = $Names[([string]$File.name).ToLowerInvariant()]
+    if (!$Name) { return }
+    $Values[$Name] = [string]$File.path
+    $Known[('{0}|{1}|{2}' -f $File.path, $File.size, $File.stamp)] = [string]$File.md5
+}
+
+function Invoke-TruBuildSteps {
+    # step 7: the chain of build steps (plan, build, or build + install); returns the text for state.json
+    param([pscustomobject]$Checks)
+    $Chain = Read-TruChainFile -Path (Resolve-TruStepsFile)
+    $Script:State.chain.file = $Chain.Path
+    if ($Chain.Problems.Count) {
+        foreach ($Problem in $Chain.Problems) { Write-TruLog ('  step file: ' + $Problem) -Level WARN }
+        Add-TruRow 'Build steps' 'missing' ('step file {0} has {1} problem(s): {2} - check it with -CheckSteps' -f $Chain.Path, $Chain.Problems.Count, (@($Chain.Problems | Select-Object -First 3) -join '; '))
+        return 'step file has problems'
+    }
+    $Stop = Get-TruChainStopReason
+    if ($Stop) {
+        Add-TruRow 'Build steps' 'missing' ('not started: {0}' -f $Stop)
+        return ('not started: ' + $Stop)
+    }
+    $Run = Invoke-TruChain -Chain $Chain -Context (New-TruChainContext -Checks $Checks)
+    Write-Progress -Id 2 -ParentId 1 -Activity 'build steps' -Completed
+    return (Add-TruChainRows -Chain $Chain -Run $Run)
+}
+
+function Get-TruChainStopReason {
+    # the two stops of the converter (owner 2026-12-12) hold for the build steps too
+    if ($Script:DlcMismatch) { return 'a DLC file does not match (see above)' }
+    if ($Script:ExeNoOriginal) { return 'no original tru.exe (see above)' }
+    return ''
+}
+
+function Add-TruChainRows {
+    # summary rows: the build steps as one row, the game folder as one row when the install steps ran
+    param([pscustomobject]$Chain, [pscustomobject]$Run)
+    $Order = @('done', 'failed', 'blocked', 'skipped', 'planned', 'todo')
+    $Parts = @($Order | Where-Object { $Run.Counts.ContainsKey($_) } | ForEach-Object { '{0} {1}' -f $_, $Run.Counts[$_] })
+    $Todo = @($Chain.Steps | Where-Object { $_.Todo } | ForEach-Object { $_.Id })
+    $OptionalFailed = @($Chain.Steps | Where-Object { $_.Optional -and @('failed', 'blocked') -contains $Run.Results[$_.Id].Status }).Count
+    $State = if ($Run.ChainFailed) { 'missing' } elseif ($Todo.Count -or $OptionalFailed) { 'warning' } else { 'ready' }
+    $TodoText = if ($Todo.Count) { '; not built yet: {0}' -f ($Todo -join ', ') } else { '' }
+    $Text = '{0} ({1} steps): {2}{3}' -f (Split-Path -Leaf $Chain.Path), $Chain.Steps.Count, ($Parts -join ', '), $TodoText
+    Add-TruRow 'Build steps' $State $Text
+    Add-TruGameFolderRow -Run $Run
+    return $Text
+}
+
+function Add-TruGameFolderRow {
+    param([pscustomobject]$Run)
+    $Result = $Run.Results['install']
+    if (!$Result -or $Result.Status -eq 'planned') { return }
+    $State = if ($Result.Status -eq 'done') { 'ready' } else { 'missing' }
+    $Detail = if ($Run.Installed) { 'installed {0} file(s) into {1} (record trudlcport_install.json, backups _{2}); -Restore undoes it; {3}' -f $Run.Installed.Count, $Run.Installed.Game, $Run.Installed.Stamp, $Result.Detail } else { $Result.Detail }
+    Add-TruRow 'Game folder' $State $Detail
+}
+
+# ---- -CheckSteps, -Verify, -Restore ---------------------------------------------------------------------------------
+function Invoke-TruStepsFileCheck {
+    # -CheckSteps: the step file only; returns the exit code
+    $Chain = Read-TruChainFile -Path (Resolve-TruStepsFile)
+    Write-TruLog ('step file {0}: {1} {2}, {3} steps' -f $Chain.Path, $Chain.Name, $Chain.Version, $Chain.Steps.Count)
+    foreach ($Step in $Chain.Steps) {
+        $Kind = if ($Step.Todo) { 'todo: ' + $Step.Todo } elseif ($Step.Optional) { $Step.Phase + ', optional' } else { $Step.Phase }
+        Write-TruLog ('  {0,-26} {1} ({2})' -f $Step.Id, $Step.Title, $Kind)
+    }
+    foreach ($Problem in $Chain.Problems) { Write-TruLog ('  PROBLEM: ' + $Problem) -Color Red }
+    if ($Chain.Problems.Count) {
+        Write-TruLog ('{0} problem(s) - the converter would not run these steps' -f $Chain.Problems.Count) -Color Red
+        return 1
+    }
+    Write-TruLog 'step file OK' -Color Green
+    return 0
+}
+
+function Invoke-TruRecordMode {
+    # -Verify / -Restore: game folder and its install record only; returns the exit code
+    Show-TruStep -Number 3 -Title 'Game'
+    $Game = Select-TruGame
+    if (!$Game.Path) {
+        Add-TruRow 'Game' 'missing' $Game.Why
+        Set-TruStepState -Step 'game' -Status 'failed' -Result $Game.Why
+        return (Complete-TruRecordMode)
+    }
+    Add-TruRow 'Game' 'ready' ('{0} ({1})' -f $Game.Path, $Game.Source)
+    Set-TruStepState -Step 'game' -Status 'done' -Result $Game.Path
+    $Title = if ($Restore) { 'Restore the game folder' } else { 'Verify the installed files' }
+    Show-TruStep -Number 7 -Title $Title
+    $Outcome = if ($Restore) { Restore-TruInstall -Game $Game.Path } else { Test-TruInstalledFiles -GameFolder $Game.Path }
+    $Item = if ($Restore) { 'Restore' } else { 'Installed files' }
+    Add-TruRow $Item $(if ($Outcome.ExitCode -eq 0) { 'ready' } else { 'missing' }) $Outcome.Why
+    Set-TruStepState -Step 'build' -Status $(if ($Outcome.ExitCode -eq 0) { 'done' } else { 'failed' }) -Result $Outcome.Why
+    return (Complete-TruRecordMode)
+}
+
+function Complete-TruRecordMode {
+    Show-TruStep -Number 8 -Title 'Summary'
+    $Summary = Write-TruSummary
+    $ExitCode = if ($Summary.Missing) { 1 } else { 0 }
+    Set-TruStepState -Step 'summary' -Status 'done' -Result ('exit {0}: ready {1}, missing {2}, warning {3}' -f $ExitCode, $Summary.Ready, $Summary.Missing, $Summary.Warnings)
+    Send-TruUiEvent -Kind 'summary' -Data ([pscustomobject]@{ ExitCode = $ExitCode; Ready = $Summary.Ready; Missing = $Summary.Missing; Warnings = $Summary.Warnings; Stopped = $false; RepairHint = ''; Changes = $Script:Changes.ToArray(); LogFile = $Script:LogFile })
+    return $ExitCode
 }
 
 # ---- main -----------------------------------------------------------------------------------------------------------
@@ -2501,15 +2760,22 @@ function Invoke-TruConverterSteps {
     Write-TruLog ('Work folder: {0} (state.json)' -f $Script:WorkDir)
     Write-TruLog ('PowerShell {0}, interactive {1}, -Yes {2}, watchdog {3} s, install timeout {4} min' -f $PSVersionTable.PSVersion, $Script:Interactive, [bool]$Yes, $WatchdogSeconds, $InstallTimeoutMinutes) -Level VERBOSE
     Read-TruMock
+    if ($CheckSteps) { return (Invoke-TruStepsFileCheck) }
     $Script:Previous = Read-TruPreviousState
     New-TruState
+    if ($Restore -or $Verify) { return (Invoke-TruRecordMode) }
 
-    Invoke-TruChecks
+    # @()[-1]: only the result object counts, even if a check should ever write something to the output
+    $Checks = @(Invoke-TruChecks)[-1]
 
-    Show-TruStep -Number 6 -Title $(if ($Apply) { 'Install' } else { 'Install plan (nothing is changed)' })
+    Show-TruStep -Number 6 -Title $(if ($Apply) { 'Install tools' } else { 'Tool install plan (no tool is installed)' })
     Set-TruStepState -Step 'install' -Status 'done' -Result (Invoke-TruInstall)
 
-    Show-TruStep -Number 7 -Title 'Summary'
+    Show-TruStep -Number 7 -Title $(switch (Get-TruChainMode) { 'install' { 'Build steps, then the game folder' } 'build' { 'Build steps (work folder)' } default { 'Build steps (plan, nothing runs)' } })
+    $BuildResult = Invoke-TruBuildSteps -Checks $Checks
+    Set-TruStepState -Step 'build' -Status $(if (@($Script:Rows | Where-Object { $_.Item -eq 'Build steps' -and $_.State -eq 'missing' }).Count) { 'failed' } else { 'done' }) -Result $BuildResult
+
+    Show-TruStep -Number 8 -Title 'Summary'
     $Summary = Write-TruSummary
     $ExitCode = if ($Summary.Missing) { 1 } else { 0 }
     Set-TruStepState -Step 'summary' -Status 'done' -Result ('exit {0}: ready {1}, missing {2}, warning {3}' -f $ExitCode, $Summary.Ready, $Summary.Missing, $Summary.Warnings)

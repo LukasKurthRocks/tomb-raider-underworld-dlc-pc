@@ -3,7 +3,7 @@
 <language code="it" name="Italiano">
   <flag stripes="vertical" colors="#009246 #FFFFFF #CE2B37"/>
   <text key="Title">Convertitore trudlcport</text>
-  <text key="Subtitle">DLC Xbox 360 di Tomb Raider: Underworld su PC - verifica e configurazione degli strumenti (nome provvisorio)</text>
+  <text key="Subtitle">DLC Xbox 360 di Tomb Raider: Underworld su PC - verifica, strumenti, costruzione e installazione (nome provvisorio)</text>
   <text key="GameLabel">Cartella del gioco</text>
   <text key="GameConfirm">confermata</text>
   <text key="DlcLabel">Cartella dei DLC</text>
@@ -16,8 +16,40 @@
   <text key="ColState">Stato</text>
   <text key="ColDetail">Dettagli</text>
   <text key="Check">Verifica</text>
+  <text key="Verify">Verifica installazione</text>
+  <text key="Restore">Ripristina</text>
   <text key="Apply">Applica</text>
   <text key="Close">Chiudi</text>
+  <text key="StepsHeader">Passi di costruzione</text>
+  <text key="ColStep">Passo</text>
+  <text key="Chain.pending">in attesa</text>
+  <text key="Chain.running">in corso</text>
+  <text key="Chain.done">fatto</text>
+  <text key="Chain.failed">fallito</text>
+  <text key="Chain.blocked">bloccato</text>
+  <text key="Chain.skipped">saltato</text>
+  <text key="Chain.planned">previsto</text>
+  <text key="Chain.todo">non ancora costruito</text>
+  <text key="Step.dlc-files">Pacchetti DLC: md5 di pack10 / pack11</text>
+  <text key="Step.game-files">File del gioco PC: dimensioni</text>
+  <text key="Step.exe-source">tru.exe: copia dell'originale</text>
+  <text key="Step.exe-steamless">tru.exe: Steamless (Steam)</text>
+  <text key="Step.exe-gog">tru.exe: exe GOG normalizzato</text>
+  <text key="Step.exe-unpacked">tru.exe: output di Steamless trovato</text>
+  <text key="Step.exe-port">tru.exe: exe del port (LAA + protezioni contro i crash)</text>
+  <text key="Step.exe-title-update">tru.exe: codice del title update per il DLC 2</text>
+  <text key="Step.dlc-pc-copy">File DLC: parti dagli archivi PC</text>
+  <text key="Step.dlc-audio">File DLC: audio</text>
+  <text key="Step.dlc-anim-mesh">File DLC: animazioni e mesh</text>
+  <text key="Step.dlc-menu-images">File DLC: immagini del menu</text>
+  <text key="Step.dlc-shaders">File DLC: librerie di shader</text>
+  <text key="Step.dlc-assemble">File DLC: costruire mods\</text>
+  <text key="Step.kit-check">Vecchio kit di release: verifica</text>
+  <text key="Step.credits-dlc1">Titoli di coda DLC 1</text>
+  <text key="Step.credits-dlc2">Titoli di coda DLC 2</text>
+  <text key="Step.install">Installazione nella cartella del gioco</text>
+  <text key="Step.install-verify">Verifica dei file installati</text>
+  <text key="Step.install-verify-upstream">Verifica con install_dlc.py --verify</text>
   <text key="ToolButton">Installa / Percorso</text>
   <text key="MenuInstall">Installa (con Applica)</text>
   <text key="MenuPath">Indica un percorso...</text>
@@ -49,7 +81,7 @@
   <text key="GameFound">trovato: {0}</text>
   <text key="GameNone">nessuna installazione Steam o GOG trovata - scegli la cartella</text>
   <text key="GameUnconfirmed">Cartella del gioco non confermata: il convertitore la chiederà durante l'esecuzione.</text>
-  <text key="ApplyConfirm">Applica installa gli strumenti mancanti come scelto per ogni riga (winget, release GitHub, pacchetti Python in un venv nella cartella di lavoro). La cartella del gioco non viene modificata. Continuare?</text>
+  <text key="ApplyConfirm">Applica installa gli strumenti mancanti come scelto per ogni riga (winget, release GitHub, pacchetti Python in un venv nella cartella di lavoro) ed esegue i passi di costruzione nella cartella di lavoro. Prima di scrivere nella cartella del gioco viene chiesto di nuovo; ogni file sostituito viene conservato con un suffisso orario, "Ripristina" annulla tutto. Continuare?</text>
   <text key="ChoiceQuestion">{0} manca.&#10;&#10;Sì = installa, No = salta, Annulla = interrompi.&#10;(Un percorso si sceglie prima di Applica con il pulsante della riga.)</text>
   <text key="QuestionTitle">Domanda del convertitore</text>
   <text key="CloseBusy">Un'esecuzione è ancora attiva. Chiudere comunque? Le installazioni in corso (winget, pip) non vengono interrotte.</text>
